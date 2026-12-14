@@ -69,8 +69,8 @@ async fn assign(store: &Store, tag_id: &str, role: &str) {
         .unwrap();
 }
 
-fn turn(tag: &str, operation: &str) -> SubmitTaskRequest {
-    SubmitTaskRequest {
+fn turn(tag: &str, operation: &str) -> SubmitRunRequest {
+    SubmitRunRequest {
         tag_id: tag.into(),
         session_id: "review".into(),
         operation_id: operation.into(),
@@ -79,14 +79,14 @@ fn turn(tag: &str, operation: &str) -> SubmitTaskRequest {
     }
 }
 
-fn assert_execution(task: &Task, harness: HarnessKind, range: PolicyExecutionSettings) {
-    assert_eq!(task.harness_kind(), harness);
+fn assert_execution(run: &Run, harness: HarnessKind, range: PolicyExecutionSettings) {
+    assert_eq!(run.harness_kind(), harness);
     assert_eq!(
-        task.policy_snapshot.as_ref().unwrap().execution.as_ref(),
+        run.policy_snapshot.as_ref().unwrap().execution.as_ref(),
         Some(&range)
     );
     assert_eq!(
-        task.execution_selection,
+        run.execution_selection,
         Some(ExecutionSelection {
             model: range.models.first().cloned(),
             effort: range.efforts.first().cloned(),
@@ -142,7 +142,7 @@ async fn contract(url: &str) {
         assign(&store, TAG, id).await;
     }
     let first_request = turn(TAG, "original-turn");
-    let first = store.submit_task(OPERATOR, &first_request).await.unwrap();
+    let first = store.submit_run(OPERATOR, &first_request).await.unwrap();
     assert_execution(
         &first,
         HarnessKind::Codex,
@@ -185,9 +185,9 @@ async fn contract(url: &str) {
             ..updated
         }]
     );
-    assert_eq!(store.get_task(&first.task_id).await.unwrap(), first);
+    assert_eq!(store.get_run(&first.run_id).await.unwrap(), first);
     assert_eq!(
-        store.submit_task(OPERATOR, &first_request).await.unwrap(),
+        store.submit_run(OPERATOR, &first_request).await.unwrap(),
         first
     );
 
@@ -195,7 +195,7 @@ async fn contract(url: &str) {
     let role_profile = profile("role-beta");
     assert!(
         store
-            .claim_task_with_profile(
+            .claim_run_with_profile(
                 &wrong_host,
                 "new-model-poll",
                 &[],
@@ -207,11 +207,11 @@ async fn contract(url: &str) {
             .unwrap()
             .is_none()
     );
-    assert_eq!(store.get_task(&first.task_id).await.unwrap(), first);
+    assert_eq!(store.get_run(&first.run_id).await.unwrap(), first);
     let matching_host = support::register_host(&store, "frozen-model-host").await;
     let original_profile = profile("direct-old");
     let claim = store
-        .claim_task_with_profile(
+        .claim_run_with_profile(
             &matching_host,
             "old-model-poll",
             &[],
@@ -222,14 +222,14 @@ async fn contract(url: &str) {
         .await
         .unwrap()
         .unwrap();
-    let claimed = claim.task.as_ref().unwrap();
-    assert_eq!(claimed.task_id, first.task_id);
+    let claimed = claim.run.as_ref().unwrap();
+    assert_eq!(claimed.run_id, first.run_id);
     let attempt = claimed.attempt_execution.as_ref().unwrap();
-    assert_eq!(attempt.model_source(), ModelSource::Task);
+    assert_eq!(attempt.model_source(), ModelSource::Run);
     assert_eq!(attempt.selection, first.execution_selection);
 
     let next = store
-        .submit_task(OPERATOR, &turn(TAG, "revised-turn"))
+        .submit_run(OPERATOR, &turn(TAG, "revised-turn"))
         .await
         .unwrap();
     assert_execution(
@@ -252,12 +252,12 @@ async fn contract(url: &str) {
         .await
         .unwrap();
     assign(&store, cursor, "z-alpha").await;
-    let task = store
-        .submit_task(OPERATOR, &turn(cursor, "unmatched-role"))
+    let run = store
+        .submit_run(OPERATOR, &turn(cursor, "unmatched-role"))
         .await
         .unwrap();
     assert_execution(
-        &task,
+        &run,
         HarnessKind::Cursor,
         settings(Some("cursor"), &[], &["high", "medium"]),
     );
@@ -298,12 +298,12 @@ async fn contract(url: &str) {
         .await
         .unwrap();
     store.assign_role(OPERATOR, &assignment).await.unwrap();
-    let task = store
-        .submit_task(OPERATOR, &turn("conflicted", "overridden"))
+    let run = store
+        .submit_run(OPERATOR, &turn("conflicted", "overridden"))
         .await
         .unwrap();
     assert_eq!(
-        task.policy_snapshot.unwrap().execution.unwrap().efforts,
+        run.policy_snapshot.unwrap().execution.unwrap().efforts,
         ["medium"]
     );
     // Dropping the override would bring the conflict back.
@@ -322,7 +322,7 @@ async fn contract(url: &str) {
         .await
         .unwrap();
     let plain = store
-        .submit_task(OPERATOR, &turn("plain", "implicit-default"))
+        .submit_run(OPERATOR, &turn("plain", "implicit-default"))
         .await
         .unwrap();
     assert_eq!(
@@ -336,7 +336,7 @@ async fn contract(url: &str) {
 }
 
 #[tokio::test]
-async fn sqlite_direct_tag_ranges_override_role_fields_and_freeze_tasks() {
+async fn sqlite_direct_tag_ranges_override_role_fields_and_freeze_runs() {
     let directory = tempfile::tempdir().unwrap();
     Box::pin(contract(&format!(
         "sqlite://{}?mode=rwc",
@@ -347,7 +347,7 @@ async fn sqlite_direct_tag_ranges_override_role_fields_and_freeze_tasks() {
 
 #[tokio::test]
 #[ignore = "requires SUPERTAG_RUST_TEST_POSTGRES_URL_FILE for a dedicated PostgreSQL test server"]
-async fn postgres_direct_tag_ranges_override_role_fields_and_freeze_tasks() {
+async fn postgres_direct_tag_ranges_override_role_fields_and_freeze_runs() {
     let path = std::env::var_os("SUPERTAG_RUST_TEST_POSTGRES_URL_FILE")
         .expect("PostgreSQL test URL file required");
     let admin_url = std::fs::read_to_string(path).unwrap();

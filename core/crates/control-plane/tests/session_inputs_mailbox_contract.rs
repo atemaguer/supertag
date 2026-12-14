@@ -1,7 +1,7 @@
 //! Tag direct messages on the inbox Session's input queue: every message its recipient has not
 //! been given is a row there. A message over a wake limit is a row due when the limit resets, and
 //! the Tag's next inbox turn binds messages from several Tags at once, oldest first. A redelivered
-//! inbox Task presents the messages it bound and binds nothing new.
+//! inbox Run presents the messages it bound and binds nothing new.
 mod support;
 
 use sqlx::{AnyConnection, Connection, Executor};
@@ -27,7 +27,7 @@ struct Fixture {
     db: tokio::sync::Mutex<AnyConnection>,
 }
 
-/// A Tag message row: session, requester, due time, binding Task, first and last seq.
+/// A Tag message row: session, requester, due time, binding Run, first and last seq.
 type Row = (String, String, Option<i64>, Option<String>, i64, i64);
 
 impl Fixture {
@@ -37,9 +37,9 @@ impl Fixture {
 
     async fn ordinary(&self, tag: &str) -> InspectAttemptRequest {
         self.store
-            .submit_task(
+            .submit_run(
                 OPERATOR,
-                &SubmitTaskRequest {
+                &SubmitRunRequest {
                     tag_id: tag.into(),
                     session_id: "ordinary".into(),
                     operation_id: Uuid::new_v4().to_string(),
@@ -54,26 +54,26 @@ impl Fixture {
 
     async fn try_claim(&self) -> Option<Assignment> {
         self.store
-            .claim_task(&self.host, &Uuid::new_v4().to_string())
+            .claim_run(&self.host, &Uuid::new_v4().to_string())
             .await
             .unwrap()
     }
 
-    /// Claims and starts the next Task, which must be the Tag's.
+    /// Claims and starts the next Run, which must be the Tag's.
     async fn claim(&self, tag: &str) -> InspectAttemptRequest {
-        let assignment = self.try_claim().await.expect("queued Task");
-        let task = assignment.task.unwrap();
-        assert_eq!(task.tag_id, tag);
+        let assignment = self.try_claim().await.expect("queued Run");
+        let run = assignment.run.unwrap();
+        assert_eq!(run.tag_id, tag);
         let attempt = InspectAttemptRequest {
-            task_id: task.task_id,
+            run_id: run.run_id,
             attempt_id: assignment.attempt_id,
             lease_token: assignment.lease_token,
         };
         self.store
-            .start_task(
+            .start_run(
                 &self.host,
-                &StartTaskRequest {
-                    task_id: attempt.task_id.clone(),
+                &StartRunRequest {
+                    run_id: attempt.run_id.clone(),
                     attempt_id: attempt.attempt_id.clone(),
                     lease_token: attempt.lease_token.clone(),
                 },
@@ -84,15 +84,15 @@ impl Fixture {
     }
 
     async fn prompt(&self, attempt: &InspectAttemptRequest) -> String {
-        self.store.get_task(&attempt.task_id).await.unwrap().prompt
+        self.store.get_run(&attempt.run_id).await.unwrap().prompt
     }
 
     async fn finish(&self, attempt: &InspectAttemptRequest) {
         self.store
-            .finish_task(
+            .finish_run(
                 &self.host,
-                &FinishTaskRequest {
-                    task_id: attempt.task_id.clone(),
+                &FinishRunRequest {
+                    run_id: attempt.run_id.clone(),
                     attempt_id: attempt.attempt_id.clone(),
                     lease_token: attempt.lease_token.clone(),
                     succeeded: true,
@@ -120,7 +120,7 @@ impl Fixture {
             .wake_deferred
     }
 
-    /// Moves the clock and turns due wakes into inbox Tasks.
+    /// Moves the clock and turns due wakes into inbox Runs.
     async fn settle(&self, by: i64) {
         self.clock.fetch_add(by, Ordering::SeqCst);
         self.store.sweep_mailbox().await.unwrap();
@@ -146,13 +146,13 @@ impl Fixture {
             .unwrap();
     }
 
-    /// The Tag's message rows, pending ones (`bound` false) or those bound to Tasks, in order.
+    /// The Tag's message rows, pending ones (`bound` false) or those bound to Runs, in order.
     async fn rows(&self, tag: &str, bound: bool) -> Vec<Row> {
         let mut db = self.db.lock().await;
         sqlx::query_as(&format!(
-            "SELECT session_id,requester,not_before_ms,task_id,first_seq,last_seq
+            "SELECT session_id,requester,not_before_ms,run_id,first_seq,last_seq
              FROM supertag_v2_session_inputs
-             WHERE tag_id=$1 AND kind=4 AND task_id IS {} NULL ORDER BY position",
+             WHERE tag_id=$1 AND kind=4 AND run_id IS {} NULL ORDER BY position",
             if bound { "NOT" } else { "" }
         ))
         .bind(tag)
@@ -161,13 +161,13 @@ impl Fixture {
         .unwrap()
     }
 
-    async fn bound_to(&self, task_id: &str) -> Vec<(String, Option<i64>)> {
+    async fn bound_to(&self, run_id: &str) -> Vec<(String, Option<i64>)> {
         let mut db = self.db.lock().await;
         sqlx::query_as(
             "SELECT requester,not_before_ms FROM supertag_v2_session_inputs
-             WHERE task_id=$1 AND kind=4 ORDER BY requester",
+             WHERE run_id=$1 AND kind=4 ORDER BY requester",
         )
-        .bind(task_id)
+        .bind(run_id)
         .fetch_all(&mut *db)
         .await
         .unwrap()
@@ -301,7 +301,7 @@ async fn contract(url: &str) {
         !prompt.contains("First"),
         "delivered messages stay delivered"
     );
-    assert_eq!(f.bound_to(&d2.task_id).await.len(), 3);
+    assert_eq!(f.bound_to(&d2.run_id).await.len(), 3);
     assert!(f.rows("d", false).await.is_empty());
     assert!(f.try_claim().await.is_none());
     f.finish(&d2).await;
@@ -310,8 +310,8 @@ async fn contract(url: &str) {
         TagMessageState::Handled
     );
 
-    // A redelivered inbox Task presents what it bound and binds nothing new; later mail waits
-    // for the next turn, and no second inbox Task is admitted while the first waits.
+    // A redelivered inbox Run presents what it bound and binds nothing new; later mail waits
+    // for the next turn, and no second inbox Run is admitted while the first waits.
     f.set_hourly("default", None).await;
     f.settle(HOUR_MS).await;
     let b2 = f.ordinary("b").await;
@@ -340,14 +340,14 @@ async fn contract(url: &str) {
     f.settle(DEBOUNCE_MS).await;
     assert!(
         f.try_claim().await.is_none(),
-        "the redelivered Task waits out its backoff and has no rival"
+        "the redelivered Run waits out its backoff and has no rival"
     );
     f.settle(BACKOFF_MS).await;
     let again = f.claim("d").await;
-    assert_eq!(again.task_id, d4.task_id);
+    assert_eq!(again.run_id, d4.run_id);
     assert_ne!(again.attempt_id, d4.attempt_id);
     assert_eq!(f.prompt(&again).await, presented);
-    assert_eq!(f.bound_to(&d4.task_id).await.len(), 1);
+    assert_eq!(f.bound_to(&d4.run_id).await.len(), 1);
     let later = f.rows("d", false).await;
     assert_eq!(later.len(), 1);
     assert_eq!(later[0].1, "tag:c");

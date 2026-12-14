@@ -6,14 +6,14 @@ import "supertag/runtime/v2/runtime.proto";
 
 // One operator read of a Project: its record, budget pool, deadline, what
 // needs a person, every Session of its work, the owner's conversation, and one
-// page of its Tasks.
+// page of its Runs.
 service ProjectOverviews {
   rpc GetProjectOverview(GetProjectOverviewRequest) returns (ProjectOverview);
 }
 
 message GetProjectOverviewRequest {
   string project_id = 1;
-  // Tasks per page. Zero means 20; larger values are capped at 50.
+  // Runs per page. Zero means 20; larger values are capped at 50.
   uint32 limit = 2;
   uint32 offset = 3;
 }
@@ -35,9 +35,9 @@ message ProjectOverview {
   repeated ProjectTurn conversation = 8;
   reserved 9;
   reserved "posts";
-  // One page of every Task of the Project, in acceptance order.
-  repeated ProjectTurn tasks = 10;
-  uint32 total_tasks = 11;
+  // One page of every Run of the Project, in acceptance order.
+  repeated ProjectTurn runs = 10;
+  uint32 total_runs = 11;
   optional uint32 next_offset = 12;
   // Limit notices the Control Plane recorded for the current limits.
   repeated ProjectLimitNotice notices = 13;
@@ -80,7 +80,7 @@ message ProjectBudgetPool {
 message ProjectDeadlineView {
   int64 at_ms = 1;
   bool passed = 2;
-  // Running Task Attempts may finish until then.
+  // Running Attempts may finish until then.
   int64 grace_ends_at_ms = 3;
   // "3h 5m left" or "passed 10m ago".
   string remaining = 4;
@@ -109,7 +109,7 @@ message ProjectAttention {
   string message = 2;
   // Commands that act on it, each a complete `supertag ...` line.
   repeated string next_actions = 3;
-  string task_id = 4;
+  string run_id = 4;
   string tag_id = 5;
 }
 
@@ -153,8 +153,8 @@ message ProjectSessionView {
   // The question the Session waits on: one a person must answer, which stays open through
   // its later turns, or the one its latest turn asked the Session that started it.
   string question = 7;
-  uint32 task_count = 8;
-  string latest_task_id = 9;
+  uint32 run_count = 8;
+  string latest_run_id = 9;
   // The Session's latest Workspace delivery. Absent when none was recorded.
   ProjectSessionDelivery delivery = 5400;
   // Why the latest turn did not succeed. Absent unless it failed, is uncertain, or was
@@ -178,7 +178,7 @@ message ProjectSessionView {
 }
 
 message ProjectSessionDelivery {
-  string task_id = 1;
+  string run_id = 1;
   string workspace_id = 2;
   string base_commit = 3;
   string head_commit = 4;
@@ -192,8 +192,8 @@ message ProjectSessionDelivery {
 }
 
 message ProjectSessionFailure {
-  string task_id = 1;
-  TaskState state = 2;
+  string run_id = 1;
+  RunState state = 2;
   HarnessKind harness_kind = 3;
   // The Attempt's own failure text, bounded; empty when the host recorded none.
   string message = 4;
@@ -202,13 +202,13 @@ message ProjectSessionFailure {
 }
 
 message ProjectTurn {
-  string task_id = 1;
+  string run_id = 1;
   string tag_id = 2;
   string session_id = 3;
-  TaskState state = 4;
+  RunState state = 4;
   // Why SuperTag queued the turn: "start", "message", "notice", "resume", "idle", or "work".
   string kind = 5;
-  // Bounded excerpts; the full text is on the Task.
+  // Bounded excerpts; the full text is on the Run.
   string prompt = 6;
   string result = 7;
   optional int64 completed_at_ms = 8;

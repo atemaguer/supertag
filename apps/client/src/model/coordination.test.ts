@@ -23,7 +23,7 @@ const project = (change: Partial<Project> = {}): Project => ({
   status: "working",
   revision: 1,
   ongoing: false,
-  startingTaskId: "task-1",
+  startingRunId: "run-1",
   createdBy: "operator:local",
   ...change,
 });
@@ -100,13 +100,13 @@ it("says how a Work Session stands", () => {
     tagId: "lead",
     parentTagId: "lead",
     parentSessionId: "conversation/lead",
-    starterTaskId: "s",
-    latestTaskId: "c",
-    latestTaskState: "running",
+    starterRunId: "s",
+    latestRunId: "c",
+    latestRunState: "running",
   };
   expect(workState(work)).toBe("working");
   expect(workState({ ...work, question: "Which region?" })).toBe("waiting on you");
-  expect(workState({ ...work, reportTaskState: "succeeded" })).toBe("reported");
+  expect(workState({ ...work, reportRunState: "succeeded" })).toBe("reported");
   expect(workState({ ...work, closedAtMs: 1, closeReason: "idle" })).toBe("closed: idle");
 });
 

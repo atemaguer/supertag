@@ -28,7 +28,7 @@ if _version_not_supported:
 
 class PlacementStub:
     """Worker Host placement. Labels narrow the hosts bound to a Tag; they never
-    grant access, and a Task that no bound host can take waits.
+    grant access, and a Run that no bound host can take waits.
     """
 
     def __init__(self, channel):
@@ -42,16 +42,16 @@ class PlacementStub:
                 request_serializer=supertag_dot_runtime_dot_v2_dot_placement__pb2.SetTagRunsOnRequest.SerializeToString,
                 response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Tag.FromString,
                 _registered_method=True)
-        self.DiagnoseTask = channel.unary_unary(
-                '/supertag.runtime.v2.Placement/DiagnoseTask',
-                request_serializer=supertag_dot_runtime_dot_v2_dot_placement__pb2.DiagnoseTaskPlacementRequest.SerializeToString,
-                response_deserializer=supertag_dot_runtime_dot_v2_dot_placement__pb2.TaskPlacementDiagnosis.FromString,
+        self.DiagnoseRun = channel.unary_unary(
+                '/supertag.runtime.v2.Placement/DiagnoseRun',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_placement__pb2.DiagnoseRunPlacementRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_placement__pb2.RunPlacementDiagnosis.FromString,
                 _registered_method=True)
 
 
 class PlacementServicer:
     """Worker Host placement. Labels narrow the hosts bound to a Tag; they never
-    grant access, and a Task that no bound host can take waits.
+    grant access, and a Run that no bound host can take waits.
     """
 
     def SetTagRunsOn(self, request, context):
@@ -61,8 +61,8 @@ class PlacementServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
-    def DiagnoseTask(self, request, context):
-        """Explains which bound Worker Hosts can take a Task, and why the others cannot.
+    def DiagnoseRun(self, request, context):
+        """Explains which bound Worker Hosts can take a Run, and why the others cannot.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -76,10 +76,10 @@ def add_PlacementServicer_to_server(servicer, server):
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_placement__pb2.SetTagRunsOnRequest.FromString,
                     response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Tag.SerializeToString,
             ),
-            'DiagnoseTask': grpc.unary_unary_rpc_method_handler(
-                    servicer.DiagnoseTask,
-                    request_deserializer=supertag_dot_runtime_dot_v2_dot_placement__pb2.DiagnoseTaskPlacementRequest.FromString,
-                    response_serializer=supertag_dot_runtime_dot_v2_dot_placement__pb2.TaskPlacementDiagnosis.SerializeToString,
+            'DiagnoseRun': grpc.unary_unary_rpc_method_handler(
+                    servicer.DiagnoseRun,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_placement__pb2.DiagnoseRunPlacementRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_placement__pb2.RunPlacementDiagnosis.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -91,7 +91,7 @@ def add_PlacementServicer_to_server(servicer, server):
  # This class is part of an EXPERIMENTAL API.
 class Placement:
     """Worker Host placement. Labels narrow the hosts bound to a Tag; they never
-    grant access, and a Task that no bound host can take waits.
+    grant access, and a Run that no bound host can take waits.
     """
 
     @staticmethod
@@ -122,7 +122,7 @@ class Placement:
             _registered_method=True)
 
     @staticmethod
-    def DiagnoseTask(request,
+    def DiagnoseRun(request,
             target,
             options=(),
             channel_credentials=None,
@@ -135,9 +135,9 @@ class Placement:
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/supertag.runtime.v2.Placement/DiagnoseTask',
-            supertag_dot_runtime_dot_v2_dot_placement__pb2.DiagnoseTaskPlacementRequest.SerializeToString,
-            supertag_dot_runtime_dot_v2_dot_placement__pb2.TaskPlacementDiagnosis.FromString,
+            '/supertag.runtime.v2.Placement/DiagnoseRun',
+            supertag_dot_runtime_dot_v2_dot_placement__pb2.DiagnoseRunPlacementRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_placement__pb2.RunPlacementDiagnosis.FromString,
             options,
             channel_credentials,
             insecure,

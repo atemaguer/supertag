@@ -12,7 +12,7 @@ pub const ACTIONS: &[&str] = &[
     "web:search",
 ];
 
-/// The action of a native call inside the Tag's own memory directory, which a Task may read and
+/// The action of a native call inside the Tag's own memory directory, which a Run may read and
 /// write whatever its permissions, as the memory is the Tag's and not the Workspace's. Its calls
 /// are still checked, so each is recorded.
 pub const MEMORY: &str = "memory";
@@ -22,16 +22,16 @@ pub fn is_action(action: &str) -> bool {
     ACTIONS.contains(&action)
 }
 
-/// Whether `harness` checks each native tool call through its Worker, so a Task may hold a
+/// Whether `harness` checks each native tool call through its Worker, so a Run may hold a
 /// native action that requires approval. Codex, OpenCode, and Cursor don't yet.
 pub fn checks_calls(harness: HarnessKind) -> bool {
     crate::harness::has_anywhere(harness, crate::harness::PER_CALL_APPROVAL)
 }
 
-/// Why `harness` cannot run a Task admitted only these actions, or `None` when it can. Codex reads
-/// the Workspace in every sandbox mode and cannot keep a Task from reading it, so it runs only a
-/// Task that may read files; writing a file or running a command reads it too. A lane of a
-/// harness that cannot run a Task leaves it for another, and the Codex adapter refuses it.
+/// Why `harness` cannot run a Run admitted only these actions, or `None` when it can. Codex reads
+/// the Workspace in every sandbox mode and cannot keep a Run from reading it, so it runs only a
+/// Run that may read files; writing a file or running a command reads it too. A lane of a
+/// harness that cannot run a Run leaves it for another, and the Codex adapter refuses it.
 pub fn file_access_refusal(harness: HarnessKind, actions: &[String]) -> Option<String> {
     let reads = actions.iter().any(|action| {
         matches!(
@@ -51,21 +51,21 @@ pub fn file_access_refusal(harness: HarnessKind, actions: &[String]) -> Option<S
         })
 }
 
-/// What an operator does so that a Task like `task` gets the actions in `needed`, as one clause
+/// What an operator does so that a Run like `run` gets the actions in `needed`, as one clause
 /// for a failure's reason, such as `Grant the Tag web:fetch and files:write`.
 ///
-/// A Project's Task may use only what its Project's runtime-action ceiling admits, whatever its
+/// A Project's Run may use only what its Project's runtime-action ceiling admits, whatever its
 /// Tag holds. When the ceiling lacks some of `needed`, granting the Tag changes nothing, so the
 /// clause names the Project and the command that raises the ceiling, with every action to pass:
-/// the command replaces the ceiling. It also says to grant the Tag what the Task's accepted
+/// the command replaces the ceiling. It also says to grant the Tag what the Run's accepted
 /// Permission Sets do not show it holds.
-pub fn grant_advice(task: &crate::v2::Task, needed: &[&str]) -> String {
+pub fn grant_advice(run: &crate::v2::Run, needed: &[&str]) -> String {
     let list = |actions: &[&str]| match actions {
         [] => String::new(),
         [one] => (*one).to_owned(),
         [most @ .., last] => format!("{} and {last}", most.join(", ")),
     };
-    let snapshot = task.policy_snapshot.as_ref();
+    let snapshot = run.policy_snapshot.as_ref();
     let authority = snapshot.and_then(|snapshot| snapshot.runtime_authority.as_ref());
     let project = authority.and_then(|authority| {
         let project = authority.project_id.as_deref()?;
@@ -90,7 +90,7 @@ pub fn grant_advice(task: &crate::v2::Task, needed: &[&str]) -> String {
         .iter()
         .map(|action| format!(" --runtime-action {action}"))
         .collect();
-    // What the Tag itself holds shows in the Permission Sets the Task was accepted with.
+    // What the Tag itself holds shows in the Permission Sets the Run was accepted with.
     let held = |action: &str| {
         snapshot.is_some_and(|snapshot| {
             snapshot.permission_sets.iter().any(|set| {
@@ -107,7 +107,7 @@ pub fn grant_advice(task: &crate::v2::Task, needed: &[&str]) -> String {
         .filter(|action| !held(action))
         .collect();
     format!(
-        "This Task belongs to Project {project}, whose runtime-action ceiling does not admit {}, so granting the Tag is not enough. Raise the ceiling with `supertag project set-runtime-actions {project}{flags}` (the command replaces the ceiling, so it names every action){}",
+        "This Run belongs to Project {project}, whose runtime-action ceiling does not admit {}, so granting the Tag is not enough. Raise the ceiling with `supertag project set-runtime-actions {project}{flags}` (the command replaces the ceiling, so it names every action){}",
         list(&lacking),
         if ungranted.is_empty() {
             String::new()
@@ -127,14 +127,14 @@ pub const MINOR: u32 = 6;
 mod grant_advice_tests {
     use super::grant_advice;
     use crate::v2::{
-        PermissionSet, PolicyPermission, PolicyPermissionTarget, Task, TaskPolicySnapshot,
-        TaskRuntimeAuthority,
+        PermissionSet, PolicyPermission, PolicyPermissionTarget, Run, RunPolicySnapshot,
+        RunRuntimeAuthority,
     };
 
-    fn task(project: Option<&str>, ceiling: &[&str], tag: &[&str]) -> Task {
-        Task {
-            policy_snapshot: Some(TaskPolicySnapshot {
-                runtime_authority: Some(TaskRuntimeAuthority {
+    fn run(project: Option<&str>, ceiling: &[&str], tag: &[&str]) -> Run {
+        Run {
+            policy_snapshot: Some(RunPolicySnapshot {
+                runtime_authority: Some(RunRuntimeAuthority {
                     actions: ceiling.iter().map(|action| (*action).to_owned()).collect(),
                     project_id: project.map(str::to_owned),
                     ..Default::default()
@@ -157,40 +157,40 @@ mod grant_advice_tests {
     }
 
     #[test]
-    fn a_task_is_told_where_the_action_it_lacks_is_granted() {
+    fn a_run_is_told_where_the_action_it_lacks_is_granted() {
         let needed = ["web:fetch", "files:write"];
         // Outside a Project, and in a Project whose ceiling admits them: on the Tag.
-        for task in [
-            Task::default(),
-            task(None, &["files:read"], &[]),
-            task(
+        for run in [
+            Run::default(),
+            run(None, &["files:read"], &[]),
+            run(
                 Some("launch"),
                 &["files:write", "web:fetch", "files:read"],
                 &[],
             ),
         ] {
             assert_eq!(
-                grant_advice(&task, &needed),
+                grant_advice(&run, &needed),
                 "Grant the Tag web:fetch and files:write"
             );
         }
         assert_eq!(
-            grant_advice(&Task::default(), &["files:write"]),
+            grant_advice(&Run::default(), &["files:write"]),
             "Grant the Tag files:write"
         );
         // A Project whose ceiling lacks one: the Project and the command, with every action,
         // since the command replaces the ceiling. The Tag holds both already.
-        let held = task(
+        let held = run(
             Some("launch"),
             &["files:write", "commands:execute", "files:read"],
             &["web:fetch", "files:write"],
         );
         assert_eq!(
             grant_advice(&held, &needed),
-            "This Task belongs to Project launch, whose runtime-action ceiling does not admit web:fetch, so granting the Tag is not enough. Raise the ceiling with `supertag project set-runtime-actions launch --runtime-action commands:execute --runtime-action files:read --runtime-action files:write --runtime-action web:fetch` (the command replaces the ceiling, so it names every action)"
+            "This Run belongs to Project launch, whose runtime-action ceiling does not admit web:fetch, so granting the Tag is not enough. Raise the ceiling with `supertag project set-runtime-actions launch --runtime-action commands:execute --runtime-action files:read --runtime-action files:write --runtime-action web:fetch` (the command replaces the ceiling, so it names every action)"
         );
-        // What the Task's Permission Sets do not show the Tag holds is named too.
-        let neither = task(Some("launch"), &["files:read"], &["files:write"]);
+        // What the Run's Permission Sets do not show the Tag holds is named too.
+        let neither = run(Some("launch"), &["files:read"], &["files:write"]);
         let advice = grant_advice(&neither, &needed);
         assert!(
             advice.contains("does not admit web:fetch and files:write")

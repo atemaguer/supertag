@@ -27,14 +27,14 @@ import type {
   NewTag,
   ReadMessages,
   RestartStep,
+  RunEvent,
+  RunFileEntry,
+  RunFilesPlace,
   Schedule,
   ScheduleAction,
   Tag,
   TagActivity,
   TagOptions,
-  TaskEvent,
-  TaskFileEntry,
-  TaskFilesPlace,
   WatchUpdate,
 } from "@supertag/client/model";
 import type { SetupCheck } from "../src/gateway";
@@ -85,8 +85,8 @@ export interface Commands {
   listConversations: Call<Connected, Conversation[]>;
   listMessages: Call<Connected & { read: ReadMessages }, MessagePage>;
   sendMessage: Call<Connected & { tagId: string; text: string; operationId: string }, Message>;
-  getMessage: Call<Connected & { tagId: string; taskId: string }, Message>;
-  listTaskEvents: Call<Connected & { taskId: string; afterSequence: number }, TaskEvent[]>;
+  getMessage: Call<Connected & { tagId: string; runId: string }, Message>;
+  listRunEvents: Call<Connected & { runId: string; afterSequence: number }, RunEvent[]>;
   markConversationRead: Call<Connected & { tagId: string; order: number }, Conversation>;
   // Follow
   startConversationFollow: Stream<Connected & { read: ReadMessages }, string, FollowUpdate>;
@@ -122,17 +122,17 @@ export interface Commands {
   >;
   // Uncertain turns
   resolveAttempt: Call<
-    Connected & { taskId: string; attemptId: string; decision: AttemptDecisionName },
+    Connected & { runId: string; attemptId: string; decision: AttemptDecisionName },
     { state: string }
   >;
-  // Task files
-  locateTaskFiles: Call<Connected & { taskId: string }, TaskFilesPlace>;
-  listTaskFiles: Call<Connected & { taskId: string; path: string }, TaskFileEntry[]>;
-  readTaskFile: Call<
-    Connected & { taskId: string; path: string },
+  // Run files
+  locateRunFiles: Call<Connected & { runId: string }, RunFilesPlace>;
+  listRunFiles: Call<Connected & { runId: string; path: string }, RunFileEntry[]>;
+  readRunFile: Call<
+    Connected & { runId: string; path: string },
     { path: string; text: string; size: number }
   >;
-  revealTaskFile: Call<Connected & { taskId: string; path: string }, void>;
+  revealRunFile: Call<Connected & { runId: string; path: string }, void>;
   // Cache
   readCache: Call<Connected & { key: string }, unknown>;
   writeCache: Call<Connected & { key: string; value: unknown }, void>;
@@ -184,7 +184,7 @@ export const CHANNELS = {
   listMessages: "call",
   sendMessage: "call",
   getMessage: "call",
-  listTaskEvents: "call",
+  listRunEvents: "call",
   markConversationRead: "call",
   startConversationFollow: "stream",
   stopConversationFollow: "call",
@@ -204,10 +204,10 @@ export const CHANNELS = {
   getApproval: "call",
   decideApproval: "call",
   resolveAttempt: "call",
-  locateTaskFiles: "call",
-  listTaskFiles: "call",
-  readTaskFile: "call",
-  revealTaskFile: "call",
+  locateRunFiles: "call",
+  listRunFiles: "call",
+  readRunFile: "call",
+  revealRunFile: "call",
   readCache: "call",
   writeCache: "call",
   localStartNeeded: "call",

@@ -10,14 +10,14 @@ thread, reply there. Everything beyond that is granted explicitly.
 
 The distinction that governs every decision here:
 
-> **Context Sets define what equips a Task. Permission Sets define what the Task is authorized
+> **Context Sets define what equips a Run. Permission Sets define what the Run is authorized
 > to do through collaboration surfaces and harness/runtime tools.**
 
 Knowledge is not authority. A captured artifact may mention a repository; that does not
 authorize repository access. Context, declared authority, and native provider access must all
-agree, or the Task fails closed.
+agree, or the Run fails closed.
 
-For the vocabulary, see [Tasks and Sessions](../../docs/concepts/tasks.md) and the
+For the vocabulary, see [Runs and Sessions](../../docs/concepts/runs.md) and the
 [glossary](../../docs/reference/glossary.md). Operator commands use the local services unless
 they pass `--gateway NAME`.
 
@@ -31,7 +31,7 @@ supertag tag put reviewer --instructions "Review changes for correctness and tes
 `tag put` creates or replaces a Tag's instructions, allowed actions, harness, models
 (`--model`, default first), efforts (`--effort`), and Workspace (`--workspace`, with a pinned
 `--workspace-base COMMIT` or a followed local branch, `--workspace-ref BRANCH`). Each
-`--workspace-reference WORKSPACE` adds another Workspace the Tag's Tasks read: a read-only copy
+`--workspace-reference WORKSPACE` adds another Workspace the Tag's Runs read: a read-only copy
 beside the checkout, never delivered; see
 [Read other repositories](../../docs/guides/workspaces.md#read-other-repositories). To detach a
 Tag's Workspace, apply its manifest without `workspace`. A Worker Host
@@ -63,7 +63,7 @@ and Workspace the connected Worker Hosts serve and, on the local services, can a
 new Workspace (`supertag workspace add PATH` does the same from the CLI). Its **Web access**
 switch, on by default, grants `web:fetch`: the Tag can read web pages and its commands can reach
 the network. Switch it off for a Tag that handles secrets. It starts off for a harness whose hosts
-run Tasks only in sandboxes without network, where a Tag with an unscoped `web:fetch` can't run,
+run Runs only in sandboxes without network, where a Tag with an unscoped `web:fetch` can't run,
 and stays off for Cursor, which has no tool for reading web pages.
 
 A Tag may have 8 [work Sessions](../../docs/reference/coordination.md#open-work-sessions) open at
@@ -122,16 +122,16 @@ supertag apply -f team.yaml
 A grant with `approvalRequired: true` waits in the operator inbox for each call.
 
 A Role reads like a job description: `purpose`, ordered `responsibilities`, `instructions` (how
-the Tag works), and `success`; the Tag reads them on every Task. A Tag can hold several Roles. A
+the Tag works), and `success`; the Tag reads them on every Run. A Tag can hold several Roles. A
 `standing: true` responsibility gives every Tag holding the Role one ongoing Project for it,
 opened on assignment and cancelled when the Role or the responsibility goes. Give a standing
 responsibility an `id` so rewording it keeps its Project. See
 [Role responsibilities](../../docs/reference/resource-model.md#role-responsibilities).
 
 A Context Set's `supertag/skill` item loads Skills (SuperTag's reusable instruction packages).
-`config.reference` names one Skill, or is `"*"` for every Skill the Task's Worker Host has: the
+`config.reference` names one Skill, or is `"*"` for every Skill the Run's Worker Host has: the
 host user's `~/.claude/skills` and `~/.agents/skills`, the repository's `.claude/skills` and
-`.agents/skills` at the Task's commit, and any catalog the host's `skills` path names, which takes
+`.agents/skills` at the Run's commit, and any catalog the host's `skills` path names, which takes
 precedence. A `*` item must be `required: false` and carries no `version` or `digest`.
 `supertag init` gives the lead's Role a `skills` Context Set with one such item. A Tag without a
 Skill item loads none, not even its harness's own. Cursor loads no Skills. See
@@ -173,10 +173,10 @@ Two harness rules decide whether `commands:execute` works:
 
 - Claude Code runs commands in its own sandbox only on a host with `sandbox-commands:
   [claude-code]`, which `supertag init` sets where that sandbox can start. Cursor and OpenCode run
-  commands without a sandbox. Otherwise these harnesses' Tasks that may run commands run only on a
+  commands without a sandbox. Otherwise these harnesses' Runs that may run commands run only on a
   host with `environment: local-vm` or the harness in `allow-unsandboxed-commands`; without one
   of these, as the `builder` Role above needs, they wait.
-- Current Codex models run commands only in Codex code mode, which SuperTag starts only for a Task
+- Current Codex models run commands only in Codex code mode, which SuperTag starts only for a Run
   that also has `web:fetch`. A Codex Tag that should run commands needs
   `{ target: runtime, action: web:fetch }` too, which also opens the network to its commands; see
   [Codex commands and models](../../docs/operations/requirements.md#codex-commands-and-models).
@@ -219,4 +219,4 @@ artifacts and Context Sets, not by granting one location's history to another.
 
 - `describe tag` shows the expected Roles, harness, and Workspace.
 - `diff` against the same files prints nothing to change after `apply`.
-- A Task that needs a missing grant fails closed, and `describe task` names the refusal.
+- A Run that needs a missing grant fails closed, and `describe run` names the refusal.

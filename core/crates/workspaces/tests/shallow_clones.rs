@@ -1,6 +1,6 @@
 //! A local Workspace whose repository is a shallow clone: it prepares, delivers, and lands like a
 //! complete one, with SuperTag's private repositories cut where the clone is, and keeps working
-//! when the clone is deepened or made complete between Tasks.
+//! when the clone is deepened or made complete between Runs.
 use std::{
     collections::BTreeSet,
     fs,
@@ -107,9 +107,9 @@ fn open(state: &Path, source: &Path, base: &str) -> Workspace {
     .unwrap()
 }
 
-fn request(task: &str, head: Option<&str>, merge: Option<&str>) -> PrepareRequest {
+fn request(run: &str, head: Option<&str>, merge: Option<&str>) -> PrepareRequest {
     PrepareRequest {
-        task_id: task.into(),
+        run_id: run.into(),
         attempt_id: "attempt".into(),
         session_id: "session".into(),
         expected_head: head.map(str::to_owned),
@@ -218,7 +218,7 @@ async fn a_shallow_clone_prepares_delivers_and_lands_like_a_complete_one() {
     git(&source, &["fsck", "--strict", "--no-dangling"]);
     workspace.park_checkout(&checkout).unwrap();
 
-    // The Session's next Task continues its delivery, in the checkout it kept.
+    // The Session's next Run continues its delivery, in the checkout it kept.
     let checkout = workspace
         .prepare(request("second", Some(&first.head_commit), None), &cancel)
         .await
@@ -236,7 +236,7 @@ async fn a_shallow_clone_prepares_delivers_and_lands_like_a_complete_one() {
     assert_eq!(land(&source, &second).await.unwrap(), Imported::Advanced);
     assert_eq!(git(&source, &["rev-parse", BRANCH]), second.head_commit);
 
-    // A Task that changes nothing on the boundary commit still has its delivery: the commit
+    // A Run that changes nothing on the boundary commit still has its delivery: the commit
     // itself, with the history the clone holds and no more.
     let other = open(&root.join("other"), &source, &base);
     let checkout = other
@@ -250,7 +250,7 @@ async fn a_shallow_clone_prepares_delivers_and_lands_like_a_complete_one() {
 }
 
 #[tokio::test]
-async fn a_clone_deepened_or_made_complete_between_tasks_keeps_working() {
+async fn a_clone_deepened_or_made_complete_between_runs_keeps_working() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().canonicalize().unwrap();
     let origin = origin(&root, 4);
@@ -274,7 +274,7 @@ async fn a_clone_deepened_or_made_complete_between_tasks_keeps_working() {
     let first = finish(&workspace, &checkout, "First").await;
     assert_eq!(land(&source, &first).await.unwrap(), Imported::Created);
 
-    // The clone is deepened by one commit. The Session's next Task starts as before: its
+    // The clone is deepened by one commit. The Session's next Run starts as before: its
     // delivery is already held, so nothing is read from the clone.
     git(&source, &["fetch", "--quiet", "--deepen=1"]);
     let deepened = lines(&source.join(".git/shallow"));
@@ -601,7 +601,7 @@ async fn what_needs_the_whole_history_still_refuses_a_shallow_clone() {
     );
     assert!(!root.join("capture/repository.git/shallow").exists());
 
-    // A Task that would run in a remote sandbox.
+    // A Run that would run in a remote sandbox.
     let state = root.join("state");
     let workspace = open(&state, &source, &base);
     let checkout = workspace
@@ -622,7 +622,7 @@ async fn what_needs_the_whole_history_still_refuses_a_shallow_clone() {
     ] {
         assert_eq!(
             failure_cause(&error),
-            "the repository is a shallow clone, and a Task that runs in a remote sandbox needs the whole history of the commit it starts from. Run `git fetch --unshallow` in the repository and try again"
+            "the repository is a shallow clone, and a Run that runs in a remote sandbox needs the whole history of the commit it starts from. Run `git fetch --unshallow` in the repository and try again"
         );
     }
     // What the cause says to run is enough: the history the clone gained is copied.

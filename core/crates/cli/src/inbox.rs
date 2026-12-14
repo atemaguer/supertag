@@ -11,7 +11,7 @@ pub enum Kind {
     Question,
     Budget,
     Limit,
-    TaskAttention,
+    RunAttention,
     Approval,
     McpLogin,
     WakeLimit,
@@ -25,7 +25,7 @@ impl From<Kind> for InboxItemKind {
             Kind::Question => Self::Question,
             Kind::Budget => Self::ProjectBudget,
             Kind::Limit => Self::ProjectLimit,
-            Kind::TaskAttention => Self::TaskAttention,
+            Kind::RunAttention => Self::RunAttention,
             Kind::Approval => Self::Approval,
             Kind::McpLogin => Self::McpLogin,
             Kind::WakeLimit => Self::WakeLimit,
@@ -58,9 +58,9 @@ pub struct ApprovalListArgs {
     /// Only approvals for this Project.
     #[arg(long, default_value = "", conflicts_with = "id")]
     project: String,
-    /// Only approvals requested by this Task.
+    /// Only approvals requested by this Run.
     #[arg(long, default_value = "", conflicts_with = "id")]
-    task: String,
+    run: String,
     /// Only requests that still wait for a decision.
     #[arg(long, conflicts_with = "id")]
     pending: bool,
@@ -77,8 +77,8 @@ pub struct ApprovalListArgs {
 pub enum QuestionCommand {
     /// Answer a Project question in the owner's Session.
     Answer {
-        /// The Task that asked.
-        task_id: String,
+        /// The Run that asked.
+        run_id: String,
         /// The answer, or `-` to read it from standard input and keep it out of the process list.
         text: String,
         /// Supply the same ID to retry an answer after a lost response.
@@ -152,24 +152,24 @@ pub(crate) async fn list_items(connection: Connection, args: ItemListArgs) -> Re
     }))
 }
 
-/// The full question a Project Task asked.
+/// The full question a Project Run asked.
 pub(crate) async fn fetch_question(
     channel: ProtocolChannel,
     token: &str,
-    task_id: String,
+    run_id: String,
 ) -> Result<Value> {
     let question = client(channel)
-        .get_question(request(GetQuestionRequest { task_id }, token)?)
+        .get_question(request(GetQuestionRequest { run_id }, token)?)
         .await?
         .into_inner();
     Ok(json!({
-        "task_id": question.task_id,
+        "run_id": question.run_id,
         "project_id": question.project_id,
         "attempt_id": question.attempt_id,
         "text": question.text,
         "asked_at_ms": question.asked_at_ms,
         "published_at_ms": question.published_at_ms,
-        "answer_task_id": question.answer_task_id,
+        "answer_run_id": question.answer_run_id,
     }))
 }
 
@@ -204,7 +204,7 @@ pub(crate) async fn list_approvals(
         .list_approvals(request(
             ListApprovalsRequest {
                 project_id: args.project,
-                task_id: args.task,
+                run_id: args.run,
                 state: state.into(),
                 limit: args.limit,
                 cursor: args.cursor,
@@ -221,7 +221,7 @@ pub(crate) async fn list_approvals(
 
 pub async fn run_question(connection: Connection, command: QuestionCommand) -> Result<()> {
     let QuestionCommand::Answer {
-        task_id,
+        run_id,
         text,
         operation_id,
     } = command;
@@ -232,10 +232,10 @@ pub async fn run_question(connection: Connection, command: QuestionCommand) -> R
         text
     };
     let (channel, token) = connect_operator(connection).await?;
-    let task = client(channel)
+    let run = client(channel)
         .answer_question(request(
             AnswerQuestionRequest {
-                task_id,
+                run_id,
                 text,
                 operation_id: receipt_id(operation_id),
             },
@@ -244,7 +244,7 @@ pub async fn run_question(connection: Connection, command: QuestionCommand) -> R
         .await?
         .into_inner();
     crate::terminal::print_json(
-        &json!({ "task_id": task.task_id, "tag_id": task.tag_id, "session_id": task.session_id }),
+        &json!({ "run_id": run.run_id, "tag_id": run.tag_id, "session_id": run.session_id }),
     )?;
     Ok(())
 }
@@ -297,7 +297,7 @@ fn receipt_id(operation_id: Option<String>) -> String {
 fn approval_json(approval: Approval) -> Value {
     json!({
         "approval_id": approval.approval_id,
-        "task_id": approval.task_id,
+        "run_id": approval.run_id,
         "attempt_id": approval.attempt_id,
         "tag_id": approval.tag_id,
         "session_id": approval.session_id,
@@ -315,7 +315,7 @@ fn approval_json(approval: Approval) -> Value {
         "reason": approval.reason,
         "valid_until_ms": approval.valid_until_ms,
         "consumed_at_ms": approval.consumed_at_ms,
-        "continuation_task_id": approval.continuation_task_id,
+        "continuation_run_id": approval.continuation_run_id,
         "grant_approval_id": approval.grant_approval_id,
         "covered_at_ms": approval.covered_at_ms,
     })
@@ -334,7 +334,7 @@ fn item_json(item: InboxItem) -> Value {
         "occurrence": item.occurrence,
         "kind": kind,
         "project_id": item.project_id,
-        "task_id": item.task_id,
+        "run_id": item.run_id,
         "attempt_id": item.attempt_id,
         "operator_eligible": item.operator_eligible,
         "actionable_since_ms": item.actionable_since_ms,
@@ -360,7 +360,7 @@ fn item_json(item: InboxItem) -> Value {
             json!({
                 "tag_id": attempt.tag_id,
                 "session_id": attempt.session_id,
-                "blocked_tasks": attempt.blocked_tasks,
+                "blocked_runs": attempt.blocked_runs,
                 "cleanup": report.cleanup().as_str_name().trim_start_matches("ATTEMPT_CLEANUP_").to_ascii_lowercase(),
                 "complete": report.complete,
                 "auto_resolve_at_ms": (attempt.auto_resolve_at_ms > 0).then_some(attempt.auto_resolve_at_ms),
@@ -497,7 +497,7 @@ fn item_line(item: &InboxItem) -> String {
             |value| value.get_name().to_owned(),
         );
     let mut line = format!("{kind} {}", crate::terminal::text(&item.key));
-    for (name, value) in [("project", &item.project_id), ("task", &item.task_id)] {
+    for (name, value) in [("project", &item.project_id), ("run", &item.run_id)] {
         if !value.is_empty() {
             line += &format!(" {name}={}", crate::terminal::text(value));
         }
@@ -527,10 +527,10 @@ mod tests {
     #[test]
     fn a_watched_item_prints_on_one_safe_line() {
         let item = InboxItem {
-            key: "question:task-1".into(),
+            key: "question:run-1".into(),
             kind: InboxItemKind::Question as i32,
             project_id: "launch".into(),
-            task_id: "task-1".into(),
+            run_id: "run-1".into(),
             question: Some(InboxQuestion {
                 text: "Which region?\u{1b}[2J\nSecond line".into(),
                 ..Default::default()
@@ -539,7 +539,7 @@ mod tests {
         };
         assert_eq!(
             item_line(&item),
-            "question question:task-1 project=launch task=task-1: Which region? [2J"
+            "question question:run-1 project=launch run=run-1: Which region? [2J"
         );
         let item = InboxItem {
             key: "approval:a1".into(),

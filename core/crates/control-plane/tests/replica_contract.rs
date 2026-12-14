@@ -212,21 +212,21 @@ async fn claim_reads_the_inbox_under_its_lock(url: &str) {
         .unwrap();
     let host = support::register_host(&b, "notify-host").await;
     let assignment = b
-        .claim_task(&host, "claim")
+        .claim_run(&host, "claim")
         .await
         .unwrap()
-        .expect("the Project's first Task");
-    b.start_task(
+        .expect("the Project's first Run");
+    b.start_run(
         &host,
-        &StartTaskRequest {
-            task_id: project.starting_task_id.clone(),
+        &StartRunRequest {
+            run_id: project.starting_run_id.clone(),
             attempt_id: assignment.attempt_id.clone(),
             lease_token: assignment.lease_token.clone(),
         },
     )
     .await
     .unwrap();
-    // The Attempt's lease lapses: from now on the Task is an Inbox item.
+    // The Attempt's lease lapses: from now on the Run is an Inbox item.
     clock.fetch_add(30_000, Ordering::SeqCst);
     assert_eq!(b.sweep_expired_attempts().await.unwrap(), 1);
     let due = clock.load(Ordering::SeqCst);

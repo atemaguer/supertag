@@ -224,7 +224,7 @@ async fn contract(
         .operator
         .put_tag(credentials.request(PutTagRequest {
             tag_id: TAG.into(),
-            instructions: "Follow the fixture Task with its admitted tools.".into(),
+            instructions: "Follow the fixture Run with its admitted tools.".into(),
             allowed_actions: vec!["files:read".into(), "files:write".into()],
             workspace: Some(WorkspaceSpec {
                 base_ref: String::new(),
@@ -285,12 +285,12 @@ async fn contract(
         }
         worker
     };
-    let task = runtime.submit(TAG, mode).await?;
+    let run = runtime.submit(TAG, mode).await?;
     worker_finished(worker(&runtime, mode).spawn()?, &fixture)
         .await
         .with_context(|| format!("provider: {:?}", fixture.provider_trace()))?;
-    let task = runtime
-        .assert_success(&task.task_id, mode)
+    let run = runtime
+        .assert_success(&run.run_id, mode)
         .await
         .with_context(|| {
             format!(
@@ -322,8 +322,8 @@ async fn contract(
     assert_eq!(volume("rows.csv").as_deref(), Some("x\ny\n"));
     assert_eq!(volume("created/new.txt").as_deref(), Some("created\n"));
     assert_eq!(volume("kept.txt").as_deref(), Some("kept\n"));
-    let [attempt] = task.workspace_mount_writes.as_slice() else {
-        anyhow::bail!("one Attempt's mount writes expected: {task:?}");
+    let [attempt] = run.workspace_mount_writes.as_slice() else {
+        anyhow::bail!("one Attempt's mount writes expected: {run:?}");
     };
     let [write] = attempt.writes.as_slice() else {
         anyhow::bail!("one read-write copy expected: {attempt:?}");
@@ -436,7 +436,7 @@ async fn contract(
             assert!(!seen.contains(leaked), "{leaked} reached the provider");
         }
         assert!(
-            task.workspace_delivery
+            run.workspace_delivery
                 .as_ref()
                 .is_none_or(|delivery| delivery.changed_files == 0)
         );
@@ -450,7 +450,7 @@ async fn contract(
             // A fresh Session, so the Harness starts as it did the first time.
             let leak = runtime
                 .operator
-                .submit_task(credentials.request(SubmitTaskRequest {
+                .submit_run(credentials.request(SubmitRunRequest {
                     tag_id: TAG.into(),
                     session_id: "cursor-copy-leak".into(),
                     operation_id: Uuid::new_v4().to_string(),
@@ -464,8 +464,8 @@ async fn contract(
                 worker(&runtime, "return-copy").spawn()?.wait_with_output(),
             )
             .await??;
-            let leak = runtime.task(&leak.task_id).await?;
-            assert_eq!(leak.state(), TaskState::Failed);
+            let leak = runtime.run(&leak.run_id).await?;
+            assert_eq!(leak.state(), RunState::Failed);
             assert!(
                 leak.workspace_mount_writes
                     .iter()

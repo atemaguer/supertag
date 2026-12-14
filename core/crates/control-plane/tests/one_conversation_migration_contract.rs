@@ -89,13 +89,13 @@ async fn contract(url: String) {
     let ids: Vec<_> = page
         .messages
         .iter()
-        .map(|message| message.task.as_ref().unwrap().task_id.as_str())
+        .map(|message| message.run.as_ref().unwrap().run_id.as_str())
         .collect();
     assert_eq!(ids, ["t3", "t2", "t1"]);
     // The conversation has its own ID now, so a client's copy is replaced.
     assert!(page.conversation_id.starts_with("direct/"), "{page:?}");
     assert_eq!(page.messages[2].sent_at_ms, 1000);
-    // Every earlier Task keeps its audience.
+    // Every earlier Run keeps its audience.
     store.get_message(ALICE, "owner", "t2").await.unwrap();
     assert!(
         store
@@ -115,7 +115,7 @@ async fn contract(url: String) {
         )
         .await
         .unwrap();
-    assert_eq!(next.task.unwrap().session_id, "conversation/a");
+    assert_eq!(next.run.unwrap().session_id, "conversation/a");
     let listed = store
         .list_conversations(ALICE, &ListConversationsRequest {})
         .await

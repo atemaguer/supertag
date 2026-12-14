@@ -87,7 +87,7 @@ pub(super) struct HttpServer {
 }
 
 /// A server the Worker Host launches: a host catalog server once, when the Worklet starts, and
-/// a Workspace server for each Task Attempt. Only `env`, resolved from the Worker Host
+/// a Workspace server for each Attempt. Only `env`, resolved from the Worker Host
 /// environment when the catalog loads, `env_files`, read at each launch, and a minimal default
 /// environment reach it.
 #[derive(Clone)]
@@ -95,9 +95,9 @@ pub(super) struct StdioServer {
     pub(super) command: Vec<String>,
     pub(super) env: BTreeMap<String, String>,
     pub(super) env_files: BTreeMap<String, CredentialFile>,
-    /// A Workspace server runs in the Worker-owned snapshot of its Task's base commit.
+    /// A Workspace server runs in the Worker-owned snapshot of its Run's base commit.
     pub(super) cwd: Option<std::path::PathBuf>,
-    /// A Workspace server of a remote Workspace runs inside the Task's sandbox, in the
+    /// A Workspace server of a remote Workspace runs inside the Run's sandbox, in the
     /// provider's trusted copy of the base commit, with no `env` and no `cwd` of the host.
     pub(super) sandboxed: bool,
 }
@@ -544,7 +544,7 @@ impl McpCatalog {
 
     /// Loads the catalog. Servers with `"oauth": true` take their tokens from `logins`, the
     /// store `supertag mcp login` writes. A server whose login lapsed is advertised as needing
-    /// a new login, so Tasks that need it wait. A server that fails its checks, including one
+    /// a new login, so Runs that need it wait. A server that fails its checks, including one
     /// this host never logged in to, is left out and listed in [`Self::skipped`]; only a file
     /// that cannot be read as a catalog is an error.
     pub fn load(path: Option<&Path>, logins: Option<McpLoginStore>) -> Result<Self> {
@@ -664,7 +664,7 @@ impl McpCatalog {
     }
 
     /// The profile this host advertises now: each server in `lapsed` moves from `mcp_servers`
-    /// to `mcp_login_servers`, so no Task that needs it is placed here until its login.
+    /// to `mcp_login_servers`, so no Run that needs it is placed here until its login.
     pub fn advertised(
         profile: &HarnessExecutionProfile,
         lapsed: &[String],

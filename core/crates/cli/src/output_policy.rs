@@ -5,7 +5,7 @@ use serde::Deserialize;
 use supertag_protocol::{
     MAX_MESSAGE_BYTES,
     output_policy::normalize,
-    v2::{OutputGitMode, OutputPathPatterns, TaskOutputPolicy},
+    v2::{OutputGitMode, OutputPathPatterns, RunOutputPolicy},
 };
 
 #[derive(Deserialize)]
@@ -30,23 +30,23 @@ enum GitMode {
     Ignore,
 }
 
-pub(crate) fn read(path: &Path) -> Result<TaskOutputPolicy> {
+pub(crate) fn read(path: &Path) -> Result<RunOutputPolicy> {
     let mut bytes = Vec::new();
     File::open(path)
-        .context("open Task output policy")?
+        .context("open Run output policy")?
         .take((MAX_MESSAGE_BYTES + 1) as u64)
         .read_to_end(&mut bytes)?;
     ensure!(
         bytes.len() <= MAX_MESSAGE_BYTES,
-        "Task output policy is too large"
+        "Run output policy is too large"
     );
-    let input: PolicyFile = serde_json::from_slice(&bytes).context("parse Task output policy")?;
+    let input: PolicyFile = serde_json::from_slice(&bytes).context("parse Run output policy")?;
     let git = match input.git {
         None | Some(GitMode::Reference) => OutputGitMode::Reference,
         Some(GitMode::Capture) => OutputGitMode::Capture,
         Some(GitMode::Ignore) => OutputGitMode::Ignore,
     };
-    normalize(Some(&TaskOutputPolicy {
+    normalize(Some(&RunOutputPolicy {
         directory: input.directory,
         required: input.required,
         include: input
@@ -57,5 +57,5 @@ pub(crate) fn read(path: &Path) -> Result<TaskOutputPolicy> {
         max_files: input.max_files,
         max_bytes: input.max_bytes,
     }))?
-    .context("Task output policy is missing")
+    .context("Run output policy is missing")
 }

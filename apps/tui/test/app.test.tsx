@@ -80,10 +80,10 @@ test("streams the text a running turn writes, then its result", async () => {
   await screen.type("write it");
   await screen.press("RETURN");
   await screen.waitFor("write it");
-  const taskId = fake.turnsOf("lead").at(-1)?.taskId as string;
-  fake.writing("lead", taskId, "Working on **part one**");
+  const runId = fake.turnsOf("lead").at(-1)?.runId as string;
+  fake.writing("lead", runId, "Working on **part one**");
   await screen.waitFor("Working on part one");
-  fake.finish("lead", taskId, "All done: `ok`");
+  fake.finish("lead", runId, "All done: `ok`");
   await screen.waitFor("All done: ok");
   expect(screen.frame()).not.toContain("Working on part one");
   await screen.close();

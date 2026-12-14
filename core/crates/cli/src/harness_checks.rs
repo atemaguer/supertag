@@ -67,16 +67,16 @@ impl Harness {
 pub fn instructions(harness: Harness) -> &'static str {
     match harness {
         Harness::ClaudeCode => {
-            "Claude Code: run claude and sign in with /login, then run this again.\n    Or set ANTHROPIC_API_KEY in ~/.supertag/.env. A background host also inherits it from the shell; a service unit does not. Tasks read the secure sign-in store selected by CLAUDE_SECURESTORAGE_CONFIG_DIR, otherwise ~/.claude (macOS Keychain on macOS; .credentials.json on Linux). Task sessions and settings stay in a separate temporary directory."
+            "Claude Code: run claude and sign in with /login, then run this again.\n    Or set ANTHROPIC_API_KEY in ~/.supertag/.env. A background host also inherits it from the shell; a service unit does not. Runs read the secure sign-in store selected by CLAUDE_SECURESTORAGE_CONFIG_DIR, otherwise ~/.claude (macOS Keychain on macOS; .credentials.json on Linux). Run sessions and settings stay in a separate temporary directory."
         }
         Harness::Codex => {
-            "Codex: run codex -c 'cli_auth_credentials_store=\"file\"' login, then run this again.\n    Or set CODEX_API_KEY or OPENAI_API_KEY in ~/.supertag/.env. Tasks copy $CODEX_HOME/auth.json (default ~/.codex/auth.json), so a plain codex login on macOS, which keeps the login only in the Keychain, doesn't reach them. A background host also inherits environment credentials from the shell; a service unit does not. Tasks use CODEX_API_KEY first, then that file, then OPENAI_API_KEY. The file-backed sign-in check only verifies credential structure; it cannot verify account access without rotating a refresh token."
+            "Codex: run codex -c 'cli_auth_credentials_store=\"file\"' login, then run this again.\n    Or set CODEX_API_KEY or OPENAI_API_KEY in ~/.supertag/.env. Runs copy $CODEX_HOME/auth.json (default ~/.codex/auth.json), so a plain codex login on macOS, which keeps the login only in the Keychain, doesn't reach them. A background host also inherits environment credentials from the shell; a service unit does not. Runs use CODEX_API_KEY first, then that file, then OPENAI_API_KEY. The file-backed sign-in check only verifies credential structure; it cannot verify account access without rotating a refresh token."
         }
         Harness::Cursor => {
             "Cursor: generate an API key at https://cursor.com/dashboard/api and set CURSOR_API_KEY in ~/.supertag/.env.\n    The Cursor app and cursor-agent logins do not authenticate the Cursor SDK runner."
         }
         Harness::Opencode => {
-            "OpenCode: set the API key for the selected provider/model in ~/.supertag/.env (for example OPENAI_API_KEY for openai, or ANTHROPIC_API_KEY for anthropic).\n    For another provider, such as opencode-go, sign in with opencode auth login and name the file in the host service's opencode-auth-file in supertag.yaml (usually ~/.local/share/opencode/auth.json). Tasks use an isolated OpenCode home and read no other OpenCode sign-in."
+            "OpenCode: set the API key for the selected provider/model in ~/.supertag/.env (for example OPENAI_API_KEY for openai, or ANTHROPIC_API_KEY for anthropic).\n    For another provider, such as opencode-go, sign in with opencode auth login and name the file in the host service's opencode-auth-file in supertag.yaml (usually ~/.local/share/opencode/auth.json). Runs use an isolated OpenCode home and read no other OpenCode sign-in."
         }
     }
 }
@@ -130,7 +130,7 @@ pub fn worker_variables(
     })
 }
 
-/// The Cursor bridge this installation runs Cursor Tasks with.
+/// The Cursor bridge this installation runs Cursor Runs with.
 fn cursor_bridge() -> Result<(PathBuf, PathBuf)> {
     crate::harness::cursor_bridge()
 }
@@ -366,7 +366,7 @@ pub struct HostHarnesses<'a> {
 }
 
 /// Startup checks for one host service, before it registers or takes work. A Codex CLI that
-/// cannot run Tasks, or a configured model its provider does not offer, stops the host; checks
+/// cannot run Runs, or a configured model its provider does not offer, stops the host; checks
 /// that could not decide return notes for its log.
 pub async fn check_host(
     host: &HostHarnesses<'_>,

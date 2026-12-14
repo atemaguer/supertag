@@ -1,4 +1,4 @@
-import type { Gateway, Tag, TaskFilesPlace } from "@supertag/client/model";
+import type { Gateway, RunFilesPlace, Tag } from "@supertag/client/model";
 import { harnessLabel } from "@supertag/client/model";
 import { useEffect, useState } from "react";
 import { onMac } from "./sidebar";
@@ -10,7 +10,7 @@ import { onMac } from "./sidebar";
  */
 export function whereItRuns(
   tag: Pick<Tag, "harnessKind" | "workspace">,
-  place: Pick<TaskFilesPlace, "local" | "hostId"> | undefined,
+  place: Pick<RunFilesPlace, "local" | "hostId"> | undefined,
   mac: boolean,
 ): string[] {
   const parts: string[] = [];
@@ -24,31 +24,31 @@ export function whereItRuns(
 }
 
 /**
- * The read-only line under the composer that says where the Tag's work runs. `taskId` is the
+ * The read-only line under the composer that says where the Tag's work runs. `runId` is the
  * conversation's latest turn, whose Worker Host it names; before the first turn it names none.
  */
 export function WhereItRuns({
   gateway,
   tag,
-  taskId,
+  runId,
 }: {
   gateway: Gateway;
   tag: Tag;
-  taskId?: string;
+  runId?: string;
 }) {
-  const [place, setPlace] = useState<TaskFilesPlace>();
+  const [place, setPlace] = useState<RunFilesPlace>();
   useEffect(() => {
-    if (!taskId || !gateway.locateTaskFiles) return;
+    if (!runId || !gateway.locateRunFiles) return;
     let current = true;
     // The host of the turn before stays on the line until this one's is known.
-    gateway.locateTaskFiles(taskId).then(
+    gateway.locateRunFiles(runId).then(
       (found) => current && setPlace(found),
       () => {},
     );
     return () => {
       current = false;
     };
-  }, [gateway, taskId]);
+  }, [gateway, runId]);
   const parts = whereItRuns(tag, place, onMac());
   if (parts.length === 0) return null;
   return (

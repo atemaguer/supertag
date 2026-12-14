@@ -32,10 +32,10 @@ use supertag_protocol::negotiation::ProtocolChannel;
 use supertag_protocol::{
     authenticated_request,
     v2::{
-        AssignRoleRequest, CancelTaskRequest, ClaimTaskRequest, ExecutionLimits, GetTaskRequest,
+        AssignRoleRequest, CancelRunRequest, ClaimRunRequest, ExecutionLimits, GetRunRequest,
         HarnessExecutionProfile, HarnessKind, ListEventsRequest, ListTagsRequest, ModelSource,
-        PolicyExecutionSettings, PutRoleRequest, PutTagRequest, Role, SubmitTaskRequest, Task,
-        TaskState, WorkspaceSpec, operator_client::OperatorClient,
+        PolicyExecutionSettings, PutRoleRequest, PutTagRequest, Role, Run, RunState,
+        SubmitRunRequest, WorkspaceSpec, operator_client::OperatorClient,
         policy_catalog_client::PolicyCatalogClient,
     },
 };
@@ -234,7 +234,7 @@ impl Runtime {
         self.operator
             .put_tag(self.credentials.request(PutTagRequest {
                 tag_id: name.into(),
-                instructions: "Follow the fixture Task with the accepted permissions.".into(),
+                instructions: "Follow the fixture Run with the accepted permissions.".into(),
                 harness_kind: harness as i32,
                 allowed_actions: actions.iter().map(|s| (*s).into()).collect(),
                 ..Default::default()
@@ -248,10 +248,10 @@ impl Runtime {
         session: &str,
         mode: &str,
         limits: Option<ExecutionLimits>,
-    ) -> Result<Task> {
+    ) -> Result<Run> {
         Ok(self
             .operator
-            .submit_task(self.credentials.request(SubmitTaskRequest {
+            .submit_run(self.credentials.request(SubmitRunRequest {
                 output_policy: None,
                 tag_id: tag.into(),
                 session_id: session.into(),
@@ -355,30 +355,30 @@ impl Runtime {
         }
         Process::spawn(host, directory, "host", false)
     }
-    async fn task(&mut self, id: &str) -> Result<Task> {
-        let mut task = self
+    async fn run(&mut self, id: &str) -> Result<Run> {
+        let mut run = self
             .operator
-            .get_task(
+            .get_run(
                 self.credentials
-                    .request(GetTaskRequest { task_id: id.into() })?,
+                    .request(GetRunRequest { run_id: id.into() })?,
             )
             .await?
             .into_inner();
-        // Only GetTask computes the execution report; these cases compare Tasks other calls return.
-        task.execution_report = None;
+        // Only GetRun computes the execution report; these cases compare Runs other calls return.
+        run.execution_report = None;
         // Nor when it and its Attempts ran.
-        (task.claimed_at_ms, task.started_at_ms, task.finished_at_ms) = (None, None, None);
-        task.attempts.clear();
-        Ok(task)
+        (run.claimed_at_ms, run.started_at_ms, run.finished_at_ms) = (None, None, None);
+        run.attempts.clear();
+        Ok(run)
     }
-    async fn wait_text(&mut self, id: &str, text: &str) -> Result<Task> {
+    async fn wait_text(&mut self, id: &str, text: &str) -> Result<Run> {
         let until = Instant::now() + WAIT;
         loop {
-            let current = self.task(id).await?;
+            let current = self.run(id).await?;
             let events = self
                 .operator
                 .list_events(self.credentials.request(ListEventsRequest {
-                    task_id: id.into(),
+                    run_id: id.into(),
                     after_sequence: 0,
                     limit: 100,
                 })?)
@@ -389,8 +389,8 @@ impl Runtime {
                 return Ok(current);
             }
             ensure!(
-                !matches!(current.state(), TaskState::Failed | TaskState::Cancelled),
-                "Task failed before expected stream: {:?}; native fixture: {}",
+                !matches!(current.state(), RunState::Failed | RunState::Cancelled),
+                "Run failed before expected stream: {:?}; native fixture: {}",
                 current.result,
                 self.native_errors()
             );
@@ -450,7 +450,7 @@ database_tests! {
     #[tokio::test]
     opencode_runs_commands_in_a_local_vm_container;
     #[tokio::test]
-    opencode_keeps_the_tags_memory_folder_across_tasks;
+    opencode_keeps_the_tags_memory_folder_across_runs;
 }
 
 /// OpenCode on a local-vm host: no built-in tool, and its workspace MCP tools reach a container on
@@ -504,7 +504,7 @@ async fn opencode_runs_commands_in_a_local_vm_container(database: String) -> Res
         .put_tag(
             runtime.credentials.request(PutTagRequest {
                 tag_id: "native".into(),
-                instructions: "Follow the fixture Task with the accepted permissions.".into(),
+                instructions: "Follow the fixture Run with the accepted permissions.".into(),
                 harness_kind: HarnessKind::Opencode as i32,
                 allowed_actions: ["files:read", "files:write", "commands:execute"]
                     .map(String::from)
@@ -518,7 +518,7 @@ async fn opencode_runs_commands_in_a_local_vm_container(database: String) -> Res
             })?,
         )
         .await?;
-    let task = runtime
+    let run = runtime
         .submit("native", "local-vm", "remote-command", None)
         .await?;
     let mut host = runtime.credentials.command();
@@ -590,9 +590,9 @@ async fn opencode_runs_commands_in_a_local_vm_container(database: String) -> Res
         );
         sleep(Duration::from_millis(100)).await;
     }
-    let result = runtime.task(&task.task_id).await?;
+    let result = runtime.run(&run.run_id).await?;
     ensure!(
-        result.state() == TaskState::Succeeded,
+        result.state() == RunState::Succeeded,
         "remote OpenCode failed: {:?}; native fixture: {}",
         result.result,
         runtime.native_errors()
@@ -622,11 +622,11 @@ async fn opencode_runs_commands_in_a_local_vm_container(database: String) -> Res
         "ps",
         "-aq",
         "--filter",
-        &format!("label=supertag.taskId={}", task.task_id),
+        &format!("label=supertag.runId={}", run.run_id),
     ])?;
     ensure!(
         left.stdout.is_empty(),
-        "the Task's container was left running"
+        "the Run's container was left running"
     );
     Ok(())
 }
@@ -634,23 +634,23 @@ async fn opencode_runs_commands_in_a_local_vm_container(database: String) -> Res
 /// OpenCode keeps no memory of its own, so its Worker Host keeps a folder in Claude Code's format
 /// for the Tag: a read-only turn writes it (only that folder is editable), the host merges it into
 /// its store and derives its records, and a later turn in another Session loads its index.
-async fn opencode_keeps_the_tags_memory_folder_across_tasks(database: String) -> Result<()> {
+async fn opencode_keeps_the_tags_memory_folder_across_runs(database: String) -> Result<()> {
     let directory = tempfile::tempdir()?;
     let mut runtime = Runtime::start(directory.path(), database).await?;
     runtime
         .tag("keeper", HarnessKind::Opencode, &["files:read"])
         .await?;
-    let mut run = async |session: &str, mode: &str| -> Result<Task> {
-        let task = runtime.submit("keeper", session, mode, None).await?;
+    let mut run = async |session: &str, mode: &str| -> Result<Run> {
+        let run = runtime.submit("keeper", session, mode, None).await?;
         runtime.host(directory.path())?.success().await?;
-        let task = runtime.task(&task.task_id).await?;
+        let run = runtime.run(&run.run_id).await?;
         ensure!(
-            task.state() == TaskState::Succeeded,
+            run.state() == RunState::Succeeded,
             "{mode} failed: {:?}; fixture: {}",
-            task.result,
+            run.result,
             runtime.native_errors()
         );
-        Ok(task)
+        Ok(run)
     };
     run("first", "memory-write").await?;
     let tag = format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(b"keeper"));
@@ -744,16 +744,16 @@ async fn opencode_holds_only_a_placeholder_key_on_an_unsandboxed_host(
     std::fs::set_permissions(&auth_file, std::fs::Permissions::from_mode(0o600))?;
     for (index, source) in [None, Some(auth_file.as_path())].into_iter().enumerate() {
         let session = format!("proxied-{index}");
-        let task = runtime.submit("native", &session, "fresh", None).await?;
+        let run = runtime.submit("native", &session, "fresh", None).await?;
         let state = directory.path().join(format!("proxied-host-{index}"));
         std::fs::create_dir_all(&state)?;
         runtime
             .host_behind_proxy(&state, source, &origin)?
             .success()
             .await?;
-        let result = runtime.task(&task.task_id).await?;
+        let result = runtime.run(&run.run_id).await?;
         ensure!(
-            result.state() == TaskState::Succeeded,
+            result.state() == RunState::Succeeded,
             "proxied run failed: {:?}; fixture: {}",
             result.result,
             runtime.native_errors()
@@ -783,12 +783,12 @@ async fn opencode_stages_only_selected_provider_from_explicit_auth_file(
     runtime
         .tag("native", HarnessKind::Opencode, &["files:read"])
         .await?;
-    let task = runtime.submit("native", "file-auth", "fresh", None).await?;
+    let run = runtime.submit("native", "file-auth", "fresh", None).await?;
     let mut host = runtime.host_with_auth_file(directory.path(), Some(&auth_file))?;
     host.success().await?;
-    let result = runtime.task(&task.task_id).await?;
+    let result = runtime.run(&run.run_id).await?;
     ensure!(
-        result.state() == TaskState::Succeeded,
+        result.state() == RunState::Succeeded,
         "file auth failed: {:?}; fixture: {}",
         result.result,
         runtime.native_errors()
@@ -859,9 +859,9 @@ async fn opencode_streams_through_split_services_and_starts_fresh_turns(
         .submit("native", "same-session", "stream", None)
         .await?;
     let mut host = runtime.host(directory.path())?;
-    let running = runtime.wait_text(&first.task_id, "native-partial:").await?;
+    let running = runtime.wait_text(&first.run_id, "native-partial:").await?;
     ensure!(
-        running.state() == TaskState::Running,
+        running.state() == RunState::Running,
         "partial output was buffered until completion"
     );
     let calls = runtime.calls()?;
@@ -872,15 +872,15 @@ async fn opencode_streams_through_split_services_and_starts_fresh_turns(
         "native exited before streamed output observation"
     );
     ensure!(
-        runtime.task(&wrong.task_id).await?.state() == TaskState::Queued,
+        runtime.run(&wrong.run_id).await?.state() == RunState::Queued,
         "OpenCode host claimed another harness"
     );
     std::fs::write(runtime.fixture.join(format!("release-{pid}")), b"go")?;
     host.success().await?;
     gone(pid).await?;
-    let completed = runtime.task(&first.task_id).await?;
+    let completed = runtime.run(&first.run_id).await?;
     ensure!(
-        completed.state() == TaskState::Succeeded,
+        completed.state() == RunState::Succeeded,
         "{:?}",
         completed.result
     );
@@ -896,11 +896,11 @@ async fn opencode_streams_through_split_services_and_starts_fresh_turns(
         .await?;
     let mut host = runtime.host(directory.path())?;
     host.success().await?;
-    ensure!(runtime.task(&second.task_id).await?.state() == TaskState::Succeeded);
+    ensure!(runtime.run(&second.run_id).await?.state() == RunState::Succeeded);
     let events = runtime
         .operator
         .list_events(runtime.credentials.request(ListEventsRequest {
-            task_id: first.task_id.clone(),
+            run_id: first.run_id.clone(),
             after_sequence: 0,
             limit: 100,
         })?)
@@ -956,26 +956,26 @@ async fn opencode_cancellation_reaps_native_process(database: String) -> Result<
     let pending = runtime.submit("native", "cancel", "wait", None).await?;
     let mut host = runtime.host(directory.path())?;
     runtime
-        .wait_text(&pending.task_id, "native-partial:")
+        .wait_text(&pending.run_id, "native-partial:")
         .await?;
     let calls = runtime.calls()?;
     let pid = calls[0]["pid"].as_i64().context("native PID missing")? as i32;
     runtime
         .operator
-        .cancel_task(runtime.credentials.request(CancelTaskRequest {
-            task_id: pending.task_id.clone(),
+        .cancel_run(runtime.credentials.request(CancelRunRequest {
+            run_id: pending.run_id.clone(),
         })?)
         .await?;
     host.success()
         .await
         .context("cancelled native fixture cleanup")?;
     gone(pid).await?;
-    let cancelled = runtime.task(&pending.task_id).await?;
-    ensure!(cancelled.state() == TaskState::Cancelled);
+    let cancelled = runtime.run(&pending.run_id).await?;
+    ensure!(cancelled.state() == RunState::Cancelled);
     let mut connection = sqlx::AnyConnection::connect(&runtime.database).await?;
     let cleanup: i64 =
-        sqlx::query_scalar("SELECT cleanup_pending FROM supertag_v2_tasks WHERE task_id=$1")
-            .bind(&pending.task_id)
+        sqlx::query_scalar("SELECT cleanup_pending FROM supertag_v2_runs WHERE run_id=$1")
+            .bind(&pending.run_id)
             .fetch_one(&mut connection)
             .await?;
     ensure!(
@@ -996,7 +996,7 @@ async fn opencode_bad_streams_fail_closed(database: String) -> Result<()> {
     for (mode, reason) in [
         ("bad-json", "OpenCode execution failed."),
         ("missing-terminal", "OpenCode execution failed."),
-        // The provider's reason reaches the Task, without its key or its response.
+        // The provider's reason reaches the Run, without its key or its response.
         (
             "native-error",
             "OpenCode execution failed: This API key has expired. Create a new API key in \
@@ -1010,14 +1010,14 @@ async fn opencode_bad_streams_fail_closed(database: String) -> Result<()> {
         ("process-failure", "OpenCode execution failed."),
     ] {
         let prior_calls = runtime.calls()?.len();
-        let task = runtime.submit("native", mode, mode, None).await?;
+        let run = runtime.submit("native", mode, mode, None).await?;
         let mut host = runtime.host(directory.path())?;
         host.success()
             .await
             .with_context(|| format!("native {mode} cleanup"))?;
-        let result = runtime.task(&task.task_id).await?;
+        let result = runtime.run(&run.run_id).await?;
         ensure!(
-            result.state() == TaskState::Failed,
+            result.state() == RunState::Failed,
             "bad native stream succeeded: {mode}"
         );
         ensure!(
@@ -1050,14 +1050,14 @@ async fn opencode_recovers_missing_terminal_from_credential_free_local_export(
     runtime
         .tag("native", HarnessKind::Opencode, &["files:read"])
         .await?;
-    let task = runtime
+    let run = runtime
         .submit("native", "export-fallback", "fallback", None)
         .await?;
     let mut host = runtime.host_with_auth_file(directory.path(), Some(&auth_file))?;
     host.success().await?;
-    let result = runtime.task(&task.task_id).await?;
+    let result = runtime.run(&run.run_id).await?;
     ensure!(
-        result.state() == TaskState::Succeeded,
+        result.state() == RunState::Succeeded,
         "export recovery failed: {:?}; fixture: {}",
         result.result,
         runtime.native_errors()
@@ -1156,14 +1156,14 @@ async fn opencode_refuses_unsupported_limits_and_queues_unapproved_commands(
         .await?;
     let mut host = runtime.host(directory.path())?;
     host.success().await?;
-    let task = runtime.task(&commands.task_id).await?;
+    let run = runtime.run(&commands.run_id).await?;
     ensure!(
-        task.state() == TaskState::Queued,
+        run.state() == RunState::Queued,
         "unapproved unsandboxed commands were assigned to OpenCode: {:?}",
-        task.state()
+        run.state()
     );
     ensure!(
-        task.attempt_id.is_none() && task.attempt_execution.is_none(),
+        run.attempt_id.is_none() && run.attempt_execution.is_none(),
         "unapproved unsandboxed commands gained execution authority"
     );
     ensure!(
@@ -1215,10 +1215,10 @@ async fn opencode_claims_and_runs_the_accepted_role_model(database: String) -> R
             role: role.role_id,
         })?)
         .await?;
-    let task = runtime
+    let run = runtime
         .submit("reviewer", "model-choice", "fresh", None)
         .await?;
-    let selected = task
+    let selected = run
         .execution_selection
         .as_ref()
         .context("Role model selection was not accepted")?;
@@ -1229,7 +1229,7 @@ async fn opencode_claims_and_runs_the_accepted_role_model(database: String) -> R
     let wrong_state = wrong_directory.join("host");
     std::fs::create_dir_all(&wrong_state)?;
     std::fs::set_permissions(&wrong_state, std::fs::Permissions::from_mode(0o700))?;
-    let stale_claim = ClaimTaskRequest {
+    let stale_claim = ClaimRunRequest {
         operation_id: Uuid::new_v4().to_string(),
         harness_kind: HarnessKind::Opencode as i32,
         execution_profile: Some(HarnessExecutionProfile {
@@ -1242,13 +1242,13 @@ async fn opencode_claims_and_runs_the_accepted_role_model(database: String) -> R
             remote_egress_relay: false,
             capabilities: vec![],
             workspace_mounts: vec![],
-            declared_task_outputs: false,
+            declared_run_outputs: false,
             model_ids: vec![FIXTURE_MODEL.into()],
             default_model: Some(FIXTURE_MODEL.into()),
             allow_unsandboxed_commands: false,
             remote_file_workspace: false,
             mcp_servers: vec![],
-            task_artifact_inputs: false,
+            run_artifact_inputs: false,
         }),
         ..Default::default()
     };
@@ -1275,27 +1275,27 @@ async fn opencode_claims_and_runs_the_accepted_role_model(database: String) -> R
     let mut wrong = runtime.host_with_models(&wrong_directory, None, default_model, &[])?;
     wrong.success().await?;
     assert!(!journal.try_exists()?);
-    let queued = runtime.task(&task.task_id).await?;
-    assert_eq!(queued.state(), TaskState::Queued);
+    let queued = runtime.run(&run.run_id).await?;
+    assert_eq!(queued.state(), RunState::Queued);
     assert!(queued.attempt_id.is_none() && queued.attempt_execution.is_none());
     assert!(runtime.calls()?.is_empty() && runtime.native_errors().is_empty());
 
     let mut matching =
         runtime.host_with_models(directory.path(), None, default_model, &[FIXTURE_MODEL])?;
     matching.success().await?;
-    let completed = runtime.task(&task.task_id).await?;
+    let completed = runtime.run(&run.run_id).await?;
     ensure!(
-        completed.state() == TaskState::Succeeded,
+        completed.state() == RunState::Succeeded,
         "matched host failed: {:?}; native fixture: {}",
         completed.result,
         runtime.native_errors()
     );
-    assert_eq!(completed.execution_selection, task.execution_selection);
+    assert_eq!(completed.execution_selection, run.execution_selection);
     let attempt = completed
         .attempt_execution
         .context("Attempt selection missing")?;
     assert_eq!(attempt.harness_kind(), HarnessKind::Opencode);
-    assert_eq!(attempt.model_source(), ModelSource::Task);
+    assert_eq!(attempt.model_source(), ModelSource::Run);
     assert_eq!(attempt.selection.as_ref(), Some(selected));
     let calls = runtime.calls()?;
     assert_eq!(calls.len(), 1);
@@ -1360,7 +1360,7 @@ async fn put_tag_cli_preserves_model_and_effort_order_at_admission(database: Str
     let selection = first
         .execution_selection
         .as_ref()
-        .context("Task selection missing")?;
+        .context("Run selection missing")?;
     assert_eq!(selection.model.as_deref(), Some(FIXTURE_MODEL));
     assert_eq!(selection.effort.as_deref(), Some("high"));
 
@@ -1368,10 +1368,10 @@ async fn put_tag_cli_preserves_model_and_effort_order_at_admission(database: Str
     let next = runtime
         .submit("reviewer", "defaults", "fresh", None)
         .await?;
-    let selection = next.execution_selection.context("Task default missing")?;
+    let selection = next.execution_selection.context("Run default missing")?;
     assert!(selection.model.is_none());
     assert_eq!(selection.effort.as_deref(), Some("low"));
-    assert_eq!(runtime.task(&first.task_id).await?, first);
+    assert_eq!(runtime.run(&first.run_id).await?, first);
     Ok(())
 }
 
@@ -1383,14 +1383,14 @@ async fn opencode_manager_coordination_uses_real_private_harness_with_child_deni
     runtime
         .tag("native", HarnessKind::Opencode, &["files:read"])
         .await?;
-    let task = runtime
+    let run = runtime
         .submit("native", "coordination", "coordination", None)
         .await?;
     let mut host = runtime.host(directory.path())?;
     host.success().await?;
-    let result = runtime.task(&task.task_id).await?;
+    let result = runtime.run(&run.run_id).await?;
     ensure!(
-        result.state() == TaskState::Succeeded,
+        result.state() == RunState::Succeeded,
         "manager coordination failed: {:?}; native fixture: {}",
         result.result,
         runtime.native_errors()

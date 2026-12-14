@@ -1,5 +1,5 @@
 //! A stdio MCP server the Worker Host launches: a host catalog server once, when the Worklet
-//! starts, and a Workspace server for one Task Attempt.
+//! starts, and a Workspace server for one Attempt.
 //!
 //! The process gets a minimal environment plus its catalog `env`, nothing else of the Worker
 //! Host's; its stderr is discarded so server output cannot carry that environment into logs. It
@@ -10,7 +10,7 @@
 //! another caller. A request that goes unanswered, or a stream that ends or stops being valid,
 //! fails every waiting request and the connection: nothing more is sent on it.
 //!
-//! A Workspace server of a remote Workspace runs inside the Task's sandbox instead, from the
+//! A Workspace server of a remote Workspace runs inside the Run's sandbox instead, from the
 //! provider's trusted copy of the base commit. Its stdin and stdout cross the Worker Host's
 //! private provider stream; ending that stream stops the server, never the sandbox.
 
@@ -78,7 +78,7 @@ pub(super) struct Session {
     failed: CancellationToken,
     /// Notified when the server says its tool list changed.
     changed: Arc<Notify>,
-    /// Values this launch read from the server's credential files, withheld from Task output.
+    /// Values this launch read from the server's credential files, withheld from Run output.
     pub(super) secrets: Vec<String>,
     /// A digest of every credential file value this launch read, when the server names any.
     pub(super) credential_files: Option<[u8; 32]>,
@@ -237,7 +237,7 @@ impl Session {
         }
     }
 
-    /// Starts `command` inside the Task's sandbox, in the provider's trusted copy, with no
+    /// Starts `command` inside the Run's sandbox, in the provider's trusted copy, with no
     /// Worker Host variable. The provider refuses before staging or without a trusted copy.
     pub(super) fn start_sandbox(
         connection: &SandboxConnection,
@@ -548,7 +548,7 @@ fn route(
         method.and_then(Value::as_str),
     ) {
         // A server request. The Worker Host offers no client capabilities, so it answers
-        // each except ping with method-not-found, and passes none to a Task.
+        // each except ping with method-not-found, and passes none to a Run.
         return Ok(Some(if method == "ping" {
             json!({"jsonrpc":"2.0", "id":request, "result":{}})
         } else {
@@ -826,7 +826,7 @@ mod tests {
             write(&format!("{value}\n"));
             let _ = std::fs::remove_file(&output);
             let session = Session::start(&server, None).unwrap();
-            // The value this launch read is withheld from Task-visible output.
+            // The value this launch read is withheld from Run-visible output.
             assert_eq!(session.secrets, [value]);
             let mut seen = None;
             for _ in 0..200 {

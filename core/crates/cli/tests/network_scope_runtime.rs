@@ -1,7 +1,7 @@
-//! Separate Control Plane and Worklet processes run a Codex Task whose Permission Sets limit
+//! Separate Control Plane and Worklet processes run a Codex Run whose Permission Sets limit
 //! web:fetch to an origin with a host credential: the Worker Host starts the Attempt's egress
 //! proxy, hands Codex its URL, CA, and a placeholder but never the secret, and the proxy's log of
-//! a refused connection reaches `describe task`.
+//! a refused connection reaches `describe run`.
 #[path = "support/children.rs"]
 mod children;
 #[path = "../../../test-support/executables.rs"]
@@ -202,9 +202,9 @@ spec:
     assert_eq!(fetch["hosts"], json!(["https://api.github.com"]), "{set}");
     assert_eq!(fetch["methods"], json!(["GET"]), "{set}");
 
-    let task = json_output(credentials.operator(
+    let run = json_output(credentials.operator(
         &[
-            "task",
+            "run",
             "submit",
             "--tag",
             "fetcher",
@@ -215,10 +215,10 @@ spec:
         &public,
     ))
     .await?;
-    let task_id = task["task_id"].as_str().context("missing Task ID")?;
+    let run_id = run["run_id"].as_str().context("missing Run ID")?;
     assert_eq!(
-        task["network_scope"]["summary"], "Reaches https://api.github.com (GET; credential github)",
-        "{task}"
+        run["network_scope"]["summary"], "Reaches https://api.github.com (GET; credential github)",
+        "{run}"
     );
 
     let worker = |credential: bool| {
@@ -247,13 +247,13 @@ spec:
         }
         command
     };
-    // A host without the credential reports none and does not take the Task.
+    // A host without the credential reports none and does not take the Run.
     success(worker(false)).await?;
     let waiting = json_output(
-        credentials.operator(&["describe", "task", task_id, "--output", "json"], &public),
+        credentials.operator(&["describe", "run", run_id, "--output", "json"], &public),
     )
     .await?;
-    assert_eq!(waiting["state"], "TASK_STATE_QUEUED", "{waiting}");
+    assert_eq!(waiting["state"], "RUN_STATE_QUEUED", "{waiting}");
     assert_eq!(
         waiting["waiting_for"]["requirement"], "network-scope",
         "{waiting}"
@@ -277,11 +277,11 @@ spec:
     let stderr = String::from_utf8_lossy(&ran.stderr);
     ensure!(ran.status.success(), "Worker Host failed: {stderr}");
     let described = json_output(
-        credentials.operator(&["describe", "task", task_id, "--output", "json"], &public),
+        credentials.operator(&["describe", "run", run_id, "--output", "json"], &public),
     )
     .await?;
     assert_eq!(
-        described["state"], "TASK_STATE_SUCCEEDED",
+        described["state"], "RUN_STATE_SUCCEEDED",
         "{described} {stderr}"
     );
     assert_eq!(
@@ -303,7 +303,7 @@ spec:
     assert_eq!(request["allowed"], false);
     assert_eq!(
         request["reason"],
-        "origin is not in the Task's network scope"
+        "origin is not in the Run's network scope"
     );
 
     // Codex received the proxy, the CA, and a placeholder, never the secret.

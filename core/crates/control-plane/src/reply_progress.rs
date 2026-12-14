@@ -1,8 +1,8 @@
-//! A reply shown while its Task runs, then replaced by the final reply, and the verified
+//! A reply shown while its Run is running, then replaced by the final reply, and the verified
 //! delivery card a work Session report carries.
 //!
 //! An acknowledgement is enqueued on admission, replaced with `progress.updated` text, and the
-//! final result is delivered into the same message. One row per Task holds only the newest
+//! final result is delivered into the same message. One row per Run holds only the newest
 //! revision, so a slow or restarted Gateway skips stale progress instead of replaying it, and the
 //! Control Plane paces updates per message across Gateway restarts.
 //!
@@ -10,7 +10,7 @@
 //! it. Updates replace a known message in place and are safe to repeat.
 use crate::{
     Store, StoreError, policy,
-    store::{Result, connector_account, invalid, name, next_order, task_in, text},
+    store::{Result, connector_account, invalid, name, next_order, run_in, text},
 };
 use prost::Message;
 use serde::Deserialize;
@@ -26,28 +26,28 @@ const MAX_PROGRESS_CHARS: usize = 3_000;
 /// The line an acknowledgement gains when a later message joins its run.
 pub(crate) const FOLLOW_UP: &str = "Also reading your follow-up.";
 
-/// Whether a just-admitted Task starts a run of its own now: nothing else in its Session is
+/// Whether a just-admitted Run starts a run of its own now: nothing else in its Session is
 /// claimed, running or queued ahead of it, and it was not delivered into a running Attempt.
 /// Only such a message is acknowledged at admission; any other is acknowledged when its run
 /// starts, or is answered by the run it joins.
-pub(crate) async fn starts_run_in(tx: &mut Transaction<'_, Any>, task: &Task) -> Result<bool> {
-    if task.state() != TaskState::Queued {
+pub(crate) async fn starts_run_in(tx: &mut Transaction<'_, Any>, run: &Run) -> Result<bool> {
+    if run.state() != RunState::Queued {
         return Ok(true);
     }
     let waiting: Option<i64> = sqlx::query_scalar(
-        "SELECT 1 FROM supertag_v2_tasks other WHERE other.tag_id=$1 AND other.session_id=$2 AND other.task_id<>$3
+        "SELECT 1 FROM supertag_v2_runs other WHERE other.tag_id=$1 AND other.session_id=$2 AND other.run_id<>$3
            AND (other.state IN ($4,$5,$6) OR other.cleanup_pending=1
-                OR (other.state=$7 AND other.accepted_order<(SELECT accepted_order FROM supertag_v2_tasks WHERE task_id=$3)))
-         UNION ALL SELECT 1 FROM supertag_v2_session_inputs WHERE admitted_task_id=$3 AND offer_state IS NOT NULL
+                OR (other.state=$7 AND other.accepted_order<(SELECT accepted_order FROM supertag_v2_runs WHERE run_id=$3)))
+         UNION ALL SELECT 1 FROM supertag_v2_session_inputs WHERE admitted_run_id=$3 AND offer_state IS NOT NULL
          LIMIT 1",
     )
-    .bind(&task.tag_id)
-    .bind(&task.session_id)
-    .bind(&task.task_id)
-    .bind(TaskState::Claimed as i64)
-    .bind(TaskState::Running as i64)
-    .bind(TaskState::Uncertain as i64)
-    .bind(TaskState::Queued as i64)
+    .bind(&run.tag_id)
+    .bind(&run.session_id)
+    .bind(&run.run_id)
+    .bind(RunState::Claimed as i64)
+    .bind(RunState::Running as i64)
+    .bind(RunState::Uncertain as i64)
+    .bind(RunState::Queued as i64)
     .fetch_optional(&mut **tx)
     .await?;
     Ok(waiting.is_none())
@@ -55,34 +55,34 @@ pub(crate) async fn starts_run_in(tx: &mut Transaction<'_, Any>, task: &Task) ->
 
 /// Shows on a run's acknowledgement that a later message joined it. Several follow-ups add the
 /// line once.
-pub(crate) async fn follow_up_in(tx: &mut Transaction<'_, Any>, task_id: &str) -> Result<()> {
-    sqlx::query("UPDATE supertag_v2_reply_progress SET text=text || $1,revision=revision+1 WHERE task_id=$2 AND stopped=0 AND closed=0 AND text NOT LIKE $3")
-        .bind(format!("\n\n{FOLLOW_UP}")).bind(task_id).bind(format!("%{FOLLOW_UP}"))
+pub(crate) async fn follow_up_in(tx: &mut Transaction<'_, Any>, run_id: &str) -> Result<()> {
+    sqlx::query("UPDATE supertag_v2_reply_progress SET text=text || $1,revision=revision+1 WHERE run_id=$2 AND stopped=0 AND closed=0 AND text NOT LIKE $3")
+        .bind(format!("\n\n{FOLLOW_UP}")).bind(run_id).bind(format!("%{FOLLOW_UP}"))
         .execute(&mut **tx).await?;
     Ok(())
 }
 
-/// A claimed Slack Task's acknowledgement: posted now if its message was not acknowledged at
+/// A claimed Slack Run's acknowledgement: posted now if its message was not acknowledged at
 /// admission, and marked when the claim joined later messages into it.
 pub(crate) async fn claimed_in(
     tx: &mut Transaction<'_, Any>,
-    task: &Task,
+    run: &Run,
     joined: bool,
 ) -> Result<()> {
     let acknowledged: Option<i64> =
-        sqlx::query_scalar("SELECT 1 FROM supertag_v2_reply_progress WHERE task_id=$1")
-            .bind(&task.task_id)
+        sqlx::query_scalar("SELECT 1 FROM supertag_v2_reply_progress WHERE run_id=$1")
+            .bind(&run.run_id)
             .fetch_optional(&mut **tx)
             .await?;
     if acknowledged.is_none() {
-        let route = sqlx::query("SELECT e.account_id,e.conversation_id,e.thread_id FROM supertag_v2_inbound_events e JOIN supertag_v2_slack_messages m ON m.task_id=e.task_id WHERE e.task_id=$1")
-            .bind(&task.task_id).fetch_optional(&mut **tx).await?;
+        let route = sqlx::query("SELECT e.account_id,e.conversation_id,e.thread_id FROM supertag_v2_inbound_events e JOIN supertag_v2_slack_messages m ON m.run_id=e.run_id WHERE e.run_id=$1")
+            .bind(&run.run_id).fetch_optional(&mut **tx).await?;
         let Some(route) = route else {
             return Ok(());
         };
         acknowledge_in(
             tx,
-            task,
+            run,
             &route.try_get::<String, _>("account_id")?,
             &route.try_get::<String, _>("conversation_id")?,
             &route
@@ -92,20 +92,20 @@ pub(crate) async fn claimed_in(
         .await?;
     }
     if joined {
-        follow_up_in(tx, &task.task_id).await?;
+        follow_up_in(tx, &run.run_id).await?;
     }
     Ok(())
 }
 
-/// Records the acknowledgement for a Slack Task that starts a run.
+/// Records the acknowledgement for a Slack Run that starts a run.
 pub(crate) async fn acknowledge_in(
     tx: &mut Transaction<'_, Any>,
-    task: &Task,
+    run: &Run,
     account: &str,
     channel: &str,
     thread: &str,
 ) -> Result<()> {
-    let workspace = task
+    let workspace = run
         .workspace
         .as_ref()
         .map(|workspace| workspace.workspace_id.as_str())
@@ -115,8 +115,8 @@ pub(crate) async fn acknowledge_in(
         None => "Got it. I’m looking into this now.".to_owned(),
     };
     let order = next_order(tx).await?;
-    sqlx::query("INSERT INTO supertag_v2_reply_progress (task_id,account_id,conversation_id,thread_id,text,revision,ready_order) VALUES ($1,$2,$3,$4,$5,1,$6)")
-        .bind(&task.task_id).bind(account).bind(channel).bind(thread).bind(text).bind(order)
+    sqlx::query("INSERT INTO supertag_v2_reply_progress (run_id,account_id,conversation_id,thread_id,text,revision,ready_order) VALUES ($1,$2,$3,$4,$5,1,$6)")
+        .bind(&run.run_id).bind(account).bind(channel).bind(thread).bind(text).bind(order)
         .execute(&mut **tx).await?;
     Ok(())
 }
@@ -141,7 +141,7 @@ struct ProgressItem {
     status: String,
 }
 
-/// The text a `progress.updated` Task event shows.
+/// The text a `progress.updated` Run event shows.
 pub(crate) fn progress_text(event: &str) -> Option<String> {
     let event: ProgressEvent = serde_json::from_str(event).ok()?;
     if event.kind != "progress.updated" || event.progress.summary.trim().is_empty() {
@@ -167,34 +167,34 @@ pub(crate) fn progress_text(event: &str) -> Option<String> {
     Some(text)
 }
 
-/// Replaces the newest progress for a running Task. Identical text is not a new revision.
+/// Replaces the newest progress for a running Run. Identical text is not a new revision.
 ///
 /// A plan replaces the acknowledgement's text. So does a message the Tag wrote, such as the
 /// sentence saying what it is about to do, but only once a later event shows the Tag moved on:
-/// a Task's last message is usually its result too, which the final reply delivers, so showing
+/// a Run's last message is usually its result too, which the final reply delivers, so showing
 /// it early would write the result to the provider twice. Activity lines never change the text:
 /// they change too often for a chat message. Editing the one acknowledgement keeps a thread to
 /// one message per turn, which Slack paces and which notifies nobody, until the final reply
 /// replaces it.
 pub(crate) async fn record_in(
     tx: &mut Transaction<'_, Any>,
-    task_id: &str,
+    run_id: &str,
     sequence: i64,
-    kind: TaskEventKind,
+    kind: RunEventKind,
     event: &str,
 ) -> Result<()> {
-    let text = if kind == TaskEventKind::Progress {
+    let text = if kind == RunEventKind::Progress {
         progress_text(event)
     } else {
         let previous = sqlx::query(
-            "SELECT text,kind FROM supertag_v2_task_events WHERE task_id=$1 AND sequence=$2",
+            "SELECT text,kind FROM supertag_v2_run_events WHERE run_id=$1 AND sequence=$2",
         )
-        .bind(task_id)
+        .bind(run_id)
         .bind(sequence - 1)
         .fetch_optional(&mut **tx)
         .await?;
         match previous {
-            Some(row) if row.try_get::<i64, _>("kind")? == TaskEventKind::Message as i64 => {
+            Some(row) if row.try_get::<i64, _>("kind")? == RunEventKind::Message as i64 => {
                 message_text(&row.try_get::<String, _>("text")?)
             }
             _ => None,
@@ -203,8 +203,8 @@ pub(crate) async fn record_in(
     let Some(text) = text else {
         return Ok(());
     };
-    sqlx::query("UPDATE supertag_v2_reply_progress SET text=$1,revision=revision+1 WHERE task_id=$2 AND stopped=0 AND text<>$1")
-        .bind(text).bind(task_id).execute(&mut **tx).await?;
+    sqlx::query("UPDATE supertag_v2_reply_progress SET text=$1,revision=revision+1 WHERE run_id=$2 AND stopped=0 AND text<>$1")
+        .bind(text).bind(run_id).execute(&mut **tx).await?;
     Ok(())
 }
 
@@ -231,49 +231,49 @@ pub(crate) async fn sweep_in(tx: &mut Transaction<'_, Any>, now: i64) -> Result<
     Ok(())
 }
 
-/// SQL condition: the final reply for `supertag_v2_replies.task_id` must wait for an in-flight or
+/// SQL condition: the final reply for `supertag_v2_replies.run_id` must wait for an in-flight or
 /// recently written progress message, so it always lands last and stays within the pace.
-pub(crate) const FINAL_READY: &str = "NOT EXISTS (SELECT 1 FROM supertag_v2_reply_progress p WHERE p.task_id=supertag_v2_replies.task_id AND p.provider_receipt IS NOT NULL AND (p.lease_token IS NOT NULL OR p.next_at_ms>$3)) AND NOT EXISTS (SELECT 1 FROM supertag_v2_reply_progress p WHERE p.task_id=supertag_v2_replies.task_id AND p.provider_receipt IS NULL AND p.lease_token IS NOT NULL)";
+pub(crate) const FINAL_READY: &str = "NOT EXISTS (SELECT 1 FROM supertag_v2_reply_progress p WHERE p.run_id=supertag_v2_replies.run_id AND p.provider_receipt IS NOT NULL AND (p.lease_token IS NOT NULL OR p.next_at_ms>$3)) AND NOT EXISTS (SELECT 1 FROM supertag_v2_reply_progress p WHERE p.run_id=supertag_v2_replies.run_id AND p.provider_receipt IS NULL AND p.lease_token IS NOT NULL)";
 
-/// Failed and cancelled Tasks have no result reply, so their acknowledgement would keep
-/// promising work. A failed Task's final reply is its error and a cancelled Task's says that it
+/// Failed and cancelled Runs have no result reply, so their acknowledgement would keep
+/// promising work. A failed Run's final reply is its error and a cancelled Run's says that it
 /// stopped; either replaces the acknowledgement.
 pub(crate) async fn enqueue_unsuccessful_in(
     tx: &mut Transaction<'_, Any>,
     account: &str,
 ) -> Result<()> {
     let rows = sqlx::query(
-        "SELECT p.task_id,p.conversation_id,p.thread_id,t.state,t.result FROM supertag_v2_reply_progress p JOIN supertag_v2_tasks t ON t.task_id=p.task_id
+        "SELECT p.run_id,p.conversation_id,p.thread_id,t.state,t.result FROM supertag_v2_reply_progress p JOIN supertag_v2_runs t ON t.run_id=p.run_id
          WHERE p.account_id=$1 AND p.closed=0 AND t.state IN ($2,$3)
-           AND NOT EXISTS (SELECT 1 FROM supertag_v2_replies r WHERE r.task_id=p.task_id)
+           AND NOT EXISTS (SELECT 1 FROM supertag_v2_replies r WHERE r.run_id=p.run_id)
          ORDER BY p.ready_order LIMIT 32",
     )
     .bind(account)
-    .bind(TaskState::Failed as i64)
-    .bind(TaskState::Cancelled as i64)
+    .bind(RunState::Failed as i64)
+    .bind(RunState::Cancelled as i64)
     .fetch_all(&mut **tx)
     .await?;
     for row in rows {
-        let task_id: String = row.try_get("task_id")?;
+        let run_id: String = row.try_get("run_id")?;
         let text = unsuccessful_text(
-            row.try_get::<i64, _>("state")? == TaskState::Cancelled as i64,
+            row.try_get::<i64, _>("state")? == RunState::Cancelled as i64,
             row.try_get::<Option<String>, _>("result")?.as_deref(),
         );
         let order = next_order(tx).await?;
-        sqlx::query("INSERT INTO supertag_v2_replies (reply_id,task_id,account_id,conversation_id,thread_id,text,state,ready_order) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(task_id) DO NOTHING")
-            .bind(Uuid::new_v4().to_string()).bind(&task_id).bind(account)
+        sqlx::query("INSERT INTO supertag_v2_replies (reply_id,run_id,account_id,conversation_id,thread_id,text,state,ready_order) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(run_id) DO NOTHING")
+            .bind(Uuid::new_v4().to_string()).bind(&run_id).bind(account)
             .bind(row.try_get::<String, _>("conversation_id")?).bind(row.try_get::<String, _>("thread_id")?)
             .bind(text).bind(ReplyState::Pending as i64).bind(order)
             .execute(&mut **tx).await?;
-        sqlx::query("UPDATE supertag_v2_reply_progress SET closed=1 WHERE task_id=$1")
-            .bind(&task_id)
+        sqlx::query("UPDATE supertag_v2_reply_progress SET closed=1 WHERE run_id=$1")
+            .bind(&run_id)
             .execute(&mut **tx)
             .await?;
     }
     Ok(())
 }
 
-/// A failed Task's error on one line, at most 500 characters.
+/// A failed Run's error on one line, at most 500 characters.
 pub(crate) fn unsuccessful_text(cancelled: bool, error: Option<&str>) -> String {
     if cancelled {
         return "I stopped working on this because it was cancelled.".into();
@@ -296,21 +296,21 @@ pub(crate) fn unsuccessful_text(cancelled: bool, error: Option<&str>) -> String 
 /// A turn whose reply already went to its surface thread when its harness finished, but which
 /// then failed or was cancelled while delivering its changes, says so in a message of its own
 /// after the reply, which stays.
-pub(crate) async fn after_reply_in(tx: &mut Transaction<'_, Any>, task: &Task) -> Result<()> {
+pub(crate) async fn after_reply_in(tx: &mut Transaction<'_, Any>, run: &Run) -> Result<()> {
     let Some(row) = sqlx::query(
-        "SELECT account_id,conversation_id,thread_id FROM supertag_v2_replies WHERE task_id=$1",
+        "SELECT account_id,conversation_id,thread_id FROM supertag_v2_replies WHERE run_id=$1",
     )
-    .bind(&task.task_id)
+    .bind(&run.run_id)
     .fetch_optional(&mut **tx)
     .await?
     else {
         return Ok(());
     };
-    let text = unsuccessful_text(task.state() == TaskState::Cancelled, task.result.as_deref());
+    let text = unsuccessful_text(run.state() == RunState::Cancelled, run.result.as_deref());
     let order = next_order(tx).await?;
     sqlx::query("INSERT INTO supertag_v2_replies (reply_id,notice_key,account_id,conversation_id,thread_id,text,state,ready_order) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(notice_key) DO NOTHING")
         .bind(Uuid::new_v4().to_string())
-        .bind(format!("after-reply:{}", task.task_id))
+        .bind(format!("after-reply:{}", run.run_id))
         .bind(row.try_get::<String, _>("account_id")?)
         .bind(row.try_get::<String, _>("conversation_id")?)
         .bind(row.try_get::<Option<String>, _>("thread_id")?)
@@ -323,44 +323,44 @@ pub(crate) async fn after_reply_in(tx: &mut Transaction<'_, Any>, task: &Task) -
 }
 
 /// Adds the in-place replacement target and the result card to a claimed final reply, and
-/// stops further progress for its Task.
+/// stops further progress for its Run.
 pub(crate) async fn present_in(tx: &mut Transaction<'_, Any>, reply: &mut Reply) -> Result<()> {
     if let Some(row) = sqlx::query(
-        "SELECT provider_receipt FROM supertag_v2_reply_progress WHERE task_id=$1 AND account_id=$2",
+        "SELECT provider_receipt FROM supertag_v2_reply_progress WHERE run_id=$1 AND account_id=$2",
     )
-    .bind(&reply.task_id)
+    .bind(&reply.run_id)
     .bind(&reply.account_id)
     .fetch_optional(&mut **tx)
     .await?
     {
         reply.replace_provider_receipt = row.try_get("provider_receipt")?;
-        sqlx::query("UPDATE supertag_v2_reply_progress SET stopped=1,closed=1 WHERE task_id=$1")
-            .bind(&reply.task_id)
+        sqlx::query("UPDATE supertag_v2_reply_progress SET stopped=1,closed=1 WHERE run_id=$1")
+            .bind(&reply.run_id)
             .execute(&mut **tx)
             .await?;
     }
-    reply.result_card = result_card_in(tx, &reply.task_id).await?;
+    reply.result_card = result_card_in(tx, &reply.run_id).await?;
     Ok(())
 }
 
-/// The verified delivery of the completed work Session a report Task reports on: the branch its
+/// The verified delivery of the completed work Session a report Run reports on: the branch its
 /// latest landing put the Session's changes on, the Session's own branch or the merge target,
 /// and in review mode the pull request it opened.
 pub(crate) async fn result_card_in(
     tx: &mut Transaction<'_, Any>,
-    report_task_id: &str,
+    report_run_id: &str,
 ) -> Result<Option<ReplyResultCard>> {
     let Some(child) = sqlx::query_scalar::<_, String>(
-        "SELECT child_task_id FROM supertag_v2_work_session_reports WHERE report_task_id=$1",
+        "SELECT child_run_id FROM supertag_v2_work_session_reports WHERE report_run_id=$1",
     )
-    .bind(report_task_id)
+    .bind(report_run_id)
     .fetch_optional(&mut **tx)
     .await?
     else {
         return Ok(None);
     };
-    let child = task_in(tx, &child).await?;
-    if child.state() != TaskState::Succeeded
+    let child = run_in(tx, &child).await?;
+    if child.state() != RunState::Succeeded
         || !child
             .workspace_delivery
             .as_ref()
@@ -409,7 +409,7 @@ pub(crate) async fn result_card_in(
 
 fn update(row: &AnyRow, revision: i64) -> Result<ReplyProgressUpdate> {
     Ok(ReplyProgressUpdate {
-        task_id: row.try_get("task_id")?,
+        run_id: row.try_get("run_id")?,
         account_id: row.try_get("account_id")?,
         destination: Some(ReplyDestination {
             conversation_id: row.try_get("conversation_id")?,
@@ -441,9 +441,9 @@ impl Store {
             let prior: ClaimReplyProgressResponse = policy::decode(&prior)?;
             let live = match &prior.update {
                 Some(update) => sqlx::query_scalar::<_, String>(
-                    "SELECT task_id FROM supertag_v2_reply_progress WHERE task_id=$1 AND account_id=$2 AND stopped=0 AND closed=0 AND lease_token=$3",
+                    "SELECT run_id FROM supertag_v2_reply_progress WHERE run_id=$1 AND account_id=$2 AND stopped=0 AND closed=0 AND lease_token=$3",
                 )
-                .bind(&update.task_id)
+                .bind(&update.run_id)
                 .bind(account)
                 .bind(&prior.lease_token)
                 .fetch_optional(&mut *tx)
@@ -458,18 +458,18 @@ impl Store {
                 ClaimReplyProgressResponse::default()
             });
         }
-        // Only a running Task without a final reply shows progress. A final reply replaces it.
+        // Only a running Run without a final reply shows progress. A final reply replaces it.
         let row = sqlx::query(
-            "SELECT p.* FROM supertag_v2_reply_progress p JOIN supertag_v2_tasks t ON t.task_id=p.task_id
+            "SELECT p.* FROM supertag_v2_reply_progress p JOIN supertag_v2_runs t ON t.run_id=p.run_id
              WHERE p.account_id=$1 AND p.stopped=0 AND p.lease_token IS NULL AND p.revision>p.sent_revision
                AND p.next_at_ms<=$2 AND t.state IN ($3,$4)
-               AND NOT EXISTS (SELECT 1 FROM supertag_v2_replies r WHERE r.task_id=p.task_id)
+               AND NOT EXISTS (SELECT 1 FROM supertag_v2_replies r WHERE r.run_id=p.run_id)
              ORDER BY p.ready_order LIMIT 1",
         )
         .bind(account)
         .bind(now)
-        .bind(TaskState::Queued as i64)
-        .bind(TaskState::Running as i64)
+        .bind(RunState::Queued as i64)
+        .bind(RunState::Running as i64)
         .fetch_optional(&mut *tx)
         .await?;
         let Some(row) = row else {
@@ -482,11 +482,11 @@ impl Store {
             update: Some(update(&row, revision)?),
             lease_token: lease.clone(),
         };
-        sqlx::query("UPDATE supertag_v2_reply_progress SET lease_token=$1,lease_revision=$2,lease_expires_at_ms=$3 WHERE task_id=$4")
-            .bind(&lease).bind(revision).bind(now.saturating_add(LEASE_MS)).bind(row.try_get::<String, _>("task_id")?)
+        sqlx::query("UPDATE supertag_v2_reply_progress SET lease_token=$1,lease_revision=$2,lease_expires_at_ms=$3 WHERE run_id=$4")
+            .bind(&lease).bind(revision).bind(now.saturating_add(LEASE_MS)).bind(row.try_get::<String, _>("run_id")?)
             .execute(&mut *tx).await?;
-        sqlx::query("INSERT INTO supertag_v2_reply_progress_claims (account_id,operation_id,task_id,response) VALUES ($1,$2,$3,$4)")
-            .bind(account).bind(operation_id).bind(row.try_get::<String, _>("task_id")?).bind(response.encode_to_vec())
+        sqlx::query("INSERT INTO supertag_v2_reply_progress_claims (account_id,operation_id,run_id,response) VALUES ($1,$2,$3,$4)")
+            .bind(account).bind(operation_id).bind(row.try_get::<String, _>("run_id")?).bind(response.encode_to_vec())
             .execute(&mut *tx).await?;
         tx.commit().await?;
         Ok(response)
@@ -498,7 +498,7 @@ impl Store {
         input: &SettleReplyProgressRequest,
     ) -> Result<ReplyProgressUpdate> {
         let account = connector_account(principal)?;
-        name("Task ID", &input.task_id)?;
+        name("Run ID", &input.run_id)?;
         name("lease token", &input.lease_token)?;
         let state = ReplyState::try_from(input.state).unwrap_or(ReplyState::Unspecified);
         if !matches!(
@@ -520,18 +520,18 @@ impl Store {
         let (mut tx, _) = self.write().await?;
         let now = self.execution_now_ms();
         let row = sqlx::query(
-            "SELECT * FROM supertag_v2_reply_progress WHERE task_id=$1 AND account_id=$2",
+            "SELECT * FROM supertag_v2_reply_progress WHERE run_id=$1 AND account_id=$2",
         )
-        .bind(&input.task_id)
+        .bind(&input.run_id)
         .bind(account)
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(|| StoreError::NotFound("reply progress was not found".into()))?;
         let claimed = sqlx::query_scalar::<_, Vec<u8>>(
-            "SELECT response FROM supertag_v2_reply_progress_claims WHERE account_id=$1 AND task_id=$2",
+            "SELECT response FROM supertag_v2_reply_progress_claims WHERE account_id=$1 AND run_id=$2",
         )
         .bind(account)
-        .bind(&input.task_id)
+        .bind(&input.run_id)
         .fetch_all(&mut *tx)
         .await?
         .into_iter()
@@ -547,10 +547,10 @@ impl Store {
             let receipt: Option<String> = row.try_get("provider_receipt")?;
             if state == ReplyState::Delivered && receipt.is_none() {
                 sqlx::query(
-                    "UPDATE supertag_v2_reply_progress SET provider_receipt=$1 WHERE task_id=$2",
+                    "UPDATE supertag_v2_reply_progress SET provider_receipt=$1 WHERE run_id=$2",
                 )
                 .bind(&input.provider_receipt)
-                .bind(&input.task_id)
+                .bind(&input.run_id)
                 .execute(&mut *tx)
                 .await?;
             } else if state == ReplyState::Delivered && receipt != input.provider_receipt {
@@ -560,8 +560,8 @@ impl Store {
             }
             let revision: i64 = row.try_get("sent_revision")?;
             let result = update(
-                &sqlx::query("SELECT * FROM supertag_v2_reply_progress WHERE task_id=$1")
-                    .bind(&input.task_id)
+                &sqlx::query("SELECT * FROM supertag_v2_reply_progress WHERE run_id=$1")
+                    .bind(&input.run_id)
                     .fetch_one(&mut *tx)
                     .await?,
                 revision,
@@ -583,25 +583,25 @@ impl Store {
         let first = receipt.is_none();
         match state {
             ReplyState::Delivered => {
-                sqlx::query("UPDATE supertag_v2_reply_progress SET provider_receipt=$1,sent_revision=$2,next_at_ms=$3,lease_token=NULL,lease_revision=NULL,lease_expires_at_ms=NULL WHERE task_id=$4")
-                    .bind(&input.provider_receipt).bind(leased).bind(now.saturating_add(UPDATE_INTERVAL_MS)).bind(&input.task_id)
+                sqlx::query("UPDATE supertag_v2_reply_progress SET provider_receipt=$1,sent_revision=$2,next_at_ms=$3,lease_token=NULL,lease_revision=NULL,lease_expires_at_ms=NULL WHERE run_id=$4")
+                    .bind(&input.provider_receipt).bind(leased).bind(now.saturating_add(UPDATE_INTERVAL_MS)).bind(&input.run_id)
                     .execute(&mut *tx).await?;
             }
             // Without a confirmed first message there is nothing to update, and an uncertain
             // post may already be visible: stop, and let the final reply post on its own.
             _ if first => {
-                sqlx::query("UPDATE supertag_v2_reply_progress SET stopped=1,lease_token=NULL,lease_revision=NULL,lease_expires_at_ms=NULL WHERE task_id=$1")
-                    .bind(&input.task_id).execute(&mut *tx).await?;
+                sqlx::query("UPDATE supertag_v2_reply_progress SET stopped=1,lease_token=NULL,lease_revision=NULL,lease_expires_at_ms=NULL WHERE run_id=$1")
+                    .bind(&input.run_id).execute(&mut *tx).await?;
             }
             // An update replaces the same message in place. Skip this revision and pace the next.
             _ => {
-                sqlx::query("UPDATE supertag_v2_reply_progress SET sent_revision=$1,next_at_ms=$2,lease_token=NULL,lease_revision=NULL,lease_expires_at_ms=NULL WHERE task_id=$3")
-                    .bind(leased).bind(now.saturating_add(UPDATE_INTERVAL_MS)).bind(&input.task_id)
+                sqlx::query("UPDATE supertag_v2_reply_progress SET sent_revision=$1,next_at_ms=$2,lease_token=NULL,lease_revision=NULL,lease_expires_at_ms=NULL WHERE run_id=$3")
+                    .bind(leased).bind(now.saturating_add(UPDATE_INTERVAL_MS)).bind(&input.run_id)
                     .execute(&mut *tx).await?;
             }
         }
-        let row = sqlx::query("SELECT * FROM supertag_v2_reply_progress WHERE task_id=$1")
-            .bind(&input.task_id)
+        let row = sqlx::query("SELECT * FROM supertag_v2_reply_progress WHERE run_id=$1")
+            .bind(&input.run_id)
             .fetch_one(&mut *tx)
             .await?;
         let result = update(&row, row.try_get("sent_revision")?)?;
@@ -657,7 +657,7 @@ mod tests {
         card
     }
 
-    async fn accept(store: &Store, id: &str, message: &str) -> Task {
+    async fn accept(store: &Store, id: &str, message: &str) -> Run {
         store
             .accept_slack_event(
                 "connector:slack-test",
@@ -675,7 +675,7 @@ mod tests {
             )
             .await
             .unwrap()
-            .task
+            .run
             .unwrap()
     }
 
@@ -693,25 +693,25 @@ mod tests {
             committed,
             ..Default::default()
         };
-        sqlx::query("UPDATE supertag_v2_tasks SET state=$1,workspace_delivery=$2 WHERE task_id=$3")
-            .bind(TaskState::Succeeded as i64)
+        sqlx::query("UPDATE supertag_v2_runs SET state=$1,workspace_delivery=$2 WHERE run_id=$3")
+            .bind(RunState::Succeeded as i64)
             .bind(delivery(true).encode_to_vec())
-            .bind(&child.task_id)
+            .bind(&child.run_id)
             .execute(&store.pool)
             .await
             .unwrap();
-        sqlx::query("INSERT INTO supertag_v2_work_sessions (work_session_id,title,parent_tag_id,parent_session_id,starter_task_id,tag_id,latest_task_id,created_order) VALUES ('work/ship','ship','builder',$1,$2,'builder',$3,900001)")
-            .bind(&starter.session_id).bind(&starter.task_id).bind(&child.task_id)
+        sqlx::query("INSERT INTO supertag_v2_work_sessions (work_session_id,title,parent_tag_id,parent_session_id,starter_run_id,tag_id,latest_run_id,created_order) VALUES ('work/ship','ship','builder',$1,$2,'builder',$3,900001)")
+            .bind(&starter.session_id).bind(&starter.run_id).bind(&child.run_id)
             .execute(&store.pool).await.unwrap();
-        sqlx::query("INSERT INTO supertag_v2_work_session_reports (child_task_id,work_session_id,report_task_id,created_order) VALUES ($1,'work/ship',$2,900002)")
-            .bind(&child.task_id).bind(&report.task_id).execute(&store.pool).await.unwrap();
+        sqlx::query("INSERT INTO supertag_v2_work_session_reports (child_run_id,work_session_id,report_run_id,created_order) VALUES ($1,'work/ship',$2,900002)")
+            .bind(&child.run_id).bind(&report.run_id).execute(&store.pool).await.unwrap();
         // A commit that did not land on a remote has no branch name to show.
-        assert_eq!(card(&store, &report.task_id).await, None);
-        assert_eq!(card(&store, &starter.task_id).await, None);
+        assert_eq!(card(&store, &report.run_id).await, None);
+        assert_eq!(card(&store, &starter.run_id).await, None);
 
         let landing = WorkspaceLanding {
             landing_id: "landing".into(),
-            task_id: child.task_id.clone(),
+            run_id: child.run_id.clone(),
             tag_id: "builder".into(),
             session_id: child.session_id.clone(),
             mode: WorkspaceLandingMode::Merge as i32,
@@ -721,8 +721,8 @@ mod tests {
             created_order: 900003,
             ..Default::default()
         };
-        sqlx::query("INSERT INTO supertag_v2_workspace_landings(landing_id,task_id,tag_id,session_id,created_order,state,payload) VALUES($1,$2,$3,$4,$5,$6,$7)")
-            .bind(&landing.landing_id).bind(&child.task_id).bind("builder").bind(&child.session_id).bind(900003_i64).bind(landing.state as i64).bind(landing.encode_to_vec())
+        sqlx::query("INSERT INTO supertag_v2_workspace_landings(landing_id,run_id,tag_id,session_id,created_order,state,payload) VALUES($1,$2,$3,$4,$5,$6,$7)")
+            .bind(&landing.landing_id).bind(&child.run_id).bind("builder").bind(&child.session_id).bind(900003_i64).bind(landing.state as i64).bind(landing.encode_to_vec())
             .execute(&store.pool).await.unwrap();
         // A branch that is still landing, or was refused, is not shown.
         for state in [
@@ -735,7 +735,7 @@ mod tests {
                 .bind(state as i64)
                 .bind(WorkspaceLanding { state: state as i32, ..landing.clone() }.encode_to_vec())
                 .execute(&store.pool).await.unwrap();
-            assert_eq!(card(&store, &report.task_id).await, None, "{state:?}");
+            assert_eq!(card(&store, &report.run_id).await, None, "{state:?}");
         }
         sqlx::query("UPDATE supertag_v2_workspace_landings SET state=$1,payload=$2 WHERE landing_id='landing'")
             .bind(WorkspaceLandingState::Landed as i64)
@@ -746,7 +746,7 @@ mod tests {
             branch: Some("drafts".into()),
             pull_request_url: None,
         });
-        assert_eq!(card(&store, &report.task_id).await, complete);
+        assert_eq!(card(&store, &report.run_id).await, complete);
 
         // A review landing shows its pull request, only with the exact link to the repository.
         let reviewed = |url: &str| WorkspaceLanding {
@@ -775,7 +775,7 @@ mod tests {
             .await
             .unwrap();
             assert_eq!(
-                card(&store, &report.task_id).await,
+                card(&store, &report.run_id).await,
                 Some(ReplyResultCard {
                     branch: Some("supertag/session/<!channel>".into()),
                     pull_request_url: shown.then(|| url.to_owned()),
@@ -798,8 +798,8 @@ mod tests {
         .unwrap();
 
         // The claimed final reply carries the card; no other reply does.
-        sqlx::query("INSERT INTO supertag_v2_replies (reply_id,task_id,account_id,conversation_id,thread_id,text,state,ready_order) VALUES ('report-reply',$1,'slack-test','CCHANNEL1','1794470000.000001','Reported.',$2,900004)")
-            .bind(&report.task_id).bind(ReplyState::Pending as i64).execute(&store.pool).await.unwrap();
+        sqlx::query("INSERT INTO supertag_v2_replies (reply_id,run_id,account_id,conversation_id,thread_id,text,state,ready_order) VALUES ('report-reply',$1,'slack-test','CCHANNEL1','1794470000.000001','Reported.',$2,900004)")
+            .bind(&report.run_id).bind(ReplyState::Pending as i64).execute(&store.pool).await.unwrap();
         let claimed = store
             .claim_reply("connector:slack-test", "report")
             .await
@@ -810,21 +810,21 @@ mod tests {
         assert_eq!(claimed.result_card, complete);
 
         // Only a succeeded child with a committed delivery is reported as delivered.
-        sqlx::query("UPDATE supertag_v2_tasks SET workspace_delivery=$1 WHERE task_id=$2")
+        sqlx::query("UPDATE supertag_v2_runs SET workspace_delivery=$1 WHERE run_id=$2")
             .bind(delivery(false).encode_to_vec())
-            .bind(&child.task_id)
+            .bind(&child.run_id)
             .execute(&store.pool)
             .await
             .unwrap();
-        assert_eq!(card(&store, &report.task_id).await, None);
-        sqlx::query("UPDATE supertag_v2_tasks SET state=$1,workspace_delivery=$2 WHERE task_id=$3")
-            .bind(TaskState::Failed as i64)
+        assert_eq!(card(&store, &report.run_id).await, None);
+        sqlx::query("UPDATE supertag_v2_runs SET state=$1,workspace_delivery=$2 WHERE run_id=$3")
+            .bind(RunState::Failed as i64)
             .bind(delivery(true).encode_to_vec())
-            .bind(&child.task_id)
+            .bind(&child.run_id)
             .execute(&store.pool)
             .await
             .unwrap();
-        assert_eq!(card(&store, &report.task_id).await, None);
+        assert_eq!(card(&store, &report.run_id).await, None);
         store.close().await;
     }
 

@@ -423,12 +423,12 @@ class ResourceBalance(_message.Message):
     def __init__(self, rule: _Optional[_Union[ResourceLimit, _Mapping]] = ..., used: _Optional[int] = ..., held: _Optional[int] = ..., resets_at_ms: _Optional[int] = ...) -> None: ...
 
 class ResourceEntry(_message.Message):
-    __slots__ = ("set_id", "revision", "rule", "tag_id", "task_id", "attempt_id", "recorded_at_ms", "held", "used", "observed", "estimated", "active", "blocked_by")
+    __slots__ = ("set_id", "revision", "rule", "tag_id", "run_id", "attempt_id", "recorded_at_ms", "held", "used", "observed", "estimated", "active", "blocked_by")
     SET_ID_FIELD_NUMBER: _ClassVar[int]
     REVISION_FIELD_NUMBER: _ClassVar[int]
     RULE_FIELD_NUMBER: _ClassVar[int]
     TAG_ID_FIELD_NUMBER: _ClassVar[int]
-    TASK_ID_FIELD_NUMBER: _ClassVar[int]
+    RUN_ID_FIELD_NUMBER: _ClassVar[int]
     ATTEMPT_ID_FIELD_NUMBER: _ClassVar[int]
     RECORDED_AT_MS_FIELD_NUMBER: _ClassVar[int]
     HELD_FIELD_NUMBER: _ClassVar[int]
@@ -441,7 +441,7 @@ class ResourceEntry(_message.Message):
     revision: int
     rule: ResourceLimit
     tag_id: str
-    task_id: str
+    run_id: str
     attempt_id: str
     recorded_at_ms: int
     held: int
@@ -450,7 +450,7 @@ class ResourceEntry(_message.Message):
     estimated: bool
     active: bool
     blocked_by: ResourceBalance
-    def __init__(self, set_id: _Optional[str] = ..., revision: _Optional[int] = ..., rule: _Optional[_Union[ResourceLimit, _Mapping]] = ..., tag_id: _Optional[str] = ..., task_id: _Optional[str] = ..., attempt_id: _Optional[str] = ..., recorded_at_ms: _Optional[int] = ..., held: _Optional[int] = ..., used: _Optional[int] = ..., observed: _Optional[int] = ..., estimated: _Optional[bool] = ..., active: _Optional[bool] = ..., blocked_by: _Optional[_Union[ResourceBalance, _Mapping]] = ...) -> None: ...
+    def __init__(self, set_id: _Optional[str] = ..., revision: _Optional[int] = ..., rule: _Optional[_Union[ResourceLimit, _Mapping]] = ..., tag_id: _Optional[str] = ..., run_id: _Optional[str] = ..., attempt_id: _Optional[str] = ..., recorded_at_ms: _Optional[int] = ..., held: _Optional[int] = ..., used: _Optional[int] = ..., observed: _Optional[int] = ..., estimated: _Optional[bool] = ..., active: _Optional[bool] = ..., blocked_by: _Optional[_Union[ResourceBalance, _Mapping]] = ...) -> None: ...
 
 class PolicyExecutionSettings(_message.Message):
     __slots__ = ("harness", "models", "efforts")
@@ -522,7 +522,7 @@ class PolicyRoleSnapshot(_message.Message):
     role: Role
     def __init__(self, assignment: _Optional[_Union[RoleAssignment, _Mapping]] = ..., role: _Optional[_Union[Role, _Mapping]] = ...) -> None: ...
 
-class TaskPolicySnapshot(_message.Message):
+class RunPolicySnapshot(_message.Message):
     __slots__ = ("version", "roles", "permission_sets", "context_sets", "execution", "origin", "runtime_authority", "tag_permission_set_ids")
     VERSION_FIELD_NUMBER: _ClassVar[int]
     ROLES_FIELD_NUMBER: _ClassVar[int]
@@ -538,9 +538,9 @@ class TaskPolicySnapshot(_message.Message):
     context_sets: _containers.RepeatedCompositeFieldContainer[ContextSet]
     execution: PolicyExecutionSettings
     origin: SurfacePolicyOrigin
-    runtime_authority: TaskRuntimeAuthority
+    runtime_authority: RunRuntimeAuthority
     tag_permission_set_ids: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, version: _Optional[int] = ..., roles: _Optional[_Iterable[_Union[PolicyRoleSnapshot, _Mapping]]] = ..., permission_sets: _Optional[_Iterable[_Union[PermissionSet, _Mapping]]] = ..., context_sets: _Optional[_Iterable[_Union[ContextSet, _Mapping]]] = ..., execution: _Optional[_Union[PolicyExecutionSettings, _Mapping]] = ..., origin: _Optional[_Union[SurfacePolicyOrigin, _Mapping]] = ..., runtime_authority: _Optional[_Union[TaskRuntimeAuthority, _Mapping]] = ..., tag_permission_set_ids: _Optional[_Iterable[str]] = ...) -> None: ...
+    def __init__(self, version: _Optional[int] = ..., roles: _Optional[_Iterable[_Union[PolicyRoleSnapshot, _Mapping]]] = ..., permission_sets: _Optional[_Iterable[_Union[PermissionSet, _Mapping]]] = ..., context_sets: _Optional[_Iterable[_Union[ContextSet, _Mapping]]] = ..., execution: _Optional[_Union[PolicyExecutionSettings, _Mapping]] = ..., origin: _Optional[_Union[SurfacePolicyOrigin, _Mapping]] = ..., runtime_authority: _Optional[_Union[RunRuntimeAuthority, _Mapping]] = ..., tag_permission_set_ids: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class RuntimeApprovalRequirement(_message.Message):
     __slots__ = ("action", "permission_set_ids", "approvers")
@@ -552,7 +552,7 @@ class RuntimeApprovalRequirement(_message.Message):
     approvers: _containers.RepeatedScalarFieldContainer[str]
     def __init__(self, action: _Optional[str] = ..., permission_set_ids: _Optional[_Iterable[str]] = ..., approvers: _Optional[_Iterable[str]] = ...) -> None: ...
 
-class TaskRuntimeAuthority(_message.Message):
+class RunRuntimeAuthority(_message.Message):
     __slots__ = ("actions", "approvals", "project_id", "project_revision", "files", "network")
     ACTIONS_FIELD_NUMBER: _ClassVar[int]
     APPROVALS_FIELD_NUMBER: _ClassVar[int]
@@ -739,12 +739,12 @@ class PolicyArtifactContextSnapshot(_message.Message):
     def __init__(self, source: _Optional[_Union[SurfacePolicyOrigin, _Mapping]] = ..., artifacts: _Optional[_Iterable[_Union[PolicyArtifactContextEntry, _Mapping]]] = ...) -> None: ...
 
 class PolicyArtifactContextEntry(_message.Message):
-    __slots__ = ("artifact_id", "title", "kind", "summary", "task_id", "attempt_id", "tag_id", "session_id", "project_id", "captured_at_ms", "file_count", "byte_length")
+    __slots__ = ("artifact_id", "title", "kind", "summary", "run_id", "attempt_id", "tag_id", "session_id", "project_id", "captured_at_ms", "file_count", "byte_length")
     ARTIFACT_ID_FIELD_NUMBER: _ClassVar[int]
     TITLE_FIELD_NUMBER: _ClassVar[int]
     KIND_FIELD_NUMBER: _ClassVar[int]
     SUMMARY_FIELD_NUMBER: _ClassVar[int]
-    TASK_ID_FIELD_NUMBER: _ClassVar[int]
+    RUN_ID_FIELD_NUMBER: _ClassVar[int]
     ATTEMPT_ID_FIELD_NUMBER: _ClassVar[int]
     TAG_ID_FIELD_NUMBER: _ClassVar[int]
     SESSION_ID_FIELD_NUMBER: _ClassVar[int]
@@ -756,7 +756,7 @@ class PolicyArtifactContextEntry(_message.Message):
     title: str
     kind: str
     summary: str
-    task_id: str
+    run_id: str
     attempt_id: str
     tag_id: str
     session_id: str
@@ -764,4 +764,4 @@ class PolicyArtifactContextEntry(_message.Message):
     captured_at_ms: int
     file_count: int
     byte_length: int
-    def __init__(self, artifact_id: _Optional[str] = ..., title: _Optional[str] = ..., kind: _Optional[str] = ..., summary: _Optional[str] = ..., task_id: _Optional[str] = ..., attempt_id: _Optional[str] = ..., tag_id: _Optional[str] = ..., session_id: _Optional[str] = ..., project_id: _Optional[str] = ..., captured_at_ms: _Optional[int] = ..., file_count: _Optional[int] = ..., byte_length: _Optional[int] = ...) -> None: ...
+    def __init__(self, artifact_id: _Optional[str] = ..., title: _Optional[str] = ..., kind: _Optional[str] = ..., summary: _Optional[str] = ..., run_id: _Optional[str] = ..., attempt_id: _Optional[str] = ..., tag_id: _Optional[str] = ..., session_id: _Optional[str] = ..., project_id: _Optional[str] = ..., captured_at_ms: _Optional[int] = ..., file_count: _Optional[int] = ..., byte_length: _Optional[int] = ...) -> None: ...

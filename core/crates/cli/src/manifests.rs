@@ -142,10 +142,10 @@ struct WorkspaceBinding {
     /// A local Workspace branch whose current commit each new Session starts from.
     #[serde(rename = "ref")]
     base_ref: Option<String>,
-    /// Servers the Workspace's `.mcp.json` declares that the Tag's Tasks may use.
+    /// Servers the Workspace's `.mcp.json` declares that the Tag's Runs may use.
     #[serde(default)]
     mcp: Vec<String>,
-    /// Other Workspaces the Tag's Tasks read, checked out read-only beside this one.
+    /// Other Workspaces the Tag's Runs read, checked out read-only beside this one.
     #[serde(default)]
     references: Vec<ReferenceBinding>,
 }
@@ -155,7 +155,7 @@ struct WorkspaceBinding {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct ReferenceBinding {
     workspace: String,
-    /// The directory name the Task sees it under; the Workspace ID by default.
+    /// The directory name the Run sees it under; the Workspace ID by default.
     path: Option<String>,
     /// A local Workspace's branch; by default the branch its repository has checked out.
     #[serde(rename = "ref")]
@@ -187,7 +187,7 @@ struct TagSpec {
     work_session_harness: Option<String>,
     /// Whether the Tag keeps memory: notes and a daily review. Omitted keeps the current value.
     memory: Option<bool>,
-    /// At most how many Task Attempts start per period. Omitted keeps the current value;
+    /// At most how many Attempts start per period. Omitted keeps the current value;
     /// `starts: 0` removes it.
     start_rate: Option<StartRateSpec>,
     /// The Volume that keeps the Tag's work. Omitted keeps the current value; an empty string
@@ -232,7 +232,7 @@ struct TeamSpec {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct WakeLimitsSpec {
-    mutual_per_task: Option<u32>,
+    mutual_per_run: Option<u32>,
     per_tag_per_hour: Option<u32>,
     per_project_per_hour: Option<u32>,
 }
@@ -434,7 +434,7 @@ fn manifest(value: Value, source: &str, directory: Option<&Path>) -> Result<Mani
                 None => None,
                 Some(LandSpec::Mode(mode)) => {
                     anyhow::bail!(
-                        "land is {{merge: TARGET}} or {{review: {{base: BRANCH}}}}, not {mode}; every delivered Task already updates its Session's branch"
+                        "land is {{merge: TARGET}} or {{review: {{base: BRANCH}}}}, not {mode}; every delivered Run already updates its Session's branch"
                     )
                 }
                 Some(LandSpec::Merge { merge }) => Some(WorkspaceLand {

@@ -965,13 +965,13 @@ async fn slack_setup_binds_policy_and_admits_through_the_vault(database: String)
         &location_id,
     )?;
     request.set_timeout(Duration::from_secs(5));
-    let task = connector
+    let run = connector
         .accept_slack_event(request)
         .await?
         .into_inner()
-        .task
+        .run
         .context("the signed Slack event was not admitted")?;
-    let snapshot = task.policy_snapshot.context("policy snapshot")?;
+    let snapshot = run.policy_snapshot.context("policy snapshot")?;
     ensure!(
         snapshot
             .origin

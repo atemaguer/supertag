@@ -297,7 +297,7 @@ async fn a_tampered_or_mislabelled_bundle_never_reaches_the_repository() {
     other.delivery_id = "f".repeat(64);
     assert!(run(&fixture, &other, &bundle).await.is_err());
 
-    // A delivered commit that does not descend from the Task's base.
+    // A delivered commit that does not descend from the Run's base.
     let unrelated = fixture.root.path().join("unrelated");
     fs::create_dir(&unrelated).unwrap();
     git(&unrelated, &["init", "--quiet"]);

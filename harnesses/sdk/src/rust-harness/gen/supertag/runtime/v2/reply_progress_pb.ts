@@ -12,16 +12,16 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file supertag/runtime/v2/reply_progress.proto.
  */
 export const file_supertag_runtime_v2_reply_progress: GenFile = /*@__PURE__*/
-  fileDesc("CihzdXBlcnRhZy9ydW50aW1lL3YyL3JlcGx5X3Byb2dyZXNzLnByb3RvEhNzdXBlcnRhZy5ydW50aW1lLnYyIsoBChNSZXBseVByb2dyZXNzVXBkYXRlEg8KB3Rhc2tfaWQYASABKAkSEgoKYWNjb3VudF9pZBgCIAEoCRI6CgtkZXN0aW5hdGlvbhgDIAEoCzIlLnN1cGVydGFnLnJ1bnRpbWUudjIuUmVwbHlEZXN0aW5hdGlvbhIMCgR0ZXh0GAQgASgJEhAKCHJldmlzaW9uGAUgASgEEh0KEHByb3ZpZGVyX3JlY2VpcHQYBiABKAlIAIgBAUITChFfcHJvdmlkZXJfcmVjZWlwdCIxChlDbGFpbVJlcGx5UHJvZ3Jlc3NSZXF1ZXN0EhQKDG9wZXJhdGlvbl9pZBgBIAEoCSJrChpDbGFpbVJlcGx5UHJvZ3Jlc3NSZXNwb25zZRI4CgZ1cGRhdGUYASABKAsyKC5zdXBlcnRhZy5ydW50aW1lLnYyLlJlcGx5UHJvZ3Jlc3NVcGRhdGUSEwoLbGVhc2VfdG9rZW4YAiABKAkipgEKGlNldHRsZVJlcGx5UHJvZ3Jlc3NSZXF1ZXN0Eg8KB3Rhc2tfaWQYASABKAkSEwoLbGVhc2VfdG9rZW4YAiABKAkSLgoFc3RhdGUYAyABKA4yHy5zdXBlcnRhZy5ydW50aW1lLnYyLlJlcGx5U3RhdGUSHQoQcHJvdmlkZXJfcmVjZWlwdBgEIAEoCUgAiAEBQhMKEV9wcm92aWRlcl9yZWNlaXB0Mt4BCg1SZXBseVByb2dyZXNzEmgKBUNsYWltEi4uc3VwZXJ0YWcucnVudGltZS52Mi5DbGFpbVJlcGx5UHJvZ3Jlc3NSZXF1ZXN0Gi8uc3VwZXJ0YWcucnVudGltZS52Mi5DbGFpbVJlcGx5UHJvZ3Jlc3NSZXNwb25zZRJjCgZTZXR0bGUSLy5zdXBlcnRhZy5ydW50aW1lLnYyLlNldHRsZVJlcGx5UHJvZ3Jlc3NSZXF1ZXN0Giguc3VwZXJ0YWcucnVudGltZS52Mi5SZXBseVByb2dyZXNzVXBkYXRlYgZwcm90bzM", [file_supertag_runtime_v2_runtime]);
+  fileDesc("CihzdXBlcnRhZy9ydW50aW1lL3YyL3JlcGx5X3Byb2dyZXNzLnByb3RvEhNzdXBlcnRhZy5ydW50aW1lLnYyIskBChNSZXBseVByb2dyZXNzVXBkYXRlEg4KBnJ1bl9pZBgBIAEoCRISCgphY2NvdW50X2lkGAIgASgJEjoKC2Rlc3RpbmF0aW9uGAMgASgLMiUuc3VwZXJ0YWcucnVudGltZS52Mi5SZXBseURlc3RpbmF0aW9uEgwKBHRleHQYBCABKAkSEAoIcmV2aXNpb24YBSABKAQSHQoQcHJvdmlkZXJfcmVjZWlwdBgGIAEoCUgAiAEBQhMKEV9wcm92aWRlcl9yZWNlaXB0IjEKGUNsYWltUmVwbHlQcm9ncmVzc1JlcXVlc3QSFAoMb3BlcmF0aW9uX2lkGAEgASgJImsKGkNsYWltUmVwbHlQcm9ncmVzc1Jlc3BvbnNlEjgKBnVwZGF0ZRgBIAEoCzIoLnN1cGVydGFnLnJ1bnRpbWUudjIuUmVwbHlQcm9ncmVzc1VwZGF0ZRITCgtsZWFzZV90b2tlbhgCIAEoCSKlAQoaU2V0dGxlUmVwbHlQcm9ncmVzc1JlcXVlc3QSDgoGcnVuX2lkGAEgASgJEhMKC2xlYXNlX3Rva2VuGAIgASgJEi4KBXN0YXRlGAMgASgOMh8uc3VwZXJ0YWcucnVudGltZS52Mi5SZXBseVN0YXRlEh0KEHByb3ZpZGVyX3JlY2VpcHQYBCABKAlIAIgBAUITChFfcHJvdmlkZXJfcmVjZWlwdDLeAQoNUmVwbHlQcm9ncmVzcxJoCgVDbGFpbRIuLnN1cGVydGFnLnJ1bnRpbWUudjIuQ2xhaW1SZXBseVByb2dyZXNzUmVxdWVzdBovLnN1cGVydGFnLnJ1bnRpbWUudjIuQ2xhaW1SZXBseVByb2dyZXNzUmVzcG9uc2USYwoGU2V0dGxlEi8uc3VwZXJ0YWcucnVudGltZS52Mi5TZXR0bGVSZXBseVByb2dyZXNzUmVxdWVzdBooLnN1cGVydGFnLnJ1bnRpbWUudjIuUmVwbHlQcm9ncmVzc1VwZGF0ZWIGcHJvdG8z", [file_supertag_runtime_v2_runtime]);
 
 /**
  * @generated from message supertag.runtime.v2.ReplyProgressUpdate
  */
 export type ReplyProgressUpdate = Message<"supertag.runtime.v2.ReplyProgressUpdate"> & {
   /**
-   * @generated from field: string task_id = 1;
+   * @generated from field: string run_id = 1;
    */
-  taskId: string;
+  runId: string;
 
   /**
    * @generated from field: string account_id = 2;
@@ -104,9 +104,9 @@ export const ClaimReplyProgressResponseSchema: GenMessage<ClaimReplyProgressResp
  */
 export type SettleReplyProgressRequest = Message<"supertag.runtime.v2.SettleReplyProgressRequest"> & {
   /**
-   * @generated from field: string task_id = 1;
+   * @generated from field: string run_id = 1;
    */
-  taskId: string;
+  runId: string;
 
   /**
    * @generated from field: string lease_token = 2;
@@ -132,7 +132,7 @@ export const SettleReplyProgressRequestSchema: GenMessage<SettleReplyProgressReq
   messageDesc(file_supertag_runtime_v2_reply_progress, 3);
 
 /**
- * Gateway-to-Control Plane service for a reply shown while its Task runs: an
+ * Gateway-to-Control Plane service for a reply shown while its Run runs: an
  * acknowledgement, then progress updated in place, until the final Reply replaces it.
  * The Control Plane keeps only the newest revision and paces updates per message.
  *

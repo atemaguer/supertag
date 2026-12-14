@@ -40,13 +40,13 @@ fn report(sequence: u64) -> ReportHostRequest {
             remote_egress_relay: false,
             capabilities: vec![],
             workspace_mounts: vec![],
-            declared_task_outputs: false,
+            declared_run_outputs: false,
             model_ids: vec!["codex-alpha".into(), "codex-beta".into()],
             default_model: Some("codex-alpha".into()),
             allow_unsandboxed_commands: false,
             remote_file_workspace: false,
             mcp_servers: vec![],
-            task_artifact_inputs: false,
+            run_artifact_inputs: false,
         }),
         disk_space: Some(HostDiskSpace {
             free_bytes: 40 << 30,
@@ -230,9 +230,9 @@ async fn shared_contract(url: &str) {
         .await
         .unwrap();
     store
-        .submit_task(
+        .submit_run(
             "operator:alice",
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 tag_id: "coder".into(),
                 session_id: "occupied".into(),
                 operation_id: "occupied".into(),
@@ -243,7 +243,7 @@ async fn shared_contract(url: &str) {
         .await
         .unwrap();
     let claimed = store
-        .claim_task_for_host(&registered, "occupy", &[], HarnessKind::Codex)
+        .claim_run_for_host(&registered, "occupy", &[], HarnessKind::Codex)
         .await
         .unwrap();
     assert!(claimed.is_some());
@@ -392,10 +392,10 @@ async fn contract(url: &str) {
         .put_tag("engineering", "Review", vec![])
         .await
         .unwrap();
-    let task = store
-        .submit_task(
+    let run = store
+        .submit_run(
             "operator:alice",
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 output_policy: None,
                 execution_limits: None,
                 tag_id: "engineering".into(),
@@ -409,7 +409,7 @@ async fn contract(url: &str) {
         .unwrap();
     assert!(
         store
-            .claim_task(&host, "drained-claim")
+            .claim_run(&host, "drained-claim")
             .await
             .unwrap()
             .is_none()
@@ -420,11 +420,11 @@ async fn contract(url: &str) {
     assert!(store.get_host("host-a").await.unwrap().draining);
     store.set_host_draining("host-a", false).await.unwrap();
     let claim = store
-        .claim_task(&host, "working-claim")
+        .claim_run(&host, "working-claim")
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(claim.task.as_ref().unwrap().task_id, task.task_id);
+    assert_eq!(claim.run.as_ref().unwrap().run_id, run.run_id);
     let occupied = store.get_host("host-a").await.unwrap();
     assert_eq!(occupied.active_attempts, 1);
     assert_eq!(occupied.available_slots, 0);
@@ -432,7 +432,7 @@ async fn contract(url: &str) {
     store.set_host_draining("host-a", true).await.unwrap();
     // A drain does not erase the receipt of already accepted work.
     assert_eq!(
-        store.claim_task(&host, "working-claim").await.unwrap(),
+        store.claim_run(&host, "working-claim").await.unwrap(),
         Some(claim)
     );
     clock.store(NOW + 35_000, Ordering::SeqCst);
@@ -520,16 +520,16 @@ async fn contract(url: &str) {
     );
     // Fresh presence cannot extend an Attempt's authority or clear unresolved work.
     let claim = store
-        .claim_task(&host_b, "authority-check")
+        .claim_run(&host_b, "authority-check")
         .await
         .unwrap()
         .unwrap();
-    let task_id = claim.task.as_ref().unwrap().task_id.clone();
+    let run_id = claim.run.as_ref().unwrap().run_id.clone();
     store
-        .start_task(
+        .start_run(
             &host_b,
-            &StartTaskRequest {
-                task_id: task_id.clone(),
+            &StartRunRequest {
+                run_id: run_id.clone(),
                 attempt_id: claim.attempt_id.clone(),
                 lease_token: claim.lease_token.clone(),
             },
@@ -543,7 +543,7 @@ async fn contract(url: &str) {
         .renew_attempt(
             &host_b,
             &InspectAttemptRequest {
-                task_id: task_id.clone(),
+                run_id: run_id.clone(),
                 attempt_id: claim.attempt_id.clone(),
                 lease_token: claim.lease_token.clone(),
             },
@@ -551,16 +551,16 @@ async fn contract(url: &str) {
         .await
         .unwrap();
     assert_eq!(authority.valid_for_ms, 0);
-    assert_eq!(authority.task.unwrap().state(), TaskState::Uncertain);
+    assert_eq!(authority.run.unwrap().state(), RunState::Uncertain);
     let observed = store.get_host("host-b").await.unwrap();
     assert_eq!(observed.active_attempts, 1);
     assert_eq!(observed.available_slots, 0);
     assert_eq!(observed.phase(), HostPhase::Busy);
     let stopped = store
-        .finish_task(
+        .finish_run(
             &host_b,
-            &FinishTaskRequest {
-                task_id,
+            &FinishRunRequest {
+                run_id,
                 attempt_id: claim.attempt_id,
                 lease_token: claim.lease_token,
                 succeeded: false,
@@ -570,7 +570,7 @@ async fn contract(url: &str) {
         )
         .await
         .unwrap();
-    assert_eq!(stopped.state(), TaskState::Uncertain);
+    assert_eq!(stopped.state(), RunState::Uncertain);
     let observed = store.get_host("host-b").await.unwrap();
     assert_eq!(observed.active_attempts, 0);
     assert_eq!(observed.available_slots, 1);
@@ -630,7 +630,7 @@ async fn outage_contract(url: &str) {
         tonic::Status::from(refused).code(),
         tonic::Code::Unavailable
     );
-    let claim = store.claim_task(&host, "outage-claim").await.unwrap_err();
+    let claim = store.claim_run(&host, "outage-claim").await.unwrap_err();
     assert_eq!(tonic::Status::from(claim).code(), tonic::Code::Unavailable);
 
     let store = open(url, &clock).await;

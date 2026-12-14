@@ -163,7 +163,7 @@ pub async fn run(connection: Connection, command: ReplyCommand) -> Result<()> {
 fn describe(delivery: ReplyDelivery) -> Value {
     let reply = delivery.reply.unwrap_or_default();
     json!({
-        "reply_id": reply.reply_id, "task_id": reply.task_id, "account_id": reply.account_id,
+        "reply_id": reply.reply_id, "run_id": reply.run_id, "account_id": reply.account_id,
         "destination": reply.destination.as_ref().map(|destination| json!({"conversation_id": destination.conversation_id, "thread_id": destination.thread_id})),
         "text": reply.text, "state": reply.state().as_str_name(), "provider_receipt": reply.provider_receipt,
         "lease_expires_at_ms": delivery.lease_expires_at_ms,

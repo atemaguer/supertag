@@ -3,7 +3,7 @@
 The Python SDK has three parts:
 
 - `supertag.harness_adapter`: write a harness adapter that a SuperTag Worklet starts to run one
-  Task Attempt.
+  Attempt.
 - `supertag.openai_agents_adapter`: the OpenAI Agents harness adapter that a Worklet starts for
   a Tag whose harness is `openai-agents`.
 - `supertag.gateway_client`: call a SuperTag Gateway from Python.
@@ -33,7 +33,7 @@ python -m pip install 'supertag[agents]==0.3.39'
 ## Run a Python harness adapter with a Worker Host
 
 A Worker Host is the machine or sandbox that provides execution. Its Worklet, the
-`supertag worklet` program, launches a harness adapter to run one Task Attempt, which is a
+`supertag worklet` program, launches a harness adapter to run one Attempt, which is a
 single try at completing a unit of work. Install the SDK with its `runtime` extra. Pass the
 executable to the Worklet through its `--adapter` option.
 
@@ -46,10 +46,10 @@ from supertag.harness_adapter import open_harness, runtime
 async def main():
     async with open_harness(sys.stdin.buffer) as harness:
         run = await harness.client.Attach(runtime.HarnessAttachRequest(), timeout=5)
-        result = f"Received work for {run.task.tag_id}"
+        result = f"Received work for {run.run.tag_id}"
         await harness.client.Publish(
             runtime.HarnessPublishRequest(
-                sequence=1, text=result, kind=runtime.TASK_EVENT_KIND_MESSAGE
+                sequence=1, text=result, kind=runtime.RUN_EVENT_KIND_MESSAGE
             ),
             timeout=5,
         )
@@ -119,7 +119,7 @@ upgrade.
 `create_worker(WorkerOptions(...))` composes Worker Profiles, harnesses, execution environment
 providers, and optional `RuntimeInputProvider` values into the `Worker` contract, and
 `LocalWorklet` runs Workers in the same process. The OpenAI Agents adapter uses them to run one
-Task Attempt; they do not connect to a Control Plane by themselves.
+Attempt; they do not connect to a Control Plane by themselves.
 
 Each `HarnessPlan` separates private `runtime` staging from workspace `execution` staging. A
 harness receives both accesses. `ContextResolver`, `WorkspaceResolver`, and `ToolProvider` are
@@ -134,6 +134,6 @@ specification. It supports `supertag.process-output-streaming` version 1: pass
 processes run in owned process groups; cancellation and timeouts escalate from termination to kill
 before cleanup. An environment must raise `ExecutionCleanupError` when it cannot confirm cleanup.
 
-Custom harnesses can emit `TaskProgress(...).event()` to provide a bounded progress summary and
+Custom harnesses can emit `RunProgress(...).event()` to provide a bounded progress summary and
 checklist. Progress is a complete latest-wins snapshot, not a reasoning trace: never include
 prompts, commands, tool arguments, credentials, or runtime identifiers.

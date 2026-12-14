@@ -56,7 +56,7 @@ async function openTab(name: string) {
 }
 
 const networkLog: NetworkLog = {
-  taskId: "9f1c2d3e4b5a",
+  runId: "9f1c2d3e4b5a",
   attemptId: "attempt-1",
   allowed: 2,
   denied: 1,
@@ -77,7 +77,7 @@ const networkLog: NetworkLog = {
       origin: "https://example.org",
       path: "",
       allowed: false,
-      reason: "origin is not in the Task's network scope",
+      reason: "origin is not in the Run's network scope",
     },
   ],
 };
@@ -87,7 +87,7 @@ it("words each network request and an Attempt's totals", () => {
     "GET https://api.github.com/repos/acme → 200 · with github",
   );
   expect(networkRequestLine(networkLog.requests[1]!)).toBe(
-    "CONNECT https://example.org refused: origin is not in the Task's network scope",
+    "CONNECT https://example.org refused: origin is not in the Run's network scope",
   );
   expect(networkTotals({ ...networkLog, unrecorded: 4 })).toBe(
     "2 allowed · 1 refused · 4 more not listed",
@@ -110,9 +110,9 @@ it("shows the Tag's network log as its own section and rereads when a turn ends"
   const lines = [...host.querySelectorAll(".network-request")].map((node) => node.textContent);
   expect(lines).toEqual([
     "GET https://api.github.com/repos/acme → 200 · with github",
-    "CONNECT https://example.org refused: origin is not in the Task's network scope",
+    "CONNECT https://example.org refused: origin is not in the Run's network scope",
   ]);
-  expect(host.textContent).toContain("Task 9f1c2d3e");
+  expect(host.textContent).toContain("Run 9f1c2d3e");
 });
 
 it("tells a person who is not an operator that only operators see the network log", async () => {

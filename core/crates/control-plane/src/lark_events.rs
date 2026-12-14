@@ -1,6 +1,6 @@
 //! App/tenant identity, activated threads, and message receipts are durable.
 use super::*;
-use crate::surface_policy::{VerifiedConnectorOrigin, VerifiedScope, admit_connector_task_in};
+use crate::surface_policy::{VerifiedConnectorOrigin, VerifiedScope, admit_connector_run_in};
 use supertag_protocol::v2::{AcceptLarkEventRequest, AcceptLarkEventResponse, LarkDomain};
 
 impl Store {
@@ -49,11 +49,11 @@ impl Store {
             input.direct,
         ))?;
         let (mut tx, order) = self.write().await?;
-        let prior=sqlx::query("SELECT request_digest,task_id FROM supertag_v2_lark_events WHERE account_id=$1 AND event_id=$2").bind(account).bind(&input.event_id).fetch_optional(&mut *tx).await?;
+        let prior=sqlx::query("SELECT request_digest,run_id FROM supertag_v2_lark_events WHERE account_id=$1 AND event_id=$2").bind(account).bind(&input.event_id).fetch_optional(&mut *tx).await?;
         if let Some(prior) = prior {
-            let task = replay(&mut tx, &prior, &fingerprint).await?;
+            let run = replay(&mut tx, &prior, &fingerprint).await?;
             tx.commit().await?;
-            return Ok(AcceptLarkEventResponse { task });
+            return Ok(AcceptLarkEventResponse { run });
         }
         let identity = sqlx::query(
             "SELECT domain,app_id,tenant_key FROM supertag_v2_lark_accounts WHERE account_id=$1",
@@ -70,9 +70,9 @@ impl Store {
                 "Lark account belongs to another domain, app, or tenant".into(),
             ));
         }
-        let logical=sqlx::query("SELECT request_digest,task_id,refusal FROM supertag_v2_lark_messages WHERE account_id=$1 AND chat_id=$2 AND message_id=$3").bind(account).bind(&input.chat_id).bind(&input.message_id).fetch_optional(&mut *tx).await?;
+        let logical=sqlx::query("SELECT request_digest,run_id,refusal FROM supertag_v2_lark_messages WHERE account_id=$1 AND chat_id=$2 AND message_id=$3").bind(account).bind(&input.chat_id).bind(&input.message_id).fetch_optional(&mut *tx).await?;
         if let Some(logical) = logical {
-            let task = replay(&mut tx, &logical, &fingerprint).await?;
+            let run = replay(&mut tx, &logical, &fingerprint).await?;
             let refusal: Option<String> = logical.try_get("refusal")?;
             record(
                 &mut tx,
@@ -80,12 +80,12 @@ impl Store {
                 account,
                 &input.event_id,
                 &fingerprint,
-                task.as_ref().map(|task| task.task_id.as_str()),
+                run.as_ref().map(|run| run.run_id.as_str()),
                 refusal.as_deref(),
             )
             .await?;
             tx.commit().await?;
-            return Ok(AcceptLarkEventResponse { task });
+            return Ok(AcceptLarkEventResponse { run });
         }
         let chat: Option<String> = sqlx::query_scalar(
             "SELECT tag_id FROM supertag_v2_lark_chats WHERE account_id=$1 AND chat_id=$2",
@@ -108,7 +108,7 @@ impl Store {
             )
             .await?;
             tx.commit().await?;
-            return Ok(AcceptLarkEventResponse { task: None });
+            return Ok(AcceptLarkEventResponse { run: None });
         }
         let route=sqlx::query("SELECT tag_id,session_id,direct,actor_id FROM supertag_v2_lark_threads WHERE account_id=$1 AND chat_id=$2 AND root_message_id=$3").bind(account).bind(&input.chat_id).bind(&input.root_message_id).fetch_optional(&mut *tx).await?;
         let activate = route.is_none();
@@ -129,10 +129,10 @@ impl Store {
             )
         } else {
             tx.commit().await?;
-            return Ok(AcceptLarkEventResponse { task: None });
+            return Ok(AcceptLarkEventResponse { run: None });
         };
         let collision: Option<String> = sqlx::query_scalar(
-            "SELECT task_id FROM supertag_v2_inbound_events WHERE account_id=$1 AND event_id=$2",
+            "SELECT run_id FROM supertag_v2_inbound_events WHERE account_id=$1 AND event_id=$2",
         )
         .bind(account)
         .bind(&input.event_id)
@@ -146,7 +146,7 @@ impl Store {
         let now_ms = self.execution_now_ms();
         // A refusal a redelivery cannot change is answered in the thread instead of retried.
         let mut savepoint = sqlx::Acquire::begin(&mut *tx).await?;
-        let admitted = admit_connector_task_in(
+        let admitted = admit_connector_run_in(
             &mut savepoint,
             order,
             VerifiedConnectorOrigin {
@@ -187,13 +187,13 @@ impl Store {
                 )
                 .await?;
                 tx.commit().await?;
-                return Ok(AcceptLarkEventResponse { task: None });
+                return Ok(AcceptLarkEventResponse { run: None });
             }
             Err(error) => return Err(error),
         };
-        let Some(task) = admitted else {
+        let Some(run) = admitted else {
             tx.commit().await?;
-            return Ok(AcceptLarkEventResponse { task: None });
+            return Ok(AcceptLarkEventResponse { run: None });
         };
         if identity.is_none() {
             sqlx::query("INSERT INTO supertag_v2_lark_accounts (account_id,domain,app_id,tenant_key) VALUES ($1,$2,$3,$4)").bind(account).bind(i64::from(input.domain)).bind(&input.app_id).bind(&input.tenant_key).execute(&mut *tx).await?;
@@ -213,20 +213,20 @@ impl Store {
         }
         let thread = Some(input.root_message_id.clone());
         let source = hash(&(&tag, &session, &input.prompt, &input.chat_id, &thread))?;
-        sqlx::query("INSERT INTO supertag_v2_inbound_events (account_id,event_id,request_digest,task_id,conversation_id,thread_id) VALUES ($1,$2,$3,$4,$5,$6)").bind(account).bind(&input.event_id).bind(source).bind(&task.task_id).bind(&input.chat_id).bind(thread).execute(&mut *tx).await?;
-        sqlx::query("INSERT INTO supertag_v2_lark_messages (account_id,chat_id,message_id,request_digest,task_id) VALUES ($1,$2,$3,$4,$5)").bind(account).bind(&input.chat_id).bind(&input.message_id).bind(&fingerprint).bind(&task.task_id).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO supertag_v2_inbound_events (account_id,event_id,request_digest,run_id,conversation_id,thread_id) VALUES ($1,$2,$3,$4,$5,$6)").bind(account).bind(&input.event_id).bind(source).bind(&run.run_id).bind(&input.chat_id).bind(thread).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO supertag_v2_lark_messages (account_id,chat_id,message_id,request_digest,run_id) VALUES ($1,$2,$3,$4,$5)").bind(account).bind(&input.chat_id).bind(&input.message_id).bind(&fingerprint).bind(&run.run_id).execute(&mut *tx).await?;
         record(
             &mut tx,
             self.execution_now_ms(),
             account,
             &input.event_id,
             &fingerprint,
-            Some(&task.task_id),
+            Some(&run.run_id),
             None,
         )
         .await?;
         tx.commit().await?;
-        Ok(AcceptLarkEventResponse { task: Some(task) })
+        Ok(AcceptLarkEventResponse { run: Some(run) })
     }
 }
 fn hash(value: &impl serde::Serialize) -> Result<String> {
@@ -245,15 +245,15 @@ fn valid_app(value: &str) -> bool {
         .strip_prefix("cli_")
         .is_some_and(|id| id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit()))
 }
-/// The Task a receipt recorded, or `None` for a refused message.
-async fn replay(tx: &mut Transaction<'_, Any>, row: &AnyRow, digest: &str) -> Result<Option<Task>> {
+/// The Run a receipt recorded, or `None` for a refused message.
+async fn replay(tx: &mut Transaction<'_, Any>, row: &AnyRow, digest: &str) -> Result<Option<Run>> {
     if row.try_get::<String, _>("request_digest")? != digest {
         return Err(StoreError::Conflict(
             "Lark event or message changed content or identity".into(),
         ));
     }
-    match row.try_get::<Option<String>, _>("task_id")? {
-        Some(task) => Ok(Some(task_in(tx, &task).await?)),
+    match row.try_get::<Option<String>, _>("run_id")? {
+        Some(run) => Ok(Some(run_in(tx, &run).await?)),
         None => Ok(None),
     }
 }
@@ -263,13 +263,13 @@ async fn record(
     account: &str,
     event: &str,
     digest: &str,
-    task: Option<&str>,
+    run: Option<&str>,
     refusal: Option<&str>,
 ) -> Result<()> {
-    sqlx::query("INSERT INTO supertag_v2_lark_events (account_id,event_id,request_digest,task_id,refusal,received_at_ms) VALUES ($1,$2,$3,$4,$5,$6)").bind(account).bind(event).bind(digest).bind(task).bind(refusal).bind(now).execute(&mut **tx).await?;
+    sqlx::query("INSERT INTO supertag_v2_lark_events (account_id,event_id,request_digest,run_id,refusal,received_at_ms) VALUES ($1,$2,$3,$4,$5,$6)").bind(account).bind(event).bind(digest).bind(run).bind(refusal).bind(now).execute(&mut **tx).await?;
     Ok(())
 }
-/// Records a refused message's receipts without a Task and answers it once in its thread.
+/// Records a refused message's receipts without a Run and answers it once in its thread.
 async fn refuse(
     tx: &mut Transaction<'_, Any>,
     now: i64,
@@ -324,15 +324,15 @@ mod tests {
                 .accept_lark_event("connector:lark/shared", &orphan)
                 .await
                 .unwrap()
-                .task
+                .run
                 .is_none()
         );
         let first = event("mention", "om_root", true);
-        let task = store
+        let run = store
             .accept_lark_event("connector:lark/shared", &first)
             .await
             .unwrap()
-            .task
+            .run
             .unwrap();
         store.close().await;
         let left = Store::open(url).await.unwrap();
@@ -341,8 +341,8 @@ mod tests {
             left.accept_lark_event("connector:lark/shared", &first),
             right.accept_lark_event("connector:lark/shared", &first)
         );
-        assert_eq!(a.unwrap().task, Some(task.clone()));
-        assert_eq!(b.unwrap().task, Some(task.clone()));
+        assert_eq!(a.unwrap().run, Some(run.clone()));
+        assert_eq!(b.unwrap().run, Some(run.clone()));
         let mut replay = first.clone();
         replay.event_id = "other-delivery".into();
         replay.mention_tag_id = None;
@@ -351,8 +351,8 @@ mod tests {
                 .accept_lark_event("connector:lark/shared", &replay)
                 .await
                 .unwrap()
-                .task,
-            Some(task.clone())
+                .run,
+            Some(run.clone())
         );
         replay.prompt = "different intent".into();
         assert!(matches!(
@@ -366,11 +366,11 @@ mod tests {
             .accept_lark_event("connector:lark/shared", &follow)
             .await
             .unwrap()
-            .task
+            .run
             .unwrap();
-        assert_eq!(follow.session_id, task.session_id);
+        assert_eq!(follow.session_id, run.session_id);
         assert_eq!(follow.instructions, "Updated");
-        assert_ne!(follow.task_id, task.task_id);
+        assert_ne!(follow.run_id, run.run_id);
         for kind in ["tenant", "app", "domain"] {
             let mut bad = event("bad-route", "om_another", true);
             match kind {
@@ -396,12 +396,12 @@ mod tests {
                     .accept_lark_event("connector:lark/shared", &other)
                     .await
                     .unwrap()
-                    .task
+                    .run
                     .is_none()
             );
         }
         let notices: Vec<(String, String)> = sqlx::query_as(
-            "SELECT text,conversation_id FROM supertag_v2_replies WHERE task_id IS NULL",
+            "SELECT text,conversation_id FROM supertag_v2_replies WHERE run_id IS NULL",
         )
         .fetch_all(&left.pool)
         .await
@@ -416,9 +416,9 @@ mod tests {
             .accept_lark_event("connector:lark/shared", &direct)
             .await
             .unwrap()
-            .task
+            .run
             .unwrap();
-        assert_ne!(private.session_id, task.session_id);
+        assert_ne!(private.session_id, run.session_id);
         direct.event_id = "direct-other-user".into();
         direct.message_id = "om_private_reply".into();
         direct.actor_id = "ou_bob".into();
@@ -434,7 +434,7 @@ mod tests {
             Err(StoreError::PermissionDenied)
         ));
         assert_eq!(
-            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM supertag_v2_tasks")
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM supertag_v2_runs")
                 .fetch_one(&left.pool)
                 .await
                 .unwrap(),

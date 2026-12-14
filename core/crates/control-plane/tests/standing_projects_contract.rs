@@ -156,12 +156,12 @@ async fn contract(url: String) {
         .unwrap();
     assert_eq!(all(&store, "lead").await.len(), 1);
 
-    // The Tag reads the job description on every Task.
-    let task = store
-        .submit_task(
+    // The Tag reads the job description on every Run.
+    let run = store
+        .submit_run(
             OP,
-            &SubmitTaskRequest {
-                operation_id: "task".into(),
+            &SubmitRunRequest {
+                operation_id: "run".into(),
                 tag_id: "lead".into(),
                 session_id: "s".into(),
                 prompt: "Hello".into(),
@@ -170,7 +170,7 @@ async fn contract(url: String) {
         )
         .await
         .unwrap();
-    assert!(task.instructions.contains(
+    assert!(run.instructions.contains(
         "You are acting in the Maintainer Role.\nPurpose: Keep the repository healthy\nResponsibilities:\n- Answer new issues\n- Keep main green (standing: an ongoing Project you own tracks it)\nHow you work:\nRead the CI logs first.\nWhat success looks like:\nMain stays green and issues get an answer within a day."
     ));
 

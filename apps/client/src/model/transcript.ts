@@ -13,18 +13,18 @@ export interface TagSummary {
   lastActivityMs?: number;
   /** Whether the conversation has messages this person has not seen. */
   unread?: boolean;
-  /** Whether the Tag is working on a Task in this conversation. */
+  /** Whether the Tag is working on a Run in this conversation. */
   working?: boolean;
   /** Whether the conversation's latest message is the Tag's question, still unanswered. */
   asking?: boolean;
 }
 
-/** Tasks a Worker Host has not finished: the Tag is still working on them. */
+/** Runs a Worker Host has not finished: the Tag is still working on them. */
 export const RUNNING = new Set(["queued", "claimed", "running"]);
 
 /**
  * What the operator's last message shows under it, as a messaging app shows delivery: "Sent" once
- * the Gateway accepted it, "Seen" once a Worker Host took it up (or the running Task it
+ * the Gateway accepted it, "Seen" once a Worker Host took it up (or the running Run it
  * joined accepted it), and otherwise why it did not arrive.
  */
 export function deliveryStatus(message: Message): string | undefined {
@@ -38,7 +38,7 @@ export function deliveryStatus(message: Message): string | undefined {
       unknown: "Delivery uncertain",
       withdrawn: "Not delivered",
     }[input];
-  return message.task.state === "queued" ? "Sent" : "Seen";
+  return message.run.state === "queued" ? "Sent" : "Seen";
 }
 
 /** Whether the operator wrote the message: a report or a Schedule's turn has none from them. */
@@ -56,16 +56,16 @@ export function joinedReplies(messages: readonly Message[]): {
   answeredBy: Map<string, Message>;
   replyLater: Set<string>;
 } {
-  const byTask = new Map(messages.map((message) => [message.task.taskId, message]));
+  const byRun = new Map(messages.map((message) => [message.run.runId, message]));
   const last = new Map<string, Message>();
   for (const message of messages) {
-    const source = message.liveInput?.taskId;
+    const source = message.liveInput?.runId;
     if (
       !fromOperator(message) ||
       message.liveInput?.state !== "accepted" ||
       !source ||
-      source === message.task.taskId ||
-      !byTask.has(source)
+      source === message.run.runId ||
+      !byRun.has(source)
     )
       continue;
     const prior = last.get(source);
@@ -74,20 +74,20 @@ export function joinedReplies(messages: readonly Message[]): {
   const answeredBy = new Map<string, Message>();
   const replyLater = new Set<string>();
   for (const [source, follower] of last) {
-    const turn = byTask.get(source);
+    const turn = byRun.get(source);
     if (!turn) continue;
-    answeredBy.set(follower.task.taskId, turn);
+    answeredBy.set(follower.run.runId, turn);
     replyLater.add(source);
   }
   for (const message of messages) {
-    const source = message.liveInput?.taskId;
+    const source = message.liveInput?.runId;
     if (
       source &&
       replyLater.has(source) &&
       message.liveInput?.state === "accepted" &&
-      !answeredBy.has(message.task.taskId)
+      !answeredBy.has(message.run.runId)
     )
-      replyLater.add(message.task.taskId);
+      replyLater.add(message.run.runId);
   }
   return { answeredBy, replyLater };
 }
@@ -103,10 +103,9 @@ export function timeDividers(messages: readonly Message[]): Map<string, number> 
   const dividers = new Map<string, number>();
   let previous: number | undefined;
   for (const message of messages) {
-    const at = message.task.createdAtMs;
+    const at = message.run.createdAtMs;
     if (at === undefined) continue;
-    if (previous === undefined || at - previous > DIVIDER_GAP)
-      dividers.set(message.task.taskId, at);
+    if (previous === undefined || at - previous > DIVIDER_GAP) dividers.set(message.run.runId, at);
     previous = at;
   }
   return dividers;
@@ -130,7 +129,7 @@ export function dividerLabel(at: number, now = Date.now()): string {
 export function lastOperatorMessage(messages: readonly Message[]): string | undefined {
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index];
-    if (message && fromOperator(message)) return message.task.taskId;
+    if (message && fromOperator(message)) return message.run.runId;
   }
   return undefined;
 }
@@ -142,13 +141,13 @@ export function lastOperatorMessage(messages: readonly Message[]): string | unde
 export function conversationSummary(messages: readonly Message[]): TagSummary {
   const last = messages.at(-1);
   if (!last) return {};
-  const reply = last.task.result?.trim();
-  const prompt = fromOperator(last) ? last.task.prompt?.trim() : undefined;
+  const reply = last.run.result?.trim();
+  const prompt = fromOperator(last) ? last.run.prompt?.trim() : undefined;
   const line = reply ? previewLine(reply) : prompt ? `You: ${previewLine(prompt)}` : "";
   return {
     ...(line ? { preview: line } : {}),
-    ...(last.task.createdAtMs !== undefined ? { lastActivityMs: last.task.createdAtMs } : {}),
-    ...(RUNNING.has(last.task.state) ? { working: true } : {}),
+    ...(last.run.createdAtMs !== undefined ? { lastActivityMs: last.run.createdAtMs } : {}),
+    ...(RUNNING.has(last.run.state) ? { working: true } : {}),
   };
 }
 
@@ -157,15 +156,15 @@ export function conversationSummary(messages: readonly Message[]): TagSummary {
  * succeeded says nothing. The tone colours it: muted, a warning, or an error.
  */
 export function turnNotice(
-  taskState: string,
+  runState: string,
   inputState?: string,
 ): { text: string; tone: "muted" | "warning" | "error" } | undefined {
   const input = {
-    pending: { text: "Waiting to join the running Task", tone: "muted" },
-    dispatching: { text: "Joining the running Task", tone: "muted" },
-    accepted: { text: "Joined the running Task", tone: "muted" },
+    pending: { text: "Waiting to join the running Run", tone: "muted" },
+    dispatching: { text: "Joining the running Run", tone: "muted" },
+    accepted: { text: "Joined the running Run", tone: "muted" },
     unknown: { text: "Delivery uncertain", tone: "warning" },
-    withdrawn: { text: "Not delivered to the running Task", tone: "error" },
+    withdrawn: { text: "Not delivered to the running Run", tone: "error" },
   }[inputState ?? ""] as { text: string; tone: "muted" | "warning" | "error" } | undefined;
   if (input) return input;
   return (
@@ -177,7 +176,7 @@ export function turnNotice(
       cancelled: { text: "Cancelled", tone: "warning" },
       uncertain: { text: "Interrupted: needs attention", tone: "warning" },
     } as Record<string, { text: string; tone: "muted" | "warning" | "error" }>
-  )[taskState];
+  )[runState];
 }
 
 /** The lead Tag first, then the others by last activity, newest first, keeping the given order. */

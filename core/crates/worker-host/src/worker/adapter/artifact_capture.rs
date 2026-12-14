@@ -5,7 +5,7 @@ use supertag_protocol::{
     artifacts::validate_capture_request,
     authenticated_request,
     v2::{
-        CapturedArtifact, HarnessCaptureArtifactRequest, TaskState,
+        CapturedArtifact, HarnessCaptureArtifactRequest, RunState,
         harness_artifacts_server::{HarnessArtifacts, HarnessArtifactsServer},
     },
 };
@@ -71,7 +71,7 @@ impl HarnessArtifacts for Bridge {
                 *summary = bounded(self.redact(summary), 4096);
             }
         }
-        let accepted = self.assignment.task.as_ref().expect("validated assignment");
+        let accepted = self.assignment.run.as_ref().expect("validated assignment");
         if !accepted
             .allowed_actions
             .iter()
@@ -97,10 +97,10 @@ impl HarnessArtifacts for Bridge {
             if self.state.lock().await.outcome.is_some() {
                 return Err(Status::failed_precondition("execution is complete"));
             }
-            let task = self.lease.inspect(Duration::from_secs(5)).await?;
-            if task.state() != TaskState::Running
-                || task.task_id != accepted.task_id
-                || task.attempt_id.as_deref() != Some(self.assignment.attempt_id.as_str())
+            let run = self.lease.inspect(Duration::from_secs(5)).await?;
+            if run.state() != RunState::Running
+                || run.run_id != accepted.run_id
+                || run.attempt_id.as_deref() != Some(self.assignment.attempt_id.as_str())
             {
                 return Err(Status::failed_precondition(
                     "artifact capture authority expired",
@@ -147,7 +147,7 @@ impl HarnessArtifacts for Bridge {
                     summary.artifact_id.is_empty()
                         || summary.description != manifest.description
                         || summary.producer.as_ref().is_none_or(|producer| {
-                            producer.task_id != task.task_id
+                            producer.run_id != run.run_id
                                 || producer.attempt_id != self.assignment.attempt_id
                                 || producer.native_session_id != manifest.native_session_id
                         })

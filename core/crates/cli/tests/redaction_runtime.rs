@@ -103,7 +103,7 @@ async fn redaction_keeps_harness_text_within_its_limit(database: String) -> Resu
     // The fixture publishes `Echo: PROMPT []`: 15,009 bytes, 33,009 once redacted.
     let prompt = "pw42 ".repeat(3_000);
     let submitted = json(operator(&[
-        "task",
+        "run",
         "submit",
         "--tag",
         "reviewer",
@@ -112,7 +112,7 @@ async fn redaction_keeps_harness_text_within_its_limit(database: String) -> Resu
         &prompt,
     ]))
     .await?;
-    let task_id = submitted["task_id"].as_str().context("task_id")?.to_owned();
+    let run_id = submitted["run_id"].as_str().context("run_id")?.to_owned();
     let mut worker = binary(&[
         "worklet",
         "--control-plane",
@@ -129,13 +129,13 @@ async fn redaction_keeps_harness_text_within_its_limit(database: String) -> Resu
     let status = timeout(WAIT, worker.status()).await??;
     ensure!(status.success(), "Worker Host exited with {status}");
 
-    let task = json(operator(&["get", "task", &task_id])).await?;
-    assert_eq!(task["state"], "TASK_STATE_SUCCEEDED", "{task}");
-    let result = task["result"].as_str().context("result")?;
+    let run = json(operator(&["get", "run", &run_id])).await?;
+    assert_eq!(run["state"], "RUN_STATE_SUCCEEDED", "{run}");
+    let result = run["result"].as_str().context("result")?;
     let mut connection = database::connect(&database).await?;
     let events: Vec<String> =
-        sqlx::query_scalar("SELECT text FROM supertag_v2_task_events WHERE task_id=$1")
-            .bind(&task_id)
+        sqlx::query_scalar("SELECT text FROM supertag_v2_run_events WHERE run_id=$1")
+            .bind(&run_id)
             .fetch_all(&mut connection)
             .await?;
     let echoed = events
@@ -188,7 +188,7 @@ async fn harness_output_is_redacted_before_it_leaves_the_worker_host(
         "key {HOST_SECRET} clone https://bot:url-password-77@git.example/repo.git auth Basic dXNlcjpwYXNzd29yZA== at https://api.example/v1?access_token=query-token-99&page=2"
     );
     let submitted = json(operator(&[
-        "task",
+        "run",
         "submit",
         "--tag",
         "reviewer",
@@ -197,7 +197,7 @@ async fn harness_output_is_redacted_before_it_leaves_the_worker_host(
         &prompt,
     ]))
     .await?;
-    let task_id = submitted["task_id"].as_str().context("task_id")?.to_owned();
+    let run_id = submitted["run_id"].as_str().context("run_id")?.to_owned();
 
     let state = directory.path().join("worker");
     let mut worker = binary(&[
@@ -216,13 +216,13 @@ async fn harness_output_is_redacted_before_it_leaves_the_worker_host(
     let status = timeout(WAIT, worker.status()).await??;
     ensure!(status.success(), "Worker Host exited with {status}");
 
-    let task = json(operator(&["get", "task", &task_id])).await?;
-    assert_eq!(task["state"], "TASK_STATE_SUCCEEDED", "{task}");
-    let result = task["result"].as_str().context("result")?;
+    let run = json(operator(&["get", "run", &run_id])).await?;
+    assert_eq!(run["state"], "RUN_STATE_SUCCEEDED", "{run}");
+    let result = run["result"].as_str().context("result")?;
     let mut connection = database::connect(&database).await?;
     let events: Vec<String> =
-        sqlx::query_scalar("SELECT text FROM supertag_v2_task_events WHERE task_id=$1")
-            .bind(&task_id)
+        sqlx::query_scalar("SELECT text FROM supertag_v2_run_events WHERE run_id=$1")
+            .bind(&run_id)
             .fetch_all(&mut connection)
             .await?;
     ensure!(!events.is_empty(), "no events");

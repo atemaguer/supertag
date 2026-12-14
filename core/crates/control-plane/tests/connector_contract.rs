@@ -3,8 +3,8 @@ mod support;
 use sqlx::{Connection, Executor};
 use supertag_control_plane::{Store, StoreError};
 use supertag_protocol::v2::{
-    AcceptEventRequest, FinishTaskRequest, ReplyDestination, ReplyState, SettleReplyRequest,
-    StartTaskRequest, SubmitTaskRequest, TaskState,
+    AcceptEventRequest, FinishRunRequest, ReplyDestination, ReplyState, RunState,
+    SettleReplyRequest, StartRunRequest, SubmitRunRequest,
 };
 use uuid::Uuid;
 
@@ -23,31 +23,31 @@ fn event(account: &str, id: &str) -> AcceptEventRequest {
     }
 }
 
-async fn finish(store: &Store, task_id: &str, succeeded: bool) -> FinishTaskRequest {
+async fn finish(store: &Store, run_id: &str, succeeded: bool) -> FinishRunRequest {
     let host = support::register_host(store, "worker").await;
     let assignment = store
-        .claim_task(&host, &format!("claim-{task_id}"))
+        .claim_run(&host, &format!("claim-{run_id}"))
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(assignment.task.as_ref().unwrap().task_id, task_id);
+    assert_eq!(assignment.run.as_ref().unwrap().run_id, run_id);
     store
-        .start_task(
+        .start_run(
             &host,
-            &StartTaskRequest {
-                task_id: task_id.into(),
+            &StartRunRequest {
+                run_id: run_id.into(),
                 attempt_id: assignment.attempt_id.clone(),
                 lease_token: assignment.lease_token.clone(),
             },
         )
         .await
         .unwrap();
-    let finish = FinishTaskRequest {
+    let finish = FinishRunRequest {
         failure_detail: vec![],
         waiting_approval_ids: vec![],
         artifacts: vec![],
         workspace_delivery: None,
-        task_id: task_id.into(),
+        run_id: run_id.into(),
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
         result: "Reviewed".into(),
@@ -56,7 +56,7 @@ async fn finish(store: &Store, task_id: &str, succeeded: bool) -> FinishTaskRequ
         checkpoint_sha256: None,
         quiet: false,
     };
-    store.finish_task(&host, &finish).await.unwrap();
+    store.finish_run(&host, &finish).await.unwrap();
     finish
 }
 
@@ -75,7 +75,7 @@ async fn seed_previous_schema(url: &str) {
     sqlx::query("INSERT INTO supertag_v2_tags (tag_id, instructions, allowed_actions, revision) VALUES ('old-tag', 'Original instructions', '[\"files:read\"]', 1)")
         .execute(&mut connection).await.unwrap();
     sqlx::query("INSERT INTO supertag_v2_tasks (task_id, tag_id, session_id, prompt, instructions, allowed_actions, tag_revision, state, result, accepted_order) VALUES ('old-task', 'old-tag', 'old-session', 'Old work', 'Original instructions', '[\"files:read\"]', 1, $1, 'Old result', 1)")
-        .bind(TaskState::Succeeded as i64).execute(&mut connection).await.unwrap();
+        .bind(RunState::Succeeded as i64).execute(&mut connection).await.unwrap();
     sqlx::query("UPDATE supertag_v2_write_order SET revision = 1 WHERE singleton = 1")
         .execute(&mut connection)
         .await
@@ -88,11 +88,11 @@ async fn contract(url: String) {
     seed_previous_schema(&url).await;
     let store = Store::open(&url).await.unwrap();
     let host = support::register_host(&store, "worker").await;
-    let previous = store.get_task("old-task").await.unwrap();
+    let previous = store.get_run("old-run").await.unwrap();
     assert_eq!(previous.instructions, "Original instructions");
     assert_eq!(previous.allowed_actions, ["files:read"]);
     assert_eq!(previous.result.as_deref(), Some("Old result"));
-    assert_eq!(previous.state, TaskState::Succeeded as i32);
+    assert_eq!(previous.state, RunState::Succeeded as i32);
     store
         .put_tag("reviewer", "Instructions", vec!["files:read".into()])
         .await
@@ -104,7 +104,7 @@ async fn contract(url: String) {
     ));
     assert!(
         store
-            .claim_task(&host, "before-ingress")
+            .claim_run(&host, "before-ingress")
             .await
             .unwrap()
             .is_none()
@@ -113,8 +113,8 @@ async fn contract(url: String) {
         store.accept_event("connector:acme", &input),
         store.accept_event("connector:acme", &input)
     );
-    let task = first.unwrap();
-    assert_eq!(task, retry.unwrap());
+    let run = first.unwrap();
+    assert_eq!(run, retry.unwrap());
     let mut changed = input.clone();
     changed.destination.as_mut().unwrap().thread_id = Some("elsewhere".into());
     assert!(matches!(
@@ -126,7 +126,7 @@ async fn contract(url: String) {
     let store = Store::open(&url).await.unwrap();
     assert_eq!(
         store.accept_event("connector:acme", &input).await.unwrap(),
-        task
+        run
     );
     assert!(
         store
@@ -136,13 +136,13 @@ async fn contract(url: String) {
             .reply
             .is_none()
     );
-    let completion = finish(&store, &task.task_id, true).await;
-    // The Task result and its sole reply survive together, even if Finish's response was lost.
+    let completion = finish(&store, &run.run_id, true).await;
+    // The Run result and its sole reply survive together, even if Finish's response was lost.
     store.close().await;
     let store = Store::open(&url).await.unwrap();
     assert_eq!(
-        store.finish_task(&host, &completion).await.unwrap().state,
-        TaskState::Succeeded as i32
+        store.finish_run(&host, &completion).await.unwrap().state,
+        RunState::Succeeded as i32
     );
     assert!(
         store
@@ -162,7 +162,7 @@ async fn contract(url: String) {
         other => panic!("one reply claim must win: {other:?}"),
     };
     let reply = claim.reply.as_ref().unwrap();
-    assert_eq!(reply.task_id, task.task_id);
+    assert_eq!(reply.run_id, run.run_id);
     assert_eq!(reply.account_id, "acme");
     assert_eq!(reply.destination, input.destination);
     assert_eq!(reply.text, "Reviewed");
@@ -253,8 +253,8 @@ async fn contract(url: String) {
         .accept_event("connector:other", &event("other", "event-1"))
         .await
         .unwrap();
-    assert_ne!(other.task_id, task.task_id);
-    finish(&store, &other.task_id, true).await;
+    assert_ne!(other.run_id, run.run_id);
+    finish(&store, &other.run_id, true).await;
     let other_claim = store
         .claim_reply("connector:other", "delivery")
         .await
@@ -285,11 +285,11 @@ async fn contract(url: String) {
         .accept_event("connector:acme", &event("acme", "failed"))
         .await
         .unwrap();
-    finish(&store, &failed.task_id, false).await;
+    finish(&store, &failed.run_id, false).await;
     let direct = store
-        .submit_task(
+        .submit_run(
             "operator:alice",
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 output_policy: None,
                 execution_limits: None,
                 tag_id: "reviewer".into(),
@@ -301,7 +301,7 @@ async fn contract(url: String) {
         )
         .await
         .unwrap();
-    finish(&store, &direct.task_id, true).await;
+    finish(&store, &direct.run_id, true).await;
     assert!(
         store
             .claim_reply("connector:acme", "no-failed-or-direct")

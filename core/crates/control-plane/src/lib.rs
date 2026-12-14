@@ -48,6 +48,9 @@ mod replies;
 pub mod reply_progress;
 mod resources;
 mod review_artifacts;
+mod run_artifact_inputs;
+mod run_files;
+mod run_times;
 mod schedules;
 mod session_inputs;
 mod session_summaries;
@@ -59,9 +62,6 @@ mod surface_policy;
 mod surface_projects;
 mod tag_sessions;
 mod tags;
-mod task_artifact_inputs;
-mod task_files;
-mod task_times;
 mod teams;
 mod trace_search;
 mod traces;
@@ -175,7 +175,7 @@ impl ControlPlane {
         Ok(self)
     }
 
-    /// Keeps a running Task Attempt whose Worker Host is out of touch for `grace` past its 30
+    /// Keeps a running Attempt whose Worker Host is out of touch for `grace` past its 30
     /// second lease; see [`Store::with_partition_grace`].
     pub fn with_partition_grace(mut self, grace: std::time::Duration) -> Self {
         self.store = self.store.with_partition_grace(grace);
@@ -265,7 +265,7 @@ impl ControlPlane {
             self.store.sweep_memory().await?;
             self.store.sweep_native_memory_objects().await?;
             self.store.sweep_event_receipts().await?;
-            self.store.sweep_task_progress().await?;
+            self.store.sweep_run_progress().await?;
         }
         self.store.prune_watch().await?;
         Ok(())
@@ -540,36 +540,36 @@ impl operator_server::Operator for ControlPlane {
         Ok(Response::new(self.store.server_info().await?))
     }
 
-    async fn submit_task(
+    async fn submit_run(
         &self,
-        request: Request<SubmitTaskRequest>,
-    ) -> Result<Response<Task>, Status> {
+        request: Request<SubmitRunRequest>,
+    ) -> Result<Response<Run>, Status> {
         // An operator, or a User's device for its User, on a Tag the User may talk to.
         let principal = self.actor(&request)?;
         let input = request.into_inner();
         self.store
             .ensure_client_tag(&principal, &input.tag_id)
             .await?;
-        let task = self.store.submit_task(&principal, &input).await?;
+        let run = self.store.submit_run(&principal, &input).await?;
         supertag_protocol::crash_point("control-plane.submit", "after-commit");
-        Ok(Response::new(task))
+        Ok(Response::new(run))
     }
 
-    async fn list_tasks(
+    async fn list_runs(
         &self,
-        request: Request<ListTasksRequest>,
-    ) -> Result<Response<ListTasksResponse>, Status> {
+        request: Request<ListRunsRequest>,
+    ) -> Result<Response<ListRunsResponse>, Status> {
         let principal = self.actor(&request)?;
         Ok(Response::new(
-            self.store.list_tasks(&principal, request.get_ref()).await?,
+            self.store.list_runs(&principal, request.get_ref()).await?,
         ))
     }
 
-    async fn get_task(&self, request: Request<GetTaskRequest>) -> Result<Response<Task>, Status> {
+    async fn get_run(&self, request: Request<GetRunRequest>) -> Result<Response<Run>, Status> {
         let principal = self.actor(&request)?;
-        let task_id = request.into_inner().task_id;
+        let run_id = request.into_inner().run_id;
         Ok(Response::new(
-            self.store.read_task(&principal, &task_id).await?,
+            self.store.read_run(&principal, &run_id).await?,
         ))
     }
 
@@ -592,7 +592,7 @@ impl operator_server::Operator for ControlPlane {
         let principal = self.actor(&request)?;
         let input = request.into_inner();
         self.store
-            .ensure_task_access(&principal, &input.task_id)
+            .ensure_run_access(&principal, &input.run_id)
             .await?;
         Ok(Response::new(self.store.list_native_usage(&input).await?))
     }
@@ -606,35 +606,30 @@ impl operator_server::Operator for ControlPlane {
         Ok(Response::new(ListEventsResponse {
             events: self
                 .store
-                .list_visible_events(
-                    &principal,
-                    &input.task_id,
-                    input.after_sequence,
-                    input.limit,
-                )
+                .list_visible_events(&principal, &input.run_id, input.after_sequence, input.limit)
                 .await?,
         }))
     }
 
-    async fn cancel_task(
+    async fn cancel_run(
         &self,
-        request: Request<CancelTaskRequest>,
-    ) -> Result<Response<Task>, Status> {
+        request: Request<CancelRunRequest>,
+    ) -> Result<Response<Run>, Status> {
         let principal = self.actor(&request)?;
-        let task_id = request.into_inner().task_id;
-        self.store.ensure_task_access(&principal, &task_id).await?;
-        Ok(Response::new(self.store.cancel_task(&task_id).await?))
+        let run_id = request.into_inner().run_id;
+        self.store.ensure_run_access(&principal, &run_id).await?;
+        Ok(Response::new(self.store.cancel_run(&run_id).await?))
     }
 
     async fn resolve_attempt(
         &self,
         request: Request<ResolveAttemptRequest>,
     ) -> Result<Response<AttemptResolution>, Status> {
-        // An operator, or a client for its own Task; the store checks which.
+        // An operator, or a client for its own Run; the store checks which.
         let principal = self.actor(&request)?;
         let input = request.into_inner();
         self.store
-            .ensure_task_access(&principal, &input.task_id)
+            .ensure_run_access(&principal, &input.run_id)
             .await?;
         Ok(Response::new(
             self.store.resolve_attempt(&principal, &input).await?,
@@ -721,15 +716,15 @@ impl worker_host_server::WorkerHost for ControlPlane {
         ))
     }
 
-    async fn claim_task(
+    async fn claim_run(
         &self,
-        request: Request<ClaimTaskRequest>,
-    ) -> Result<Response<ClaimTaskResponse>, Status> {
+        request: Request<ClaimRunRequest>,
+    ) -> Result<Response<ClaimRunResponse>, Status> {
         let principal = self.host_authority(&request)?;
         let input = request.into_inner();
         let assignment = self
             .store
-            .claim_task_waiting(
+            .claim_run_waiting(
                 &principal,
                 &input,
                 std::time::Duration::from_millis(input.wait_ms.into()),
@@ -738,17 +733,17 @@ impl worker_host_server::WorkerHost for ControlPlane {
         if assignment.is_some() {
             supertag_protocol::crash_point("control-plane.claim", "after-commit");
         }
-        Ok(Response::new(ClaimTaskResponse { assignment }))
+        Ok(Response::new(ClaimRunResponse { assignment }))
     }
 
-    async fn start_task(
+    async fn start_run(
         &self,
-        request: Request<StartTaskRequest>,
-    ) -> Result<Response<StartTaskResponse>, Status> {
+        request: Request<StartRunRequest>,
+    ) -> Result<Response<StartRunResponse>, Status> {
         let principal = self.host_authority(&request)?;
         let started = self
             .store
-            .start_task(&principal, &request.into_inner())
+            .start_run(&principal, &request.into_inner())
             .await?;
         supertag_protocol::crash_point("control-plane.start", "after-commit");
         Ok(Response::new(started))
@@ -757,14 +752,14 @@ impl worker_host_server::WorkerHost for ControlPlane {
     async fn inspect_attempt(
         &self,
         request: Request<InspectAttemptRequest>,
-    ) -> Result<Response<Task>, Status> {
+    ) -> Result<Response<Run>, Status> {
         let principal = self.host_authority(&request)?;
         let input = request.into_inner();
         Ok(Response::new(
             self.store
                 .inspect_attempt(
                     &principal,
-                    &input.task_id,
+                    &input.run_id,
                     &input.attempt_id,
                     &input.lease_token,
                 )
@@ -845,7 +840,7 @@ impl worker_host_server::WorkerHost for ControlPlane {
     async fn report_waiting_for_holder(
         &self,
         request: Request<ReportWaitingForHolderRequest>,
-    ) -> Result<Response<Task>, Status> {
+    ) -> Result<Response<Run>, Status> {
         let principal = self.host_authority(&request)?;
         Ok(Response::new(
             self.store
@@ -950,7 +945,7 @@ impl worker_host_server::WorkerHost for ControlPlane {
     async fn resolve_workspace_ref(
         &self,
         request: Request<ResolveWorkspaceRefRequest>,
-    ) -> Result<Response<Task>, Status> {
+    ) -> Result<Response<Run>, Status> {
         let principal = self.host_authority(&request)?;
         Ok(Response::new(
             self.store
@@ -973,7 +968,7 @@ impl worker_host_server::WorkerHost for ControlPlane {
     async fn append_event(
         &self,
         request: Request<AppendEventRequest>,
-    ) -> Result<Response<TaskEvent>, Status> {
+    ) -> Result<Response<RunEvent>, Status> {
         let principal = self.attempt(&request).await?;
         let event = self
             .store
@@ -985,26 +980,26 @@ impl worker_host_server::WorkerHost for ControlPlane {
 
     async fn publish_text(
         &self,
-        request: Request<PublishTaskTextRequest>,
-    ) -> Result<Response<PublishTaskTextResponse>, Status> {
+        request: Request<PublishRunTextRequest>,
+    ) -> Result<Response<PublishRunTextResponse>, Status> {
         let principal = self.attempt(&request).await?;
         self.store
             .publish_text(&principal, &request.into_inner())
             .await?;
-        Ok(Response::new(PublishTaskTextResponse {}))
+        Ok(Response::new(PublishRunTextResponse {}))
     }
 
-    async fn finish_task(
+    async fn finish_run(
         &self,
-        request: Request<FinishTaskRequest>,
-    ) -> Result<Response<Task>, Status> {
+        request: Request<FinishRunRequest>,
+    ) -> Result<Response<Run>, Status> {
         let principal = self.host_authority(&request)?;
-        let task = self
+        let run = self
             .store
-            .finish_task(&principal, &request.into_inner())
+            .finish_run(&principal, &request.into_inner())
             .await?;
         supertag_protocol::crash_point("control-plane.finish", "after-commit");
-        Ok(Response::new(task))
+        Ok(Response::new(run))
     }
 }
 
@@ -1025,7 +1020,7 @@ impl connector_server::Connector for ControlPlane {
     async fn accept_event(
         &self,
         request: Request<AcceptEventRequest>,
-    ) -> Result<Response<Task>, Status> {
+    ) -> Result<Response<Run>, Status> {
         self.admissions
             .time("event", async {
                 let principal = self.connector(&request).await?;
@@ -1204,7 +1199,7 @@ impl live_inputs_server::LiveInputs for ControlPlane {
         let principal = self.actor(&request)?;
         let input = request.into_inner();
         self.store
-            .ensure_task_access(&principal, &input.task_id)
+            .ensure_run_access(&principal, &input.run_id)
             .await?;
         Ok(Response::new(
             self.store.queue_input(&principal, &input).await?,
@@ -1272,7 +1267,7 @@ mod tests {
     };
 
     #[tokio::test]
-    async fn a_users_device_submits_tasks_as_its_user_on_the_tags_they_reach() {
+    async fn a_users_device_submits_runs_as_its_user_on_the_tags_they_reach() {
         let cp = ControlPlane::open(
             "sqlite::memory:",
             "private-key".into(),
@@ -1308,47 +1303,47 @@ mod tests {
             }
             request
         }
-        let submit = |tag: &str, operation: &str| SubmitTaskRequest {
+        let submit = |tag: &str, operation: &str| SubmitRunRequest {
             tag_id: tag.into(),
             session_id: "user/alice/playground".into(),
             operation_id: operation.into(),
             prompt: "Try this".into(),
             ..Default::default()
         };
-        let task = cp
-            .submit_task(device(submit("design", "first"), Some("alice")))
+        let run = cp
+            .submit_run(device(submit("design", "first"), Some("alice")))
             .await
             .unwrap()
             .into_inner();
         // Her devices read it back; it is hers.
         let read = cp
-            .get_task(device(
-                GetTaskRequest {
-                    task_id: task.task_id.clone(),
+            .get_run(device(
+                GetRunRequest {
+                    run_id: run.run_id.clone(),
                 },
                 Some("alice"),
             ))
             .await
             .unwrap()
             .into_inner();
-        assert_eq!(read.task_id, task.task_id);
+        assert_eq!(read.run_id, run.run_id);
         // A Tag she does not reach looks missing, and a device that belongs to no User is refused.
         assert_eq!(
-            cp.submit_task(device(submit("secret", "second"), Some("alice")))
+            cp.submit_run(device(submit("secret", "second"), Some("alice")))
                 .await
                 .unwrap_err()
                 .code(),
             tonic::Code::NotFound
         );
         assert_eq!(
-            cp.submit_task(device(submit("design", "third"), None))
+            cp.submit_run(device(submit("design", "third"), None))
                 .await
                 .unwrap_err()
                 .code(),
             tonic::Code::PermissionDenied
         );
         assert_eq!(
-            cp.submit_task(
+            cp.submit_run(
                 authenticated_request(submit("design", "fourth"), "private-key", Some("host:h"))
                     .unwrap()
             )
@@ -1429,7 +1424,7 @@ mod tests {
                 .await
                 .is_ok()
         );
-        let claim = ClaimTaskRequest {
+        let claim = ClaimRunRequest {
             harness_kind: 0,
             workspace_ids: vec![],
             operation_id: "claim".into(),
@@ -1440,7 +1435,7 @@ mod tests {
             workspace_references: false,
         };
         assert_eq!(
-            cp.claim_task(
+            cp.claim_run(
                 authenticated_request(claim, "private-key", Some("operator:alice")).unwrap()
             )
             .await

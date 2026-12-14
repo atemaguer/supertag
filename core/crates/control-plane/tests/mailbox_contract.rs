@@ -23,7 +23,7 @@ async fn open_at(url: &str, clock: &Arc<AtomicI64>) -> Store {
         .with_execution_clock(move || now.load(Ordering::SeqCst))
 }
 
-/// Lets every waiting wake come due and turns it into an inbox Task.
+/// Lets every waiting wake come due and turns it into an inbox Run.
 async fn settle(store: &Store, clock: &AtomicI64) {
     clock.fetch_add(DEBOUNCE_MS, Ordering::SeqCst);
     store.sweep_mailbox().await.unwrap();
@@ -32,29 +32,29 @@ async fn settle(store: &Store, clock: &AtomicI64) {
 async fn claim(store: &Store, clock: &AtomicI64, host: &HostAuthority) -> InspectAttemptRequest {
     settle(store, clock).await;
     let assignment = store
-        .claim_task_for_host(host, &Uuid::new_v4().to_string(), &[], HarnessKind::Codex)
+        .claim_run_for_host(host, &Uuid::new_v4().to_string(), &[], HarnessKind::Codex)
         .await
         .unwrap()
-        .expect("queued task");
+        .expect("queued run");
     InspectAttemptRequest {
-        task_id: assignment.task.unwrap().task_id,
+        run_id: assignment.run.unwrap().run_id,
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     }
 }
-async fn start(store: &Store, host: &HostAuthority, attempt: &InspectAttemptRequest) -> Task {
+async fn start(store: &Store, host: &HostAuthority, attempt: &InspectAttemptRequest) -> Run {
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
         )
         .await
         .unwrap()
-        .task
+        .run
         .unwrap()
 }
 async fn finish(
@@ -64,10 +64,10 @@ async fn finish(
     succeeded: bool,
 ) {
     store
-        .finish_task(
+        .finish_run(
             host,
-            &FinishTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &FinishRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
                 succeeded,
@@ -123,14 +123,14 @@ async fn send(
 async fn sender_turn(store: &Store, host: &HostAuthority, tag: &str) -> InspectAttemptRequest {
     ordinary(store, tag).await;
     let assignment = store
-        .claim_task_for_host(host, &Uuid::new_v4().to_string(), &[], HarnessKind::Codex)
+        .claim_run_for_host(host, &Uuid::new_v4().to_string(), &[], HarnessKind::Codex)
         .await
         .unwrap()
-        .expect("queued task");
-    let task = assignment.task.unwrap();
-    assert_eq!(task.tag_id, tag);
+        .expect("queued run");
+    let run = assignment.run.unwrap();
+    assert_eq!(run.tag_id, tag);
     let attempt = InspectAttemptRequest {
-        task_id: task.task_id,
+        run_id: run.run_id,
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     };
@@ -172,11 +172,11 @@ async fn seed(store: &Store) {
         .await
         .unwrap();
 }
-async fn ordinary(store: &Store, tag: &str) -> Task {
+async fn ordinary(store: &Store, tag: &str) -> Run {
     store
-        .submit_task(
+        .submit_run(
             OPERATOR,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 output_policy: None,
                 execution_limits: None,
                 tag_id: tag.into(),
@@ -232,9 +232,9 @@ async fn durable_delivery(url: &str) {
     // Only the inbox Session and person conversations reach other Tags: the sender's mail
     // comes from a root Session that is not a Project's.
     store
-        .submit_task(
+        .submit_run(
             OPERATOR,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 operation_id: "mail-coordination".into(),
                 tag_id: "sender".into(),
                 session_id: "mail-coordination".into(),
@@ -250,7 +250,7 @@ async fn durable_delivery(url: &str) {
     assert!(history(&store, "recipient").await.is_empty());
     assert!(
         store
-            .claim_task(&recipient, "empty")
+            .claim_run(&recipient, "empty")
             .await
             .unwrap()
             .is_none()
@@ -282,12 +282,12 @@ async fn durable_delivery(url: &str) {
         initial[0].workstream_post_id,
         Some(addressed.post.as_ref().unwrap().post_id.clone())
     );
-    assert_eq!(initial[0].source_task_id, source.task_id);
+    assert_eq!(initial[0].source_run_id, source.run_id);
     assert_eq!(initial[0].project_id, None);
     assert_eq!(initial[0].sender_tag_id, "sender");
     assert_eq!(initial[0].recipient_tag_id, "recipient");
     assert_eq!(initial[0].state(), TagMessageState::Pending);
-    assert_eq!(initial[0].task_id, None);
+    assert_eq!(initial[0].run_id, None);
     assert!(history(&store, "quiet").await.is_empty());
     assert_eq!(
         history(&store, "sender").await.len(),
@@ -312,7 +312,7 @@ async fn durable_delivery(url: &str) {
     settle(&store, &clock).await;
     assert!(
         store
-            .claim_task(&recipient, "post-wakes-nobody")
+            .claim_run(&recipient, "post-wakes-nobody")
             .await
             .unwrap()
             .is_none()
@@ -382,10 +382,10 @@ async fn durable_delivery(url: &str) {
     for message in &bound {
         if message.workstream_post_id.is_some() {
             // A digest delivered the post; no turn holds it.
-            assert_eq!(message.task_id, None);
+            assert_eq!(message.run_id, None);
             assert_eq!(message.state(), TagMessageState::Handled);
         } else {
-            assert_eq!(message.task_id.as_deref(), Some(first.task_id.as_str()));
+            assert_eq!(message.run_id.as_deref(), Some(first.run_id.as_str()));
         }
     }
     let read = ReadMailboxRequest {
@@ -440,7 +440,7 @@ async fn durable_delivery(url: &str) {
     );
     assert!(
         store
-            .claim_task(&other, "blocked-by-running-inbox")
+            .claim_run(&other, "blocked-by-running-inbox")
             .await
             .unwrap()
             .is_none()
@@ -449,10 +449,10 @@ async fn durable_delivery(url: &str) {
     // sender's Session and permissions.
     assert!(matches!(
         store
-            .finish_task(
+            .finish_run(
                 &recipient,
-                &FinishTaskRequest {
-                    task_id: first.task_id.clone(),
+                &FinishRunRequest {
+                    run_id: first.run_id.clone(),
                     attempt_id: first.attempt_id.clone(),
                     lease_token: first.lease_token.clone(),
                     succeeded: true,
@@ -466,9 +466,9 @@ async fn durable_delivery(url: &str) {
     ));
     assert!(matches!(
         store
-            .submit_task(
+            .submit_run(
                 OPERATOR,
-                &SubmitTaskRequest {
+                &SubmitRunRequest {
                     output_policy: None,
                     execution_limits: None,
                     tag_id: "recipient".into(),
@@ -493,12 +493,12 @@ async fn durable_delivery(url: &str) {
         3
     );
     let next = claim(&store, &clock, &recipient).await;
-    let task = start(&store, &recipient, &next).await;
-    assert!(task.instructions.starts_with("Changed after acceptance"));
-    assert_eq!(task.harness_kind(), HarnessKind::Codex);
-    assert!(task.prompt.contains("Next turn"));
+    let run = start(&store, &recipient, &next).await;
+    assert!(run.instructions.starts_with("Changed after acceptance"));
+    assert_eq!(run.harness_kind(), HarnessKind::Codex);
+    assert!(run.prompt.contains("Next turn"));
     assert!(
-        !task.prompt.contains("Please inspect"),
+        !run.prompt.contains("Please inspect"),
         "a digest shows each post once"
     );
     finish(&store, &recipient, &next, false).await;
@@ -545,7 +545,7 @@ async fn durable_delivery(url: &str) {
     finish(&store, &sender, &source, true).await;
     assert!(
         store
-            .claim_task(&other, "no-redelivery")
+            .claim_run(&other, "no-redelivery")
             .await
             .unwrap()
             .is_none()
@@ -601,7 +601,7 @@ async fn bounded_batches_and_hops(url: &str) {
     )
     .await;
     finish(&store, &host, &source, true).await;
-    // A Task sends at most three direct messages, so the batch comes from several turns.
+    // A Run sends at most three direct messages, so the batch comes from several turns.
     for turn in 0..5 {
         let source = sender_turn(&store, &host, "batch-sender").await;
         for index in turn * 3..(turn * 3 + 3).min(16) {
@@ -629,15 +629,15 @@ async fn bounded_batches_and_hops(url: &str) {
     .await;
     finish(&store, &host, &source, true).await;
     let reservation = claim(&store, &clock, &receiver).await;
-    store.cancel_task(&reservation.task_id).await.unwrap();
+    store.cancel_run(&reservation.run_id).await.unwrap();
     // Cancellation before first Start preserves the unbound mail; a repair
     // sweep creates exactly one new wake, with no native authorization.
     assert!(
         store
-            .start_task(
+            .start_run(
                 &receiver,
-                &StartTaskRequest {
-                    task_id: reservation.task_id.clone(),
+                &StartRunRequest {
+                    run_id: reservation.run_id.clone(),
                     attempt_id: reservation.attempt_id.clone(),
                     lease_token: reservation.lease_token.clone()
                 }
@@ -648,13 +648,13 @@ async fn bounded_batches_and_hops(url: &str) {
     store.sweep_mailbox().await.unwrap();
     store.sweep_mailbox().await.unwrap();
     let first = claim(&store, &clock, &receiver).await;
-    let task = start(&store, &receiver, &first).await;
-    assert_eq!(task.prompt.matches("<tag-message from=").count(), 16);
-    assert!(task.prompt.contains("Item reservation"));
-    assert!(!task.prompt.contains("Item 15"));
+    let run = start(&store, &receiver, &first).await;
+    assert_eq!(run.prompt.matches("<tag-message from=").count(), 16);
+    assert!(run.prompt.contains("Item reservation"));
+    assert!(!run.prompt.contains("Item 15"));
     assert!(
         store
-            .claim_task(
+            .claim_run(
                 &support::register_host(&store, "batch-third").await,
                 "overflow-waits"
             )
@@ -664,9 +664,9 @@ async fn bounded_batches_and_hops(url: &str) {
     );
     finish(&store, &receiver, &first, true).await;
     let second = claim(&store, &clock, &receiver).await;
-    let task = start(&store, &receiver, &second).await;
-    assert_eq!(task.prompt.matches("<tag-message from=").count(), 1);
-    assert!(task.prompt.contains("Item 15"));
+    let run = start(&store, &receiver, &second).await;
+    assert_eq!(run.prompt.matches("<tag-message from=").count(), 1);
+    assert!(run.prompt.contains("Item 15"));
     finish(&store, &receiver, &second, true).await;
 
     for turn in 0..3 {
@@ -685,10 +685,10 @@ async fn bounded_batches_and_hops(url: &str) {
         finish(&store, &host, &source, true).await;
     }
     let first = claim(&store, &clock, &receiver).await;
-    let task = start(&store, &receiver, &first).await;
-    assert!(task.prompt.len() <= 262_144);
-    assert_eq!(task.prompt.matches("<tag-message from=").count(), 6);
-    assert!(!task.prompt.contains("Expanded 6"));
+    let run = start(&store, &receiver, &first).await;
+    assert!(run.prompt.len() <= 262_144);
+    assert_eq!(run.prompt.matches("<tag-message from=").count(), 6);
+    assert!(!run.prompt.contains("Expanded 6"));
 
     // A post continues no chain, even from an inbox turn: it wakes nobody, so it has no hops.
     let relayed = post(
@@ -710,13 +710,13 @@ async fn bounded_batches_and_hops(url: &str) {
     assert_eq!(message.hops, 0);
     finish(&store, &receiver, &first, true).await;
     let second = claim(&store, &clock, &receiver).await;
-    let task = start(&store, &receiver, &second).await;
-    assert!(task.prompt.contains("Expanded 6") && task.prompt.contains("Expanded 7"));
-    assert_eq!(task.prompt.matches("<tag-message from=").count(), 2);
+    let run = start(&store, &receiver, &second).await;
+    assert!(run.prompt.contains("Expanded 6") && run.prompt.contains("Expanded 7"));
+    assert_eq!(run.prompt.matches("<tag-message from=").count(), 2);
     finish(&store, &receiver, &second, true).await;
     assert!(
         store
-            .claim_task(&receiver, "no-duplicates")
+            .claim_run(&receiver, "no-duplicates")
             .await
             .unwrap()
             .is_none()

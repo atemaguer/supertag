@@ -44,7 +44,7 @@ struct Document {
     updates: Option<UpdatesSpec>,
 }
 /// `updates: { verify: COMMAND }`: the supervisor installs each new release once COMMAND passes
-/// on it, when no Task Attempt is running.
+/// on it, when no Attempt is running.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct UpdatesSpec {
@@ -81,7 +81,7 @@ enum Service {
         /// Service logging; only `audit` is configurable.
         #[serde(default)]
         logging: Option<Logging>,
-        /// Where the organization keeps Task Attempt traces: `database`, `host`, or
+        /// Where the organization keeps Attempt traces: `database`, `host`, or
         /// `{volume: NAME}`.
         #[serde(default)]
         traces: Option<Traces>,
@@ -89,7 +89,7 @@ enum Service {
         /// `Europe/Berlin`; the machine's zone when unset.
         #[serde(default, rename = "time-zone")]
         time_zone: Option<String>,
-        /// How many seconds a running Task Attempt's Worker Host may be out of touch, beyond the
+        /// How many seconds a running Attempt's Worker Host may be out of touch, beyond the
         /// 30 second lease, before the Attempt counts as lost; 300 when unset.
         #[serde(default, rename = "partition-grace-seconds")]
         partition_grace_seconds: Option<u64>,
@@ -125,7 +125,7 @@ enum Service {
         unsandboxed: Vec<String>,
         #[serde(default, rename = "sandbox-commands")]
         sandboxed: Vec<String>,
-        /// OpenCode's auth file, by path: the host's OpenCode Tasks read their provider's API key
+        /// OpenCode's auth file, by path: the host's OpenCode Runs read their provider's API key
         /// from it. Only the path is configured; the file stays where it is.
         #[serde(default, rename = "opencode-auth-file")]
         opencode_auth_file: Option<PathBuf>,
@@ -135,7 +135,7 @@ enum Service {
         depends_on: Vec<String>,
         #[serde(default)]
         concurrency: Option<u32>,
-        /// At most this many Task Attempts of a harness at once, by harness, within
+        /// At most this many Attempts of a harness at once, by harness, within
         /// `concurrency`. A harness it doesn't name may use the whole pool.
         #[serde(default, rename = "harness-limits")]
         harness_limits: BTreeMap<String, u32>,
@@ -144,14 +144,14 @@ enum Service {
         /// Placement labels a Tag's `runsOn` can select, such as `gpu`.
         #[serde(default)]
         labels: Vec<String>,
-        /// Credentials the Codex egress proxy injects for Tasks whose network scope names them.
+        /// Credentials the Codex egress proxy injects for Runs whose network scope names them.
         #[serde(default, rename = "network-credentials")]
         network_credentials: BTreeMap<String, NetworkCredential>,
         /// File Volumes this host maps, by Volume ID. The host writes the work of Tags that keep
         /// it there directly.
         #[serde(default)]
         volumes: BTreeMap<String, PathBuf>,
-        /// Where Tasks' commands and file tools run: `local-vm` runs them in a container on this
+        /// Where Runs' commands and file tools run: `local-vm` runs them in a container on this
         /// machine's Docker; unset runs them on the host itself.
         #[serde(default)]
         environment: Option<String>,
@@ -218,13 +218,13 @@ enum WorkspaceMapping {
         path: PathBuf,
         #[serde(default)]
         land: Option<Land>,
-        /// Shell command that prepares each new Task checkout; see `--workspace-setup`.
+        /// Shell command that prepares each new Run checkout; see `--workspace-setup`.
         #[serde(default)]
         setup: Option<String>,
         /// Command that must pass on a Session's merge before `land.merge`'s branch moves to it.
         #[serde(default)]
         check: Option<WorkspaceCheck>,
-        /// The absolute path of a mascc executable, which is told of each Task checkout, of
+        /// The absolute path of a mascc executable, which is told of each Run checkout, of
         /// Claude Code's tool calls in it, and of each Session this machine merges.
         #[serde(default)]
         mascc: Option<PathBuf>,
@@ -232,7 +232,7 @@ enum WorkspaceMapping {
     Remote {
         remote: bool,
         /// The absolute path of a mascc executable: with the Workspace resource's `mascc`, this
-        /// host attaches each Task checkout to it and exchanges its records with the other
+        /// host attaches each Run checkout to it and exchanges its records with the other
         /// Worker Hosts through the remote.
         #[serde(default)]
         mascc: Option<PathBuf>,
@@ -247,7 +247,7 @@ struct WorkspaceCheck {
     timeout_seconds: Option<u64>,
 }
 /// Where a local Workspace's Session changes land: `local` (the default) imports each
-/// delivered Task into the repository as its Session branch; `patch` leaves the repository
+/// delivered Run into the repository as its Session branch; `patch` leaves the repository
 /// alone, and the patch and bundle stay downloadable; `{push: REMOTE}` also pushes each
 /// Session branch to that remote; `{merge: BRANCH}` merges a Session into that local branch
 /// once its work is reported done, and with `push` pushes it.
@@ -426,9 +426,9 @@ pub struct Host {
     pub harnesses: Vec<AdapterOptions>,
     /// Each harness's own limit within `concurrency`, in the order of `harnesses`.
     pub harness_limits: Vec<Option<u32>>,
-    /// Task Attempts the host runs at once across its harnesses: the size of its Worker pool.
+    /// Attempts the host runs at once across its harnesses: the size of its Worker pool.
     pub concurrency: u32,
-    /// Seconds each Task Attempt may run before the host stops it.
+    /// Seconds each Attempt may run before the host stops it.
     pub attempt_timeout_seconds: u64,
     /// Declared placement labels, as written; the Host reports them with its presence.
     pub labels: Vec<String>,
@@ -441,19 +441,19 @@ pub struct Host {
     pub network_credentials: Vec<(String, Secret)>,
     /// File Volumes this host maps, by Volume ID.
     pub volumes: BTreeMap<String, PathBuf>,
-    /// Repositories, by Workspace ID, that receive each delivered Task as its Session branch.
+    /// Repositories, by Workspace ID, that receive each delivered Run as its Session branch.
     /// A Host of this file's own Control Plane has them, and the supervisor imports with the local
     /// operator credential; a remote Host has them with its `operator-token`.
     pub session_branches: crate::delivery_branches::Repositories,
     /// Remote Workspaces this Host of the file's own Control Plane serves, which `supertag up`
     /// checks exist there.
     pub remote_workspaces: Vec<String>,
-    /// `environment: local-vm`: every lane runs Tasks in a container on this machine.
+    /// `environment: local-vm`: every lane runs Runs in a container on this machine.
     pub local_vm: bool,
 }
-/// The largest concurrency a Worker Host may declare: Task Attempts at once across its harnesses.
+/// The largest concurrency a Worker Host may declare: Attempts at once across its harnesses.
 pub const MAX_CONCURRENCY: u32 = 16;
-/// A Task Attempt may run for 60 minutes unless its host service says otherwise.
+/// An Attempt may run for 60 minutes unless its host service says otherwise.
 pub const DEFAULT_ATTEMPT_TIMEOUT_SECONDS: u64 = 60 * 60;
 /// The longest Attempt time limit a host service may declare: one day.
 pub const MAX_ATTEMPT_TIMEOUT_SECONDS: u64 = 24 * 60 * 60;
@@ -802,7 +802,7 @@ pub(crate) fn parse(
             None => false,
             Some("local-vm") => true,
             Some(other) => anyhow::bail!(
-                "host {name}: environment {other:?} is unknown; use local-vm, or leave it unset to run Tasks on the host"
+                "host {name}: environment {other:?} is unknown; use local-vm, or leave it unset to run Runs on the host"
             ),
         };
         if local_vm {
@@ -1861,7 +1861,7 @@ secrets:
         )
         .unwrap();
         let shared = c.hosts.iter().find(|h| h.name == "shared").unwrap();
-        // Three Task Attempts at once across the harnesses, at most one of them Cursor's.
+        // Three Attempts at once across the harnesses, at most one of them Cursor's.
         assert_eq!(shared.concurrency, 3);
         assert_eq!(shared.harness_limits, [None, Some(1), None]);
         let kinds = shared

@@ -17,9 +17,9 @@ fn request(operation: &str) -> StartWorkSessionRequest {
         ..Default::default()
     }
 }
-fn outcome(attempt: &InspectAttemptRequest) -> FinishTaskRequest {
-    FinishTaskRequest {
-        task_id: attempt.task_id.clone(),
+fn outcome(attempt: &InspectAttemptRequest) -> FinishRunRequest {
+    FinishRunRequest {
+        run_id: attempt.run_id.clone(),
         attempt_id: attempt.attempt_id.clone(),
         lease_token: attempt.lease_token.clone(),
         succeeded: true,
@@ -27,11 +27,11 @@ fn outcome(attempt: &InspectAttemptRequest) -> FinishTaskRequest {
         ..Default::default()
     }
 }
-async fn submit(store: &Store, tag: &str, session: &str) -> Task {
+async fn submit(store: &Store, tag: &str, session: &str) -> Run {
     store
-        .submit_task(
+        .submit_run(
             OPERATOR,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 output_policy: None,
                 execution_limits: None,
                 tag_id: tag.into(),
@@ -44,26 +44,26 @@ async fn submit(store: &Store, tag: &str, session: &str) -> Task {
         .await
         .unwrap()
 }
-async fn claim(store: &Store, host: &HostAuthority) -> (Task, InspectAttemptRequest) {
+async fn claim(store: &Store, host: &HostAuthority) -> (Run, InspectAttemptRequest) {
     let assignment = store
-        .claim_task(host, &Uuid::new_v4().to_string())
+        .claim_run(host, &Uuid::new_v4().to_string())
         .await
         .unwrap()
         .unwrap();
-    let task = assignment.task.unwrap();
+    let run = assignment.run.unwrap();
     let attempt = InspectAttemptRequest {
-        task_id: task.task_id.clone(),
+        run_id: run.run_id.clone(),
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     };
-    (task, attempt)
+    (run, attempt)
 }
 async fn start(store: &Store, host: &HostAuthority, attempt: &InspectAttemptRequest) {
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -72,8 +72,8 @@ async fn start(store: &Store, host: &HostAuthority, attempt: &InspectAttemptRequ
         .unwrap();
 }
 async fn claim_start(store: &Store, host: &HostAuthority, expected: &str) -> InspectAttemptRequest {
-    let (task, attempt) = claim(store, host).await;
-    assert_eq!(task.task_id, expected);
+    let (run, attempt) = claim(store, host).await;
+    assert_eq!(run.run_id, expected);
     start(store, host, &attempt).await;
     attempt
 }
@@ -108,9 +108,9 @@ async fn contract(url: String) {
     // No operator-controlled Session ID can masquerade as an internal child.
     assert!(matches!(
         store
-            .submit_task(
+            .submit_run(
                 OPERATOR,
-                &SubmitTaskRequest {
+                &SubmitRunRequest {
                     output_policy: None,
                     execution_limits: None,
                     tag_id: "owner".into(),
@@ -158,7 +158,7 @@ async fn contract(url: String) {
         .await
         .unwrap();
     let sender = submit(&store, "sender", "ordinary").await;
-    let sender_attempt = claim_start(&store, &host, &sender.task_id).await;
+    let sender_attempt = claim_start(&store, &host, &sender.run_id).await;
     store
         .send_attempt_tag_message(
             &supertag_control_plane::AttemptAccess::new(&host, &sender_attempt),
@@ -175,7 +175,7 @@ async fn contract(url: String) {
         .await
         .unwrap();
     store
-        .finish_task(&host, &outcome(&sender_attempt))
+        .finish_run(&host, &outcome(&sender_attempt))
         .await
         .unwrap();
     // A note wakes its recipient after the Mailbox debounce.
@@ -194,13 +194,13 @@ async fn contract(url: String) {
         Err(StoreError::PermissionDenied)
     ));
     store
-        .finish_task(&host, &outcome(&mail_attempt))
+        .finish_run(&host, &outcome(&mail_attempt))
         .await
         .unwrap();
 
     // An expired native Attempt cannot create a new Work Session.
     let stale = submit(&store, "owner", "stale").await;
-    let stale_attempt = claim_start(&store, &host, &stale.task_id).await;
+    let stale_attempt = claim_start(&store, &host, &stale.run_id).await;
     clock.fetch_add(31_000, Ordering::SeqCst);
     assert!(matches!(
         store
@@ -212,14 +212,14 @@ async fn contract(url: String) {
         Err(StoreError::FailedPrecondition(_))
     ));
     store
-        .finish_task(&host, &outcome(&stale_attempt))
+        .finish_run(&host, &outcome(&stale_attempt))
         .await
         .unwrap();
     store
         .resolve_attempt(
             OPERATOR,
             &ResolveAttemptRequest {
-                task_id: stale.task_id,
+                run_id: stale.run_id,
                 attempt_id: stale_attempt.attempt_id,
                 operation_id: "resolve-stale".into(),
                 decision: AttemptDecision::Failed as i32,
@@ -231,7 +231,7 @@ async fn contract(url: String) {
         .unwrap();
 
     let first = submit(&store, "owner", "parent").await;
-    let first_attempt = claim_start(&store, &host, &first.task_id).await;
+    let first_attempt = claim_start(&store, &host, &first.run_id).await;
     assert!(matches!(
         store
             .start_work_session(
@@ -308,19 +308,19 @@ async fn contract(url: String) {
         children[0].work_session_id
     );
     store
-        .finish_task(&host, &outcome(&first_attempt))
+        .finish_run(&host, &outcome(&first_attempt))
         .await
         .unwrap();
     let mut running = vec![];
     for child in children.iter().take(5) {
-        let attempt = claim_start(&store, &other, &child.latest_task_id).await;
+        let attempt = claim_start(&store, &other, &child.latest_run_id).await;
         running.push(attempt);
     }
     assert_eq!(running.len(), 5);
     for attempt in &running {
         assert_eq!(
-            store.get_task(&attempt.task_id).await.unwrap().state(),
-            TaskState::Running
+            store.get_run(&attempt.run_id).await.unwrap().state(),
+            RunState::Running
         );
     }
     store.close().await;

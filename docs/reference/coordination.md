@@ -6,7 +6,7 @@ This page is the exact contract behind SuperTag's [Project](glossary.md#project)
 
 A **Project** is an outcome a [Tag](glossary.md#tag) owns, with a budget, a deadline and a
 status. A **Tag** is a persistent, proactive, multiplayer AI actor with its own identity, responsibilities, permissions, and work history. A
-**Session** is one thread of that Tag's work, and a **Task** is one turn of a Session. A **Team**
+**Session** is one thread of that Tag's work, and a **Run** is one turn of a Session. A **Team**
 is a group of member Tags and people. A Tag's **Mailbox** is its inbox for messages from other Tags, and
 a Team's **Workstream** is its shared record of posts.
 
@@ -19,7 +19,7 @@ progress](../guides/project-overview.md), and [Respond to budget and operator
 requests](../guides/project-decisions.md).
 
 Other terms used here are defined in the glossary: [Role](glossary.md#role),
-[Task Attempt](glossary.md#task-attempt), [Permission Set](glossary.md#permission-set),
+[Attempt](glossary.md#attempt), [Permission Set](glossary.md#permission-set),
 [Control Plane](glossary.md#control-plane), [Gateway](glossary.md#gateway),
 [Surface Account](glossary.md#surface-account), [Worker Host](glossary.md#worker-host),
 [harness adapter](glossary.md#harness-adapter), and [Workspace](glossary.md#workspace).
@@ -28,12 +28,12 @@ Other terms used here are defined in the glossary: [Role](glossary.md#role),
 
 Three rules cover every exchange in SuperTag.
 
-1. **Delivery is a Task.** A person's message, a work Session's result, a Mailbox message, an
-   answer and an approval decision all arrive the same way: as the next Task of one Session of
-   the recipient Tag, carrying who it is from. A Workstream post starts no Task; members see it
+1. **Delivery is a Run.** A person's message, a work Session's result, a Mailbox message, an
+   answer and an approval decision all arrive the same way: as the next Run of one Session of
+   the recipient Tag, carrying who it is from. A Workstream post starts no Run; members see it
    at the start of their next inbox turn.
-2. **One wait state.** A Task ends done or waiting. `ask` waits on an answer; a gated action waits
-   on an approval. The reply arrives as that Session's next Task.
+2. **One wait state.** A Run ends done or waiting. `ask` waits on an answer; a gated action waits
+   on an approval. The reply arrives as that Session's next Run.
 3. **One address rule.** A work Session may address only the Session that started it. A
    Project's conversation may address the work Sessions it started and its own Tag's inbox,
    with `ask_tag`. Only a Tag's inbox turns and its conversations with people reach other Tags:
@@ -91,7 +91,7 @@ Project, in every Session, draws on the Project's one budget pool.
   [a Workspace of its own](#a-projects-workspace).
 - Creating a Project starts it: the Control Plane queues the first turn of its conversation in
   the same step. Every refusal is an error, and nothing is stored. A turn that no Worker Host can
-  take waits; `supertag placement explain TASK_ID` says why. See [Waiting turns](#waiting-turns).
+  take waits; `supertag placement explain RUN_ID` says why. See [Waiting turns](#waiting-turns).
 - `--operation-id` makes a retry return the first result instead of creating twice.
 - Retrying the same definition returns the existing record with its current status. A different
   definition with the same ID is refused.
@@ -121,8 +121,8 @@ commands. `runtimeActions` is the Project's ceiling for them.
 - Omitted, it defaults to the actions the owner Tag's Permission Sets allow: the union across the
   sets it holds itself and its active Roles, resolved once at creation and stored. Later Permission Set changes do not rewrite
   it.
-- A Project created from a thread gets the invoking Task's runtime actions, and its turns keep
-  that Task's approval requirements.
+- A Project created from a thread gets the invoking Run's runtime actions, and its turns keep
+  that Run's approval requirements.
 - An operator's explicit list only narrows. SuperTag drops an action the owner's Permission Sets
   do not allow and returns a warning naming it.
 - Every turn of the Project, in the owner's conversation and in each work Session, runs with
@@ -158,7 +158,7 @@ supertag project set-instructions handbook --clear
 - Whoever creates the Project may set them. Afterwards only an operator changes them, and not
   on a completed or cancelled Project. A Project created with `/goal` starts with none.
 - A change adds one to the Project's revision and is recorded in the audit log.
-- A Task that is already at SuperTag's size limit for one turn cannot carry them. That turn is
+- A Run that is already at SuperTag's size limit for one turn cannot carry them. That turn is
   told the Project's instructions were left out, and to say so in its reply.
 
 Instructions are what an operator tells the Project. What the Project learns as it works goes in
@@ -166,7 +166,7 @@ its [context](#project-context), a folder of files its Sessions read.
 
 ### A Project's Workspace
 
-A [Workspace](resource-model.md#workspaces) is a named repository that Tasks work in. A Project
+A [Workspace](resource-model.md#workspaces) is a named repository that Runs work in. A Project
 works in its owner Tag's Workspace unless it names one of its own:
 
 ```sh
@@ -179,17 +179,17 @@ supertag project create handbook --owner writer --workspace docs --workspace-ref
 | `--workspace WORKSPACE` | The Workspace the Project's conversation and its work Sessions work in |
 | `--workspace-ref BRANCH` | For a local Workspace: the branch each new Session starts from |
 | `--workspace-base COMMIT` | For a local Workspace: the full commit every Session starts from, in place of a branch |
-| `--workspace-reference WORKSPACE` | Another Workspace the Project's Tasks read, checked out read-only; may be repeated |
+| `--workspace-reference WORKSPACE` | Another Workspace the Project's Runs read, checked out read-only; may be repeated |
 
 - The fields and their rules are the ones a Tag's `spec.workspace` has, without `mcp` and
   Workspace Volume copies: those stay on the Tag.
 - Every turn of the conversation and every work Session beneath the Project is checked out,
   delivered and landed in the Project's Workspace. Only a Worker Host that serves it, and maps or
-  reads every reference, takes those Tasks. The owner Tag's other Sessions keep the Tag's
+  reads every reference, takes those Runs. The owner Tag's other Sessions keep the Tag's
   Workspace.
 - Permissions do not change: the Project's turns run with the owner Tag's Permission Sets,
   narrowed by the Project's [runtime actions](#project-runtime-actions).
-- Only an operator names a Workspace, because it widens what the Tag's Tasks can touch. A
+- Only an operator names a Workspace, because it widens what the Tag's Runs can touch. A
   Project created with `/goal` or by a client always uses the Tag's.
 - Creation is refused when no Worker Host bound to the owner Tag serves the Workspace and
   everything it references. The refusal names the Workspace.
@@ -203,9 +203,9 @@ supertag project create handbook --owner writer --workspace docs --workspace-ref
 The Project's **home thread** is where its conversation runs and replies. The Control Plane
 picks it in this order:
 
-1. the verified surface Task an operator set as the Project's notification Task;
-2. the surface Task that created the Project;
-3. the Control Plane's default operator notification Task.
+1. the verified surface Run an operator set as the Project's notification Run;
+2. the surface Run that created the Project;
+3. the Control Plane's default operator notification Run.
 
 Without any of these, the Project has no home thread; direct it from the CLI.
 
@@ -231,7 +231,7 @@ Every turn of the conversation gets the same coordination tools, whatever delive
 person's message, a report, a notice, a resume, a wake, or an answer. The trigger only says what
 arrived and for whom.
 
-Each delivery is one Task. The Control Plane allows one due turn per Session, so a Project's
+Each delivery is one Run. The Control Plane allows one due turn per Session, so a Project's
 conversation is a serial actor: a second trigger during a running turn waits and is delivered
 next. Each trigger delivers once: a repeated decision, answer, or notice, or a restart, queues no
 second turn. A turn that isn't a message acts for the person whose conversation it is, else for
@@ -240,7 +240,7 @@ the person who created the Project.
 ### Operator messages
 
 A message delivers the next turn of the conversation, attributed to the operator. Send it as a
-turn to the owner in the Project's Session with `supertag task submit`; see
+turn to the owner in the Project's Session with `supertag run submit`; see
 [Control Plane API](control-plane-api.md#operator-services).
 
 In a Slack home thread, a plain reply also delivers the next turn. `@SuperTag approve`
@@ -266,7 +266,7 @@ any open Project with an operator's assessment.
 ### Asking a person
 
 A Project's turn calls `ask {text}` with one concise question, then ends its turn. The
-Task ends waiting. The question reaches the person in the home thread and as a `question` item
+Run ends waiting. The question reaches the person in the home thread and as a `question` item
 in the operator inbox. An answer from `supertag question answer` or from the home
 thread becomes the conversation's next turn. The same tool in a work Session asks the Session that started it.
 
@@ -281,8 +281,8 @@ A Project's turn starts work with `start_session {title, instruction, harness?}`
   inbox turn messages the other Tag.
 - It runs on any Worker Host bound to the Tag, including hosts enrolled with a host Auth Key's
   `--work-sessions-of TAG`, which run the Tag's work Sessions and nothing else of it.
-- The work Session works in the Workspace of the Task that started it. Edits go to that
-  Session's one branch, and each later Task of the Session commits on top of them.
+- The work Session works in the Workspace of the Run that started it. Edits go to that
+  Session's one branch, and each later Run of the Session commits on top of them.
 - `harness` names a built-in harness for the work Session: `codex`, `claude-code`,
   `openai-agents`, `opencode`, or `cursor`. Without it, the work Session runs its Tag's harness.
   The work Session keeps that harness for its whole life, including when it is continued, and
@@ -319,8 +319,8 @@ asks the person. Every report turn may also close the work Session it reports wi
 The Tag's inbox also lists its running work Sessions with each title, Project, branch, and
 reported changed paths. An inbox turn can relay relevant messages with `continue_session`.
 The relay identifies its source and grants no authority. A withdrawn offer runs as the queued
-follow-up Task. Cursor and OpenCode queue the follow-up because they do not accept live input.
-An operator can offer input to a running Task with `supertag task input TASK_ID TEXT` or press
+follow-up Run. Cursor and OpenCode queue the follow-up because they do not accept live input.
+An operator can offer input to a running Run with `supertag run input RUN_ID TEXT` or press
 `s` on a running work Session in the terminal UI. The input receipt shows its delivery state.
 
 A work Session that another Tag started for a Project before the upgrade that removed
@@ -357,10 +357,10 @@ when:
 
 - the Tag calls `close_session` because the work is done. Closing lands the work Session's changes
   where its Workspace merges finished work Sessions, and the close stands: when a merge conflicts
-  or fails the Workspace's check, the follow-up Task's fix merges again by itself, with no report
+  or fails the Workspace's check, the follow-up Run's fix merges again by itself, with no report
   turn and no second close. A Project's owner hears once, when the work Session lands or waits
   for a person. `discard: true` closes it without landing them, for work the Tag reviewed and
-  rejected. A discard also takes back an earlier close to land: it cancels any follow-up Task,
+  rejected. A discard also takes back an earlier close to land: it cancels any follow-up Run,
   queued or running, and records when it was discarded;
 - an operator runs `supertag session close ID`, or `supertag session close ID --discard` to close
   it without landing;
@@ -388,7 +388,7 @@ the parent Tag and no parent Session.
 A Tag can let its work Sessions use any harness offered by a bound Worker Host. Set
 `spec.workSessionHarness: any` in its manifest, or pass `--work-session-harness any` when
 configuring the Tag with `supertag tag put`. An unnamed work
-Session starts without a harness and takes the claiming host's harness on its first Task Attempt.
+Session starts without a harness and takes the claiming host's harness on its first Attempt.
 Later turns keep that harness. A harness named when starting a work Session takes precedence.
 The empty setting runs unnamed work Sessions on the Tag's own harness.
 
@@ -445,10 +445,10 @@ Statuses are `working`, `blocked`, `limited`, `ready_for_review`, `completed` an
 - An owner stops at `ready_for_review` instead when the statement asks for a person's review, and
   an operator approves it or sends changes with `project review`.
 - A Project created with `--ongoing` is a continuing responsibility. Only an operator ends it.
-- Completion admits no new turns. The exact Task Attempt that completed the Project may finish
+- Completion admits no new turns. The exact Attempt that completed the Project may finish
   its reply and clean up.
 - Pending approval requests of the Project expire.
-- Queued and waiting Tasks in the Project's Sessions are cancelled, each with a recorded reason.
+- Queued and waiting Runs in the Project's Sessions are cancelled, each with a recorded reason.
 
 The Control Plane settles these leftovers right after completion or cancellation, and again on its
 regular sweep.
@@ -461,7 +461,7 @@ regular sweep.
   `@SuperTag pause` and `@SuperTag resume` in the home thread. No coordination tool
   pauses, so no Tag can.
 - A pause records `pausedAt` and leaves `status` unchanged. While it is set, no turn of any of the
-  Project's Sessions starts: deliveries stay pending rather than failing. Running Task Attempts
+  Project's Sessions starts: deliveries stay pending rather than failing. Running Attempts
   keep their authority and settle normally.
 - [Halting a Team](#teams) pauses the open Projects of its member Tags and of the member Tags
   of the Teams under it, and resuming it unpauses them.
@@ -476,13 +476,13 @@ regular sweep.
 - `cancelled` is terminal. Later status, deadline and budget updates fail, and no new turn, wake
   or limit warning follows.
 - The Project records its cancellation time and optional reason. The revision increments once.
-- Every queued, claimed, running, or uncertain Task in the Project's Sessions is cancelled, and
-  running Task Attempts stop.
+- Every queued, claimed, running, or uncertain Run in the Project's Sessions is cancelled, and
+  running Attempts stop.
 - Its [Schedules](#schedules) are cancelled. A Trigger that names the Project stays, shows
   `project_closed`, and refuses each event with the reason; see
   [Triggers that name a Project](resource-model.md#triggers-that-name-a-project). The same holds
   when a Project completes.
-- Cancellation needs no revision. Cancelling a cancelled Project succeeds and cancels any Task
+- Cancellation needs no revision. Cancelling a cancelled Project succeeds and cancels any Run
   still open. Cancelling a completed Project fails with
   `failed_precondition`.
 
@@ -500,7 +500,7 @@ regular sweep.
 ### The budget pool
 
 A Project with a budget in a currency has one pool, and every turn beneath it draws on the
-same pool: the conversation's turns and every work Session's Tasks, however deep.
+same pool: the conversation's turns and every work Session's Runs, however deep.
 
 - Each turn is admitted with `maxReportedCost` capped at the limit less the Project's reported
   spend. A turn that asked for less keeps its own smaller ceiling.
@@ -511,7 +511,7 @@ same pool: the conversation's turns and every work Session's Tasks, however deep
   that raises the limit.
 - A finished work Session's report turn is still admitted below 5%, capped at what remains, so
   the owner hears the result. With nothing left, it stops on its first model call.
-- Reported spend is the sum of the latest provider-reported cost of each Task Attempt in the
+- Reported spend is the sum of the latest provider-reported cost of each Attempt in the
   Project's Sessions, in the Project's currency. The Control Plane recomputes it from
   persisted usage evidence on its regular sweep, so it survives restarts.
 - Codex costs are estimates from token usage and model prices, so the total can differ from
@@ -519,7 +519,7 @@ same pool: the conversation's turns and every work Session's Tasks, however deep
 
 A conversation outside a Project has a pool of the same shape for each turn: that turn's
 reported token and cost limits, shared with the work Sessions it starts or continues. See
-[how work Sessions share a budget](../concepts/tasks.md#how-work-sessions-share-a-budget).
+[how work Sessions share a budget](../concepts/runs.md#how-work-sessions-share-a-budget).
 
 ### Monetary budgets
 
@@ -533,19 +533,19 @@ total. See [execution limits](worker.md#execution-limits).
 | Reported spend | Effect |
 | --- | --- |
 | Reaches 80% of the limit | One `project_budget_threshold` warning, delivered to the conversation and the operator inbox |
-| Reaches the limit | New turns are refused; running Task Attempts finish, then the Project becomes `limited` |
+| Reaches the limit | New turns are refused; running Attempts finish, then the Project becomes `limited` |
 
-Running Task Attempts keep their authority when the pool runs out, and their eventual cost counts
+Running Attempts keep their authority when the pool runs out, and their eventual cost counts
 toward reported spend even above the limit. `supertag describe project ID` shows the overrun.
 The Project becomes `limited` once they have all settled, and only a raised budget or a moved
 deadline leaves that status.
 
-A Task Attempt that finished without reporting cost counts as unknown, not zero. The overview's
-`pool` counts those Task Attempts in `unknown_cost_attempts`: actual spend may be higher than the
+An Attempt that finished without reporting cost counts as unknown, not zero. The overview's
+`pool` counts those Attempts in `unknown_cost_attempts`: actual spend may be higher than the
 reported total.
 
 For example, a Project has `budgetLimitMinor` 300000 and `budgetCurrency` `USD`, a $3,000 cap.
-At $2,400 reported the operator receives one warning. At $3,000 new turns stop while running Task
+At $2,400 reported the operator receives one warning. At $3,000 new turns stop while running
 Attempts finish. If they finish at $3,080, the Project shows an $80 overrun and status
 `limited`. Raising the limit to 400000 returns it to `working`.
 
@@ -574,7 +574,7 @@ deadline, or from the Project's creation, to the deadline itself.
 | A quarter of the window left | One `project_deadline_approaching` warning |
 | 1 hour before | One `project_deadline_approaching` warning |
 | At the deadline | New turns are refused; one `deadline_passed` notice |
-| After the grace period | Running Task Attempts lose authority and stop |
+| After the grace period | Running Attempts lose authority and stop |
 
 A warning whose time had already passed when the deadline was set is skipped, and warnings at the
 same offset count once. Each warning states the time left in readable units, such as "about 15
@@ -589,7 +589,7 @@ minutes left".
 
 The grace period is 15 minutes, capped at a quarter of the window and never less than 1 minute. A
 deadline that had already passed when it was set keeps the full 15 minutes. During the grace
-period running Task Attempts keep their authority and may finish, and the owner may still complete
+period running Attempts keep their authority and may finish, and the owner may still complete
 the Project with evidence.
 
 Each warning and the deadline passing reach the conversation as a notice and the operator inbox as
@@ -600,7 +600,7 @@ deadline may replace one that passed; normal delivery resumes, the owner receive
 the old and new deadline, and warnings are raised again against a window that starts at the move.
 
 When the deadline's grace period ends, or the Project is completed or cancelled, the Control
-Plane cancels the Project's open Tasks, and their running Task Attempts stop.
+Plane cancels the Project's open Runs, and their running Attempts stop.
 
 ## Coordination tools
 
@@ -612,7 +612,7 @@ yet give them a tool set distinct from the root actor's. The Codex adapter and t
 Cursor, and OpenCode adapters offer the same tools; a custom harness adapter calls the matching
 services its Worklet serves.
 
-Which tools a Task gets depends on the kind of turn it is. SuperTag refuses a direct call to a
+Which tools a Run gets depends on the kind of turn it is. SuperTag refuses a direct call to a
 tool the turn does not get; it does not only leave it out of the list.
 
 | Turn | Tools |
@@ -662,9 +662,9 @@ when the Tag makes the call; see [Approval requests](#approval-requests). The [a
 | Tool | Input | Effect |
 | --- | --- | --- |
 | `start_session` | `title` (up to 120 characters), `instruction` (up to 8,000), optional `harness` | Starts a work Session of the Tag; see [Work Sessions](#work-sessions) |
-| `continue_session` | `sessionId`, `message` (up to 8,000 characters) | Offers the message to a running Codex or Claude Code Task (`steered`); otherwise queues the next Task (`queued`) |
+| `continue_session` | `sessionId`, `message` (up to 8,000 characters) | Offers the message to a running Codex or Claude Code Run (`steered`); otherwise queues the next Run (`queued`) |
 | `close_session` | `sessionId`, optional `discard` | Closes one of the Tag's work Sessions, which lands its changes where its Workspace merges finished work Sessions, unless `discard` is true, and stops it counting toward the [limit](#open-work-sessions). In a conversation, a report turn closes only the work Session it reports |
-| `ask` | `text` (up to 16,000 characters; 2,000 in a work Session) | Ends the Task waiting on a person's answer |
+| `ask` | `text` (up to 16,000 characters; 2,000 in a work Session) | Ends the Run waiting on a person's answer |
 | `report_project` | `status` (`ready_for_review`, `completed`, or `blocked`; not `completed` for an ongoing Project), `summary` (up to 16,000 characters) | When the turn ends, sets the Project's status; the summary becomes the turn's result, and the Project records it with the Session's delivered commit and branch |
 | `ask_tag` | `text` (up to 8,000 characters) | Asks the Project's own Tag; the inbox answer is the Project's next turn. See [Asking the Tag](#asking-the-tag) |
 | `send_message` | `to`, `text` (up to 8,000 characters), optional `replyTo` (the ID of the message it answers) or commit review; or, in an inbox turn, `project` and `text` | Delivers a message to another Tag's Mailbox, or answers one of the Tag's Projects |
@@ -677,8 +677,8 @@ when the Tag makes the call; see [Approval requests](#approval-requests). The [a
 | `search_sessions` | `query` (1–200 characters), `limit` (1–20) | Finds completed turns of visible Sessions whose request or result contains the query |
 | `read_session` | `sessionId`, `limit` (1–20), `before` | Reads one page of a visible Session's finished turns, oldest first; the first page also carries the Session's [summary](#session-summaries) |
 | `set_session_summary` | `text` (1–4,000 characters) | Replaces the turn's own Session's [summary](#session-summaries) |
-| `read_turn` | `taskId`, `limit` (1–100, default 50), `after` | Reads one page of what happened during a visible finished turn: the Tag's messages, its activity, and its progress, in order. Says whether the turn has a trace |
-| `read_trace` | `taskId`, `limit` (1–50, default 20), `after`, optional `attemptId`, `trajectoryId` | Reads a range of the steps of a visible finished turn's [trace](control-plane.md#turn-traces): the reasoning, each tool call with its input and output, and what the harness said. See [Reading a turn's trace](#reading-a-turns-trace) |
+| `read_turn` | `runId`, `limit` (1–100, default 50), `after` | Reads one page of what happened during a visible finished turn: the Tag's messages, its activity, and its progress, in order. Says whether the turn has a trace |
+| `read_trace` | `runId`, `limit` (1–50, default 20), `after`, optional `attemptId`, `trajectoryId` | Reads a range of the steps of a visible finished turn's [trace](control-plane.md#turn-traces): the reasoning, each tool call with its input and output, and what the harness said. See [Reading a turn's trace](#reading-a-turns-trace) |
 | `search_traces` | `query` (1–200 characters), optional `sessionId`, `harness`, `since`, `until`, `limit` (1–50, default 20), `before` | Finds steps in the traces `read_trace` reads that hold every word of the query, most recent first. See [Searching traces](#searching-traces) |
 | `list_projects` | `limit` (1–20), `offset` | Lists the Tag's open Projects it may see |
 | `read_project` | optional `projectId` | Reads a Project's status, limits, budget pool, and Sessions: where each stands, its landing, its summary, and its delivered commit and branch. One call answers "where are we?" |
@@ -718,7 +718,7 @@ harness ran the turn, so a Tag on Claude Code reads a Codex turn the same way.
   Another Tag's trace is never readable.
 - A range is the steps after step `after`, at most `limit` of them (1–50, default 20). When later
   steps remain, the response carries `nextAfter`; pass it as `after`.
-- It reads the trace of the turn's latest Task Attempt that stored one. `attemptId` names another.
+- It reads the trace of the turn's latest Attempt that stored one. `attemptId` names another.
 - The response carries `stepCount`, the `steps` as ATIF step objects, and the `harness` and
   `format` of the trace. `subagents` lists the subagent trajectories the trace embeds; pass one's
   `trajectoryId` to read its steps in place of the turn's own.
@@ -772,10 +772,10 @@ a command it ran, a file it touched, an error it saw. It searches the Control Pl
 - A step is indexed by its message, its reasoning, its tool calls' names and arguments, and the
   first 512 bytes of its tool output, after credentials were hidden. A match deep inside a long
   output is not found.
-- Each hit carries its `sessionId`, `taskId`, `attemptId`, `step`, `source`, `harness`, when it
+- Each hit carries its `sessionId`, `runId`, `attemptId`, `step`, `source`, `harness`, when it
   was indexed (`at`), and a `snippet` of at most 240 bytes. A hit inside a subagent carries its
   `trajectoryId`.
-- To read a hit, call `read_trace` with its `taskId` and `attemptId`, the number before its
+- To read a hit, call `read_trace` with its `runId` and `attemptId`, the number before its
   `step` as `after`, `limit` 1, and its `trajectoryId` when it has one.
 - Hits come most recent first, 20 a page and at most 50. When older hits remain, the response
   carries `nextBefore`; pass it as `before`.
@@ -787,7 +787,7 @@ a command it ran, a file it touched, an error it saw. It searches the Control Pl
   "hits": [
     {
       "sessionId": "conversation/earlier",
-      "taskId": "7d0c…",
+      "runId": "7d0c…",
       "attemptId": "0f6c…",
       "step": 7,
       "source": "agent",
@@ -825,8 +825,8 @@ portfolio is state, not instructions. Its Projects are bounded to about 3,800 ch
 - `read_turn` returns one finished turn's events, each with its sequence, its kind (`message`,
   `activity`, `progress`, or `tool_decision`), and its text (up to 4,000 characters). It reads turns of the same
   Sessions `read_session` does, the turn's own Session included. Pass a page's `nextAfter` as
-  `after` for the next page. Take a `taskId` from `read_session`, `search_sessions`, or the
-  Session's recap. When the turn stored a trace, the page also carries `trace`: the Task Attempt
+  `after` for the next page. Take a `runId` from `read_session`, `search_sessions`, or the
+  Session's recap. When the turn stored a trace, the page also carries `trace`: the Attempt
   it belongs to, whether `read_trace` can read it (`readable`), and its `stepCount`.
 - `read_project` without `projectId` reads the Project this turn works for. A Project's
   own turn reads only its own Project; another turn reads a Project the Tag owns whose
@@ -854,7 +854,7 @@ produced, so it can decide which to read, continue, or close. Each entry carries
 | `waitingOn`, `waitingFor` | For a waiting Session: `person` (its question), `approval` (an approval its turn asked for), or `tag` (a work Session's question to the Session that started it), and the question or approval, up to 500 characters |
 | `closedReason` | Why a work Session closed, or `completed` or `cancelled` for a Project |
 | `mayContinue`, `mayClose` | For a work Session: whether this turn may call `continue_session` and `close_session` on it now. The calls still check spend and the per-turn limit |
-| `harness` | The harness of its latest Task, such as `codex` |
+| `harness` | The harness of its latest Run, such as `codex` |
 | `deliveries` | Its latest delivered commit: the Workspace, the branch, the commit, when, and its `landing`, such as `merged into main` |
 | `lastInteractionAt` | Its last activity |
 | `summary` | Its [summary](#session-summaries), up to 600 characters; `read_session` returns all of it |
@@ -912,7 +912,7 @@ recap, and has its Session's audience.
   turn and harness that wrote it and when. Only a summary that a turn of the same audience wrote
   is carried.
 - `read_session` returns the summary on its first page as `summary`: its `text`; its `reason`
-  (`tool`, `report`, `project`, or `built`); and the `taskId` and `writtenAt` of the turn that
+  (`tool`, `report`, `project`, or `built`); and the `runId` and `writtenAt` of the turn that
   wrote it. When no turn wrote one, the reason is `built`: SuperTag builds the text from the
   Session's record when it is read: the work Session's title or the Project's outcome and
   status, how many turns finished and whether one is in progress, a question it waits on, the
@@ -922,7 +922,7 @@ recap, and has its Session's audience.
 
 ### Delivered work
 
-When a Task with a Workspace ends, the Worklet delivers what changed in its checkout as one new
+When a Run with a Workspace ends, the Worklet delivers what changed in its checkout as one new
 commit on the Session's branch, `supertag/session/HASH`. Commits the harness made in its checkout
 are not delivered, so their IDs never exist in the repository. The Tag is told so, and reads its
 delivered work from what SuperTag recorded:
@@ -970,7 +970,7 @@ schedule(note: "Summarize open work", every: "0 9 * * MON", timeZone: "Europe/Be
   would go. That Session may lack the earlier context, so the note should say what to do and why.
 - A Schedule in a surface thread replies in that thread.
 
-When a Schedule is due, the Control Plane queues an ordinary Task for the Tag. It never starts a
+When a Schedule is due, the Control Plane queues an ordinary Run for the Tag. It never starts a
 run itself: the Session runs one turn at a time, in order, and the Tag's current Permission Sets
 apply. The turn's prompt says why the Tag was woken; the conversation shows only the Tag's reply,
 with a "Scheduled" caption, and nothing while the turn runs: no message, no typing indicator, and
@@ -1137,7 +1137,7 @@ Each harness keeps its [memory](#memory) this way:
   Each turn is told where the folder is, with the first 200 lines or 25 KB of `MEMORY.md` as the
   turn started; it reads any other file there when it needs it, and keeps the folder with its file
   tools. Those tools may always read and write the folder, even in a read-only turn such as the
-  daily review, and reach nothing more than the Task's actions allow: OpenCode's permissions add
+  daily review, and reach nothing more than the Run's actions allow: OpenCode's permissions add
   only the folder (as an outside directory it may read and edit), and Cursor's file tools,
   SuperTag's own, add it as one more root. A folder whose access the adapter can't confine, such as
   one that isn't private to the Worker Host's user, overlaps the Workspace, or has a wildcard
@@ -1148,7 +1148,7 @@ Each harness keeps its [memory](#memory) this way:
 `supertag describe tag` lists the copies Worker Hosts hold (`native_memory`), and
 `supertag delete memory --tag TAG` drops all of them: the Worker Hosts on this machine delete
 theirs at once, and every other host deletes its copies before it next runs one of the Tag's
-Tasks.
+Runs.
 
 ### Reading and deleting memory
 
@@ -1159,7 +1159,7 @@ folder, and the folder OpenCode and Cursor keep, each Markdown file but `MEMORY.
 with the title, description, and type its frontmatter names, and so is each line of `MEMORY.md`
 that links no file. In Codex's folder, each
 note it saved (`extensions/ad_hoc/notes/`) is a memory, and so is each bullet or paragraph of its
-summary (`memory_summary.md`). Codex's task groups (`MEMORY.md`), rollout summaries, and skills
+summary (`memory_summary.md`). Codex's run groups (`MEMORY.md`), rollout summaries, and skills
 are its own working files and are not listed. Each proposal is listed beside the store's own
 memories. Each record has:
 
@@ -1172,7 +1172,7 @@ memories. Each record has:
 | `trust` | `trusted` when the turn that last changed it may change the Tag's memory; `proposed-only` when that turn could only propose, such as a Work Session's own turn; unset when no recorded turn did. |
 | `status` | `owned`: the Tag's own memory. `proposed`: a change waiting for its store's daily review. |
 | `source` | The Worker Host, the file, the memory's place in it (`native_id`), and the store's revision. |
-| `source_task_id`, `source_session_id` | The turn that last changed it, when known. |
+| `source_run_id`, `source_session_id` | The turn that last changed it, when known. |
 | `content_hash` | The SHA-256 of its whole text. |
 
 The memory never passes through the Control Plane. Each Worker Host that `supertag up` runs
@@ -1245,7 +1245,7 @@ file tools, so the context never fills a prompt.
   (`--artifact-directory`, by default `artifacts` in its state directory), at
   `projects/PROJECT/context/current`. The Control Plane never holds or relays the files. It
   records only which Worker Host holds them: `context_host_id` in `supertag get project ID`.
-- **How a turn reads it.** Each turn gets its own copy, and its Task names that copy as one more
+- **How a turn reads it.** Each turn gets its own copy, and its Run names that copy as one more
   [Workspace copy](resource-model.md#workspace-volume-copies) beside the checkout: read-write
   for a turn that may change the context, read-only for any other. So Codex, Claude Code,
   OpenCode, and Cursor each read it with their own file tools, under the rules they already
@@ -1310,7 +1310,7 @@ stay_quiet(note: "CI is green on main; nothing changed since yesterday.")
 - **What it does.** The turn succeeds and nothing is posted to its thread or conversation. The
   conversation leaves it out, and it raises nothing unread. A reported Project status or a wait
   for approvals still posts.
-- **What stays.** The Task, its events, and its result, which is the note. `supertag describe task` shows `quiet: true`, and the Schedule still names it as its
+- **What stays.** The Run, its events, and its result, which is the note. `supertag describe run` shows `quiet: true`, and the Schedule still names it as its
   latest turn.
 
 **How a Tag's messages land.** The Control Plane counts a Tag's unprompted turns that had someone
@@ -1339,11 +1339,11 @@ reported Project status or a wait for approvals is never held.
 
 ### Identity and preconditions
 
-- Coordination calls are authenticated by a credential scoped to the active Task Attempt. The
-  Control Plane derives the acting Tag from that Task Attempt and never accepts a caller-supplied
+- Coordination calls are authenticated by a credential scoped to the active Attempt. The
+  Control Plane derives the acting Tag from that Attempt and never accepts a caller-supplied
   identity.
-- A Task cannot use that credential after its lease ends. A **lease** is the Control Plane's
-  time-limited claim that one Task Attempt is running.
+- A Run cannot use that credential after its lease ends. A **lease** is the Control Plane's
+  time-limited claim that one Attempt is running.
 - `to` on `send_message` and `post` takes a Tag's name or its ID. An
   active Tag's ID matches first; otherwise SuperTag uses the active Tag with that name. Active Tag
   names are unique.
@@ -1407,7 +1407,7 @@ as its inbox turn showed it and `to` is the Tag that sent it.
 
 - The reply is stored as a direct message and starts one turn in the asking Session at once,
   with no debounce and no inbox wake. The turn runs under the policy SuperTag accepted for the
-  Task that asked, for the same requester and audience, so a private conversation stays private.
+  Run that asked, for the same requester and audience, so a private conversation stays private.
   It waits behind a turn already running in that Session.
 - The turn shows the reply as another Tag's text, not a person's. Nobody is waiting on it, so it
   gets `stay_quiet`.
@@ -1426,7 +1426,7 @@ as its inbox turn showed it and `to` is the Tag that sent it.
 
 ### Limits
 
-- At most **3** messages per Task, `send_message` and `message_session` together. A fourth
+- At most **3** messages per Run, `send_message` and `message_session` together. A fourth
   returns 429.
 - A chain of messages may pass through at most **4** inbox turns. A message sent from an inbox turn
   carries one more hop than the messages that turn handled; above the limit the call returns 409
@@ -1439,21 +1439,21 @@ the recipient has no wake waiting already. Messages from people never count.
 
 | Limit | Default | Counted per |
 | --- | --- | --- |
-| Mutual wakes | 3 | Pair of Tags and originating Task, both directions |
+| Mutual wakes | 3 | Pair of Tags and originating Run, both directions |
 | Wakes of a Tag by other Tags | 20 | Woken Tag and clock hour |
 | Wakes by a Project's Tags | 60 | The sender's Project and clock hour |
 
-The originating Task is the sending Task, or for an inbox turn and its approval continuations,
-the Task that started the chain it continues. A Team overrides the limits with
-`spec.wakeLimits` (`mutualPerTask`, `perTagPerHour`, `perProjectPerHour`, each 0 to 1,000;
+The originating Run is the sending Run, or for an inbox turn and its approval continuations,
+the Run that started the chain it continues. A Team overrides the limits with
+`spec.wakeLimits` (`mutualPerRun`, `perTagPerHour`, `perProjectPerHour`, each 0 to 1,000;
 0 allows no wake). A message uses the limits of its sender's Workstream Team; otherwise the
 defaults apply.
 
 Over a limit, the message is stored and never dropped:
 
 - The message gets a deferred wake, due when the hour ends. For the
-  mutual limit it is due an hour later, or sooner when the originating Task ends: the transaction
-  that ends that Task releases it. A wake deferred after the originating Task ended waits the
+  mutual limit it is due an hour later, or sooner when the originating Run ends: the transaction
+  that ends that Run releases it. A wake deferred after the originating Run ended waits the
   hour. Its turn says why it waited.
 - The response's `wake_deferred` tells the sender why. It is empty when the message woke its
   recipient or joined a waiting turn.
@@ -1490,7 +1490,7 @@ for the next turn count toward neither the 64 nor the wake limits.
 ### Status and history
 
 A message's status is the status of the inbox turn that took it: `pending` until a turn takes
-it, then `handled` when that Task completed, or `failed` when it failed or was cancelled. The
+it, then `handled` when that Run completed, or `failed` when it failed or was cancelled. The
 Mailbox also lists the Workstream posts that address the Tag. Such a post is `pending` until a
 digest shows it to the Tag, then `handled`, and no turn holds it. A post addressed to several Tags
 has one status per addressee.
@@ -1518,7 +1518,7 @@ A Team's Workstream is its shared record of posts. Every member can read it, and
   several. A Tag in several Teams with no home Team named gets 409 saying so, and so does a Tag
   in none. A Project's conversation has no Workstream.
 - A post body holds 1 to 16,384 characters, and `to` names at most 20 Tags.
-- Posting the same text to the same Tags again in the same Task stores nothing new and returns
+- Posting the same text to the same Tags again in the same Run stores nothing new and returns
   the earlier post.
 - Posts carry information only. A post cannot approve, assign, accept or close anything.
 - `read_workstream` returns the newest posts, or the posts after `afterSequence`, oldest first.
@@ -1560,9 +1560,9 @@ Sessions and conversations with people. Projects name no Team.
 - `supertag team halt NAME` halts the Team and `supertag team resume NAME` resumes it;
   `UpdateTeamRequest.halted` does the same in the `Teams` service. A halt reaches
   [down the tree](#halts-and-the-tree): while `Team.halted_at_ms` is set, the member Tags of the
-  Team and of every Team under it start no Task Attempt. A claimed one is released, and a
-  running one is cancelled, its Task queued again once its Worker Host confirms it stopped. Their
-  queued Tasks wait with the placement requirement `team-halted`. Halting pauses each open
+  Team and of every Team under it start no Attempt. A claimed one is released, and a
+  running one is cancelled, its Run queued again once its Worker Host confirms it stopped. Their
+  queued Runs wait with the placement requirement `team-halted`. Halting pauses each open
   Project those Tags own and records which; resuming unpauses only those, so a Project an
   operator paused separately stays paused. Both are idempotent, raise the revision only when they
   change the Team, and are audited as `team.update`. Deleting a halted Team resumes it first. A
@@ -1582,7 +1582,7 @@ it messages only the members of its own Teams, and Tags that granted it a route.
 
 ### Halts and the tree
 
-A halt is a limit, and limits flow down the tree. A Tag starts no Task Attempt while any Team it
+A halt is a limit, and limits flow down the tree. A Tag starts no Attempt while any Team it
 is a member of, or any Team above one of those, is halted.
 
 - SuperTag stores a halt once, on the Team an operator halted. Halting or resuming a Team leaves
@@ -1591,11 +1591,11 @@ is a member of, or any Team above one of those, is halted.
   ID of the nearest halted Team above.
 - The `team-halted` placement explanation names the halted Team that stops the Tag. With several,
   it names the first by name.
-- SuperTag checks the rule against the tree as it is when a Worker Host asks for the Task. A Tag
-  added to a Team under a halted Team, or a Team moved under one, starts no Task Attempt from
+- SuperTag checks the rule against the tree as it is when a Worker Host asks for the Run. A Tag
+  added to a Team under a halted Team, or a Team moved under one, starts no Attempt from
   then on. A Tag removed from the Team, or a Team moved out or deleted, starts work again at once.
 - The halt itself acts once, on the Tags under the Team when it is halted: it cancels their
-  running Task Attempts and pauses their open Projects. A Tag that arrives later keeps a Task
+  running Attempts and pauses their open Projects. A Tag that arrives later keeps an
   Attempt that is already running, and its Projects stay open. A Project the halt paused
   stays paused after its Tag leaves, until the halted Team resumes or an operator resumes the
   Project.
@@ -1644,14 +1644,14 @@ digest of each of those Teams' Workstreams.
 ## Approval requests
 
 An approval request records one ask for a person or a named approver. SuperTag creates one when
-a Task is about to perform an action whose permission has `approvalRequired: true`: an MCP tool
+a Run is about to perform an action whose permission has `approvalRequired: true`: an MCP tool
 call that the Worker's policy proxy forwards, a Mailbox message, or a Workstream post.
 
-Each request stores the Project, Task, Task Attempt, Session, requesting Tag, the action and
+Each request stores the Project, Run, Attempt, Session, requesting Tag, the action and
 resource, the canonical tool arguments and their `sha256` digest, a short summary, and who may
 decide it.
 Its status is `pending`, `approved`, `denied` or `expired`. A pending request expires when its
-Task finishes, unless the Task ended waiting on it. When the Project is completed or cancelled,
+Run finishes, unless the Run ended waiting on it. When the Project is completed or cancelled,
 every pending request expires.
 
 ### Matching a call to a decision
@@ -1660,13 +1660,13 @@ For each gated call, the Control Plane checks in order:
 
 1. An approved `project`-scope request in the same Project covers the same Tag, action and
    resource, and has not passed `validUntil`. The call runs.
-2. An approved `once`-scope request for the same Task, action and arguments digest has not been
-   used. The Control Plane marks it consumed, and the call runs. A request from any Task of the
+2. An approved `once`-scope request for the same Run, action and arguments digest has not been
+   used. The Control Plane marks it consumed, and the call runs. A request from any Run of the
    same Session matches.
 3. The latest identical request was denied. The call returns the denial reason, and a denial in
-   one Task of a Session holds for its later Tasks too. Work the person later allows takes a new
+   one Run of a Session holds for its later Runs too. Work the person later allows takes a new
    Session.
-4. Otherwise the Control Plane reuses an identical pending request, from the same Task or any Task
+4. Otherwise the Control Plane reuses an identical pending request, from the same Run or any Run
    of the same Session, or creates one. The call returns "approval pending" with the request ID.
 
 A pending call does not run and holds no execution capacity.
@@ -1676,26 +1676,26 @@ A pending call does not run and holds no execution capacity.
 When a gated call is pending, the call is not made, and its tool result names the request and tells
 the turn to end with a brief final reply. Then:
 
-1. The Task completes, and its outcome records `approvals`: the IDs of the requests it was told to
-   end on, oldest first. That includes a request decided while the Task still ran, as long as no
-   call used the decision. A Task with a question or approvals ends waiting.
+1. The Run completes, and its outcome records `approvals`: the IDs of the requests it was told to
+   end on, oldest first. That includes a request decided while the Run still ran, as long as no
+   call used the decision. A Run with a question or approvals ends waiting.
 2. SuperTag posts a notice once per permission, in its own words. A Project's turn posts it to
    the home thread, a work Session's to the Session that started it, and an inbox turn's to the
    operator inbox only.
-3. The request stays pending while that Task is completed, lists the request in `approvals` and is
-   still its Session's latest Task. Otherwise it expires like any other request.
-4. Approving or denying admits the Session's next Task. A decision made while the Task still ran
-   does this when the Task completes. The Task's message lists each request's ID and decision,
+3. The request stays pending while that Run is completed, lists the request in `approvals` and is
+   still its Session's latest Run. Otherwise it expires like any other request.
+4. Approving or denying admits the Session's next Run. A decision made while the Run still ran
+   does this when the Run completes. The Run's message lists each request's ID and decision,
    with any denial reason, and asks the Tag to retry an approved action with its exact arguments
-   or choose another approach for a denied or expired one. It runs under the waiting Task's own authorization and context, with no
-   new grants. The approval records it as `continuation_task_id`.
+   or choose another approach for a denied or expired one. It runs under the waiting Run's own authorization and context, with no
+   new grants. The approval records it as `continuation_run_id`.
 5. The retried call matches the approval, because a `once` approval covers the same action and
-   arguments in any Task of that Session. The Control Plane records `consumed_at_ms` on the
+   arguments in any Run of that Session. The Control Plane records `consumed_at_ms` on the
    approval.
 
 The Control Plane continues a waiting Session after each decision, and also retries every few
-seconds and on start, so a restart does not leave it waiting. It continues each waiting Task once;
-a second decision for the same Task admits nothing, because that Task is no longer its Session's
+seconds and on start, so a restart does not leave it waiting. It continues each waiting Run once;
+a second decision for the same Run admits nothing, because that Run is no longer its Session's
 latest.
 
 A work Session does not continue when the Tag's permissions changed while it waited, or when too
@@ -1725,14 +1725,14 @@ the CLI with the `Inbox` service's `ListApprovals`, `GetApproval`, and `DecideAp
 ## Overlap warnings
 
 Two work Sessions of one Project can edit the same file in separate worktrees. A local Worker
-Host compares each running Task Attempt's worktree with its base on every heartbeat, about every
+Host compares each running Attempt's worktree with its base on every heartbeat, about every
 30 seconds, using git diff and status, including untracked files. Renames count as both paths, and
-`.git/` is ignored. It reports at most 500 changed paths per Task Attempt; more are marked
+`.git/` is ignored. It reports at most 500 changed paths per Attempt; more are marked
 truncated and are not compared.
 
-When two running Task Attempts of the same Project change the same path in the same repository,
-SuperTag delivers one notice to the Project's conversation naming both Tasks, up to 20 shared
-paths and the repository, and asks the owner to coordinate them. Each pair of Task Attempts and
+When two running Attempts of the same Project change the same path in the same repository,
+SuperTag delivers one notice to the Project's conversation naming both Runs, up to 20 shared
+paths and the repository, and asks the owner to coordinate them. Each pair of Attempts and
 batch of paths is reported once. A remote environment without a readable local worktree is
 skipped.
 
@@ -1741,7 +1741,7 @@ skipped.
 [mascc](supertag-yaml.md#workspaces) is a separate tool an operator can run beside a local
 Workspace. It records what each Session reads and changes in the repository, and warns a turn
 when another Session's work touches its own. A remote Workspace can opt in too: then each Worker
-Host, a machine that runs Tasks, exchanges mascc's records with the others through the
+Host, a machine that runs Runs, exchanges mascc's records with the others through the
 Workspace's git remote, and a Session is warned about work on other hosts
 ([mascc across Worker Hosts](supertag-yaml.md#mascc-across-worker-hosts)). SuperTag passes those warnings to the turn. Claude Code,
 Codex, Cursor, and OpenCode all report to mascc and all offer `message_session`. Claude Code,
@@ -1792,7 +1792,7 @@ Tag builder, work Session "Rework charge()"        Tag reviewer, work Session "F
   works the same from a work Session, a Project's conversation, and any other Session, across
   Tags and between two Sessions of one Tag, whether or not the Tags share a Team.
 - The message runs as the recipient Session's next turn, behind a turn already running there. A
-  work Session takes it as a turn of its own, under the budget of the Task that started its
+  work Session takes it as a turn of its own, under the budget of the Run that started its
   latest turn, and reports that turn to its parent as usual. A Project's conversation takes it
   as a Project turn. A conversation with a person takes it for the same person and audience.
   The turn shows the message as `<session-message from="TAG_ID/SESSION_ID">` with the path and
@@ -1806,7 +1806,7 @@ Tag builder, work Session "Rework charge()"        Tag reviewer, work Session "F
   under a day old. A closed work Session neither sends nor receives; reopening it within the
   day restores the conflict. A message to a closed or cancelled work Session, a closed
   Project, or a Project that is paused or past its deadline is refused with the reason.
-- A message counts toward the [3 messages](#limits) a Task may send and continues its chain's
+- A message counts toward the [3 messages](#limits) a Run may send and continues its chain's
   hops. It counts against the [wake limits](#wake-limits) as an inbox wake would. Over a wake
   limit it is refused with the reason and not stored, since it may reach only the one Session
   and never its Tag's inbox.
@@ -1831,13 +1831,13 @@ nothing.
 | --- | --- |
 | `project` | The Project record, including status, revision, budget and deadline |
 | `as_of_ms` | When the Control Plane read the view |
-| `pool` | The budget pool: its measure, currency, limit, spend, what is left, any overrun, and the Task Attempts with unknown or estimated cost |
+| `pool` | The budget pool: its measure, currency, limit, spend, what is left, any overrun, and the Attempts with unknown or estimated cost |
 | `deadline` | The deadline, the time left or since it passed, and the end of its grace period |
 | `attention` | Approval, question, review, pause, budget and deadline items needing a person, each with its next commands |
-| `sessions` | Each of the Project's Sessions with the Tag running it, its status, its `stage`, who and what it waits on, its `landing`, its `summary`, its latest Task's delivery, and the failure of a failed latest turn |
+| `sessions` | Each of the Project's Sessions with the Tag running it, its status, its `stage`, who and what it waits on, its `landing`, its `summary`, its latest Run's delivery, and the failure of a failed latest turn |
 | `total_sessions` | The number of Sessions, including any the view leaves out |
 | `conversation` | The newest turns of the Project's conversation |
-| `tasks`, `total_tasks`, `next_offset` | One page of Tasks, the number on all pages, and the offset of the next page |
+| `runs`, `total_runs`, `next_offset` | One page of Runs, the number on all pages, and the offset of the next page |
 | `notices` | Limit and coordination notices raised for the Project |
 | `pending_approvals` | The number of the Project's approval requests waiting for a decision |
 
@@ -1861,8 +1861,8 @@ whose turns wrote none, it is the latest finished turn's result. `read_project` 
 
 ### Allocation and usage
 
-- `pool` always describes the whole Project, even on a later Task page.
-- It sums each Task Attempt's latest cumulative report exactly once and counts the Task Attempts
+- `pool` always describes the whole Project, even on a later Run page.
+- It sums each Attempt's latest cumulative report exactly once and counts the Attempts
   that reported no cost or no tokens. Missing reports stay unknown, never zero.
 - Amounts in different currencies stay separate and are never converted.
 
@@ -1874,8 +1874,8 @@ Host availability both delay a claim.
 ### Waiting turns
 
 A turn queued with nothing running it says why through
-`supertag placement explain TASK_ID`: it names each bound Worker Host and why it cannot take the
-Task, such as a disconnected host, a missing harness or Workspace, or labels that do not match.
+`supertag placement explain RUN_ID`: it names each bound Worker Host and why it cannot take the
+Run, such as a disconnected host, a missing harness or Workspace, or labels that do not match.
 
 ### Access
 
@@ -1896,7 +1896,7 @@ A Tag with a [Sponsor](resource-model.md#sponsors), the User accountable for it,
 person outside a Project. A personal Tag's owner is its Sponsor, and an operator may name one
 for any other Tag. The Tag's inbox Session, or a conversation with someone other than the
 Sponsor, may call `ask`. The question appears in the Sponsor's inbox. The Sponsor or an operator
-answers with `supertag question answer TASK_ID "answer"`. The question stays open until it is
+answers with `supertag question answer RUN_ID "answer"`. The question stays open until it is
 answered or the Tag's next `ask` in the same Session replaces it; the Session's later turns
 don't close it, and each one's context repeats it. A Tag with no Sponsor has no one to ask this way; a Project's
 question still goes to its home thread and the operator inbox.
@@ -1907,25 +1907,25 @@ question still goes to its home thread and the operator inbox.
 | `question` | A Project, or a Tag with a Sponsor, called `ask` and waits on the answer |
 | `budget` | The Project's budget pool is used up |
 | `limit` | A budget warning, budget exhaustion, deadline warning or deadline passage |
-| `task-attention` | A Task needs a person: an [uncertain Task Attempt](scheduling-and-recovery.md#uncertain-task-attempts) of any Task, a conversation turn included, or for a week, a Task that was interrupted and not [redelivered](scheduling-and-recovery.md#redelivery) |
-| `mcp-login` | A queued Task needs an MCP server whose login lapsed on every Worker Host serving it |
+| `run-attention` | A Run needs a person: an [uncertain Attempt](scheduling-and-recovery.md#uncertain-attempts) of any Run, a conversation turn included, or for a week, a Run that was interrupted and not [redelivered](scheduling-and-recovery.md#redelivery) |
+| `mcp-login` | A queued Run needs an MCP server whose login lapsed on every Worker Host serving it |
 | `wake-limit` | A [wake limit](#wake-limits) held a Tag's messages in the last 24 hours |
 | `team-halt` | An operator halted a Team; operators only |
 | `credential-expiry` | A reusable Auth Key or an Operator Token expires within 7 days; operators only |
 
-- Each item carries `key`, `occurrence`, `kind`, `project_id`, `task_id`, `reason`, and
+- Each item carries `key`, `occurrence`, `kind`, `project_id`, `run_id`, `reason`, and
   `operator_eligible`, which is false for an item only a Tag can act on. A `question` item
   carries the question, an `approval` item the approval's ID, requesting Tag, action, resource
-  and summary. A `task-attention` item for an uncertain Task Attempt carries `uncertain_attempt`:
-  its Tag and Session, `blocked_tasks` (the Session's later turns that wait), the execution
+  and summary. A `run-attention` item for an uncertain Attempt carries `uncertain_attempt`:
+  its Tag and Session, `blocked_runs` (the Session's later turns that wait), the execution
   report's `cleanup` and `complete`, and `auto_resolve_at_ms` when SuperTag will record it as
   failed on its own, else `held_reason`, why a person must decide. A client sees these items for
-  its own Tasks only.
-- To answer a `question` item, use `supertag question answer TASK_ID TEXT`; pass `-` as the text to read the answer from standard
+  its own Runs only.
+- To answer a `question` item, use `supertag question answer RUN_ID TEXT`; pass `-` as the text to read the answer from standard
   input, which keeps it out of the process list. Decide an approval with
   `supertag approval approve APPROVAL_ID` or `supertag approval deny APPROVAL_ID --reason TEXT`.
-- Item identity for notification is the item's `occurrence`: its `key`, plus the Task Attempt
-  when the item cites a Task. The same decision after another Task Attempt is a new occurrence.
+- Item identity for notification is the item's `occurrence`: its `key`, plus the Attempt
+  when the item cites a Run. The same decision after another Attempt is a new occurrence.
 - `notification.status` says whether the operator heard about the item: `not configured`,
   `pending`, `delivered`, `failed` or `unavailable`.
 - A `limit` item appears once per warning or passage and disappears when the operator raises the
@@ -1955,16 +1955,16 @@ in [Operator notifications](../operations/control-plane.md#operator-notification
 
 - Restarting the Control Plane preserves admitted work. Acceptance is recorded before
   acknowledgement, and disconnecting an event observer does not cancel execution.
-- A Worklet keeps running its Task Attempts while it reconnects, and it records their events,
-  results and deliveries only while it still holds their leases. A Task Attempt whose host lost
+- A Worklet keeps running its Attempts while it reconnects, and it records their events,
+  results and deliveries only while it still holds their leases. An Attempt whose host lost
   its lease is never run again on its own: it becomes uncertain and needs an operator decision.
-  A Task Attempt its host reclaimed after proving its processes stopped may be
+  An Attempt its host reclaimed after proving its processes stopped may be
   [redelivered](scheduling-and-recovery.md#redelivery).
   See [Leases and unknown outcomes](scheduling-and-recovery.md#leases-and-unknown-outcomes).
 - Inspect results and any external effects before starting the work again. Successful recovery is
   not proof that an external action did not happen.
-- Coordination credentials are bound to one Task Attempt and its lease. They do not broaden the
-  Tag, Project, Task or tool authority captured at admission, and they stop working when the
+- Coordination credentials are bound to one Attempt and its lease. They do not broaden the
+  Tag, Project, Run or tool authority captured at admission, and they stop working when the
   lease ends.
 
-`supertag describe task TASK_ID` shows the Task's state and its Task Attempts.
+`supertag describe run RUN_ID` shows the Run's state and its Attempts.

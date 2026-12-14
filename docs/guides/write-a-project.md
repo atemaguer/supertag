@@ -3,10 +3,10 @@
 A **Project** is a desired outcome with an accountable **Tag**: a persistent, proactive, multiplayer AI actor with its
 own identity, responsibilities, permissions, and work history. For example, an engineering team could deliver a tested
 database upgrade rather than just edit a dependency file. Use a Project when several pieces of
-work need one definition of success. A **Session** is one Tag's thread of **Tasks**, one Task per
+work need one definition of success. A **Session** is one Tag's thread of **Runs**, one Run per
 turn; a **Team** is a flat list of member Tags.
 
-With SuperTag, you define outcomes instead of tasks. Give the owner a result to achieve and evidence to collect,
+With SuperTag, you define outcomes instead of runs. Give the owner a result to achieve and evidence to collect,
 then let it split the work into Sessions of its own Tag and of its Team's Tags. Start with
 [installation](../operations/install.md) if you do not yet have a configured CLI and owner Tag.
 
@@ -44,7 +44,7 @@ tried, and the decision needed.
 
 A **Permission Set** selects allowed actions. Prose constraints guide the team; they do not
 grant permissions or replace approval rules. See [identity and permissions](../reference/iam.md).
-A **Workspace** names a repository available to the Project's Tasks. The Project works in
+A **Workspace** names a repository available to the Project's Runs. The Project works in
 the owner Tag's Workspace, so bind the owner to one when the work needs repository access, or
 give the Project [a Workspace of its own](projects.md#a-workspace-of-its-own).
 

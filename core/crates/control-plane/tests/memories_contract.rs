@@ -47,15 +47,15 @@ async fn start(
     assignment: &Assignment,
 ) -> InspectAttemptRequest {
     let attempt = InspectAttemptRequest {
-        task_id: assignment.task.as_ref().unwrap().task_id.clone(),
+        run_id: assignment.run.as_ref().unwrap().run_id.clone(),
         attempt_id: assignment.attempt_id.clone(),
         lease_token: assignment.lease_token.clone(),
     };
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -65,16 +65,16 @@ async fn start(
     attempt
 }
 
-/// Claims the next Task as a host running `harness`, and starts it.
+/// Claims the next Run as a host running `harness`, and starts it.
 async fn claim(
     store: &Store,
     host: &HostAuthority,
     harness: HarnessKind,
 ) -> (InspectAttemptRequest, Assignment) {
     let assignment = store
-        .claim_task_waiting(
+        .claim_run_waiting(
             host,
-            &ClaimTaskRequest {
+            &ClaimRunRequest {
                 operation_id: Uuid::new_v4().to_string(),
                 harness_kind: harness.into(),
                 ..Default::default()
@@ -83,16 +83,16 @@ async fn claim(
         )
         .await
         .unwrap()
-        .expect("expected Task");
+        .expect("expected Run");
     (start(store, host, &assignment).await, assignment)
 }
 
 async fn finish(store: &Store, host: &HostAuthority, attempt: &InspectAttemptRequest, ok: bool) {
     store
-        .finish_task(
+        .finish_run(
             host,
-            &FinishTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &FinishRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
                 succeeded: ok,
@@ -135,9 +135,9 @@ async fn submit(
     harness: HarnessKind,
 ) -> (InspectAttemptRequest, Assignment) {
     store
-        .submit_task(
+        .submit_run(
             LOCAL,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 tag_id: TAG.into(),
                 session_id: "ops".into(),
                 operation_id: Uuid::new_v4().to_string(),
@@ -313,7 +313,7 @@ async fn contract(url: &str) {
     assert_eq!(grant.scope, parent.scope, "its parent's audience");
     assert!(!grant.trusted && grant.seeds.is_empty(), "{grant:?}");
     assert!(!capabilities(&store, &host, &work).await.memory_trusted);
-    store.cancel_task(&work.task_id).await.unwrap();
+    store.cancel_run(&work.run_id).await.unwrap();
     finish(&store, &host, &work, false).await;
     finish(&store, &host, &alice, true).await;
 
@@ -336,12 +336,12 @@ async fn contract(url: &str) {
     store.close().await;
 }
 
-/// The audience owner of a Task, as Task reads and the Watch show it to people.
-async fn owner(url: &str, task: &str) -> String {
+/// The audience owner of a Run, as Run reads and the Watch show it to people.
+async fn owner(url: &str, run: &str) -> String {
     let pool = AnyPool::connect(url).await.unwrap();
     let owner: String =
-        sqlx::query_scalar("SELECT owner FROM supertag_v2_task_audience WHERE task_id=$1")
-            .bind(task)
+        sqlx::query_scalar("SELECT owner FROM supertag_v2_run_audience WHERE run_id=$1")
+            .bind(run)
             .fetch_one(&pool)
             .await
             .unwrap();
@@ -386,7 +386,7 @@ async fn review_contract(url: &str) {
     // Bob says one thing; Alice works with the Tag ten times. Each person's store is reviewed
     // from that person's own turns: Bob's one turn is not enough work for his.
     let (bob_turn, _) = say(&store, &host, BOB, "Bob's secret", HarnessKind::Codex).await;
-    let bob_session = store.get_task(&bob_turn.task_id).await.unwrap().session_id;
+    let bob_session = store.get_run(&bob_turn.run_id).await.unwrap().session_id;
     finish(&store, &host, &bob_turn, true).await;
     let mut alice_session = String::new();
     for index in 0..10 {
@@ -398,7 +398,7 @@ async fn review_contract(url: &str) {
             HarnessKind::Codex,
         )
         .await;
-        alice_session = store.get_task(&turn.task_id).await.unwrap().session_id;
+        alice_session = store.get_run(&turn.run_id).await.unwrap().session_id;
         finish(&store, &host, &turn, true).await;
     }
     // A note Alice's store kept before goes to a turn of that store whose changes are the Tag's
@@ -414,11 +414,11 @@ async fn review_contract(url: &str) {
             "Alice prefers squash merges.".to_owned()
         )]
     );
-    let task = assignment.task.clone().unwrap();
+    let run = assignment.run.clone().unwrap();
     // Her review runs in a Session of its own, named by her store's scope, which only she sees.
     let scope = supertag_protocol::native_memory_scope(Some(ALICE));
-    assert_eq!(task.session_id, format!("memory:{TAG}:{scope}"));
-    assert_eq!(owner(url, &review.task_id).await, ALICE);
+    assert_eq!(run.session_id, format!("memory:{TAG}:{scope}"));
+    assert_eq!(owner(url, &review.run_id).await, ALICE);
     // The review keeps the harness's own memory, against her Sessions, and merges proposals.
     for text in [
         "your own memory",
@@ -428,23 +428,19 @@ async fn review_contract(url: &str) {
         "stay_quiet",
         "read_session",
     ] {
-        assert!(task.prompt.contains(text), "{text}: {}", task.prompt);
+        assert!(run.prompt.contains(text), "{text}: {}", run.prompt);
     }
     assert!(
-        task.prompt.ends_with(&format!("\n- {alice_session}")),
+        run.prompt.ends_with(&format!("\n- {alice_session}")),
         "{}",
-        task.prompt
+        run.prompt
     );
-    assert!(!task.prompt.contains(&bob_session), "{}", task.prompt);
+    assert!(!run.prompt.contains(&bob_session), "{}", run.prompt);
     // It gets her store, and its changes are the Tag's own.
     assert_eq!(assignment.native_memory.unwrap().scope, scope);
     // The review runs read-only: of the Tag's actions it keeps only reading files.
     assert_eq!(
-        store
-            .get_task(&review.task_id)
-            .await
-            .unwrap()
-            .allowed_actions,
+        store.get_run(&review.run_id).await.unwrap().allowed_actions,
         ["files:read"]
     );
     let caps = capabilities(&store, &host, &review).await;
@@ -509,12 +505,12 @@ async fn review_contract(url: &str) {
     clock.store(BASE + 23 * HOUR, Ordering::SeqCst);
     assert_eq!(store.sweep_memory().await.unwrap(), 1, "Bob's");
     let (turn, assignment) = claim(&store, &host, HarnessKind::Codex).await;
-    assert_eq!(owner(url, &turn.task_id).await, BOB);
+    assert_eq!(owner(url, &turn.run_id).await, BOB);
     assert_eq!(
         assignment.native_memory.unwrap().scope,
         supertag_protocol::native_memory_scope(Some(BOB))
     );
-    let prompt = assignment.task.unwrap().prompt;
+    let prompt = assignment.run.unwrap().prompt;
     assert!(prompt.contains("Review your work so far"), "{prompt}");
     assert!(prompt.contains(&bob_session), "{prompt}");
     assert!(!prompt.contains(&alice_session), "{prompt}");
@@ -527,8 +523,8 @@ async fn review_contract(url: &str) {
     clock.store(BASE + 25 * HOUR, Ordering::SeqCst);
     assert_eq!(store.sweep_memory().await.unwrap(), 1, "Alice's");
     let (turn, assignment) = claim(&store, &host, HarnessKind::Codex).await;
-    assert_eq!(owner(url, &turn.task_id).await, ALICE);
-    let prompt = assignment.task.unwrap().prompt;
+    assert_eq!(owner(url, &turn.run_id).await, ALICE);
+    let prompt = assignment.run.unwrap().prompt;
     assert!(prompt.contains("Review your work since"), "{prompt}");
     assert!(!prompt.contains(&bob_session), "{prompt}");
     finish(&store, &host, &turn, true).await;

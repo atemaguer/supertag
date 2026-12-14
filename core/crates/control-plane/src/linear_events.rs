@@ -1,6 +1,6 @@
 //! Durable Linear routes and first-admitted issue/comment identities.
 use super::*;
-use crate::surface_policy::{VerifiedConnectorOrigin, VerifiedScope, admit_connector_task_in};
+use crate::surface_policy::{VerifiedConnectorOrigin, VerifiedScope, admit_connector_run_in};
 use supertag_protocol::v2::{
     AcceptLinearEventRequest, AcceptLinearEventResponse, LinearEventAction, LinearEventKind,
 };
@@ -64,7 +64,7 @@ impl Store {
         ))?;
         let digest = hash(&(&route_digest, input.action, &input.prompt))?;
         let (mut tx, order) = self.write().await?;
-        let prior = sqlx::query("SELECT request_digest,task_id FROM supertag_v2_linear_deliveries WHERE account_id=$1 AND delivery_id=$2")
+        let prior = sqlx::query("SELECT request_digest,run_id FROM supertag_v2_linear_deliveries WHERE account_id=$1 AND delivery_id=$2")
             .bind(account).bind(&input.delivery_id).fetch_optional(&mut *tx).await?;
         if let Some(prior) = prior {
             if prior.try_get::<String, _>("request_digest")? != digest {
@@ -72,12 +72,12 @@ impl Store {
                     "Linear delivery ID was used with different content or routing".into(),
                 ));
             }
-            let task = task_in(&mut tx, &prior.try_get::<String, _>("task_id")?).await?;
+            let run = run_in(&mut tx, &prior.try_get::<String, _>("run_id")?).await?;
             tx.commit().await?;
-            return Ok(AcceptLinearEventResponse { task: Some(task) });
+            return Ok(AcceptLinearEventResponse { run: Some(run) });
         }
         let collision: Option<String> = sqlx::query_scalar(
-            "SELECT task_id FROM supertag_v2_inbound_events WHERE account_id=$1 AND event_id=$2",
+            "SELECT run_id FROM supertag_v2_inbound_events WHERE account_id=$1 AND event_id=$2",
         )
         .bind(account)
         .bind(&input.delivery_id)
@@ -103,7 +103,7 @@ impl Store {
                 "Linear account is already bound to a different workspace, team, or Tag".into(),
             ));
         }
-        let logical = sqlx::query("SELECT route_digest,task_id FROM supertag_v2_linear_sources WHERE account_id=$1 AND workspace_id=$2 AND kind=$3 AND source_id=$4")
+        let logical = sqlx::query("SELECT route_digest,run_id FROM supertag_v2_linear_sources WHERE account_id=$1 AND workspace_id=$2 AND kind=$3 AND source_id=$4")
             .bind(account).bind(&input.workspace_id).bind(i64::from(input.kind)).bind(&input.source_id).fetch_optional(&mut *tx).await?;
         if let Some(logical) = logical {
             if logical.try_get::<String, _>("route_digest")? != route_digest {
@@ -111,16 +111,16 @@ impl Store {
                     "Linear logical event was used with different routing".into(),
                 ));
             }
-            let task = task_in(&mut tx, &logical.try_get::<String, _>("task_id")?).await?;
-            record_delivery(&mut tx, account, &input.delivery_id, &digest, &task.task_id).await?;
+            let run = run_in(&mut tx, &logical.try_get::<String, _>("run_id")?).await?;
+            record_delivery(&mut tx, account, &input.delivery_id, &digest, &run.run_id).await?;
             tx.commit().await?;
-            return Ok(AcceptLinearEventResponse { task: Some(task) });
+            return Ok(AcceptLinearEventResponse { run: Some(run) });
         }
         let session = format!(
             "linear:{account}:{}:issue:{}",
             input.workspace_id, input.issue_id
         );
-        let Some(task) = admit_connector_task_in(
+        let Some(run) = admit_connector_run_in(
             &mut tx,
             order,
             VerifiedConnectorOrigin {
@@ -139,7 +139,7 @@ impl Store {
         .await?
         else {
             tx.commit().await?;
-            return Ok(AcceptLinearEventResponse { task: None });
+            return Ok(AcceptLinearEventResponse { run: None });
         };
         if route.is_none() {
             sqlx::query("INSERT INTO supertag_v2_linear_routes (account_id,workspace_id,team_id,tag_id) VALUES ($1,$2,$3,$4)")
@@ -153,13 +153,13 @@ impl Store {
             &input.issue_id,
             &thread,
         ))?;
-        sqlx::query("INSERT INTO supertag_v2_inbound_events (account_id,event_id,request_digest,task_id,conversation_id,thread_id) VALUES ($1,$2,$3,$4,$5,$6)")
-            .bind(account).bind(&input.delivery_id).bind(source_digest).bind(&task.task_id).bind(&input.issue_id).bind(thread).execute(&mut *tx).await?;
-        sqlx::query("INSERT INTO supertag_v2_linear_sources (account_id,workspace_id,kind,source_id,route_digest,task_id) VALUES ($1,$2,$3,$4,$5,$6)")
-            .bind(account).bind(&input.workspace_id).bind(i64::from(input.kind)).bind(&input.source_id).bind(route_digest).bind(&task.task_id).execute(&mut *tx).await?;
-        record_delivery(&mut tx, account, &input.delivery_id, &digest, &task.task_id).await?;
+        sqlx::query("INSERT INTO supertag_v2_inbound_events (account_id,event_id,request_digest,run_id,conversation_id,thread_id) VALUES ($1,$2,$3,$4,$5,$6)")
+            .bind(account).bind(&input.delivery_id).bind(source_digest).bind(&run.run_id).bind(&input.issue_id).bind(thread).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO supertag_v2_linear_sources (account_id,workspace_id,kind,source_id,route_digest,run_id) VALUES ($1,$2,$3,$4,$5,$6)")
+            .bind(account).bind(&input.workspace_id).bind(i64::from(input.kind)).bind(&input.source_id).bind(route_digest).bind(&run.run_id).execute(&mut *tx).await?;
+        record_delivery(&mut tx, account, &input.delivery_id, &digest, &run.run_id).await?;
         tx.commit().await?;
-        Ok(AcceptLinearEventResponse { task: Some(task) })
+        Ok(AcceptLinearEventResponse { run: Some(run) })
     }
 }
 fn canonical_uuid(value: &str) -> bool {
@@ -173,10 +173,10 @@ async fn record_delivery(
     account: &str,
     delivery: &str,
     digest: &str,
-    task: &str,
+    run: &str,
 ) -> Result<()> {
-    sqlx::query("INSERT INTO supertag_v2_linear_deliveries (account_id,delivery_id,request_digest,task_id) VALUES ($1,$2,$3,$4)")
-        .bind(account).bind(delivery).bind(digest).bind(task).execute(&mut **tx).await?;
+    sqlx::query("INSERT INTO supertag_v2_linear_deliveries (account_id,delivery_id,request_digest,run_id) VALUES ($1,$2,$3,$4)")
+        .bind(account).bind(delivery).bind(digest).bind(run).execute(&mut **tx).await?;
     Ok(())
 }
 
@@ -216,7 +216,7 @@ mod tests {
             .accept_linear_event(PRINCIPAL, &input)
             .await
             .unwrap()
-            .task
+            .run
             .unwrap();
         assert_eq!(
             original.session_id,
@@ -229,8 +229,8 @@ mod tests {
             left.accept_linear_event(PRINCIPAL, &input),
             right.accept_linear_event(PRINCIPAL, &input)
         );
-        assert_eq!(a.unwrap().task, Some(original.clone()));
-        assert_eq!(b.unwrap().task, Some(original.clone()));
+        assert_eq!(a.unwrap().run, Some(original.clone()));
+        assert_eq!(b.unwrap().run, Some(original.clone()));
         let mut changed = input.clone();
         changed.prompt = "changed".into();
         assert!(matches!(
@@ -247,7 +247,7 @@ mod tests {
                 .accept_linear_event(PRINCIPAL, &changed)
                 .await
                 .unwrap()
-                .task,
+                .run,
             Some(original.clone())
         );
         changed.prompt = "another changed payload".into();
@@ -278,9 +278,9 @@ mod tests {
             .accept_linear_event(PRINCIPAL, &next)
             .await
             .unwrap()
-            .task
+            .run
             .unwrap();
-        assert_ne!(next.task_id, original.task_id);
+        assert_ne!(next.run_id, original.run_id);
         assert_eq!(next.session_id, original.session_id);
         assert_eq!(next.instructions, "New instructions");
         let mut issue = event("issue-update-first-seen");
@@ -291,7 +291,7 @@ mod tests {
             left.accept_linear_event(PRINCIPAL, &issue)
                 .await
                 .unwrap()
-                .task
+                .run
                 .is_some()
         );
         let mut invalid = event("invalid");
@@ -328,11 +328,11 @@ mod tests {
             .accept_github_event("connector:github/shared", &github)
             .await
             .unwrap()
-            .task
+            .run
             .unwrap();
-        assert_ne!(github.task_id, original.task_id);
+        assert_ne!(github.run_id, original.run_id);
         assert_eq!(
-            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM supertag_v2_tasks")
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM supertag_v2_runs")
                 .fetch_one(&left.pool)
                 .await
                 .unwrap(),

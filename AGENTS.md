@@ -13,9 +13,9 @@ Open infrastructure for building and running autonomous engineering teams or org
 AI actors, on any model, harness, and environment. People set outcomes and direct the team from
 Slack, GitHub, Lark/Feishu, Linear, Microsoft Teams, the CLI, or an API. A **Tag** is a persistent,
 proactive, multiplayer AI actor with its own identity, responsibilities, permissions, and work
-history. A **Session** is one Tag's thread of work and a **Task** is one
+history. A **Session** is one Tag's thread of work and a **Run** is one
 turn of it. **Context Sets** select reusable knowledge, and **Permission Sets** select allowed
-actions. Each Task keeps the
+actions. Each Run keeps the
 policy recorded when SuperTag accepted it.
 
 The runtime is the Rust workspace in `core/`, one `supertag` binary. The **Control Plane** stores
@@ -25,7 +25,7 @@ tunnel, both at an `https://` URL. The **Gateway** is the endpoint clients conne
 `apps/desktop`, and SDK bindings): it forwards their calls to the Control Plane, and carries
 collaboration surface traffic as a client of the Control Plane. A **Worker Host** is a machine
 or sandbox that provides execution capacity. Its **Worklet** (`supertag worklet`) connects it to
-the Control Plane, claims Tasks, holds their leases, and keeps one journal; for each Task Attempt it starts a **Worker**, a
+the Control Plane, claims Runs, holds their leases, and keeps one journal; for each Attempt it starts a **Worker**, a
 hidden `supertag __worker` process that runs a **harness adapter** and the **harness** it drives, such as Codex or Claude
 Code. The Worker never receives the host credential: it talks to its Worklet over an inherited
 socket pair (`core/crates/worker-host/src/local.rs`) and dies with it. Keep the four layers apart
@@ -84,16 +84,16 @@ Before 1.0.0, `0.MINOR` is the unit of compatibility, as in Cargo:
 - **Minor** (`0.1.4` to `0.2.0`): a breaking change, anything a peer from the last release would
   misread or refuse. That covers a removed, renamed or renumbered field, method or message, a
   changed type, and a new meaning for an old value. It also covers any addition that limits what
-  a Task may do, such as a path scope, a network scope, or an approval requirement. An older
-  Worker Host ignores the new field and runs the Task without the limit, so it must not connect
+  a Run may do, such as a path scope, a network scope, or an approval requirement. An older
+  Worker Host ignores the new field and executes the Run without the limit, so it must not connect
   at all. A build accepts only its own unit, and refuses others at connect with an error naming
   both releases.
 
 From 1.0.0, MAJOR is the unit: a breaking change bumps MAJOR, an addition bumps MINOR, and a fix
 bumps PATCH.
 
-A breaking change also bumps `LEGACY_PROTOCOL_MAJOR` by one (`0.1` was 8, `0.2` is 9) and
-writes it to the lock's `legacy` line. Releases before protocol versions (0.3.32 and earlier)
+A breaking change also bumps `LEGACY_PROTOCOL_MAJOR` by one (`0.1` was 8, `0.2` was 9, `0.3` is
+10) and writes it to the lock's `legacy` line. Releases before protocol versions (0.3.32 and earlier)
 read only that legacy major and `LEGACY_PROTOCOL_MINOR`, which stays frozen, so they keep
 connecting within the unit and are refused outside it.
 
@@ -111,14 +111,14 @@ Put contributor workflows, repository layout, testing, and simulation instructio
 
 **Record user-facing changes in `CHANGELOG.md` at integration.** Whoever integrates a change onto
 `main` adds one concise bullet under `## [Unreleased]` in `Added`, `Changed`, `Fixed`, or `Removed`.
-Task and feature branches don't edit `CHANGELOG.md`, so parallel work doesn't conflict on it.
+Topic and feature branches don't edit `CHANGELOG.md`, so parallel work doesn't conflict on it.
 
 **Use progressive disclosure and accessible language.** Begin with a plain definition, a familiar
 example, and when the concept is useful. Put commands after the concept and protocol or schema
 details in reference sections or reference pages. Define controlled terms before using them. Prefer
 "accept," "store," "allowed actions," and "source" until exact terms such as admission,
 reconciliation, authorization snapshot, and origin are needed. Define every SuperTag term (Tag,
-Project, Task, Worker Host, and so on) at its first use on each page, in plain words or with a
+Project, Run, Worker Host, and so on) at its first use on each page, in plain words or with a
 link to its definition, because readers often land on a page directly.
 Do not assume a reader followed links in a particular order. A landing page must briefly define a
 controlled term before using it in navigation or explanation, and a page that can be opened directly

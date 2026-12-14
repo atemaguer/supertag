@@ -1,9 +1,9 @@
-//! The search index of traces: a bounded full-text index of the steps of each Task Attempt's
+//! The search index of traces: a bounded full-text index of the steps of each Attempt's
 //! normalized trace, kept in this database whichever store holds the trace itself.
 //!
 //! The Attempt's Worker derives a step's index text after redaction and sends it here
 //! ([`Store::index_trace_steps`]); the Control Plane never reads a trace to index it. A search
-//! returns pointers (Task, Task Attempt, step) with a short snippet, and its reader fetches the
+//! returns pointers (Run, Attempt, step) with a short snippet, and its reader fetches the
 //! step from the trace. Operators search every trace ([`Store::search_traces`]); a Tag's turn
 //! searches the traces `read_trace` would let it read, and no others
 //! ([`Store::search_tag_traces`]).
@@ -124,7 +124,7 @@ struct Scope<'a> {
     harness: Option<&'a str>,
     since_ms: Option<i64>,
     until_ms: Option<i64>,
-    /// Only steps of finished Tasks, as `read_trace` reads.
+    /// Only steps of finished Runs, as `read_trace` reads.
     finished: bool,
 }
 
@@ -191,10 +191,10 @@ fn matching(sqlite: bool, terms: &[Vec<String>], scope: &Scope) -> (String, Vec<
     }
     if scope.finished {
         conditions.push(format!(
-            "EXISTS (SELECT 1 FROM supertag_v2_tasks t WHERE t.task_id=s.task_id AND t.tag_id=s.tag_id AND t.state IN ({},{},{}))",
-            TaskState::Succeeded as i64,
-            TaskState::Failed as i64,
-            TaskState::Cancelled as i64
+            "EXISTS (SELECT 1 FROM supertag_v2_runs t WHERE t.run_id=s.run_id AND t.tag_id=s.tag_id AND t.state IN ({},{},{}))",
+            RunState::Succeeded as i64,
+            RunState::Failed as i64,
+            RunState::Cancelled as i64
         ));
     }
     (
@@ -302,7 +302,7 @@ async fn page(
     // `+ 0` leaves it the GIN index.
     let order = if sqlite { "s.id" } else { "s.id + 0" };
     let sql = format!(
-        "SELECT s.id,s.tag_id,s.session_id,s.task_id,s.attempt_id,s.trajectory_id,s.step,s.source,s.harness,s.indexed_at_ms,s.text {matching} AND s.id<${before} ORDER BY {order} DESC LIMIT ${}",
+        "SELECT s.id,s.tag_id,s.session_id,s.run_id,s.attempt_id,s.trajectory_id,s.step,s.source,s.harness,s.indexed_at_ms,s.text {matching} AND s.id<${before} ORDER BY {order} DESC LIMIT ${}",
         before + 1
     );
     let rows = bind(sqlx::query(&sql), bound)
@@ -325,7 +325,7 @@ fn hit(row: &AnyRow, terms: &[Vec<String>]) -> Result<TraceSearchHit> {
     Ok(TraceSearchHit {
         tag_id: row.try_get("tag_id")?,
         session_id: row.try_get("session_id")?,
-        task_id: row.try_get("task_id")?,
+        run_id: row.try_get("run_id")?,
         attempt_id: row.try_get("attempt_id")?,
         trajectory_id: row.try_get("trajectory_id")?,
         step: row.try_get::<i64, _>("step")? as u32,
@@ -362,14 +362,14 @@ impl Store {
         let row = crate::store::owned(
             &mut tx,
             host,
-            &attempt.task_id,
+            &attempt.run_id,
             &attempt.attempt_id,
             &attempt.lease_token,
         )
         .await?;
         crate::artifact_captures::running(&row, now)?;
-        // The record names the Tag, Session, and Task: the Control Plane's own, from the Task.
-        let record = sqlx::query("SELECT * FROM supertag_v2_task_traces WHERE attempt_id=$1")
+        // The record names the Tag, Session, and Run: the Control Plane's own, from the Run.
+        let record = sqlx::query("SELECT * FROM supertag_v2_run_traces WHERE attempt_id=$1")
             .bind(&attempt.attempt_id)
             .fetch_optional(&mut *tx)
             .await?
@@ -377,7 +377,7 @@ impl Store {
                 StoreError::FailedPrecondition("this Attempt stored no trace to index".into())
             })?;
         let mut sql = String::from(
-            "INSERT INTO supertag_v2_trace_steps (id,attempt_id,task_id,tag_id,session_id,harness,indexed_at_ms,trajectory_id,step,source,text) VALUES ",
+            "INSERT INTO supertag_v2_trace_steps (id,attempt_id,run_id,tag_id,session_id,harness,indexed_at_ms,trajectory_id,step,source,text) VALUES ",
         );
         for index in 0..input.steps.len() {
             let first = 7 + index * 5;
@@ -397,7 +397,7 @@ impl Store {
         let texts: Vec<String> = input.steps.iter().map(index_text).collect();
         let mut insert = sqlx::query(&sql)
             .bind(&attempt.attempt_id)
-            .bind(record.try_get::<String, _>("task_id")?)
+            .bind(record.try_get::<String, _>("run_id")?)
             .bind(record.try_get::<String, _>("tag_id")?)
             .bind(record.try_get::<String, _>("session_id")?)
             .bind(record.try_get::<String, _>("harness")?)
@@ -423,7 +423,7 @@ impl Store {
             )));
         }
         sqlx::query(
-            "UPDATE supertag_v2_task_traces SET indexed_steps=$1, indexed_bytes=$2, index_partial=$3 WHERE attempt_id=$4",
+            "UPDATE supertag_v2_run_traces SET indexed_steps=$1, indexed_bytes=$2, index_partial=$3 WHERE attempt_id=$4",
         )
         .bind(steps)
         .bind(bytes)
@@ -450,8 +450,8 @@ impl Store {
     }
 
     /// `search_traces`: a turn's search of the traces `read_trace` lets it read, under that
-    /// one rule ([`crate::tag_sessions`]): finished Tasks of its own Tag in Sessions it may
-    /// see, a Work Session's own Task its own Session alone. The Sessions it may see are
+    /// one rule ([`crate::tag_sessions`]): finished Runs of its own Tag in Sessions it may
+    /// see, a Work Session's own Run its own Session alone. The Sessions it may see are
     /// decided first and the search is confined to them, so a page is never short for a hit
     /// the turn may not see, and nothing counts one.
     pub async fn search_tag_traces(
@@ -464,7 +464,7 @@ impl Store {
         let viewer = self
             .tag_viewer_in(&mut tx, authority.host(), Some(authority.lease()), true)
             .await?;
-        let tag = viewer.task.tag_id.clone();
+        let tag = viewer.run.tag_id.clone();
         if search.scope.tag.is_some_and(|asked| asked != tag) {
             return Err(invalid(
                 "a turn searches its own Tag's traces: leave the Tag unset",
@@ -475,7 +475,7 @@ impl Store {
         // The Sessions with a match, before any is shown: each is then seen or not as
         // `read_trace` would see it.
         let candidates: Vec<String> = if viewer.turn == crate::tag_sessions::Turn::Work {
-            vec![viewer.task.session_id.clone()]
+            vec![viewer.run.session_id.clone()]
         } else if let Some(session) = search.scope.session {
             vec![session.to_owned()]
         } else {

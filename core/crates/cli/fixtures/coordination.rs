@@ -7,16 +7,16 @@ use supertag_protocol::{
     v2::{
         AdapterBootstrap, EffectReceipt, EffectReceiptState, HarnessBeginEffectRequest,
         HarnessCompleteEffectRequest, HarnessFailEffectRequest, HarnessStartWorkSessionRequest,
-        Task, harness_effects_client::HarnessEffectsClient,
+        Run, harness_effects_client::HarnessEffectsClient,
         harness_work_sessions_client::HarnessWorkSessionsClient,
     },
 };
 use tonic::{Code, transport::Channel};
 
 /// `--start-parallel-work-sessions`: the root turn starts two Work Sessions of its own Tag.
-pub async fn start_parallel(bootstrap: &AdapterBootstrap, task: &Task) -> Result<()> {
+pub async fn start_parallel(bootstrap: &AdapterBootstrap, run: &Run) -> Result<()> {
     if !std::env::args().any(|arg| arg == "--start-parallel-work-sessions")
-        || task.session_id.starts_with("work/")
+        || run.session_id.starts_with("work/")
     {
         return Ok(());
     }
@@ -148,7 +148,7 @@ pub async fn begin_unsettled(bootstrap: &AdapterBootstrap) -> Result<()> {
 }
 
 /// `--effect-fixture=<provider log>`: the prompt names the phase.
-pub async fn effects(bootstrap: &AdapterBootstrap, task: &Task) -> Result<Option<String>> {
+pub async fn effects(bootstrap: &AdapterBootstrap, run: &Run) -> Result<Option<String>> {
     let Some(provider) =
         std::env::args().find_map(|arg| arg.strip_prefix("--effect-fixture=").map(PathBuf::from))
     else {
@@ -162,7 +162,7 @@ pub async fn effects(bootstrap: &AdapterBootstrap, task: &Task) -> Result<Option
     let one = r#"{"title":"Release","labels":["a","b"]}"#;
     let one_reordered = r#"{ "labels": ["a","b"], "title": "Release" }"#;
     let mut lines = Vec::new();
-    match task.prompt.as_str() {
+    match run.prompt.as_str() {
         "first" => {
             lines.push(
                 effects

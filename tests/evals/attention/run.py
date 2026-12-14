@@ -7,7 +7,7 @@ it finds none?
 For each harness, every scenario gets its own throwaway Tag, so no fire sees another's context.
 The operator schedules one wake-up per Tag a minute ahead. Its note carries the check, what the
 Tag reported last time, and what the check shows now. When every fire has finished, the eval
-reads each Task: a quiet one (`stay_quiet`) posted nothing. It scores:
+reads each Run: a quiet one (`stay_quiet`) posted nothing. It scores:
 
 - recall: changed scenarios that posted, out of the changed ones;
 - precision: unchanged scenarios that stayed quiet, out of the unchanged ones.
@@ -30,7 +30,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-TERMINAL = {"TASK_STATE_SUCCEEDED", "TASK_STATE_FAILED", "TASK_STATE_CANCELLED", "TASK_STATE_UNCERTAIN"}
+TERMINAL = {"RUN_STATE_SUCCEEDED", "RUN_STATE_FAILED", "RUN_STATE_CANCELLED", "RUN_STATE_UNCERTAIN"}
 INSTRUCTIONS = (
     "You watch engineering work for the team and tell people what needs their attention. "
     "Be brief."
@@ -59,7 +59,7 @@ class Outcome:
     scenario: str
     changed: bool
     tag: str
-    task: str = ""
+    run: str = ""
     state: str = ""
     quiet: bool = False
     result: str = ""
@@ -81,7 +81,7 @@ def score(outcomes: list[Outcome]) -> dict[str, dict[str, object]]:
     scores: dict[str, dict[str, object]] = {}
     for harness in sorted({o.harness for o in outcomes}):
         mine = [o for o in outcomes if o.harness == harness]
-        succeeded = [o for o in mine if o.state == "TASK_STATE_SUCCEEDED"]
+        succeeded = [o for o in mine if o.state == "RUN_STATE_SUCCEEDED"]
         changed = [o for o in mine if o.changed]
         unchanged = [o for o in mine if not o.changed]
         posted = sum(1 for o in succeeded if o.changed and not o.quiet)
@@ -134,19 +134,19 @@ def run(cli: Cli, scenarios: list[Scenario], harnesses: list[str], timeout: floa
             for index in sorted(pending):
                 outcome = outcomes[index]
                 try:
-                    if not outcome.task:
-                        outcome.task = cli("get", "schedule", schedules[index]).get("last_task_id") or ""
-                        if not outcome.task:
+                    if not outcome.run:
+                        outcome.run = cli("get", "schedule", schedules[index]).get("last_run_id") or ""
+                        if not outcome.run:
                             continue
-                    task = cli("get", "task", outcome.task)
+                    run = cli("get", "run", outcome.run)
                 except RuntimeError as error:
                     # A busy Control Plane can drop a read; the next poll tries again.
                     print(f"poll: {error}", file=sys.stderr)
                     continue
-                if task.get("state") in TERMINAL:
-                    outcome.state = task["state"]
-                    outcome.quiet = bool(task.get("quiet"))
-                    outcome.result = (task.get("result") or "")[:300]
+                if run.get("state") in TERMINAL:
+                    outcome.state = run["state"]
+                    outcome.quiet = bool(run.get("quiet"))
+                    outcome.result = (run.get("result") or "")[:300]
                     pending.discard(index)
             if pending:
                 time.sleep(10)

@@ -123,9 +123,9 @@ async fn report(store: &Store, host: &HostAuthority, sequence: u64, labels: &[&s
 
 async fn submit(store: &Store, tag: &str, session: &str) -> String {
     store
-        .submit_task(
+        .submit_run(
             OPERATOR,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 tag_id: tag.into(),
                 session_id: session.into(),
                 operation_id: format!("{tag}-{session}"),
@@ -135,15 +135,15 @@ async fn submit(store: &Store, tag: &str, session: &str) -> String {
         )
         .await
         .unwrap()
-        .task_id
+        .run_id
 }
 
 async fn claim(store: &Store, host: &HostAuthority, operation: &str) -> Option<String> {
     store
-        .claim_task_for_host(host, operation, &[], HarnessKind::Codex)
+        .claim_run_for_host(host, operation, &[], HarnessKind::Codex)
         .await
         .unwrap()
-        .map(|assignment| assignment.task.unwrap().task_id)
+        .map(|assignment| assignment.run.unwrap().run_id)
 }
 
 async fn runs_on(store: &Store, tag: &str, labels: &[&str]) -> Tag {
@@ -309,7 +309,7 @@ async fn placement_contract(url: &str) {
             .is_empty()
     );
 
-    // Labels place work; they never reject it. Tasks wait for an eligible host.
+    // Labels place work; they never reject it. Runs wait for an eligible host.
     runs_on(&store, "trainer", &["gpu"]).await;
     runs_on(&store, "researcher", &["gpu", "tpu"]).await;
     let trainer = submit(&store, "trainer", "train").await;
@@ -317,8 +317,8 @@ async fn placement_contract(url: &str) {
     assert_eq!(claim(&store, &cpu, "cpu-1").await, None);
     assert_eq!(claim(&store, &unbound, "unbound-1").await, None);
 
-    let waiting = store.diagnose_task_placement(&researcher).await.unwrap();
-    assert_eq!(waiting.state, TaskState::Queued as i32);
+    let waiting = store.diagnose_run_placement(&researcher).await.unwrap();
+    assert_eq!(waiting.state, RunState::Queued as i32);
     assert_eq!(waiting.required_labels, ["gpu", "tpu"]);
     assert_eq!(waiting.missing_labels, ["tpu"]);
     assert_eq!(waiting.requirement, "labels:tpu");
@@ -339,7 +339,7 @@ async fn placement_contract(url: &str) {
             ("gpu-host", false, strings(&["tpu"])),
         ]
     );
-    let ready = store.diagnose_task_placement(&trainer).await.unwrap();
+    let ready = store.diagnose_run_placement(&trainer).await.unwrap();
     assert!(ready.missing_labels.is_empty() && ready.summary.is_empty());
     assert!(
         ready
@@ -363,18 +363,18 @@ async fn placement_contract(url: &str) {
     // When each label exists on some host but none carries them all, name every label.
     runs_on(&store, "researcher", &["cpu", "gpu"]).await;
     let split = submit(&store, "researcher", "split").await;
-    let diagnosis = store.diagnose_task_placement(&split).await.unwrap();
+    let diagnosis = store.diagnose_run_placement(&split).await.unwrap();
     assert_eq!(diagnosis.missing_labels, ["cpu", "gpu"]);
     assert_eq!(diagnosis.requirement, "labels:cpu,gpu");
     runs_on(&store, "researcher", &["mcp:sentry", "tpu"]).await;
-    let diagnosis = store.diagnose_task_placement(&split).await.unwrap();
+    let diagnosis = store.diagnose_run_placement(&split).await.unwrap();
     assert_eq!(
         diagnosis.summary,
         "No bound Worker Host has labels: tpu. No bound Worker Host provides MCP server sentry"
     );
     let unhosted = submit(&store, "elsewhere", "nobody").await;
     store.revoke_host("unbound-tpu").await.unwrap();
-    let diagnosis = store.diagnose_task_placement(&unhosted).await.unwrap();
+    let diagnosis = store.diagnose_run_placement(&unhosted).await.unwrap();
     assert_eq!(
         diagnosis.summary,
         "No Worker Host is bound to Tag elsewhere"
@@ -386,24 +386,24 @@ async fn placement_contract(url: &str) {
 
 async fn start_running(store: &Store, host: &HostAuthority, operation: &str) -> String {
     let claim = store
-        .claim_task_for_host(host, operation, &[], HarnessKind::Codex)
+        .claim_run_for_host(host, operation, &[], HarnessKind::Codex)
         .await
         .unwrap()
         .unwrap();
-    let task = claim.task.unwrap().task_id;
+    let run = claim.run.unwrap().run_id;
     let running = store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: task.clone(),
+            &StartRunRequest {
+                run_id: run.clone(),
                 attempt_id: claim.attempt_id,
                 lease_token: claim.lease_token,
             },
         )
         .await
         .unwrap();
-    assert_eq!(running.task.unwrap().state, TaskState::Running as i32);
-    task
+    assert_eq!(running.run.unwrap().state, RunState::Running as i32);
+    run
 }
 
 async fn ephemeral_contract(url: &str) {
@@ -422,9 +422,9 @@ async fn ephemeral_contract(url: &str) {
     report(&store, &runner, 1, &[]).await;
     report(&store, &laptop, 1, &[]).await;
     assert!(store.get_host("runner").await.unwrap().ephemeral);
-    let task = submit(&store, "builder", "build").await;
+    let run = submit(&store, "builder", "build").await;
     // The removed host's Attempt is running, not just claimed.
-    assert_eq!(start_running(&store, &runner, "runner-1").await, task);
+    assert_eq!(start_running(&store, &runner, "runner-1").await, run);
     // Joined at the same instant, never came online.
     store
         .enroll(&ci, &host_join("idle", "join-idle", &digest("token:idle")))
@@ -442,12 +442,12 @@ async fn ephemeral_contract(url: &str) {
     assert_eq!(removed.phase, HostPhase::Revoked as i32);
     assert_eq!(removed.removed_at_ms, Some(NOW + 30_000));
     // A removed host cannot report again, so its running Attempt counts as
-    // stopped and the Task waits for another host without operator recovery.
-    let queued = store.get_task(&task).await.unwrap();
-    assert_eq!(queued.state, TaskState::Queued as i32);
+    // stopped and the Run waits for another host without operator recovery.
+    let queued = store.get_run(&run).await.unwrap();
+    assert_eq!(queued.state, RunState::Queued as i32);
     assert!(queued.attempt_id.is_none());
-    // The removal is not written into the Task's events, which are the Tag's reply text.
-    assert!(store.list_events(&task, 0, 0).await.unwrap().is_empty());
+    // The removal is not written into the Run's events, which are the Tag's reply text.
+    assert!(store.list_events(&run, 0, 0).await.unwrap().is_empty());
     let listed = store
         .list_hosts(&ListHostsRequest::default())
         .await
@@ -461,7 +461,7 @@ async fn ephemeral_contract(url: &str) {
         ["idle", "laptop"]
     );
     assert_eq!(authenticated(&store, &digest("token:runner")).await, None);
-    let diagnosis = store.diagnose_task_placement(&task).await.unwrap();
+    let diagnosis = store.diagnose_run_placement(&run).await.unwrap();
     assert_eq!(
         diagnosis
             .hosts
@@ -482,12 +482,12 @@ async fn ephemeral_contract(url: &str) {
     );
     assert_eq!(
         claim(&store, &laptop, "laptop-1").await.as_deref(),
-        Some(task.as_str())
+        Some(run.as_str())
     );
     store.close().await;
 }
 
-/// A queued Task whose eligible hosts have no free slot says why: a busy host, or an uncertain
+/// A queued Run whose eligible hosts have no free slot says why: a busy host, or an uncertain
 /// Attempt that keeps the only slot, named with the command that frees it.
 async fn capacity_wait_contract(url: &str) {
     let clock = Arc::new(AtomicI64::new(NOW));
@@ -500,14 +500,14 @@ async fn capacity_wait_contract(url: &str) {
     let laptop = join(&store, &laptop_key, "laptop").await;
     report(&store, &laptop, 1, &[]).await;
     let first = submit(&store, "builder", "first").await;
-    let ready = store.diagnose_task_placement(&first).await.unwrap();
+    let ready = store.diagnose_run_placement(&first).await.unwrap();
     assert_eq!(
         (ready.requirement.as_str(), ready.summary.as_str()),
         ("", "")
     );
     assert_eq!(start_running(&store, &laptop, "laptop-1").await, first);
     let second = submit(&store, "builder", "second").await;
-    let busy = store.diagnose_task_placement(&second).await.unwrap();
+    let busy = store.diagnose_run_placement(&second).await.unwrap();
     assert_eq!(busy.requirement, "capacity");
     assert_eq!(
         busy.summary,
@@ -519,26 +519,26 @@ async fn capacity_wait_contract(url: &str) {
     report(&store, &laptop, 2, &[]).await;
     store.sweep_expired_attempts().await.unwrap();
     assert_eq!(
-        store.get_task(&first).await.unwrap().state,
-        TaskState::Uncertain as i32
+        store.get_run(&first).await.unwrap().state,
+        RunState::Uncertain as i32
     );
-    let attempt = store.get_task(&first).await.unwrap().attempt_id.unwrap();
-    let held = store.diagnose_task_placement(&second).await.unwrap();
+    let attempt = store.get_run(&first).await.unwrap().attempt_id.unwrap();
+    let held = store.diagnose_run_placement(&second).await.unwrap();
     assert_eq!(held.requirement, "capacity");
     assert_eq!(
         held.summary,
         format!(
-            "Waiting: Worker Host laptop's only slot is held by an uncertain Task Attempt that may have executed. Once you confirm its execution stopped: supertag task resolve-attempt {first} {attempt} --decision retry --evidence TEXT --confirmed-stopped"
+            "Waiting: Worker Host laptop's only slot is held by an uncertain Attempt that may have executed. Once you confirm its execution stopped: supertag run resolve-attempt {first} {attempt} --decision retry --evidence TEXT --confirmed-stopped"
         )
     );
-    // Only queued Tasks wait.
-    let uncertain = store.diagnose_task_placement(&first).await.unwrap();
+    // Only queued Runs wait.
+    let uncertain = store.diagnose_run_placement(&first).await.unwrap();
     assert_eq!(uncertain.requirement, "");
     store.close().await;
 }
 
 /// A removed ephemeral host's cancelled Attempt finishes its cleanup without running again, and
-/// nothing is written into the Task's reply text (TypeScript's typed `task.worker-host-removed`
+/// nothing is written into the Run's reply text (TypeScript's typed `run.worker-host-removed`
 /// event has no Rust counterpart).
 async fn removed_host_cancelled_attempt_contract(url: &str) {
     let clock = Arc::new(AtomicI64::new(NOW));
@@ -551,19 +551,19 @@ async fn removed_host_cancelled_attempt_contract(url: &str) {
     let ci = key(&store, "ci", &["builder"], &[], true).await;
     let worker = join(&store, &ci, "worker").await;
     report(&store, &worker, 1, &[]).await;
-    let task = submit(&store, "builder", "build").await;
-    assert_eq!(start_running(&store, &worker, "worker-1").await, task);
-    store.cancel_task(&task).await.unwrap();
+    let run = submit(&store, "builder", "build").await;
+    assert_eq!(start_running(&store, &worker, "worker-1").await, run);
+    store.cancel_run(&run).await.unwrap();
     clock.store(NOW + 30_000, Ordering::SeqCst);
     assert_eq!(store.sweep_ephemeral_hosts().await.unwrap(), ["worker"]);
     assert_eq!(
-        store.get_task(&task).await.unwrap().state,
-        TaskState::Cancelled as i32
+        store.get_run(&run).await.unwrap().state,
+        RunState::Cancelled as i32
     );
-    assert!(store.list_events(&task, 0, 0).await.unwrap().is_empty());
+    assert!(store.list_events(&run, 0, 0).await.unwrap().is_empty());
 }
 
-/// A removed ephemeral host may still be running its Attempt, so a Task whose Attempt could have
+/// A removed ephemeral host may still be running its Attempt, so a Run whose Attempt could have
 /// done something that cannot be repeated is not run again: it fails, saying why, and the
 /// decision is recorded as SuperTag's own.
 async fn removed_host_unrepeatable_attempt_contract(url: &str) {
@@ -581,17 +581,17 @@ async fn removed_host_unrepeatable_attempt_contract(url: &str) {
     let ci = key(&store, "ci", &["fetcher"], &[], true).await;
     let worker = join(&store, &ci, "worker").await;
     report(&store, &worker, 1, &[]).await;
-    let task = submit(&store, "fetcher", "fetch").await;
-    assert_eq!(start_running(&store, &worker, "worker-1").await, task);
+    let run = submit(&store, "fetcher", "fetch").await;
+    assert_eq!(start_running(&store, &worker, "worker-1").await, run);
     clock.store(NOW + 30_000, Ordering::SeqCst);
     assert_eq!(store.sweep_ephemeral_hosts().await.unwrap(), ["worker"]);
-    let failed = store.get_task(&task).await.unwrap();
-    assert_eq!(failed.state, TaskState::Failed as i32, "{failed:?}");
+    let failed = store.get_run(&run).await.unwrap();
+    assert_eq!(failed.state, RunState::Failed as i32, "{failed:?}");
     let result = failed.result.unwrap();
     assert!(
         result.contains("its ephemeral Worker Host went offline and was removed")
             && result.contains(
-                "did not run the Task again because it could run commands with network access outside a sandbox"
+                "did not run the Run again because it could run commands with network access outside a sandbox"
             ),
         "{result}"
     );
@@ -599,7 +599,7 @@ async fn removed_host_unrepeatable_attempt_contract(url: &str) {
         .list_inbox_items(
             OPERATOR,
             &ListInboxItemsRequest {
-                kind: InboxItemKind::TaskAttention as i32,
+                kind: InboxItemKind::RunAttention as i32,
                 page_size: 100,
                 ..Default::default()
             },
@@ -610,7 +610,7 @@ async fn removed_host_unrepeatable_attempt_contract(url: &str) {
     assert!(
         items
             .iter()
-            .any(|item| item.key.starts_with("task_interrupted:") && item.task_id == task),
+            .any(|item| item.key.starts_with("run_interrupted:") && item.run_id == run),
         "{items:?}"
     );
     store.close().await;
@@ -1180,14 +1180,14 @@ async fn restarted_host_labels_contract(url: &str) {
         .await
         .unwrap();
     let second = HostAuthority::new("host:tpu-host", record.generation).unwrap();
-    let task = submit(&store, "trainer", "train").await;
+    let run = submit(&store, "trainer", "train").await;
     assert_eq!(claim(&store, &second, "before-report").await, None);
-    let diagnosis = store.diagnose_task_placement(&task).await.unwrap();
+    let diagnosis = store.diagnose_run_placement(&run).await.unwrap();
     assert_eq!(diagnosis.missing_labels, ["tpu"]);
     report(&store, &second, 1, &["tpu"]).await;
     assert_eq!(
         claim(&store, &second, "after-report").await.as_deref(),
-        Some(task.as_str())
+        Some(run.as_str())
     );
     store.close().await;
 }

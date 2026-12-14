@@ -7,10 +7,10 @@ use supertag_protocol::v2::*;
 use uuid::Uuid;
 
 async fn start(store: &Store, host: &HostAuthority) -> InspectAttemptRequest {
-    let task = store
-        .submit_task(
+    let run = store
+        .submit_run(
             "operator:test",
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 output_policy: None,
                 tag_id: "usage".into(),
                 session_id: Uuid::new_v4().to_string(),
@@ -23,21 +23,21 @@ async fn start(store: &Store, host: &HostAuthority) -> InspectAttemptRequest {
         .await
         .unwrap();
     let claim = store
-        .claim_task(host, &Uuid::new_v4().to_string())
+        .claim_run(host, &Uuid::new_v4().to_string())
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(claim.task.unwrap().task_id, task.task_id);
+    assert_eq!(claim.run.unwrap().run_id, run.run_id);
     let attempt = InspectAttemptRequest {
-        task_id: task.task_id,
+        run_id: run.run_id,
         attempt_id: claim.attempt_id,
         lease_token: claim.lease_token,
     };
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -155,7 +155,7 @@ async fn contract(url: &str) {
     ));
     // Invalid combined cost cannot consume the native sequence or publish a partial row.
     let list = ListNativeUsageRequest {
-        task_id: attempt.task_id.clone(),
+        run_id: attempt.run_id.clone(),
         attempt_id: attempt.attempt_id.clone(),
         limit: 100,
         after_sequence: 0,
@@ -252,10 +252,10 @@ async fn contract(url: &str) {
     assert!(!reports[0].estimated);
     assert_eq!(reports[1].amount_minor, None);
     store
-        .finish_task(
+        .finish_run(
             &host,
-            &FinishTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &FinishRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
                 succeeded: true,

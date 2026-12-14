@@ -26,7 +26,7 @@ use tonic::{Request, Response, Status};
 
 use crate::{
     ControlPlane, Store, StoreError,
-    store::{Result, insert_task, invalid, name, next_order, owned},
+    store::{Result, insert_run, invalid, name, next_order, owned},
     tag_sessions::Audience,
 };
 
@@ -85,10 +85,10 @@ pub(crate) async fn tag_keeps_memory_in(
 
 /// A started outside event, such as a GitHub or Linear webhook, never gets memory: its text is
 /// whatever someone outside put in an issue or pull request.
-pub(crate) fn external_origin(task: &Task) -> bool {
+pub(crate) fn external_origin(run: &Run) -> bool {
     use surface_location_scope::Provider;
     matches!(
-        task.policy_snapshot
+        run.policy_snapshot
             .as_ref()
             .and_then(|snapshot| snapshot.origin.as_ref())
             .and_then(|origin| origin.scope.as_ref())
@@ -101,10 +101,10 @@ pub(crate) fn external_origin(task: &Task) -> bool {
 /// `None` when its audience is a private Session with no recorded person, which keeps none.
 pub(crate) async fn turn_audience_in(
     tx: &mut Transaction<'_, Any>,
-    task: &Task,
+    run: &Run,
 ) -> Result<Option<Option<String>>> {
     Ok(
-        match crate::tag_sessions::audience_in(tx, &task.tag_id, &task.session_id).await? {
+        match crate::tag_sessions::audience_in(tx, &run.tag_id, &run.session_id).await? {
             Audience::Shared => Some(None),
             Audience::Private(Some(principal)) => Some(Some(principal)),
             Audience::Private(None) => None,
@@ -114,11 +114,11 @@ pub(crate) async fn turn_audience_in(
 
 /// The turn-shape half of [`trusted_in`], which reads nothing: a root turn or the review, not a
 /// Work Session's own turn, a reserved Session's, a surface status turn, or an outside event's.
-fn trusted_shape(task: &Task, kind: Option<i64>) -> bool {
+fn trusted_shape(run: &Run, kind: Option<i64>) -> bool {
     !(matches!(kind, Some(kind) if kind != crate::work_sessions::REPORT)
-        || crate::work_sessions::reserved_session(&task.session_id)
-        || task.session_id.starts_with("surface-status:")
-        || external_origin(task))
+        || crate::work_sessions::reserved_session(&run.session_id)
+        || run.session_id.starts_with("surface-status:")
+        || external_origin(run))
 }
 
 /// Whether what the turn changes in its Tag's memory is the Tag's own, rather than a proposal:
@@ -126,35 +126,35 @@ fn trusted_shape(task: &Task, kind: Option<i64>) -> bool {
 /// scope, if any.
 pub(crate) async fn trusted_in(
     tx: &mut Transaction<'_, Any>,
-    task: &Task,
+    run: &Run,
     kind: Option<i64>,
 ) -> Result<bool> {
-    if !trusted_shape(task, kind) || !tag_keeps_memory_in(tx, &task.tag_id).await? {
+    if !trusted_shape(run, kind) || !tag_keeps_memory_in(tx, &run.tag_id).await? {
         return Ok(false);
     }
-    Ok(turn_audience_in(tx, task).await?.is_some())
+    Ok(turn_audience_in(tx, run).await?.is_some())
 }
 
 /// [`trusted_shape`] for a turn, reading its Work Session scope.
-pub(crate) async fn trusted_turn_in(tx: &mut Transaction<'_, Any>, task: &Task) -> Result<bool> {
-    let kind = crate::work_sessions::task_scope_in(tx, &task.task_id)
+pub(crate) async fn trusted_turn_in(tx: &mut Transaction<'_, Any>, run: &Run) -> Result<bool> {
+    let kind = crate::work_sessions::run_scope_in(tx, &run.run_id)
         .await?
         .map(|scope| scope.kind);
-    Ok(trusted_shape(task, kind))
+    Ok(trusted_shape(run, kind))
 }
 
 /// The seeds a trusted turn writes into its store before it starts: the notes its Tag kept for
 /// this audience before its harness's memory became its memory, oldest first.
 pub(crate) async fn seeds_in(
     tx: &mut Transaction<'_, Any>,
-    task: &Task,
+    run: &Run,
     audience: Option<&str>,
 ) -> Result<Vec<NativeMemorySeed>> {
     let rows = sqlx::query(
         "SELECT seed_id,text,created_at_ms FROM supertag_v2_native_memory_seeds
          WHERE tag_id=$1 AND audience_principal=$2 ORDER BY created_at_ms, seed_id LIMIT $3",
     )
-    .bind(&task.tag_id)
+    .bind(&run.tag_id)
     .bind(audience.unwrap_or(""))
     .bind(MAX_SEEDS)
     .fetch_all(&mut **tx)
@@ -191,13 +191,13 @@ impl Store {
         let row = owned(
             &mut tx,
             host,
-            &attempt.task_id,
+            &attempt.run_id,
             &attempt.attempt_id,
             &attempt.lease_token,
         )
         .await?;
-        let task = crate::store::task_row(&row)?;
-        let Some(audience) = turn_audience_in(&mut tx, &task).await? else {
+        let run = crate::store::run_row(&row)?;
+        let Some(audience) = turn_audience_in(&mut tx, &run).await? else {
             return Err(StoreError::PermissionDenied);
         };
         for seed in &input.seed_ids {
@@ -206,7 +206,7 @@ impl Store {
                  WHERE seed_id=$1 AND tag_id=$2 AND audience_principal=$3",
             )
             .bind(seed)
-            .bind(&task.tag_id)
+            .bind(&run.tag_id)
             .bind(audience.as_deref().unwrap_or(""))
             .execute(&mut *tx)
             .await?;
@@ -272,14 +272,14 @@ pub(crate) async fn review_audience_in(
 /// Counts a finished turn toward its store's next review: a turn whose changes are the Tag's own,
 /// other than a review. Its audience is the store's: the shared store for shared work, a person's
 /// store for that person's own Sessions.
-pub(crate) async fn finish_in(tx: &mut Transaction<'_, Any>, task: &Task, now: i64) -> Result<()> {
-    if review_session(&task.session_id) || !trusted_turn_in(tx, task).await? {
+pub(crate) async fn finish_in(tx: &mut Transaction<'_, Any>, run: &Run, now: i64) -> Result<()> {
+    if review_session(&run.session_id) || !trusted_turn_in(tx, run).await? {
         return Ok(());
     }
-    if !tag_keeps_memory_in(tx, &task.tag_id).await? {
+    if !tag_keeps_memory_in(tx, &run.tag_id).await? {
         return Ok(());
     }
-    let Some(audience) = turn_audience_in(tx, task).await? else {
+    let Some(audience) = turn_audience_in(tx, run).await? else {
         return Ok(());
     };
     sqlx::query(
@@ -289,9 +289,9 @@ pub(crate) async fn finish_in(tx: &mut Transaction<'_, Any>, task: &Task, now: i
          ON CONFLICT (tag_id,audience_principal)
          DO UPDATE SET turns=supertag_v2_memory_reviews.turns+1",
     )
-    .bind(&task.tag_id)
+    .bind(&run.tag_id)
     .bind(audience.as_deref().unwrap_or(""))
-    .bind(review_session_for(&task.tag_id, audience.as_deref()))
+    .bind(review_session_for(&run.tag_id, audience.as_deref()))
     .bind(now)
     .execute(&mut **tx)
     .await?;
@@ -330,12 +330,12 @@ async fn review_sessions_in(
     since: i64,
 ) -> Result<Vec<String>> {
     let candidates: Vec<String> = sqlx::query_scalar(
-        "SELECT session_id FROM supertag_v2_tasks
+        "SELECT session_id FROM supertag_v2_runs
          WHERE tag_id=$1 AND state=$2 AND completed_at_ms>$3 AND substr(session_id,1,7)<>'memory:'
          GROUP BY session_id ORDER BY MAX(completed_at_ms) DESC LIMIT $4",
     )
     .bind(tag)
-    .bind(TaskState::Succeeded as i64)
+    .bind(RunState::Succeeded as i64)
     .bind(since)
     .bind(REVIEW_CANDIDATES)
     .fetch_all(&mut **tx)
@@ -371,13 +371,13 @@ async fn queue_review_in(
     let session: String = row.try_get("session_id")?;
     let since: Option<i64> = row.try_get("reviewed_at_ms")?;
     let open: Option<String> = sqlx::query_scalar(
-        "SELECT task_id FROM supertag_v2_tasks WHERE tag_id=$1 AND session_id=$2 AND state IN ($3,$4,$5) LIMIT 1",
+        "SELECT run_id FROM supertag_v2_runs WHERE tag_id=$1 AND session_id=$2 AND state IN ($3,$4,$5) LIMIT 1",
     )
     .bind(tag)
     .bind(&session)
-    .bind(TaskState::Queued as i64)
-    .bind(TaskState::Claimed as i64)
-    .bind(TaskState::Running as i64)
+    .bind(RunState::Queued as i64)
+    .bind(RunState::Claimed as i64)
+    .bind(RunState::Running as i64)
     .fetch_optional(&mut **tx)
     .await?;
     if open.is_some() {
@@ -392,28 +392,28 @@ async fn queue_review_in(
     let sessions = review_sessions_in(tx, tag, &readers, since.unwrap_or(0)).await?;
     let prompt = review_prompt(since, shared, &sessions);
     let order = next_order(tx).await?;
-    let task = Box::pin(insert_task(tx, order, tag, &session, &prompt)).await?;
+    let run = Box::pin(insert_run(tx, order, tag, &session, &prompt)).await?;
     // The review reads the Tag's work and keeps its memory; it changes nothing else. It runs
     // read-only in the Tag's Workspace, whatever else the Tag may do; the harness's memory folder
     // stays writable under any allowed actions. Writing or running a command implies reading, as
     // harnesses read the Workspace in every mode.
-    let reads = task.allowed_actions.iter().any(|action| {
+    let reads = run.allowed_actions.iter().any(|action| {
         matches!(
             action.as_str(),
             "files:read" | "files:write" | "commands:execute"
         )
     });
-    sqlx::query("UPDATE supertag_v2_tasks SET allowed_actions=$1 WHERE task_id=$2")
+    sqlx::query("UPDATE supertag_v2_runs SET allowed_actions=$1 WHERE run_id=$2")
         .bind(if reads { r#"["files:read"]"# } else { "[]" })
-        .bind(&task.task_id)
+        .bind(&run.run_id)
         .execute(&mut **tx)
         .await?;
     sqlx::query(
-        "UPDATE supertag_v2_memory_reviews SET turns=0,reviewed_at_ms=$1,review_task_id=$2
+        "UPDATE supertag_v2_memory_reviews SET turns=0,reviewed_at_ms=$1,review_run_id=$2
          WHERE tag_id=$3 AND audience_principal=$4",
     )
     .bind(now)
-    .bind(&task.task_id)
+    .bind(&run.run_id)
     .bind(tag)
     .bind(audience)
     .execute(&mut **tx)
@@ -552,8 +552,8 @@ mod tests {
     #[test]
     fn github_and_linear_events_never_keep_memory() {
         use surface_location_scope::Provider;
-        let task = |provider: Option<Provider>| Task {
-            policy_snapshot: Some(TaskPolicySnapshot {
+        let run = |provider: Option<Provider>| Run {
+            policy_snapshot: Some(RunPolicySnapshot {
                 origin: Some(SurfacePolicyOrigin {
                     scope: Some(SurfaceLocationScope { provider }),
                     ..Default::default()
@@ -562,17 +562,17 @@ mod tests {
             }),
             ..Default::default()
         };
-        assert!(external_origin(&task(Some(Provider::Github(
+        assert!(external_origin(&run(Some(Provider::Github(
             GithubSurfaceRepository::default()
         )))));
-        assert!(external_origin(&task(Some(Provider::Linear(
+        assert!(external_origin(&run(Some(Provider::Linear(
             LinearSurfaceTeam::default()
         )))));
-        assert!(!external_origin(&task(Some(Provider::Slack(
+        assert!(!external_origin(&run(Some(Provider::Slack(
             SlackSurfaceChannel::default()
         )))));
-        assert!(!external_origin(&task(None)));
-        assert!(!external_origin(&Task::default()));
+        assert!(!external_origin(&run(None)));
+        assert!(!external_origin(&Run::default()));
     }
 
     #[test]

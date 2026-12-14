@@ -50,13 +50,13 @@ impl From<WorkerState> for RunningState {
     }
 }
 
-/// One Worker process and the Task Attempt it runs.
+/// One Worker process and the Attempt it runs.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunningWorker {
     pub pid: u32,
     pub harness: String,
     pub slot: String,
-    pub task_id: String,
+    pub run_id: String,
     pub attempt_id: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub tag_id: String,
@@ -224,7 +224,7 @@ mod tests {
             pid,
             harness: "codex".into(),
             slot: slot.into(),
-            task_id: "task".into(),
+            run_id: "run".into(),
             attempt_id: "attempt".into(),
             tag_id: "tag".into(),
             state: RunningState::Starting,

@@ -277,7 +277,7 @@ async function waitFor(what, deadlineMs, probe) {
   throw new Error(`timed out waiting for ${what}`);
 }
 
-const FINISHED = ["TASK_STATE_SUCCEEDED", "TASK_STATE_FAILED", "TASK_STATE_CANCELLED"];
+const FINISHED = ["RUN_STATE_SUCCEEDED", "RUN_STATE_FAILED", "RUN_STATE_CANCELLED"];
 
 class Deployment {
   /**
@@ -417,10 +417,10 @@ class Deployment {
     this.turns.set(harness, turns);
   }
 
-  async finished(taskId) {
-    return waitFor(`Task ${taskId}`, this.wait, async () => {
-      const task = await this.json(["get", "task", taskId]);
-      return FINISHED.includes(task.state) ? task : undefined;
+  async finished(runId) {
+    return waitFor(`Run ${runId}`, this.wait, async () => {
+      const run = await this.json(["get", "run", runId]);
+      return FINISHED.includes(run.state) ? run : undefined;
     });
   }
 
@@ -428,7 +428,7 @@ class Deployment {
   async submit(harness, session, prompt) {
     this.count(harness);
     const submitted = await this.json([
-      "task",
+      "run",
       "submit",
       "--tag",
       `memeval-${harness}`,
@@ -437,10 +437,10 @@ class Deployment {
       ...(this.options.live ? ["--max-reported-tokens", String(LIVE_TURN_TOKENS)] : []),
       prompt,
     ]);
-    const task = await this.finished(submitted.task_id);
-    if (task.state !== "TASK_STATE_SUCCEEDED")
-      throw new Error(`${harness} ${session}: ${task.state}: ${task.result ?? ""}`);
-    return task.result ?? "";
+    const run = await this.finished(submitted.run_id);
+    if (run.state !== "RUN_STATE_SUCCEEDED")
+      throw new Error(`${harness} ${session}: ${run.state}: ${run.result ?? ""}`);
+    return run.result ?? "";
   }
 
   /** One message in the operator's conversation; the reply. */
@@ -469,18 +469,18 @@ class Deployment {
     const first = await waitFor(`Project ${project}'s turn`, this.wait, async () => {
       const listed = await this.json([
         "get",
-        "task",
+        "run",
         "--tag",
         `memeval-${harness}`,
         "--session",
         session,
       ]);
-      return (listed.tasks ?? []).at(-1);
+      return (listed.runs ?? []).at(-1);
     });
-    const task = await this.finished(first.task_id);
-    if (task.state !== "TASK_STATE_SUCCEEDED")
-      throw new Error(`${harness} ${id}: ${task.state}: ${task.result ?? ""}`);
-    return task.result ?? "";
+    const run = await this.finished(first.run_id);
+    if (run.state !== "RUN_STATE_SUCCEEDED")
+      throw new Error(`${harness} ${id}: ${run.state}: ${run.result ?? ""}`);
+    return run.result ?? "";
   }
 
   async memoryStats(harness) {

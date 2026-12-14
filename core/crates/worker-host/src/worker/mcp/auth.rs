@@ -11,7 +11,7 @@
 //! Each credential field is a pair: `*Env` names a Worker Host variable, read when the catalog
 //! loads, and `*File` names a host-local owner-only file, read when the catalog loads and again
 //! at each use, so a rotated file takes effect without a restart. A missing or malformed
-//! credential refuses the start. Tokens are minted for each Task Attempt and again when
+//! credential refuses the start. Tokens are minted for each Attempt and again when
 //! the server refuses one (401 or 403). Token requests never follow a redirect, and a token
 //! endpoint the server's metadata advertises is trusted only on the server's own origin; another
 //! origin must be configured as `tokenUrl`. Messages name servers and variables, never values.
@@ -573,7 +573,7 @@ fn stored_refresh_token(server: &str, value: &str) -> Result<StoredRefreshToken>
 }
 
 impl StoredRefreshToken {
-    /// The values withheld from Task-visible output: the token and any client secret.
+    /// The values withheld from Run-visible output: the token and any client secret.
     fn secrets(&self) -> Vec<String> {
         [Some(&self.refresh_token), self.client_secret.as_ref()]
             .into_iter()
@@ -1183,7 +1183,7 @@ mod tests {
                 &[("APP_KEY", key)],
             )
             .unwrap();
-            // The key is a credential: it never appears in Task-visible output.
+            // The key is a credential: it never appears in Run-visible output.
             assert!(parsed.secrets.iter().any(|secret| secret == key.trim()));
         }
         let parsed = catalog(
@@ -1516,7 +1516,7 @@ mod tests {
         std::fs::write(&header, "token-header-two\n").unwrap();
         let second = Session::new(client().unwrap(), server.clone(), None);
         second.initialize().await.unwrap();
-        // The values each Attempt read are withheld from its Task-visible output.
+        // The values each Attempt read are withheld from its Run-visible output.
         for (session, secret, header) in [
             (&first, "client-secret-one", "token-header-one"),
             (&second, "client-secret-two", "token-header-two"),
@@ -1695,7 +1695,7 @@ mod tests {
         std::fs::write(&key, EC_KEY).unwrap();
         let second = Session::new(client().unwrap(), server.clone(), None);
         second.initialize().await.unwrap();
-        // Each key the Attempt read is withheld from its Task-visible output.
+        // Each key the Attempt read is withheld from its Run-visible output.
         assert!(first.credentials().contains(&RSA_KEY.trim().to_owned()));
         assert!(second.credentials().contains(&EC_KEY.trim().to_owned()));
         let requests = served.await.unwrap();

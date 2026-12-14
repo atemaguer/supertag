@@ -2,10 +2,10 @@
 //!
 //! - A Tag's Workspace names other Workspaces it reads: each once, never its own, a local one
 //!   by branch and a remote one by its catalog entry.
-//! - A Session pins each remote reference before its Tasks run, and children keep the pin.
-//! - A source that cannot be read fails the Session's queued Tasks that read it.
+//! - A Session pins each remote reference before its Runs execute, and children keep the pin.
+//! - A source that cannot be read fails the Session's queued Runs that read it.
 //! - Only a host that checks references out, maps every local one and reads every remote one
-//!   claims the Task; the Task names each reference's pinned commit.
+//!   claims the Run; the Run names each reference's pinned commit.
 //! - A remote Workspace a Tag references cannot be deleted.
 
 mod support;
@@ -81,11 +81,11 @@ async fn setup(store: &Store) {
         .unwrap();
 }
 
-async fn submit(store: &Store, session: &str) -> Task {
+async fn submit(store: &Store, session: &str) -> Run {
     store
-        .submit_task(
+        .submit_run(
             OP,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 tag_id: "web-dev".into(),
                 session_id: session.into(),
                 operation_id: Uuid::new_v4().to_string(),
@@ -133,9 +133,9 @@ async fn claim(
 ) -> Option<Assignment> {
     let ids = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
     store
-        .claim_task_waiting(
+        .claim_run_waiting(
             host,
-            &ClaimTaskRequest {
+            &ClaimRunRequest {
                 operation_id: Uuid::new_v4().to_string(),
                 workspace_ids: ids(local),
                 gateway_workspace_ids: ids(remote),
@@ -229,7 +229,7 @@ async fn contract(url: String) {
         vec![api.clone(), reference("protos", "")]
     );
 
-    // The remote reference is pinned per Session before the Task runs.
+    // The remote reference is pinned per Session before the Run starts.
     let host = support::register_host(&store, "laptop").await;
     let first = submit(&store, "one").await;
     let pins = pending(&store).await;
@@ -262,9 +262,9 @@ async fn contract(url: String) {
     let assignment = claim(&store, &host, &["api", "web"], &["protos"], true)
         .await
         .unwrap();
-    let task = assignment.task.unwrap();
-    assert_eq!(task.task_id, first.task_id);
-    let spec = task.workspace.unwrap();
+    let run = assignment.run.unwrap();
+    assert_eq!(run.run_id, first.run_id);
+    let spec = run.workspace.unwrap();
     assert_eq!(spec.references[0], api);
     let protos = &spec.references[1];
     assert_eq!(protos.base_commit, PROTOS);
@@ -273,15 +273,15 @@ async fn contract(url: String) {
 
     // The running Attempt reads the pinned commit of its remote reference, and no other.
     let attempt = InspectAttemptRequest {
-        task_id: first.task_id.clone(),
+        run_id: first.run_id.clone(),
         attempt_id: assignment.attempt_id.clone(),
         lease_token: assignment.lease_token.clone(),
     };
     store
-        .start_task(
+        .start_run(
             &host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -306,19 +306,19 @@ async fn contract(url: String) {
         ));
     }
 
-    // A later Task of the Session keeps the pin; a new Session pins again.
+    // A later Run of the Session keeps the pin; a new Session pins again.
     let second = submit(&store, "one").await;
     assert!(pending(&store).await.is_empty());
-    let queued = store.get_task(&second.task_id).await.unwrap();
+    let queued = store.get_run(&second.run_id).await.unwrap();
     assert_eq!(queued.workspace.unwrap().references[1].base_commit, PROTOS);
 
-    // A reference that cannot be read fails the Session's queued Tasks.
+    // A reference that cannot be read fails the Session's queued Runs.
     let unreadable = submit(&store, "two").await;
     let pins = pending(&store).await;
     assert_eq!(pins.len(), 1);
     pin(&store, &pins[0], "repository not found").await;
-    let failed = store.get_task(&unreadable.task_id).await.unwrap();
-    assert_eq!(failed.state(), TaskState::Failed);
+    let failed = store.get_run(&unreadable.run_id).await.unwrap();
+    assert_eq!(failed.state(), RunState::Failed);
     let reason = failed.result.unwrap_or_default();
     assert!(reason.contains("protos could not be read"), "{reason}");
 

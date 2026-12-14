@@ -10,31 +10,31 @@ use uuid::Uuid;
 
 const ALICE: &str = "operator:alice";
 
-async fn claim(store: &Store, host: &HostAuthority, id: &str) -> (InspectAttemptRequest, Task) {
+async fn claim(store: &Store, host: &HostAuthority, id: &str) -> (InspectAttemptRequest, Run) {
     let assignment = store
-        .claim_task(host, &Uuid::new_v4().to_string())
+        .claim_run(host, &Uuid::new_v4().to_string())
         .await
         .unwrap()
-        .expect("expected Task");
-    let task = assignment.task.unwrap();
-    assert_eq!(task.task_id, id);
+        .expect("expected Run");
+    let run = assignment.run.unwrap();
+    assert_eq!(run.run_id, id);
     let attempt = InspectAttemptRequest {
-        task_id: id.into(),
+        run_id: id.into(),
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     };
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
         )
         .await
         .unwrap();
-    (attempt, task)
+    (attempt, run)
 }
 
 async fn finish(
@@ -45,10 +45,10 @@ async fn finish(
     signal: ProjectSignal,
 ) {
     store
-        .finish_task(
+        .finish_run(
             host,
-            &FinishTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &FinishRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
                 succeeded: true,
@@ -61,7 +61,7 @@ async fn finish(
         .unwrap();
 }
 
-async fn say(store: &Store, text: &str) -> Task {
+async fn say(store: &Store, text: &str) -> Run {
     store
         .send_message(
             ALICE,
@@ -74,7 +74,7 @@ async fn say(store: &Store, text: &str) -> Task {
         )
         .await
         .unwrap()
-        .task
+        .run
         .unwrap()
 }
 
@@ -139,7 +139,7 @@ async fn contract(url: &str) {
     // Before any turn finishes, SuperTag builds the summary from the record.
     let first = say(&store, "Draft release notes for v2").await;
     let session = first.session_id.clone();
-    let (a1, _) = claim(&store, &host, &first.task_id).await;
+    let (a1, _) = claim(&store, &host, &first.run_id).await;
     let caps = store
         .attempt_capabilities(&AttemptAccess::new(&host, &a1))
         .await
@@ -148,7 +148,7 @@ async fn contract(url: &str) {
     assert!(!caps.delivery_note.contains("set_session_summary"));
     let built = summary(&store, &host, &a1, &session).await;
     assert_eq!(built.reason(), SessionSummaryReason::Unspecified);
-    assert!(built.task_id.is_empty() && built.written_at_ms.is_none());
+    assert!(built.run_id.is_empty() && built.written_at_ms.is_none());
     assert!(
         built
             .text
@@ -171,13 +171,13 @@ async fn contract(url: &str) {
         .unwrap();
     assert_eq!(written.text, "Goal: release notes for v2");
     assert_eq!(written.reason(), SessionSummaryReason::Tool);
-    assert_eq!(written.task_id, a1.task_id);
+    assert_eq!(written.run_id, a1.run_id);
     assert!(written.written_at_ms.is_some());
     finish(&store, &host, &a1, "Drafted", ProjectSignal::Progress).await;
 
     // The next turn starts fresh from it, and reads it unchanged: no turn finished since.
     let second = say(&store, "Add the search section").await;
-    let (a2, _) = claim(&store, &host, &second.task_id).await;
+    let (a2, _) = claim(&store, &host, &second.run_id).await;
     let history = store
         .get_attempt_history(&AttemptAccess::new(&host, &a2))
         .await
@@ -202,7 +202,7 @@ async fn contract(url: &str) {
 
     // A turn that finished after it is one line after the written text.
     let third = say(&store, "Compare with v1").await;
-    let (a3, _) = claim(&store, &host, &third.task_id).await;
+    let (a3, _) = claim(&store, &host, &third.run_id).await;
     let since = summary(&store, &host, &a3, &session).await;
     assert_eq!(since.reason(), SessionSummaryReason::Tool);
     assert_eq!(
@@ -232,7 +232,7 @@ async fn contract(url: &str) {
         ProjectSignal::Progress,
     )
     .await;
-    let (child, _) = claim(&store, &host, &work.latest_task_id).await;
+    let (child, _) = claim(&store, &host, &work.latest_run_id).await;
     let caps = store
         .attempt_capabilities(&AttemptAccess::new(&host, &child))
         .await
@@ -256,20 +256,20 @@ async fn contract(url: &str) {
         .get_work_session(ALICE, &work.work_session_id)
         .await
         .unwrap()
-        .report_task_id
+        .report_run_id
         .unwrap();
-    let (report, task) = claim(&store, &host, &report).await;
-    let at = |marker: &str| task.prompt.find(marker).expect(marker);
+    let (report, run) = claim(&store, &host, &report).await;
+    let at = |marker: &str| run.prompt.find(marker).expect(marker);
     assert!(at("<work-session-summary>") < at("<work-session-result>"));
     assert!(
-        task.prompt.contains("Goal: compare &lt;notes>"),
+        run.prompt.contains("Goal: compare &lt;notes>"),
         "{}",
-        task.prompt
+        run.prompt
     );
     assert!(
-        task.prompt.contains("written by its turn:"),
+        run.prompt.contains("written by its turn:"),
         "{}",
-        task.prompt
+        run.prompt
     );
     // The conversation's summary is its own; the report reads the Work Session's.
     assert_eq!(
@@ -294,8 +294,8 @@ async fn contract(url: &str) {
         )
         .await
         .unwrap();
-    let (start, task) = claim(&store, &host, &project.starting_task_id).await;
-    let built = summary(&store, &host, &start, &task.session_id).await;
+    let (start, run) = claim(&store, &host, &project.starting_run_id).await;
+    let built = summary(&store, &host, &start, &run.session_id).await;
     assert!(
         built
             .text
@@ -312,14 +312,14 @@ async fn contract(url: &str) {
     )
     .await;
     let after = say(&store, "Anything new?").await;
-    let (a4, _) = claim(&store, &host, &after.task_id).await;
-    let copied = summary(&store, &host, &a4, &task.session_id).await;
+    let (a4, _) = claim(&store, &host, &after.run_id).await;
+    let copied = summary(&store, &host, &a4, &run.session_id).await;
     assert_eq!(copied.reason(), SessionSummaryReason::Project);
     assert_eq!(
         copied.text,
         "Docs are current: the search page was rewritten."
     );
-    assert_eq!(copied.task_id, start.task_id);
+    assert_eq!(copied.run_id, start.run_id);
     finish(&store, &host, &a4, "Nothing new", ProjectSignal::Progress).await;
     store.close().await;
 }

@@ -64,7 +64,7 @@ async fn contract(url: &str) -> anyhow::Result<()> {
     };
     let sent = store.send_message("operator:alice", &input).await?;
     assert_eq!(store.send_message("operator:alice", &input).await?, sent);
-    let parent = sent.task.unwrap();
+    let parent = sent.run.unwrap();
     let page = store.watch_page(0).await?;
     assert_eq!(page.head, 3);
     assert_eq!(
@@ -74,7 +74,7 @@ async fn contract(url: &str) -> anyhow::Result<()> {
             .collect::<Vec<_>>(),
         [
             (1, "", WatchKind::Tag),
-            (2, "operator:alice", WatchKind::Task),
+            (2, "operator:alice", WatchKind::Run),
             (3, "operator:alice", WatchKind::ConversationMessage)
         ]
     );
@@ -208,7 +208,7 @@ async fn contract(url: &str) -> anyhow::Result<()> {
 async fn private_work_sessions(
     watch: &OperatorWatch,
     secret: &str,
-    parent: Task,
+    parent: Run,
 ) -> anyhow::Result<()> {
     use conversations_server::Conversations;
     use live_inputs_server::LiveInputs;
@@ -222,7 +222,7 @@ async fn private_work_sessions(
     let before = store.watch_page(i64::MAX).await?;
     let work_session_id = "work/private";
     let (mut tx, order) = store.write().await?;
-    let child = crate::store::insert_task_from_snapshot(
+    let child = crate::store::insert_run_from_snapshot(
         &mut tx,
         order,
         &parent,
@@ -233,22 +233,27 @@ async fn private_work_sessions(
     tx.commit().await?;
     assert_eq!(store.watch_page(before.head).await?.head, before.head);
     assert!(matches!(
-        store.ensure_task_access(ALICE, &child.task_id).await,
+        store.ensure_run_access(ALICE, &child.run_id).await,
         Err(crate::StoreError::NotFound(_))
     ));
 
     let (mut tx, _) = store.write().await?;
-    sqlx::query("INSERT INTO supertag_v2_work_sessions (work_session_id,title,parent_tag_id,parent_session_id,starter_task_id,tag_id,latest_task_id,project_id,created_order) VALUES ($1,'Private work',$2,$3,$4,$2,$5,NULL,$6)")
+    sqlx::query("INSERT INTO supertag_v2_work_sessions (work_session_id,title,parent_tag_id,parent_session_id,starter_run_id,tag_id,latest_run_id,project_id,created_order) VALUES ($1,'Private work',$2,$3,$4,$2,$5,NULL,$6)")
         .bind(work_session_id).bind(&parent.tag_id).bind(&parent.session_id)
-        .bind(&parent.task_id).bind(&child.task_id).bind(order).execute(&mut *tx).await?;
-    sqlx::query("INSERT INTO supertag_v2_work_session_tasks (task_id,work_session_id,kind) VALUES ($1,$2,1)")
-        .bind(&child.task_id).bind(work_session_id).execute(&mut *tx).await?;
-    sqlx::query("UPDATE supertag_v2_tasks SET state=$1,attempt_id='attempt',lease_expires_at_ms=$2 WHERE task_id=$3")
-        .bind(TaskState::Running as i64).bind(i64::MAX).bind(&child.task_id).execute(&mut *tx).await?;
+        .bind(&parent.run_id).bind(&child.run_id).bind(order).execute(&mut *tx).await?;
+    sqlx::query(
+        "INSERT INTO supertag_v2_work_session_runs (run_id,work_session_id,kind) VALUES ($1,$2,1)",
+    )
+    .bind(&child.run_id)
+    .bind(work_session_id)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("UPDATE supertag_v2_runs SET state=$1,attempt_id='attempt',lease_expires_at_ms=$2 WHERE run_id=$3")
+        .bind(RunState::Running as i64).bind(i64::MAX).bind(&child.run_id).execute(&mut *tx).await?;
     tx.commit().await?;
 
     let (mut tx, order) = store.write().await?;
-    let report = crate::store::insert_task(
+    let report = crate::store::insert_run(
         &mut tx,
         order,
         &parent.tag_id,
@@ -256,10 +261,15 @@ async fn private_work_sessions(
         "Internal report input",
     )
     .await?;
-    sqlx::query("INSERT INTO supertag_v2_work_session_reports (child_task_id,work_session_id,report_task_id,created_order) VALUES ($1,$2,$3,$4)")
-        .bind(&child.task_id).bind(work_session_id).bind(&report.task_id).bind(order).execute(&mut *tx).await?;
-    sqlx::query("INSERT INTO supertag_v2_work_session_tasks (task_id,work_session_id,kind) VALUES ($1,$2,2)")
-        .bind(&report.task_id).bind(work_session_id).execute(&mut *tx).await?;
+    sqlx::query("INSERT INTO supertag_v2_work_session_reports (child_run_id,work_session_id,report_run_id,created_order) VALUES ($1,$2,$3,$4)")
+        .bind(&child.run_id).bind(work_session_id).bind(&report.run_id).bind(order).execute(&mut *tx).await?;
+    sqlx::query(
+        "INSERT INTO supertag_v2_work_session_runs (run_id,work_session_id,kind) VALUES ($1,$2,2)",
+    )
+    .bind(&report.run_id)
+    .bind(work_session_id)
+    .execute(&mut *tx)
+    .await?;
     // The Tag sends the report into the person's conversation, as `work_sessions::reports` does.
     crate::conversations::append_turn_in(
         &mut tx,
@@ -271,13 +281,13 @@ async fn private_work_sessions(
     .await?;
     tx.commit().await?;
 
-    for task in [&child, &report] {
-        let read = GetTaskRequest {
-            task_id: task.task_id.clone(),
+    for run in [&child, &report] {
+        let read = GetRunRequest {
+            run_id: run.run_id.clone(),
         };
         assert_eq!(
             plane
-                .get_task(authenticated_request(read.clone(), secret, Some(BOB))?)
+                .get_run(authenticated_request(read.clone(), secret, Some(BOB))?)
                 .await
                 .unwrap_err()
                 .code(),
@@ -285,15 +295,15 @@ async fn private_work_sessions(
         );
         assert_eq!(
             plane
-                .get_task(authenticated_request(read, secret, Some(ALICE))?)
+                .get_run(authenticated_request(read, secret, Some(ALICE))?)
                 .await?
                 .into_inner()
-                .task_id,
-            task.task_id
+                .run_id,
+            run.run_id
         );
     }
     let queue = QueueInputRequest {
-        task_id: child.task_id.clone(),
+        run_id: child.run_id.clone(),
         operation_id: "direct-child-input".into(),
         text: "Do not inject".into(),
     };
@@ -313,7 +323,7 @@ async fn private_work_sessions(
 
     let get = GetWorkSessionRequest {
         work_session_id: work_session_id.into(),
-        report_task_id: Some(report.task_id.clone()),
+        report_run_id: Some(report.run_id.clone()),
     };
     assert_eq!(
         WorkSessions::get(
@@ -328,11 +338,8 @@ async fn private_work_sessions(
     let work = WorkSessions::get(plane, authenticated_request(get, secret, Some(ALICE))?)
         .await?
         .into_inner();
-    assert_eq!(
-        work.report_task_id.as_deref(),
-        Some(report.task_id.as_str())
-    );
-    assert_eq!(work.latest_task_id, child.task_id);
+    assert_eq!(work.report_run_id.as_deref(), Some(report.run_id.as_str()));
+    assert_eq!(work.latest_run_id, child.run_id);
     let list = ListWorkSessionsRequest {
         parent_tag_id: parent.tag_id.clone(),
         parent_session_id: parent.session_id.clone(),
@@ -354,11 +361,11 @@ async fn private_work_sessions(
         .work_sessions;
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].work_session_id, work.work_session_id);
-    assert_ne!(listed[0].latest_task_id, child.task_id);
+    assert_ne!(listed[0].latest_run_id, child.run_id);
 
     let message = GetMessageRequest {
         tag_id: parent.tag_id.clone(),
-        task_id: report.task_id.clone(),
+        run_id: report.run_id.clone(),
     };
     let response = plane
         .get_message(authenticated_request(message.clone(), secret, Some(ALICE))?)
@@ -368,7 +375,7 @@ async fn private_work_sessions(
         response.work_session_report_id.as_deref(),
         Some(work_session_id)
     );
-    assert!(response.task.as_ref().unwrap().prompt.is_empty());
+    assert!(response.run.as_ref().unwrap().prompt.is_empty());
     let summaries = store
         .list_conversations(ALICE, &ListConversationsRequest {})
         .await?;
@@ -382,7 +389,7 @@ async fn private_work_sessions(
     );
     assert!(!latest.preview.contains("Internal report input"));
     assert_eq!(
-        store.get_task(&report.task_id).await?.prompt,
+        store.get_run(&report.run_id).await?.prompt,
         "Internal report input"
     );
     assert_eq!(
@@ -410,14 +417,8 @@ async fn private_work_sessions(
             },
         )
         .await?;
-    assert_eq!(
-        next.messages[0].task.as_ref().unwrap().task_id,
-        parent.task_id
-    );
-    assert_eq!(
-        next.messages[0].task.as_ref().unwrap().prompt,
-        parent.prompt
-    );
+    assert_eq!(next.messages[0].run.as_ref().unwrap().run_id, parent.run_id);
+    assert_eq!(next.messages[0].run.as_ref().unwrap().prompt, parent.prompt);
     assert!(next.next_cursor.is_empty());
     assert!(
         store
@@ -441,38 +442,38 @@ async fn private_work_sessions(
         [
             (
                 ALICE,
-                WatchKind::Task,
-                child.task_id.as_str(),
+                WatchKind::Run,
+                child.run_id.as_str(),
                 child.tag_id.as_str()
             ),
             (
                 ALICE,
-                WatchKind::Task,
-                child.task_id.as_str(),
+                WatchKind::Run,
+                child.run_id.as_str(),
                 child.tag_id.as_str()
             ),
             (
                 ALICE,
-                WatchKind::Task,
-                report.task_id.as_str(),
+                WatchKind::Run,
+                report.run_id.as_str(),
                 parent.tag_id.as_str()
             ),
             (
                 ALICE,
                 WatchKind::ConversationMessage,
-                report.task_id.as_str(),
+                report.run_id.as_str(),
                 parent.tag_id.as_str()
             ),
             (
                 ALICE,
-                WatchKind::Task,
-                steering.follower_task_id.as_str(),
+                WatchKind::Run,
+                steering.follower_run_id.as_str(),
                 child.tag_id.as_str()
             ),
             (
                 ALICE,
                 WatchKind::ConversationMessage,
-                steering.follower_task_id.as_str(),
+                steering.follower_run_id.as_str(),
                 child.tag_id.as_str()
             ),
         ]
@@ -495,16 +496,16 @@ async fn private_work_sessions(
     let mut visible = watch.watch(request(ALICE)?).await?.into_inner();
     assert!(matches!(
         visible.next().await.transpose()?.unwrap().update,
-        Some(Update::Change(change)) if change.id == child.task_id
+        Some(Update::Change(change)) if change.id == child.run_id
     ));
     let (mut tx, _) = store.write().await?;
-    sqlx::query("UPDATE supertag_v2_tasks SET state=$1,attempt_id='report-attempt',lease_expires_at_ms=$2 WHERE task_id=$3")
-        .bind(TaskState::Running as i64).bind(i64::MAX).bind(&report.task_id).execute(&mut *tx).await?;
+    sqlx::query("UPDATE supertag_v2_runs SET state=$1,attempt_id='report-attempt',lease_expires_at_ms=$2 WHERE run_id=$3")
+        .bind(RunState::Running as i64).bind(i64::MAX).bind(&report.run_id).execute(&mut *tx).await?;
     // Even if a legacy or inconsistent row names private work, another
     // operator must not obtain the input by guessing its ID.
-    sqlx::query("INSERT INTO supertag_v2_session_inputs (input_id,tag_id,session_id,position,kind,source_key,requester,audience,admitted_task_id,offer_task_id,offer_attempt_id,offer_state,created_at_ms)
-        SELECT 'private-input',tag_id,session_id,accepted_order,2,$1,$2,'',task_id,$3,'attempt',$4,0 FROM supertag_v2_tasks WHERE task_id=$5")
-        .bind("live\nstale-private-input").bind(ALICE).bind(&child.task_id).bind(LiveInputState::Accepted as i64).bind(&report.task_id)
+    sqlx::query("INSERT INTO supertag_v2_session_inputs (input_id,tag_id,session_id,position,kind,source_key,requester,audience,admitted_run_id,offer_run_id,offer_attempt_id,offer_state,created_at_ms)
+        SELECT 'private-input',tag_id,session_id,accepted_order,2,$1,$2,'',run_id,$3,'attempt',$4,0 FROM supertag_v2_runs WHERE run_id=$5")
+        .bind("live\nstale-private-input").bind(ALICE).bind(&child.run_id).bind(LiveInputState::Accepted as i64).bind(&report.run_id)
         .execute(&mut *tx).await?;
     tx.commit().await?;
     let get = GetInputRequest {
@@ -523,8 +524,8 @@ async fn private_work_sessions(
             .get_input(authenticated_request(get, secret, Some(ALICE))?)
             .await?
             .into_inner()
-            .task_id,
-        child.task_id
+            .run_id,
+        child.run_id
     );
     let followup = store
         .send_message(
@@ -753,7 +754,7 @@ fn unknown_watch_kinds_are_ignored_not_refused() {
     let mask = super::kinds(&[known[0], 4_000, known[1], 0]);
     assert!(super::follows(mask, WatchKind::Tag as i32));
     assert!(super::follows(mask, WatchKind::Schedule as i32));
-    assert!(!super::follows(mask, WatchKind::Task as i32));
+    assert!(!super::follows(mask, WatchKind::Run as i32));
     assert!(!super::follows(mask, WatchKind::Team as i32));
     let unknown = super::kinds(&[4_000, -1]);
     assert_ne!(unknown, 0, "only unknown kinds must not mean every kind");

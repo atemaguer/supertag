@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Fake Codex app server for a Task with a network scope: it records what it received and
+"""Fake Codex app server for a Run with a network scope: it records what it received and
 connects to the Worker Host's egress proxy as Codex's managed proxy would."""
 import base64
 import json

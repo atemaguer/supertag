@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { SessionCheckpoint, Task } from "@supertag/worker-sdk/internal/rust-harness";
+import type { Run, SessionCheckpoint } from "@supertag/worker-sdk/internal/rust-harness";
 import {
   type PortableCursorSessionState,
   validatePortableCursorSessionState,
@@ -10,11 +10,11 @@ const MAX_BYTES = 15 * 1024 * 1024;
 
 type WorkspaceMode = "local" | "remote";
 
-function binding(task: Task, mode: WorkspaceMode) {
+function binding(run: Run, mode: WorkspaceMode) {
   return {
-    tagId: task.tagId,
-    sessionId: task.sessionId,
-    workspaceId: task.workspace?.workspaceId ?? null,
+    tagId: run.tagId,
+    sessionId: run.sessionId,
+    workspaceId: run.workspace?.workspaceId ?? null,
     mode,
   };
 }
@@ -25,7 +25,7 @@ function digest(payload: Uint8Array) {
 
 export function restoreCheckpoint(
   checkpoint: SessionCheckpoint | undefined,
-  task: Task,
+  run: Run,
   mode: WorkspaceMode = "local",
 ) {
   // A Session can move between harnesses. Only Cursor's own archive can be resumed.
@@ -37,7 +37,7 @@ export function restoreCheckpoint(
   )
     throw new Error("Incompatible or damaged Cursor checkpoint");
   const saved = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(checkpoint.payload));
-  const expected = binding(task, mode);
+  const expected = binding(run, mode);
   if (
     saved?.tagId !== expected.tagId ||
     saved?.sessionId !== expected.sessionId ||
@@ -50,11 +50,11 @@ export function restoreCheckpoint(
 }
 
 export function createCheckpoint(
-  task: Task,
+  run: Run,
   portable: PortableCursorSessionState,
   mode: WorkspaceMode = "local",
 ) {
-  const payload = Buffer.from(JSON.stringify({ ...binding(task, mode), portable }));
+  const payload = Buffer.from(JSON.stringify({ ...binding(run, mode), portable }));
   if (payload.byteLength > MAX_BYTES) throw new Error("Cursor checkpoint exceeds its limit");
   return { harness: "cursor", format: FORMAT, payload, sha256: digest(payload) };
 }

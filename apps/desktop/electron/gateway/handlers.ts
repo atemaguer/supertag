@@ -4,7 +4,7 @@
  */
 import type { NewTag, ReadMessages, ScheduleAction } from "@supertag/client/model";
 import type { GatewayState } from "@supertag/client/node";
-import { forget, taskFiles } from "@supertag/client/node";
+import { forget, runFiles } from "@supertag/client/node";
 import type { Handlers } from "../ipc";
 
 export const INVALID_REQUEST = "The app sent an invalid request.";
@@ -37,9 +37,9 @@ function record(value: unknown): Record<string, unknown> {
 
 function readMessages(value: unknown): ReadMessages {
   const read = record(value);
-  const refresh = read["refreshTaskIds"] ?? [];
+  const refresh = read["refreshRunIds"] ?? [];
   if (!Array.isArray(refresh)) throw INVALID_REQUEST;
-  const checked: ReadMessages = { tagId: text(read["tagId"]), refreshTaskIds: refresh.map(text) };
+  const checked: ReadMessages = { tagId: text(read["tagId"]), refreshRunIds: refresh.map(text) };
   const cursor = optionalText(read["cursor"]);
   const after = optionalWhole(read["after"]);
   const conversationId = optionalText(read["conversationId"]);
@@ -84,7 +84,7 @@ type GatewayChannels =
   | "listMessages"
   | "sendMessage"
   | "getMessage"
-  | "listTaskEvents"
+  | "listRunEvents"
   | "markConversationRead"
   | "startConversationFollow"
   | "stopConversationFollow"
@@ -101,10 +101,10 @@ type GatewayChannels =
   | "getApproval"
   | "decideApproval"
   | "resolveAttempt"
-  | "locateTaskFiles"
-  | "listTaskFiles"
-  | "readTaskFile"
-  | "revealTaskFile"
+  | "locateRunFiles"
+  | "listRunFiles"
+  | "readRunFile"
+  | "revealRunFile"
   | "readCache"
   | "writeCache";
 
@@ -148,9 +148,9 @@ export function gatewayHandlers(
         text(args.operationId),
       ),
     getMessage: (args) =>
-      state.message(text(args.connectionId), text(args.tagId), text(args.taskId)),
-    listTaskEvents: (args) =>
-      state.events(text(args.connectionId), text(args.taskId), whole(args.afterSequence)),
+      state.message(text(args.connectionId), text(args.tagId), text(args.runId)),
+    listRunEvents: (args) =>
+      state.events(text(args.connectionId), text(args.runId), whole(args.afterSequence)),
     markConversationRead: (args) =>
       state.markRead(text(args.connectionId), text(args.tagId), whole(args.order)),
     async startConversationFollow(args, stream) {
@@ -200,21 +200,21 @@ export function gatewayHandlers(
       if (decision !== "retry" && decision !== "failed") throw "Choose retry or failed.";
       return state.resolveAttempt(
         text(args.connectionId),
-        text(args.taskId),
+        text(args.runId),
         text(args.attemptId),
         decision,
         "desktop app",
       );
     },
-    locateTaskFiles: (args) => state.locateTaskFiles(text(args.connectionId), text(args.taskId)),
-    listTaskFiles: (args) =>
-      taskFiles.list(text(args.connectionId), text(args.taskId), text(args.path)),
-    readTaskFile: (args) =>
-      taskFiles.read(text(args.connectionId), text(args.taskId), text(args.path)),
-    async revealTaskFile(args) {
-      const file = await taskFiles.absolute(
+    locateRunFiles: (args) => state.locateRunFiles(text(args.connectionId), text(args.runId)),
+    listRunFiles: (args) =>
+      runFiles.list(text(args.connectionId), text(args.runId), text(args.path)),
+    readRunFile: (args) =>
+      runFiles.read(text(args.connectionId), text(args.runId), text(args.path)),
+    async revealRunFile(args) {
+      const file = await runFiles.absolute(
         text(args.connectionId),
-        text(args.taskId),
+        text(args.runId),
         text(args.path),
       );
       try {

@@ -1,7 +1,7 @@
 # Connector contract
 
 A **Connector** links one collaboration surface account to SuperTag. It turns surface events into
-[Tasks](glossary.md#task) and delivers each Task's reply back to the surface. The built-in
+[Runs](glossary.md#run) and delivers each Run's reply back to the surface. The built-in
 connectors for Slack, GitHub, Linear, Lark, Microsoft Teams, and email run inside a
 [Gateway](glossary.md#gateway). A connector you write runs as its own process and uses the same
 contract.
@@ -65,23 +65,23 @@ Inbox, submit work, or administer anything. Rotate its credential with
 
 ## Admitting an event
 
-`AcceptEvent(AcceptEventRequest) returns (Task)` turns one surface event into a Task.
+`AcceptEvent(AcceptEventRequest) returns (Run)` turns one surface event into a Run.
 
 | Field | Meaning |
 | --- | --- |
 | `account_id` | The connector's account, such as `discord/acme` |
-| `event_id` | The surface's ID for this event. One event admits one Task |
+| `event_id` | The surface's ID for this event. One event admits one Run |
 | `tag_id` | The Tag that answers |
-| `session_id` | The Session the Task continues, such as the surface thread |
+| `session_id` | The Session the Run continues, such as the surface thread |
 | `prompt` | The message text |
 | `destination.conversation_id`, `destination.thread_id` | Where the reply goes |
 | `requested_execution` | Optional execution choice, checked against the Tag's accepted policy |
 
-Retrying is safe. The same `event_id` with the same content returns the same Task. The same
+Retrying is safe. The same `event_id` with the same content returns the same Run. The same
 `event_id` with different content fails with `ALREADY_EXISTS`. An account that has a Surface Account
 with location policy must use its provider's `Accept*Event` call instead; `AcceptEvent` refuses it with `PERMISSION_DENIED`.
 
-A Task `AcceptEvent` admits always runs as its own turn. It never joins another turn.
+A Run `AcceptEvent` admits always runs as its own turn. It never joins another turn.
 
 ## The built-in chat connectors
 
@@ -91,14 +91,14 @@ and answers before the connector acknowledges the event to the provider. They di
 `AcceptEvent` in three ways:
 
 - **A message can join another turn.** If the thread's Session is running, the Control Plane
-  offers the new message to that Task Attempt as live input. If the harness takes it, the
-  returned Task settles as `SUCCEEDED` with the result `Input accepted by Task ID.` and gets no
-  reply. Otherwise it waits, and the next claim in the Session joins it to the Task it starts:
+  offers the new message to that Attempt as live input. If the harness takes it, the
+  returned Run settles as `SUCCEEDED` with the result `Input accepted by Run ID.` and gets no
+  reply. Otherwise it waits, and the next claim in the Session joins it to the Run it starts:
   `Assignment.joined` lists it, and it settles the same way.
-- **A refused message gets one answer and no Task.** When the thread's Project takes no new work,
-  or the message mentions another Tag in a thread that belongs to one, the call returns no Task.
+- **A refused message gets one answer and no Run.** When the thread's Project takes no new work,
+  or the message mentions another Tag in a thread that belongs to one, the call returns no Run.
   The Control Plane queues one reply to the thread that says why, and records the refusal with the
-  event. A redelivery of the event, or of the same message under another event ID, returns no Task
+  event. A redelivery of the event, or of the same message under another event ID, returns no Run
   and queues nothing.
 - **Some errors are final.** `ALREADY_EXISTS`, a known event or message with different content, and
   `INVALID_ARGUMENT`, a malformed event, can never succeed on a retry. The built-in Gateways
@@ -132,8 +132,8 @@ a reply is due, and answers empty at once when the Control Plane shuts down. Kee
 enough to renew the account's lease on time, and claim again when the answer is empty. Without
 `wait_ms` the claim answers at once.
 
-A reply answers one Task, named by `task_id`. A notice the Control Plane posts on its own, such as
-the answer to a refused message, has an empty `task_id`; deliver it the same way.
+A reply answers one Run, named by `run_id`. A notice the Control Plane posts on its own, such as
+the answer to a refused message, has an empty `run_id`; deliver it the same way.
 
 Delivery is at least once. A connector that crashes after posting and before settling sees the
 reply again once its lease lapses. To post exactly once, record each claimed reply durably before

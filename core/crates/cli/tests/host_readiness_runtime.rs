@@ -210,7 +210,7 @@ async fn idle_host_expires_and_restart_preserves_drain_until_operator_resumes(
         (1, 1, 0)
     );
     host.kill()?;
-    // The real presence lease, independent of any Task, is allowed to expire.
+    // The real presence lease, independent of any Run, is allowed to expire.
     let offline = wait_phase(
         &mut operator,
         &credentials,
@@ -285,8 +285,8 @@ async fn executing_capacity_and_recovery_suppression_are_reported_by_the_actual_
             ..Default::default()
         })?)
         .await?;
-    let task = operator
-        .submit_task(credentials.request(SubmitTaskRequest {
+    let run = operator
+        .submit_run(credentials.request(SubmitRunRequest {
             output_policy: None,
             execution_limits: None,
             tag_id: "reviewer".into(),
@@ -306,7 +306,7 @@ async fn executing_capacity_and_recovery_suppression_are_reported_by_the_actual_
     loop {
         let events = operator
             .list_events(credentials.request(ListEventsRequest {
-                task_id: task.task_id.clone(),
+                run_id: run.run_id.clone(),
                 ..Default::default()
             })?)
             .await?
@@ -450,8 +450,8 @@ async fn running_attempt_keeps_the_machine_awake_and_low_disk_is_reported() -> R
         "{shown}"
     );
 
-    let task = operator
-        .submit_task(credentials.request(SubmitTaskRequest {
+    let run = operator
+        .submit_run(credentials.request(SubmitRunRequest {
             output_policy: None,
             execution_limits: None,
             tag_id: "reviewer".into(),
@@ -466,15 +466,15 @@ async fn running_attempt_keeps_the_machine_awake_and_low_disk_is_reported() -> R
     let arguments = match std::env::consts::OS {
         "macos" => format!("start -i -w {}", host.child.id()),
         "linux" => format!(
-            "start --what=idle:sleep --who=SuperTag --why=Running Task Attempts --mode=block tail --pid={} -f /dev/null",
+            "start --what=idle:sleep --who=SuperTag --why=Running Attempts --mode=block tail --pid={} -f /dev/null",
             host.child.id()
         ),
         other => anyhow::bail!("unsupported test platform {other}"),
     };
     wait_for_log(&log, std::slice::from_ref(&arguments)).await?;
     operator
-        .cancel_task(credentials.request(CancelTaskRequest {
-            task_id: task.task_id.clone(),
+        .cancel_run(credentials.request(CancelRunRequest {
+            run_id: run.run_id.clone(),
         })?)
         .await?;
     wait_phase(&mut operator, &credentials, HostPhase::Ready, WAIT).await?;

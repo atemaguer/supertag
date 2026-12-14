@@ -13,7 +13,7 @@ type Owner = Parameters<typeof sandboxOwnershipMetadata>[0];
 const owner: Owner = {
   hostId: "host-a",
   hostGeneration: 9_007_199_254_740_993n,
-  taskId: "task-a",
+  runId: "run-a",
   attemptId: "attempt-a",
   allocationId: "allocation-a",
 };
@@ -73,7 +73,7 @@ describe("Modal allocation ownership", () => {
     for (const change of [
       { hostId: "other-host" },
       { hostGeneration: owner.hostGeneration + 1n },
-      { taskId: "other-task" },
+      { runId: "other-run" },
       { attemptId: "other-attempt" },
       { allocationId: "other-allocation" },
     ]) {
@@ -87,14 +87,14 @@ describe("Modal allocation ownership", () => {
   });
 
   it("uses an unambiguous tuple and rejects invalid owner fields", () => {
-    expect(sandboxOwnershipName({ ...owner, hostId: "a:b", taskId: "c" })).not.toBe(
-      sandboxOwnershipName({ ...owner, hostId: "a", taskId: "b:c" }),
+    expect(sandboxOwnershipName({ ...owner, hostId: "a:b", runId: "c" })).not.toBe(
+      sandboxOwnershipName({ ...owner, hostId: "a", runId: "b:c" }),
     );
     for (const change of [
       { hostGeneration: 0n },
       { hostGeneration: 18_446_744_073_709_551_616n },
       { hostId: "" },
-      { taskId: "bad\nfield" },
+      { runId: "bad\nfield" },
       { allocationId: "a".repeat(257) },
     ])
       expect(() => sandboxOwnershipMetadata({ ...owner, ...change })).toThrow("ownership");
@@ -267,7 +267,7 @@ describe("Modal definitive stop proof", () => {
       if (kind === "wrong-owner")
         inventory.get
           .mockResolvedValueOnce(identity())
-          .mockResolvedValueOnce(identity(sandboxId, { ...owner, taskId: "other" }));
+          .mockResolvedValueOnce(identity(sandboxId, { ...owner, runId: "other" }));
       await expect(stopOwnedSandbox(inventory, owner, sandboxId)).resolves.toEqual({
         state: "uncertain",
       });

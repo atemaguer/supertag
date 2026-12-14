@@ -3,7 +3,7 @@
 //! Session: then `message_session` reaches that Session, and only it. The message runs as the
 //! recipient Session's next turn, behind what runs there, whether that Session is a Work Session,
 //! a person's conversation or a Project's own; the recipient may answer the sender, and only the
-//! sender. A message counts against its Task's three, its chain's hops and the wake limits, and
+//! sender. A message counts against its Run's three, its chain's hops and the wake limits, and
 //! passes the sender's approval rule. A closed Work Session neither sends nor receives, and a
 //! conflict stops granting after a day. `send_message` stays as it was.
 mod support;
@@ -33,7 +33,7 @@ impl Fixture {
         AttemptAccess::new(&self.host, attempt)
     }
 
-    /// A person's message to the Tag, in their conversation: its Task, claimed and started.
+    /// A person's message to the Tag, in their conversation: its Run, claimed and started.
     async fn person(&self, tag: &str, text: &str) -> InspectAttemptRequest {
         self.store
             .send_message(
@@ -51,8 +51,8 @@ impl Fixture {
         // Whatever else came due first, such as a Project's notice, runs and ends.
         for _ in 0..8 {
             let attempt = self.claim().await.expect("the person's turn is queued");
-            let task = self.task(&attempt.task_id).await;
-            if task.tag_id == tag && task.prompt.contains(text) {
+            let run = self.run(&attempt.run_id).await;
+            if run.tag_id == tag && run.prompt.contains(text) {
                 return attempt;
             }
             self.finish(&attempt).await;
@@ -60,23 +60,23 @@ impl Fixture {
         panic!("the person's turn was never claimable");
     }
 
-    /// Claims and starts the next Task, if one may run.
+    /// Claims and starts the next Run, if one may run.
     async fn claim(&self) -> Option<InspectAttemptRequest> {
         let assignment = self
             .store
-            .claim_task(&self.host, &Uuid::new_v4().to_string())
+            .claim_run(&self.host, &Uuid::new_v4().to_string())
             .await
             .unwrap()?;
         let attempt = InspectAttemptRequest {
-            task_id: assignment.task.unwrap().task_id,
+            run_id: assignment.run.unwrap().run_id,
             attempt_id: assignment.attempt_id,
             lease_token: assignment.lease_token,
         };
         self.store
-            .start_task(
+            .start_run(
                 &self.host,
-                &StartTaskRequest {
-                    task_id: attempt.task_id.clone(),
+                &StartRunRequest {
+                    run_id: attempt.run_id.clone(),
                     attempt_id: attempt.attempt_id.clone(),
                     lease_token: attempt.lease_token.clone(),
                 },
@@ -86,29 +86,29 @@ impl Fixture {
         Some(attempt)
     }
 
-    /// Claims and starts `task_id`, finishing whatever else is due before it, such as a Work
+    /// Claims and starts `run_id`, finishing whatever else is due before it, such as a Work
     /// Session's report or a Project's first turn.
-    async fn claim_task(&self, task_id: &str) -> InspectAttemptRequest {
+    async fn claim_run(&self, run_id: &str) -> InspectAttemptRequest {
         for _ in 0..8 {
-            let attempt = self.claim().await.expect("the Task is queued");
-            if attempt.task_id == task_id {
+            let attempt = self.claim().await.expect("the Run is queued");
+            if attempt.run_id == run_id {
                 return attempt;
             }
             self.finish(&attempt).await;
         }
-        panic!("Task {task_id} was never claimable");
+        panic!("Run {run_id} was never claimable");
     }
 
-    async fn task(&self, task_id: &str) -> Task {
-        self.store.get_task(task_id).await.unwrap()
+    async fn run(&self, run_id: &str) -> Run {
+        self.store.get_run(run_id).await.unwrap()
     }
 
     async fn finish(&self, attempt: &InspectAttemptRequest) {
         self.store
-            .finish_task(
+            .finish_run(
                 &self.host,
-                &FinishTaskRequest {
-                    task_id: attempt.task_id.clone(),
+                &FinishRunRequest {
+                    run_id: attempt.run_id.clone(),
                     attempt_id: attempt.attempt_id.clone(),
                     lease_token: attempt.lease_token.clone(),
                     succeeded: true,
@@ -140,7 +140,7 @@ impl Fixture {
             .await
             .unwrap();
         let attempt = self.claim().await.expect("the Work Session's turn");
-        assert_eq!(attempt.task_id, session.latest_task_id);
+        assert_eq!(attempt.run_id, session.latest_run_id);
         (session.work_session_id, attempt)
     }
 
@@ -192,10 +192,10 @@ impl Fixture {
             .await
     }
 
-    /// The messages the Task has stored, of any kind.
+    /// The messages the Run has stored, of any kind.
     async fn sent(&self, attempt: &InspectAttemptRequest) -> i64 {
-        sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_messages WHERE source_task_id=$1")
-            .bind(&attempt.task_id)
+        sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_messages WHERE source_run_id=$1")
+            .bind(&attempt.run_id)
             .fetch_one(&self.pool)
             .await
             .unwrap()
@@ -254,7 +254,7 @@ async fn contract(url: &str) {
     let (one, w1) = f.work(&lead_turn, "Rework charge()").await;
     let (three, w3) = f.work(&lead_turn, "Rework fees").await;
     let helper_turn = f.person("helper", "Fix the billing bug").await;
-    let helper_session = f.task(&helper_turn.task_id).await.session_id;
+    let helper_session = f.run(&helper_turn.run_id).await.session_id;
     let (two, w2) = f.work(&helper_turn, "Fix billing").await;
     let key = |tag: &str, session: &str| format!("{tag}/{session}");
     let (to_one, to_two, to_three) = (key("lead", &one), key("helper", &two), key("lead", &three));
@@ -348,7 +348,7 @@ async fn contract(url: &str) {
         key("helper", &helper_session),
         key("helper", "inbox:helper"),
         to_three.clone(),
-        key("lead", &f.task(&lead_turn.task_id).await.session_id),
+        key("lead", &f.run(&lead_turn.run_id).await.session_id),
     ] {
         let reason = refusal(f.message(&w1, &other, "Hello").await);
         assert!(reason.contains("conflict warning"), "{reason}");
@@ -375,8 +375,8 @@ async fn contract(url: &str) {
         .unwrap();
     assert!(replay.duplicate);
     assert_eq!(
-        (&replay.message_id, &replay.task_id),
-        (&first.message_id, &first.task_id)
+        (&replay.message_id, &replay.run_id),
+        (&first.message_id, &first.run_id)
     );
     assert!(matches!(
         f.store
@@ -418,33 +418,33 @@ async fn contract(url: &str) {
         "the turn waits behind the running one"
     );
     f.finish(&w2).await;
-    let turn = f.claim_task(&first.task_id).await;
-    let task = f.task(&turn.task_id).await;
+    let turn = f.claim_run(&first.run_id).await;
+    let run = f.run(&turn.run_id).await;
     assert_eq!(
-        (task.tag_id.as_str(), task.session_id.as_str()),
+        (run.tag_id.as_str(), run.session_id.as_str()),
         ("helper", two.as_str())
     );
     assert!(
-        task.prompt.contains(&format!(
+        run.prompt.contains(&format!(
             "<session-message from=\"{to_one}\" id=\"{}\" conflict=\"src/billing.rs lines 40-58: both changed the same lines\">\nI am changing &lt;charge()&gt; in src/billing.rs; keep its signature.\n</session-message>",
             first.message_id
         )),
         "{}",
-        task.prompt
+        run.prompt
     );
     assert!(
-        task.prompt
+        run.prompt
             .contains("Tag lead's Work Session \"Rework charge()\""),
         "{}",
-        task.prompt
+        run.prompt
     );
     // It is told to answer only with something the sender needs, and not to acknowledge.
     assert!(
-        task.prompt.contains(
+        run.prompt.contains(
             "only when that Session needs something from this one: a decision, a fact, or a question. With nothing to add, end the turn without a message; do not acknowledge."
         ),
         "{}",
-        task.prompt
+        run.prompt
     );
     // The turn is the Work Session's own: it still reaches no Tag, and it may answer the sender.
     let capabilities = f.capabilities(&turn).await;
@@ -487,14 +487,14 @@ async fn contract(url: &str) {
         1,
         "the answer continues the chain"
     );
-    let answered = f.task(&answer.task_id).await;
+    let answered = f.run(&answer.run_id).await;
     assert_eq!(
         (answered.tag_id.as_str(), answered.session_id.as_str()),
         ("lead", one.as_str())
     );
-    assert_eq!(answered.state(), TaskState::Queued);
+    assert_eq!(answered.state(), RunState::Queued);
 
-    // The wake limits hold: the two Tags woke each other three times for the first Task, so the
+    // The wake limits hold: the two Tags woke each other three times for the first Run, so the
     // next message is refused with the reason and nothing is stored.
     f.message(&w1, &to_two, "One more thing: fees.rs too.")
         .await
@@ -506,7 +506,7 @@ async fn contract(url: &str) {
     );
     assert_eq!(f.sent(&w1).await, 2);
 
-    // Two Sessions of one Tag conflict too. A Task sends three messages, of either kind.
+    // Two Sessions of one Tag conflict too. A Run sends three messages, of either kind.
     assert!(f.report(&w1, ("lead", &three), "w-3").await.recorded);
     let third = f
         .message(&w1, &to_three, "I own charge(); you own fees.")
@@ -514,7 +514,7 @@ async fn contract(url: &str) {
         .unwrap();
     assert_eq!(f.sent(&w1).await, 3);
     let reason = refusal(f.message(&w1, &to_three, "A fourth message").await);
-    assert_eq!(reason, "this Task already sent three messages");
+    assert_eq!(reason, "this Run already sent three messages");
 
     // Any Session a conflict names takes the message as its next turn: a person's conversation
     // keeps its person and audience, and a Project's Session takes a Project turn.
@@ -556,14 +556,14 @@ async fn contract(url: &str) {
         .await
         .unwrap();
     f.finish(&helper_turn).await;
-    let conversation_turn = f.claim_task(&to_conversation.task_id).await;
-    let task = f.task(&conversation_turn.task_id).await;
-    assert_eq!(task.session_id, helper_session);
-    assert!(task.prompt.contains("Your Work Session and mine overlap."));
+    let conversation_turn = f.claim_run(&to_conversation.run_id).await;
+    let run = f.run(&conversation_turn.run_id).await;
+    assert_eq!(run.session_id, helper_session);
+    assert!(run.prompt.contains("Your Work Session and mine overlap."));
     let (kind, requester, audience): (i64, String, String) = sqlx::query_as(
-        "SELECT kind,requester,audience FROM supertag_v2_session_inputs WHERE admitted_task_id=$1",
+        "SELECT kind,requester,audience FROM supertag_v2_session_inputs WHERE admitted_run_id=$1",
     )
-    .bind(&conversation_turn.task_id)
+    .bind(&conversation_turn.run_id)
     .fetch_one(&f.pool)
     .await
     .unwrap();
@@ -576,11 +576,11 @@ async fn contract(url: &str) {
     assert!(capabilities.may_send_tag_message && capabilities.may_message_session);
     assert!(capabilities.may_stay_quiet, "nobody waits on the turn");
     f.finish(&conversation_turn).await;
-    let project_turn = f.claim_task(&to_project.task_id).await;
-    let task = f.task(&project_turn.task_id).await;
-    assert_eq!(task.session_id, project.session_id);
+    let project_turn = f.claim_run(&to_project.run_id).await;
+    let run = f.run(&project_turn.run_id).await;
+    assert_eq!(run.session_id, project.session_id);
     assert!(
-        task.prompt
+        run.prompt
             .contains("The exporter and my fees change overlap.")
     );
     let capabilities = f.capabilities(&project_turn).await;
@@ -601,7 +601,7 @@ async fn contract(url: &str) {
         ("mailbox:send", "helper")
     );
     assert_eq!(approval.state(), ApprovalState::Pending);
-    assert!(pending.message_id.is_empty() && pending.task_id.is_empty());
+    assert!(pending.message_id.is_empty() && pending.run_id.is_empty());
     assert_eq!(f.sent(&guarded).await, 0);
 
     // A closed Work Session takes no message and sends none: the conflict no longer grants it,
@@ -617,7 +617,7 @@ async fn contract(url: &str) {
         )
         .await
         .unwrap();
-    assert_eq!(f.task(&third.task_id).await.state(), TaskState::Cancelled);
+    assert_eq!(f.run(&third.run_id).await.state(), RunState::Cancelled);
     let note = f.capabilities(&w1).await.delivery_note;
     assert!(
         note.contains(&to_two) && !note.contains(&to_three),

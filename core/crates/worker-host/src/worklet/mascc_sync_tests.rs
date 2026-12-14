@@ -99,7 +99,7 @@ fn attempt(id: &str) -> Attempt {
     Attempt {
         trace_store: None,
         trace_search_index: false,
-        task_id: format!("task-{id}"),
+        run_id: format!("task-{id}"),
         attempt_id: id.into(),
         lease_token: "lease".into(),
         attempt_credential: "stat_worker".into(),

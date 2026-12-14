@@ -2,8 +2,8 @@
 
 A **Tag** is a persistent, proactive, multiplayer AI actor with its own identity, responsibilities, permissions, and work history. A
 **Project** is an outcome owned by a Tag, with a budget, a deadline, and a status. It works in
-**Sessions**: threads of **Tasks**, one Task per turn. A **Task Attempt** is one execution of a
-Task. The **Control Plane** is the SuperTag service that stores and runs this work. See the
+**Sessions**: threads of **Runs**, one Run per turn. An **Attempt** is one execution of a
+Run. The **Control Plane** is the SuperTag service that stores and runs this work. See the
 [glossary](../reference/glossary.md) for other terms.
 
 A Project talks in the thread it was created in. Use this guide when it needs you: it asked a
@@ -24,8 +24,8 @@ The operator inbox is one list of everything waiting on a person, across Project
 supertag get inbox-item
 ```
 
-Each item names its kind, its Project or Task, and why it waits. Filter with `--kind`:
-`approval`, `question`, `budget`, `limit`, `task-attention`, `mcp-login`, `wake-limit`,
+Each item names its kind, its Project or Run, and why it waits. Filter with `--kind`:
+`approval`, `question`, `budget`, `limit`, `run-attention`, `mcp-login`, `wake-limit`,
 `team-halt`, or `credential-expiry`.
 
 To see new items as they arrive, keep this running; press Ctrl-C to stop:
@@ -35,7 +35,7 @@ supertag watch inbox-item
 ```
 
 ```text
-approval approval:5c1e9a40-2b7d-4f0e-9a51-3d6c8e2f1b07 project=usage-dashboard task=8d50c417-3e6b-49aa-b2f1-c07d5e9143ab: Merge pull request 42
+approval approval:5c1e9a40-2b7d-4f0e-9a51-3d6c8e2f1b07 project=usage-dashboard run=8d50c417-3e6b-49aa-b2f1-c07d5e9143ab: Merge pull request 42
 ```
 
 Add `--output json` for one JSON object per line. To be told without keeping a terminal open,
@@ -46,7 +46,7 @@ to you.
 ## 1. Answer a question
 
 A Tag that needs a decision asks and ends its turn. `supertag get inbox-item` lists its
-question; answer it with `supertag question answer TASK_ID TEXT`. The answer becomes the owner's next
+question; answer it with `supertag question answer RUN_ID TEXT`. The answer becomes the owner's next
 turn. You can also reply in the Project's home thread. The question stays open until you answer it,
 the owner asks a new one in its place, the owner reports the Project's status, or the Project
 closes. Your other messages, work Session reports, and pausing don't close it.
@@ -69,7 +69,7 @@ first: the Tag that started that Session decides whether to answer it or to ask 
 
 An **approval request** appears when a Tag wants an action that a **Permission Set**, the list of
 actions a turn may perform, marks `approvalRequired: true`. The inbox shows it as kind `approval`,
-with its summary, the requesting Tag, and whether a Task Attempt is waiting on it.
+with its summary, the requesting Tag, and whether an Attempt is waiting on it.
 
 ```sh
 supertag get approval --project service-operations
@@ -125,7 +125,7 @@ that woken turn also ends with nothing running and nothing asked, the Project be
 
 Check what the blocked Project's last turn did with `supertag describe project ID`. Then send
 its owner a direction, such as “Start with the overdue tickets from last week,” as a turn in the
-Project's Session with `supertag task submit --tag OWNER --session SESSION_ID TEXT`. The
+Project's Session with `supertag run submit --tag OWNER --session SESSION_ID TEXT`. The
 Project returns to `working` and its owner takes a new turn.
 
 An `--ongoing` Project is exempt from this rule. It may rest with nothing running and waits for
@@ -177,7 +177,7 @@ the conversation.
 - **A message is refused.** A completed or cancelled Project takes no more messages. Create a
   new Project for new direction.
 - **The Project did not act on a message.** Check `supertag describe project ID` for a pause
-  or a limit, and run `supertag placement explain TASK_ID` on the queued turn to see why no
+  or a limit, and run `supertag placement explain RUN_ID` on the queued turn to see why no
   Worker Host takes it.
 - **No external notification arrived.** Each item in `supertag get inbox-item` shows its
   notification status, such as `not configured` or `failed`. See

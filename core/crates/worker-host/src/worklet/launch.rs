@@ -1,5 +1,5 @@
 //! The Worklet's part of starting a claimed Attempt: start it under its lease, resolve the
-//! branch its Workspace follows, check that this host can enforce what the Task was accepted
+//! branch its Workspace follows, check that this host can enforce what the Run was accepted
 //! with, read the Session checkpoint this host holds, and prepare its checkout. What it hands a
 //! Worker in `Assign` comes from here.
 
@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
 use supertag_protocol::v2::{
-    HarnessExecutionProfile, HarnessKind, SessionCheckpoint, Task, TaskState,
+    HarnessExecutionProfile, HarnessKind, Run, RunState, SessionCheckpoint,
 };
 use tokio::time::{self, Instant};
 use tokio_util::sync::CancellationToken;
@@ -24,14 +24,14 @@ use crate::{
     },
 };
 
-/// What a failed Task's result begins with when its checkout could not be prepared.
-const PREPARE_FAILED: &str = "Task workspace could not be prepared safely";
+/// What a failed Run's result begins with when its checkout could not be prepared.
+const PREPARE_FAILED: &str = "Run workspace could not be prepared safely";
 
 /// A started Attempt, ready for a Worker.
 pub(crate) struct Launched {
     /// Carries the Attempt credential its start returned, for the Worker only.
     pub(crate) attempt: Attempt,
-    pub(crate) task: Task,
+    pub(crate) run: Run,
     pub(crate) workspace: Option<workspaces::PreparedWorkspace>,
     pub(crate) checkpoint: Option<SessionCheckpoint>,
     pub(crate) valid_until: Instant,
@@ -60,12 +60,12 @@ pub(crate) async fn launch(
         authority
             .inspect(&attempt)
             .await?
-            .map(|task| supertag_protocol::v2::StartTaskResponse {
-                task: Some(task),
+            .map(|run| supertag_protocol::v2::StartRunResponse {
+                run: Some(run),
                 attempt_credential: String::new(),
             })
     };
-    let task = match start {
+    let run = match start {
         Ok(started) => {
             if can_launch {
                 supertag_protocol::crash_point("worker-host.start", "answered");
@@ -74,8 +74,8 @@ pub(crate) async fn launch(
             // start returns a new one and ends the last.
             attempt.attempt_credential = started.attempt_credential;
             started
-                .task
-                .context("Control Plane started the Attempt without its Task")?
+                .run
+                .context("Control Plane started the Attempt without its Run")?
         }
         Err(error) if retryable(&error) => {
             wait_for_work(shutdown).await;
@@ -83,7 +83,7 @@ pub(crate) async fn launch(
         }
         Err(error) if lost_ownership(&error) => {
             match authority.inspect(&attempt).await? {
-                Ok(task) => task,
+                Ok(run) => run,
                 Err(error) if retryable(&error) => {
                     wait_for_work(shutdown).await;
                     return Ok(None);
@@ -98,10 +98,10 @@ pub(crate) async fn launch(
         }
         Err(error) => return Err(error.into()),
     };
-    ensure_attempt(&task, &attempt)?;
+    ensure_attempt(&run, &attempt)?;
     if !can_launch {
         ready();
-        if task.state() == TaskState::Claimed {
+        if run.state() == RunState::Claimed {
             // Starting never launched an adapter.
             return authority.release_unstarted().map(|()| None);
         }
@@ -112,22 +112,22 @@ pub(crate) async fn launch(
             )
             .map(|()| None);
     }
-    if task.state() == TaskState::Claimed {
+    if run.state() == RunState::Claimed {
         // A pause can block Start after Claim. No adapter has launched, so
         // retain the intent while the Control Plane retires the reservation.
         ready();
         wait_for_work(shutdown).await;
         return Ok(None);
     }
-    if matches!(task.state(), TaskState::Cancelled | TaskState::Uncertain) {
+    if matches!(run.state(), RunState::Cancelled | RunState::Uncertain) {
         ready();
         return authority
-            .finish(attempt, adapter::failed("Task Attempt ended before launch"))
+            .finish(attempt, adapter::failed("Attempt ended before launch"))
             .map(|()| None);
     }
     ensure!(
-        task.state() == TaskState::Running,
-        "Control Plane did not authorize the Task Attempt to start"
+        run.state() == RunState::Running,
+        "Control Plane did not authorize the Attempt to start"
     );
     if attempt.attempt_credential.is_empty() {
         // Started, but its start answer was lost to a refusal: nothing launched, and no data
@@ -154,15 +154,15 @@ pub(crate) async fn launch(
         Err(error) => return Err(error.into()),
     };
     ready();
-    let mut task = granted.task.context("execution authority has no Task")?;
-    ensure_attempt(&task, &attempt)?;
-    if let Some(workspace) = task
+    let mut run = granted.run.context("execution authority has no Run")?;
+    ensure_attempt(&run, &attempt)?;
+    if let Some(workspace) = run
         .workspace
         .as_ref()
         .filter(|spec| !spec.base_ref.is_empty() && spec.base_commit.is_empty())
     {
         // A Tag that follows a branch: this Session's first Attempt resolves it here, and the
-        // Control Plane records the first resolution for every Task of the Session.
+        // Control Plane records the first resolution for every Run of the Session.
         let branch = workspace.base_ref.clone();
         let commit = match workspaces
             .resolve_ref(&workspace.workspace_id, &branch, shutdown)
@@ -179,8 +179,8 @@ pub(crate) async fn launch(
         };
         match authority.resolve_workspace_ref(&attempt, commit).await? {
             Ok(resolved) => {
-                task = resolved;
-                ensure_attempt(&task, &attempt)?;
+                run = resolved;
+                ensure_attempt(&run, &attempt)?;
             }
             Err(error) if retryable(&error) => {
                 wait_for_work(shutdown).await;
@@ -195,7 +195,7 @@ pub(crate) async fn launch(
     let valid_until = sent
         .checked_add(Duration::from_millis(granted.valid_for_ms))
         .context("invalid execution authority duration")?;
-    if task.state() != TaskState::Running || valid_until <= Instant::now() {
+    if run.state() != RunState::Running || valid_until <= Instant::now() {
         return authority
             .finish(
                 attempt,
@@ -203,7 +203,7 @@ pub(crate) async fn launch(
             )
             .map(|()| None);
     }
-    if !supertag_protocol::mcp::supports(&task, harness, profile) {
+    if !supertag_protocol::mcp::supports(&run, harness, profile) {
         return authority
             .finish(
                 attempt,
@@ -211,39 +211,39 @@ pub(crate) async fn launch(
             )
             .map(|()| None);
     }
-    if !supertag_protocol::network_scope::supports(&task, harness, profile) {
+    if !supertag_protocol::network_scope::supports(&run, harness, profile) {
         return authority
             .finish(
                 attempt,
-                adapter::failed("Worker Host cannot enforce the Task's network scope"),
+                adapter::failed("Worker Host cannot enforce the Run's network scope"),
             )
             .map(|()| None);
     }
-    if !supertag_protocol::output_policy::supports(&task, harness, profile) {
+    if !supertag_protocol::output_policy::supports(&run, harness, profile) {
         return authority
             .finish(
                 attempt,
-                adapter::failed("Worker Host cannot enforce accepted Task output requirements"),
+                adapter::failed("Worker Host cannot enforce accepted Run output requirements"),
             )
             .map(|()| None);
     }
-    if !supertag_protocol::task_artifact_inputs::supports(&task, harness, profile)
-        || (!task.input_artifacts.is_empty()
-            && !task
+    if !supertag_protocol::run_artifact_inputs::supports(&run, harness, profile)
+        || (!run.input_artifacts.is_empty()
+            && !run
                 .attempt_execution
                 .as_ref()
-                .is_some_and(|execution| execution.task_artifact_inputs))
+                .is_some_and(|execution| execution.run_artifact_inputs))
     {
         return authority
             .finish(
                 attempt,
-                adapter::failed("Worker Host cannot materialize accepted Task artifact inputs"),
+                adapter::failed("Worker Host cannot materialize accepted Run artifact inputs"),
             )
             .map(|()| None);
     }
     let checkpoint = match time::timeout_at(
         valid_until,
-        transfers.download(&attempt, (&task.tag_id, &task.session_id)),
+        transfers.download(&attempt, (&run.tag_id, &run.session_id)),
     )
     .await
     {
@@ -276,11 +276,11 @@ pub(crate) async fn launch(
     let prepared = authority
         .keep(&attempt, &operation_cancel, async {
             workspaces
-                .prepare(&task, &attempt, transfers, &operation_cancel)
+                .prepare(&run, &attempt, transfers, &operation_cancel)
                 .await
                 .map_err(|error| {
                     // The whole cause goes to this host's log and the Attempt's failure detail;
-                    // the Task's result says as much of it as is safe to show.
+                    // the Run's result says as much of it as is safe to show.
                     error.downcast::<Status>().unwrap_or_else(|error| {
                         failures::note(PREPARE_FAILED, &format!("{error:#}"));
                         Status::invalid_argument(failures::shown(PREPARE_FAILED, &error))
@@ -290,20 +290,20 @@ pub(crate) async fn launch(
         .await;
     let (workspace, valid_until) = match prepared {
         Ok(prepared) => {
-            if task.waiting_for_holder.is_some() {
+            if run.waiting_for_holder.is_some() {
                 authority.report_waiting_for_holder(&attempt, false).await;
             }
             prepared
         }
         Err(error) if retryable(&error) && !shutdown.is_cancelled() => {
             // The Session's last delivery is not readable here yet: its holder has not pushed it,
-            // or holds a local Workspace. Say so once, so the Task shows what it waits for, then
+            // or holds a local Workspace. Say so once, so the Run shows what it waits for, then
             // keep trying.
             if error.code() == Code::Unavailable
                 && error
                     .message()
                     .contains(supertag_protocol::WAITS_FOR_HOLDER)
-                && task.waiting_for_holder.is_none()
+                && run.waiting_for_holder.is_none()
             {
                 authority.report_waiting_for_holder(&attempt, true).await;
             }
@@ -318,7 +318,7 @@ pub(crate) async fn launch(
             {
                 error.message().to_owned()
             } else if error.message() == AUTHORITY_EXPIRED {
-                "Execution authority expired while the Task workspace was prepared".to_owned()
+                "Execution authority expired while the Run workspace was prepared".to_owned()
             } else {
                 // A call the preparation made was refused, by the Control Plane or this host:
                 // the status is its own account of why, and was logged nowhere until now.
@@ -331,7 +331,7 @@ pub(crate) async fn launch(
                 .map(|()| None);
         }
     };
-    if task.state() != TaskState::Running || valid_until <= Instant::now() {
+    if run.state() != RunState::Running || valid_until <= Instant::now() {
         return authority
             .finish(
                 attempt,
@@ -341,7 +341,7 @@ pub(crate) async fn launch(
     }
     Ok(Some(Launched {
         attempt,
-        task,
+        run,
         workspace,
         checkpoint,
         valid_until,

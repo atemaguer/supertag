@@ -127,7 +127,7 @@ const transcripts: ClaudeTranscript[] = [
 const attempt = {
   tagId: "tag",
   sessionId: "conversation",
-  taskId: "task-1",
+  runId: "run-1",
   attemptId: "attempt-1",
 };
 
@@ -161,7 +161,7 @@ it("turns one Claude Code turn into ATIF steps, a subagent included, without its
     expect(stored.extra.supertag).toEqual({
       tag_id: "tag",
       session_id: "conversation",
-      task_id: "task-1",
+      run_id: "run-1",
       attempt_id: "attempt-1",
     });
     // One model response written as three entries is one step.

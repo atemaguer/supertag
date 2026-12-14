@@ -65,7 +65,7 @@ async fn cli(args: &[&str], token: &str) -> Result<Value> {
 }
 
 /// Runs a command and returns its exit status, standard output, and standard error.
-async fn run(args: &[&str], token: &str) -> Result<(bool, String, String)> {
+async fn invoke(args: &[&str], token: &str) -> Result<(bool, String, String)> {
     let output = timeout(
         WAIT,
         command(args).env("SUPERTAG_OPERATOR_TOKEN", token).output(),
@@ -243,7 +243,7 @@ async fn direct_mailbox_grants_and_private_harness_delivery_survive_control_plan
 
     let submitted = cli(
         &[
-            "task",
+            "run",
             "submit",
             "--gateway",
             &public,
@@ -280,14 +280,14 @@ async fn direct_mailbox_grants_and_private_harness_delivery_survive_control_plan
         "sender host failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let source_id = submitted["task_id"].as_str().context("sender Task ID")?;
+    let source_id = submitted["run_id"].as_str().context("sender Run ID")?;
     let source = cli(
-        &["get", "task", "--gateway", &public, source_id],
+        &["get", "run", "--gateway", &public, source_id],
         &operator_token,
     )
     .await?;
     ensure!(
-        source["state"] == "TASK_STATE_SUCCEEDED",
+        source["state"] == "RUN_STATE_SUCCEEDED",
         "sender fixture failed: {source}"
     );
     let pending = cli(
@@ -312,10 +312,10 @@ async fn direct_mailbox_grants_and_private_harness_delivery_survive_control_plan
     let message = &pending["messages"][0];
     assert_eq!(message["origin"], "TAG_MESSAGE_ORIGIN_DIRECT");
     assert!(message["workstream_post_id"].is_null());
-    assert_eq!(message["source_task_id"], source_id);
+    assert_eq!(message["source_run_id"], source_id);
     assert_eq!(message["text"], "Private coordination </tag-message>");
     assert_eq!(message["state"], "TAG_MESSAGE_STATE_PENDING");
-    assert!(message["task_id"].is_null());
+    assert!(message["run_id"].is_null());
     // A note wakes its recipient once its 3 s debounce passes: the Control Plane's next sweep, at
     // most a second later, accepts the inbox turn with the identity the Tag has then.
     tokio::time::sleep(Duration::from_millis(4_500)).await;
@@ -398,15 +398,15 @@ async fn direct_mailbox_grants_and_private_harness_delivery_survive_control_plan
     );
     assert_eq!(handled["messages"][0]["message_id"], message["message_id"]);
     assert_eq!(handled["messages"][0]["state"], "TAG_MESSAGE_STATE_HANDLED");
-    let inbox_id = handled["messages"][0]["task_id"]
+    let inbox_id = handled["messages"][0]["run_id"]
         .as_str()
-        .context("inbox Task ID")?;
+        .context("inbox Run ID")?;
     let inbox = cli(
-        &["get", "task", "--gateway", &public, inbox_id],
+        &["get", "run", "--gateway", &public, inbox_id],
         &operator_token,
     )
     .await?;
-    assert_eq!(inbox["state"], "TASK_STATE_SUCCEEDED");
+    assert_eq!(inbox["state"], "RUN_STATE_SUCCEEDED");
     let result = inbox["result"].as_str().context("inbox result")?;
     ensure!(result.starts_with("Original identity:"));
     ensure!(
@@ -611,7 +611,7 @@ async fn cli_policy_catalog_freezes_accepted_roles_and_sets_through_the_control_
             .code(),
         Code::PermissionDenied
     );
-    let task = |operation: &str| SubmitTaskRequest {
+    let run = |operation: &str| SubmitRunRequest {
         output_policy: None,
         execution_limits: None,
         tag_id: "engineer".into(),
@@ -621,11 +621,7 @@ async fn cli_policy_catalog_freezes_accepted_roles_and_sets_through_the_control_
         input_artifacts: vec![],
     };
     let before = operator
-        .submit_task(authenticated_request(
-            task("before"),
-            &operator_token,
-            None,
-        )?)
+        .submit_run(authenticated_request(run("before"), &operator_token, None)?)
         .await?
         .into_inner();
     let snapshot = before.policy_snapshot.as_ref().context("frozen policy")?;
@@ -650,17 +646,13 @@ async fn cli_policy_catalog_freezes_accepted_roles_and_sets_through_the_control_
     .await?;
     assert_eq!(inactive["status"], "inactive");
     let after = operator
-        .submit_task(authenticated_request(task("after"), &operator_token, None)?)
+        .submit_run(authenticated_request(run("after"), &operator_token, None)?)
         .await?
         .into_inner();
     assert_eq!(after.allowed_actions, ["files:read"]);
     assert!(!after.instructions.contains("Keep the evidence."));
     let replay = operator
-        .submit_task(authenticated_request(
-            task("before"),
-            &operator_token,
-            None,
-        )?)
+        .submit_run(authenticated_request(run("before"), &operator_token, None)?)
         .await?
         .into_inner();
     assert_eq!(replay, before);
@@ -723,7 +715,7 @@ async fn workstream_approval_reaches_the_same_session_and_is_consumed_by_the_wri
     // A person conversation's turn posts to the Workstream; a Project's Session has none.
     let rollout = cli(
         &[
-            "task",
+            "run",
             "submit",
             "--gateway",
             &public,
@@ -776,15 +768,15 @@ async fn workstream_approval_reaches_the_same_session_and_is_consumed_by_the_wri
         &operator_token,
     )
     .await?;
-    let source_id = rollout["task_id"].as_str().context("rollout Task ID")?;
-    let task = cli(
-        &["get", "task", "--gateway", &public, source_id],
+    let source_id = rollout["run_id"].as_str().context("rollout Run ID")?;
+    let run = cli(
+        &["get", "run", "--gateway", &public, source_id],
         &operator_token,
     )
     .await?;
     ensure!(
-        task["state"] == "TASK_STATE_SUCCEEDED",
-        "fixture Task did not finish: {task}"
+        run["state"] == "RUN_STATE_SUCCEEDED",
+        "fixture Run did not finish: {run}"
     );
     let item = &page["items"][0];
     let approval_id = match item["approval"]["approval_id"].as_str() {
@@ -792,11 +784,11 @@ async fn workstream_approval_reaches_the_same_session_and_is_consumed_by_the_wri
         None => {
             let history = cli(&["get", "--gateway", &public, "approvals"], &operator_token).await?;
             anyhow::bail!(
-                "missing approval for fixture Task {task}; Inbox {page}; approval history {history}"
+                "missing approval for fixture Run {run}; Inbox {page}; approval history {history}"
             );
         }
     };
-    assert_eq!(item["task_id"], rollout["task_id"]);
+    assert_eq!(item["run_id"], rollout["run_id"]);
     assert_eq!(item["operator_eligible"], true);
     assert_eq!(item["approval"]["resource"], "release");
     let detail = cli(
@@ -832,7 +824,7 @@ async fn workstream_approval_reaches_the_same_session_and_is_consumed_by_the_wri
         .into_inner();
     let claim_request = |operation_id: &str| {
         host_request(
-            ClaimTaskRequest {
+            ClaimRunRequest {
                 operation_id: operation_id.into(),
                 ..Default::default()
             },
@@ -842,8 +834,8 @@ async fn workstream_approval_reaches_the_same_session_and_is_consumed_by_the_wri
     };
     let start_request = |attempt: &InspectAttemptRequest| {
         host_request(
-            StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -890,21 +882,21 @@ async fn workstream_approval_reaches_the_same_session_and_is_consumed_by_the_wri
     assert_eq!(decision, replay);
     assert_eq!(decision["scope"], "once");
     let assignment = worker
-        .claim_task(claim_request("continuation")?)
+        .claim_run(claim_request("continuation")?)
         .await?
         .into_inner()
         .assignment
         .context("approval continuation")?;
-    let next = assignment.task.context("continued Task")?;
+    let next = assignment.run.context("continued Run")?;
     assert_eq!(next.session_id, rollout["session_id"]);
-    assert_eq!(next.task_id, decision["continuation_task_id"]);
+    assert_eq!(next.run_id, decision["continuation_run_id"]);
     let next = InspectAttemptRequest {
-        task_id: next.task_id,
+        run_id: next.run_id,
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     };
     let next_credential = worker
-        .start_task(start_request(&next)?)
+        .start_run(start_request(&next)?)
         .await?
         .into_inner()
         .attempt_credential;
@@ -1016,7 +1008,7 @@ async fn operator_teams_and_attempt_workstreams_run_through_the_control_plane(
     // conversation's, not a Project's.
     let rollout = cli(
         &[
-            "task",
+            "run",
             "submit",
             "--gateway",
             &public,
@@ -1065,8 +1057,8 @@ async fn operator_teams_and_attempt_workstreams_run_through_the_control_plane(
         .await?
         .into_inner();
     let assignment = worker
-        .claim_task(host_request(
-            ClaimTaskRequest {
+        .claim_run(host_request(
+            ClaimRunRequest {
                 operation_id: "claim-rollout".into(),
                 ..Default::default()
             },
@@ -1076,11 +1068,11 @@ async fn operator_teams_and_attempt_workstreams_run_through_the_control_plane(
         .await?
         .into_inner()
         .assignment
-        .context("expected the rollout Task")?;
-    let task = assignment.task.context("missing claimed Task")?;
-    assert_eq!(task.task_id, rollout["task_id"]);
+        .context("expected the rollout Run")?;
+    let run = assignment.run.context("missing claimed Run")?;
+    assert_eq!(run.run_id, rollout["run_id"]);
     let attempt = InspectAttemptRequest {
-        task_id: task.task_id,
+        run_id: run.run_id,
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     };
@@ -1111,9 +1103,9 @@ async fn operator_teams_and_attempt_workstreams_run_through_the_control_plane(
         Code::PermissionDenied,
     );
     let attempt_credential = worker
-        .start_task(host_request(
-            StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+        .start_run(host_request(
+            StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -1203,8 +1195,8 @@ async fn operator_teams_and_attempt_workstreams_run_through_the_control_plane(
     assert_eq!(pending.messages.len(), 1);
     let message = pending.messages[0].clone();
     assert_eq!(message.state(), TagMessageState::Pending);
-    assert_eq!(message.task_id, None);
-    assert_eq!(message.source_task_id, attempt.task_id);
+    assert_eq!(message.run_id, None);
+    assert_eq!(message.source_run_id, attempt.run_id);
     assert_eq!(
         message.workstream_post_id,
         Some(addressed.post.context("addressed post")?.post_id)
@@ -1230,8 +1222,8 @@ async fn operator_teams_and_attempt_workstreams_run_through_the_control_plane(
         .message
         .context("direct message")?;
     let inbox = worker
-        .claim_task(host_request(
-            ClaimTaskRequest {
+        .claim_run(host_request(
+            ClaimRunRequest {
                 operation_id: "claim-inbox".into(),
                 wait_ms: 8_000,
                 ..Default::default()
@@ -1243,11 +1235,11 @@ async fn operator_teams_and_attempt_workstreams_run_through_the_control_plane(
         .into_inner()
         .assignment
         .context("the direct message must wake the reviewer")?;
-    let claimed = inbox.task.context("inbox Task")?;
+    let claimed = inbox.run.context("inbox Run")?;
     assert_eq!(claimed.tag_id, "reviewer");
     assert_eq!(claimed.session_id, "inbox:reviewer");
     let inbox_attempt = InspectAttemptRequest {
-        task_id: claimed.task_id,
+        run_id: claimed.run_id,
         attempt_id: inbox.attempt_id,
         lease_token: inbox.lease_token,
     };
@@ -1261,9 +1253,9 @@ async fn operator_teams_and_attempt_workstreams_run_through_the_control_plane(
         Code::PermissionDenied
     );
     let running = worker
-        .start_task(host_request(
-            StartTaskRequest {
-                task_id: inbox_attempt.task_id.clone(),
+        .start_run(host_request(
+            StartRunRequest {
+                run_id: inbox_attempt.run_id.clone(),
                 attempt_id: inbox_attempt.attempt_id.clone(),
                 lease_token: inbox_attempt.lease_token.clone(),
             },
@@ -1273,7 +1265,7 @@ async fn operator_teams_and_attempt_workstreams_run_through_the_control_plane(
         .await?
         .into_inner();
     let inbox_credential = running.attempt_credential;
-    let running = running.task.context("started Task")?;
+    let running = running.run.context("started Run")?;
     assert_eq!(running.instructions, "Verify changes");
     assert!(
         running
@@ -1293,14 +1285,14 @@ async fn operator_teams_and_attempt_workstreams_run_through_the_control_plane(
             .iter()
             .find(|read| read.message_id == direct.message_id)
             .context("direct message read")?
-            .task_id
+            .run_id
             .as_deref(),
-        Some(inbox_attempt.task_id.as_str())
+        Some(inbox_attempt.run_id.as_str())
     );
     let settled = worker
-        .finish_task(host_request(
-            FinishTaskRequest {
-                task_id: inbox_attempt.task_id.clone(),
+        .finish_run(host_request(
+            FinishRunRequest {
+                run_id: inbox_attempt.run_id.clone(),
                 attempt_id: inbox_attempt.attempt_id.clone(),
                 lease_token: inbox_attempt.lease_token.clone(),
                 succeeded: true,
@@ -1312,7 +1304,7 @@ async fn operator_teams_and_attempt_workstreams_run_through_the_control_plane(
         )?)
         .await?
         .into_inner();
-    assert_eq!(settled.state(), TaskState::Succeeded);
+    assert_eq!(settled.state(), RunState::Succeeded);
     let handled = mailbox
         .list_messages(authenticated_request(list, &operator_token, None)?)
         .await?
@@ -1332,8 +1324,8 @@ async fn operator_teams_and_attempt_workstreams_run_through_the_control_plane(
     );
     assert!(
         worker
-            .claim_task(host_request(
-                ClaimTaskRequest {
+            .claim_run(host_request(
+                ClaimRunRequest {
                     operation_id: "no-duplicate-inbox".into(),
                     ..Default::default()
                 },
@@ -1361,7 +1353,7 @@ async fn operator_teams_and_attempt_workstreams_run_through_the_control_plane(
         &operator_token,
     )
     .await?;
-    let (deleted, preview, _) = run(
+    let (deleted, preview, _) = invoke(
         &["delete", "--gateway", &public, "team", "spare", "--dry-run"],
         &operator_token,
     )
@@ -1379,7 +1371,7 @@ async fn operator_teams_and_attempt_workstreams_run_through_the_control_plane(
         &operator_token,
     )
     .await?;
-    let (found, _, _) = run(
+    let (found, _, _) = invoke(
         &["get", "--gateway", &public, "team", "spare"],
         &operator_token,
     )
@@ -1409,7 +1401,7 @@ async fn operator_teams_and_attempt_workstreams_run_through_the_control_plane(
         items[0]["reason"]
             .as_str()
             .context("reason")?
-            .eq("Team Release review is halted: its Tags and the Tags of every Team under it start no Task Attempt. Resume it with `supertag team resume release`."),
+            .eq("Team Release review is halted: its Tags and the Tags of every Team under it start no Attempt. Resume it with `supertag team resume release`."),
         "{inbox}"
     );
     cli(
@@ -1487,8 +1479,8 @@ async fn project_questions_survive_control_plane_restart_and_answer_once(
         .await?
         .into_inner();
     let assignment = worker
-        .claim_task(host_request(
-            ClaimTaskRequest {
+        .claim_run(host_request(
+            ClaimRunRequest {
                 operation_id: "claim-question".into(),
                 ..Default::default()
             },
@@ -1498,18 +1490,18 @@ async fn project_questions_survive_control_plane_restart_and_answer_once(
         .await?
         .into_inner()
         .assignment
-        .context("Project starting Task")?;
-    let task = assignment.task.context("Task")?;
-    assert_eq!(task.task_id, project["starting_task_id"]);
+        .context("Project starting Run")?;
+    let run = assignment.run.context("Run")?;
+    assert_eq!(run.run_id, project["starting_run_id"]);
     let attempt = InspectAttemptRequest {
-        task_id: task.task_id,
+        run_id: run.run_id,
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     };
     let attempt_credential = worker
-        .start_task(host_request(
-            StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+        .start_run(host_request(
+            StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -1572,9 +1564,9 @@ async fn project_questions_survive_control_plane_restart_and_answer_once(
             .is_empty()
     );
     worker
-        .finish_task(host_request(
-            FinishTaskRequest {
-                task_id: attempt.task_id.clone(),
+        .finish_run(host_request(
+            FinishRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
                 result: "Waiting for the release route".into(),
@@ -1600,7 +1592,7 @@ async fn project_questions_survive_control_plane_restart_and_answer_once(
     )
     .await?;
     assert_eq!(listed["items"].as_array().context("Inbox items")?.len(), 1);
-    assert_eq!(listed["items"][0]["task_id"], attempt.task_id);
+    assert_eq!(listed["items"][0]["run_id"], attempt.run_id);
     let watched = timeout(WAIT, watcher.wait_with_output()).await??;
     assert!(
         watched.status.success(),
@@ -1609,9 +1601,9 @@ async fn project_questions_survive_control_plane_restart_and_answer_once(
     );
     let watched: Value = serde_json::from_slice(&watched.stdout)?;
     assert_eq!(watched["kind"], "question");
-    assert_eq!(watched["task_id"], attempt.task_id);
+    assert_eq!(watched["run_id"], attempt.run_id);
     assert_eq!(watched["key"], listed["items"][0]["key"]);
-    let (watched, line, _) = run(
+    let (watched, line, _) = invoke(
         &[
             "watch",
             "--gateway",
@@ -1629,14 +1621,14 @@ async fn project_questions_survive_control_plane_restart_and_answer_once(
     assert!(
         line.starts_with("question ")
             && line.ends_with(": Which release route should I use?\n")
-            && line.contains(&format!("task={}", attempt.task_id)),
+            && line.contains(&format!("run={}", attempt.run_id)),
         "{line}"
     );
     assert_eq!(
         inbox
             .get_question(authenticated_request(
                 GetQuestionRequest {
-                    task_id: attempt.task_id.clone()
+                    run_id: attempt.run_id.clone()
                 },
                 &host_token,
                 Some("operator:local")
@@ -1652,7 +1644,7 @@ async fn project_questions_survive_control_plane_restart_and_answer_once(
     let (restarted, public) = service(plane_command()).await?;
     plane = restarted;
     let question = cli(
-        &["get", "--gateway", &public, "question", &attempt.task_id],
+        &["get", "--gateway", &public, "question", &attempt.run_id],
         &operator_token,
     )
     .await?;
@@ -1662,7 +1654,7 @@ async fn project_questions_survive_control_plane_restart_and_answer_once(
         "--gateway",
         &public,
         "answer",
-        &attempt.task_id,
+        &attempt.run_id,
         "Use the staged route",
         "--operation-id",
         "answer-route",
@@ -1670,7 +1662,7 @@ async fn project_questions_survive_control_plane_restart_and_answer_once(
     let answer = cli(&answer_args, &operator_token).await?;
     assert_eq!(answer["tag_id"], "owner");
     let replay = cli(&answer_args, &operator_token).await?;
-    assert_eq!(replay["task_id"], answer["task_id"]);
+    assert_eq!(replay["run_id"], answer["run_id"]);
     assert!(
         cli(
             &["get", "--gateway", &public, "inbox-items"],
@@ -1690,8 +1682,8 @@ async fn project_questions_survive_control_plane_restart_and_answer_once(
     .await?;
     let mut worker = worker_host_client::WorkerHostClient::new(channel);
     let next = worker
-        .claim_task(host_request(
-            ClaimTaskRequest {
+        .claim_run(host_request(
+            ClaimRunRequest {
                 operation_id: "claim-answer".into(),
                 ..Default::default()
             },
@@ -1702,14 +1694,14 @@ async fn project_questions_survive_control_plane_restart_and_answer_once(
         .into_inner()
         .assignment
         .context("one answer continuation")?;
-    let next_task = next.task.context("answer Task")?;
-    assert_eq!(next_task.task_id, answer["task_id"]);
-    assert_eq!(next_task.session_id, project["session_id"]);
-    assert_eq!(next_task.prompt, "Use the staged route");
+    let next_run = next.run.context("answer Run")?;
+    assert_eq!(next_run.run_id, answer["run_id"]);
+    assert_eq!(next_run.session_id, project["session_id"]);
+    assert_eq!(next_run.prompt, "Use the staged route");
     assert!(
         worker
-            .claim_task(host_request(
-                ClaimTaskRequest {
+            .claim_run(host_request(
+                ClaimRunRequest {
                     operation_id: "no-second-answer".into(),
                     ..Default::default()
                 },

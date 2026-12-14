@@ -438,7 +438,7 @@ impl Store {
 }
 
 /// Halts a Team. A halt reaches down the tree: for each member Tag of the Team and of the Teams
-/// under it, claimed Attempts are released and running Attempts cancelled, each Task queued again
+/// under it, claimed Attempts are released and running Attempts cancelled, each Run queued again
 /// once its Worker Host confirms the Attempt stopped, and the Tag's open Projects are paused,
 /// recording which so resuming unpauses only those. The Teams under it are not marked halted.
 async fn halt_in(tx: &mut Transaction<'_, Any>, team: &Team, now: i64) -> Result<()> {
@@ -458,16 +458,16 @@ async fn halt_in(tx: &mut Transaction<'_, Any>, team: &Team, now: i64) -> Result
     .await?;
     for tag in &tags {
         // A claimed Attempt never started executing, so its reservation simply ends.
-        sqlx::query("UPDATE supertag_v2_tasks SET state=$1, attempt_id=NULL, host_principal=NULL, host_generation=NULL, lease_token=NULL, lease_expires_at_ms=NULL, event_sequence_base=0 WHERE tag_id=$2 AND state=$3")
-            .bind(TaskState::Queued as i64).bind(tag).bind(TaskState::Claimed as i64)
+        sqlx::query("UPDATE supertag_v2_runs SET state=$1, attempt_id=NULL, host_principal=NULL, host_generation=NULL, lease_token=NULL, lease_expires_at_ms=NULL, event_sequence_base=0 WHERE tag_id=$2 AND state=$3")
+            .bind(RunState::Queued as i64).bind(tag).bind(RunState::Claimed as i64)
             .execute(&mut **tx).await?;
-        // A running Attempt is cancelled as CancelTask cancels it: its Worker Host stops it.
+        // A running Attempt is cancelled as CancelRun cancels it: its Worker Host stops it.
         sqlx::query(
-            "UPDATE supertag_v2_tasks SET state=$1, halt_requeue=1 WHERE tag_id=$2 AND state=$3",
+            "UPDATE supertag_v2_runs SET state=$1, halt_requeue=1 WHERE tag_id=$2 AND state=$3",
         )
-        .bind(TaskState::Cancelled as i64)
+        .bind(RunState::Cancelled as i64)
         .bind(tag)
-        .bind(TaskState::Running as i64)
+        .bind(RunState::Running as i64)
         .execute(&mut **tx)
         .await?;
         let projects: Vec<String> = sqlx::query_scalar(
@@ -529,7 +529,7 @@ async fn resume_in(tx: &mut Transaction<'_, Any>, team_id: &str, now: i64) -> Re
     Ok(())
 }
 
-/// The halted Team that keeps `tag_id` from starting a Task Attempt, as its ID and name: a Team
+/// The halted Team that keeps `tag_id` from starting an Attempt, as its ID and name: a Team
 /// the Tag is a member of, or a Team above one of those. A halt is stored once, on the Team an
 /// operator halted, and read here through the tree, so a Tag or Team that moves under a halted
 /// Team or out from under one is stopped or freed at once.
@@ -549,20 +549,20 @@ pub(crate) async fn halted_team_in(
     .await?)
 }
 
-/// Queues again each Task whose running Attempt a halt cancelled, once its Worker Host has
+/// Queues again each Run whose running Attempt a halt cancelled, once its Worker Host has
 /// confirmed the Attempt stopped. Messages the Attempt was given go to its next Attempt.
 pub(crate) async fn requeue_halted_in(tx: &mut Transaction<'_, Any>, now: i64) -> Result<()> {
     let stopped: Vec<(String, Option<String>)> = sqlx::query_as(
-        "SELECT task_id,attempt_id FROM supertag_v2_tasks WHERE halt_requeue=1 AND state=$1 AND cleanup_pending=0",
+        "SELECT run_id,attempt_id FROM supertag_v2_runs WHERE halt_requeue=1 AND state=$1 AND cleanup_pending=0",
     )
-    .bind(TaskState::Cancelled as i64)
+    .bind(RunState::Cancelled as i64)
     .fetch_all(&mut **tx)
     .await?;
-    for (task_id, attempt_id) in stopped {
-        sqlx::query("UPDATE supertag_v2_tasks SET state=$1, result=NULL, attempt_id=NULL, host_principal=NULL, host_generation=NULL, lease_token=NULL, lease_expires_at_ms=NULL, cleanup_pending=0, cleanup_observed=0, cleanup_failure=NULL, event_sequence_base=0, finish_project_signal=0, halt_requeue=0 WHERE task_id=$2")
-            .bind(TaskState::Queued as i64).bind(&task_id).execute(&mut **tx).await?;
+    for (run_id, attempt_id) in stopped {
+        sqlx::query("UPDATE supertag_v2_runs SET state=$1, result=NULL, attempt_id=NULL, host_principal=NULL, host_generation=NULL, lease_token=NULL, lease_expires_at_ms=NULL, cleanup_pending=0, cleanup_observed=0, cleanup_failure=NULL, event_sequence_base=0, finish_project_signal=0, halt_requeue=0 WHERE run_id=$2")
+            .bind(RunState::Queued as i64).bind(&run_id).execute(&mut **tx).await?;
         if let Some(attempt_id) = attempt_id {
-            crate::session_inputs::redeliver_in(tx, &task_id, &attempt_id, now).await?;
+            crate::session_inputs::redeliver_in(tx, &run_id, &attempt_id, now).await?;
         }
     }
     Ok(())
@@ -687,7 +687,7 @@ fn team_row(row: &AnyRow) -> Result<Team> {
             .map(|limit| limit as u32))
     };
     let limits = TeamWakeLimits {
-        mutual_per_task: limit("wake_mutual_limit")?,
+        mutual_per_run: limit("wake_mutual_limit")?,
         per_tag_per_hour: limit("wake_tag_hourly_limit")?,
         per_project_per_hour: limit("wake_project_hourly_limit")?,
     };
@@ -1007,7 +1007,7 @@ fn wake_limits(input: Option<&TeamWakeLimits>) -> Result<Option<TeamWakeLimits>>
         return Ok(None);
     };
     for value in [
-        input.mutual_per_task,
+        input.mutual_per_run,
         input.per_tag_per_hour,
         input.per_project_per_hour,
     ]
@@ -1024,7 +1024,7 @@ fn wake_limits(input: Option<&TeamWakeLimits>) -> Result<Option<TeamWakeLimits>>
 fn wake_limit_columns(limits: Option<TeamWakeLimits>) -> (Option<i64>, Option<i64>, Option<i64>) {
     let limits = limits.unwrap_or_default();
     (
-        limits.mutual_per_task.map(i64::from),
+        limits.mutual_per_run.map(i64::from),
         limits.per_tag_per_hour.map(i64::from),
         limits.per_project_per_hour.map(i64::from),
     )

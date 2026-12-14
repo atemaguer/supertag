@@ -90,11 +90,11 @@ async fn contract(url: String) {
         .with_execution_clock(|| NOW);
     let host = support::register_host(&store, "migration-host").await;
     let original = store.get_work_session(OP, WORK).await.unwrap();
-    assert_eq!(original.starter_task_id, "old-parent");
-    assert_eq!(original.latest_task_id, "old-child");
-    assert_eq!(original.report_task_id.as_deref(), Some("old-report"));
-    assert_eq!(original.latest_task_state(), TaskState::Succeeded);
-    assert_eq!(original.report_task_state(), TaskState::Succeeded);
+    assert_eq!(original.starter_run_id, "old-parent");
+    assert_eq!(original.latest_run_id, "old-child");
+    assert_eq!(original.report_run_id.as_deref(), Some("old-report"));
+    assert_eq!(original.latest_run_state(), RunState::Succeeded);
+    assert_eq!(original.report_run_state(), RunState::Succeeded);
     let start = StartWorkSessionRequest {
         operation_id: "old-start".into(),
         title: "Migrated child".into(),
@@ -107,7 +107,7 @@ async fn contract(url: String) {
                 &supertag_control_plane::AttemptAccess::new(
                     &host,
                     &InspectAttemptRequest {
-                        task_id: "old-parent".into(),
+                        run_id: "old-parent".into(),
                         attempt_id: "old-attempt".into(),
                         lease_token: "old-lease".into(),
                     }
@@ -119,9 +119,9 @@ async fn contract(url: String) {
         original
     );
     let parent = store
-        .submit_task(
+        .submit_run(
             OP,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 output_policy: None,
                 execution_limits: None,
                 tag_id: "lead".into(),
@@ -134,21 +134,21 @@ async fn contract(url: String) {
         .await
         .unwrap();
     let claim = store
-        .claim_task(&host, "later-parent")
+        .claim_run(&host, "later-parent")
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(claim.task.unwrap().task_id, parent.task_id);
+    assert_eq!(claim.run.unwrap().run_id, parent.run_id);
     let attempt = InspectAttemptRequest {
-        task_id: parent.task_id.clone(),
+        run_id: parent.run_id.clone(),
         attempt_id: claim.attempt_id,
         lease_token: claim.lease_token,
     };
     store
-        .start_task(
+        .start_run(
             &host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -167,17 +167,17 @@ async fn contract(url: String) {
         )
         .await
         .unwrap();
-    assert_eq!(continued.starter_task_id, parent.task_id);
-    assert_ne!(continued.latest_task_id, original.latest_task_id);
+    assert_eq!(continued.starter_run_id, parent.run_id);
+    assert_ne!(continued.latest_run_id, original.latest_run_id);
     assert_eq!(continued.work_session_id, original.work_session_id);
-    assert!(continued.report_task_id.is_none());
+    assert!(continued.report_run_id.is_none());
     assert_eq!(
         store
             .start_work_session(
                 &supertag_control_plane::AttemptAccess::new(
                     &host,
                     &InspectAttemptRequest {
-                        task_id: "old-parent".into(),
+                        run_id: "old-parent".into(),
                         attempt_id: "old-attempt".into(),
                         lease_token: "old-lease".into(),
                     }

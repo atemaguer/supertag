@@ -23,7 +23,7 @@ import {
   ProtocolMismatchError,
   ReachedControlPlaneError,
 } from "supertag-ai/gateway-client";
-import { openHarness, TaskState } from "supertag-ai/harness";
+import { openHarness, RunState } from "supertag-ai/harness";
 
 const token = "fixture-operator-token";
 const hostToken = `stcr_${"0123456789abcdef".repeat(4)}`;
@@ -83,7 +83,7 @@ assert.throws(
   /Build version/,
 );
 assert.match(PROTOCOL, /^[0-9]+\.[0-9]+\.[0-9]+$/u);
-assert.deepEqual([...LEGACY_PROTOCOL_VERSIONS], [9]);
+assert.deepEqual([...LEGACY_PROTOCOL_VERSIONS], [10]);
 assert.ok(Object.isFrozen(LEGACY_PROTOCOL_VERSIONS));
 assert.equal(LEGACY_PROTOCOL_MINOR, 8);
 const [major, minor, patch] = PROTOCOL.split(".").map(Number);
@@ -217,28 +217,28 @@ for (const [answer, expected] of [
     },
   ],
   [
-    "incompatible SuperTag protocol: this Gateway (SuperTag 9.0.0) speaks protocol versions [10, 11], but the connecting operator client (SuperTag supertag-ai) offered [9]; upgrade the connecting operator client",
+    "incompatible SuperTag protocol: this Gateway (SuperTag 9.0.0) speaks protocol versions [11, 12], but the connecting operator client (SuperTag supertag-ai) offered [10]; upgrade the connecting operator client",
     {
       peerBuild: "9.0.0",
-      peerVersions: [10, 11],
-      text: "runs SuperTag 9.0.0 (legacy protocols 10, 11). Upgrade this client.",
+      peerVersions: [11, 12],
+      text: "runs SuperTag 9.0.0 (legacy protocols 11, 12). Upgrade this client.",
     },
   ],
   [
-    `incompatible SuperTag protocol: this Gateway (SuperTag 9.1.0) speaks protocol versions [10] (protocol ${nextUnit}), but the connecting operator client (SuperTag supertag-ai, protocol ${PROTOCOL}) offered [9]; upgrade the connecting operator client`,
+    `incompatible SuperTag protocol: this Gateway (SuperTag 9.1.0) speaks protocol versions [11] (protocol ${nextUnit}), but the connecting operator client (SuperTag supertag-ai, protocol ${PROTOCOL}) offered [10]; upgrade the connecting operator client`,
     {
       peerBuild: "9.1.0",
-      peerVersions: [10],
+      peerVersions: [11],
       peerProtocol: nextUnit,
       text: `runs SuperTag 9.1.0 (protocol ${nextUnit}). Upgrade this client.`,
     },
   ],
   // A Gateway in another unit that still shares the legacy major is refused all the same.
   [
-    { version: 9, versions: [9], build: "9.2.0", minor: 8, protocol: nextUnit, status: 1 },
+    { version: 10, versions: [10], build: "9.2.0", minor: 8, protocol: nextUnit, status: 1 },
     {
       peerBuild: "9.2.0",
-      peerVersions: [9],
+      peerVersions: [10],
       peerProtocol: nextUnit,
       text: `runs SuperTag 9.2.0 (protocol ${nextUnit}). Upgrade this client.`,
     },
@@ -284,7 +284,7 @@ for (const [answer, expected] of [
   }
 }
 // A Gateway that answers without a legacy minor or a version: this client connects, and both
-// may use legacy 9.0. A call that needs a newer legacy minor names both sides and which to
+// may use legacy 10.0. A call that needs a newer legacy minor names both sides and which to
 // upgrade.
 const legacyAnswer = {
   protocol: undefined,
@@ -296,22 +296,22 @@ const legacyAnswer = {
 };
 for (const [answer, expected] of [
   [
-    { version: 9, versions: [9], build: "0.3.17" },
+    { version: 10, versions: [10], build: "0.3.17" },
     {
       agreed: 0,
       gateway: 0,
       text: (url) =>
-        `This client (SuperTag 0.4.0) speaks SuperTag protocol ${PROTOCOL}, but the Gateway at ${url} runs SuperTag 0.3.17 (legacy protocol 9.0), and this command needs legacy protocol 9.1. Upgrade the Gateway.`,
+        `This client (SuperTag 0.4.0) speaks SuperTag protocol ${PROTOCOL}, but the Gateway at ${url} runs SuperTag 0.3.17 (legacy protocol 10.0), and this command needs legacy protocol 10.1. Upgrade the Gateway.`,
       required: 1,
     },
   ],
   [
-    { version: 9, versions: [9], build: "0.4.2", minor: 9 },
+    { version: 10, versions: [10], build: "0.4.2", minor: 9 },
     {
       agreed: 8,
       gateway: 9,
       text: (url) =>
-        `This client (SuperTag 0.4.0) speaks SuperTag protocol ${PROTOCOL}, but the Gateway at ${url} runs SuperTag 0.4.2 (legacy protocol 9.9), and this command needs legacy protocol 9.9. Upgrade this client.`,
+        `This client (SuperTag 0.4.0) speaks SuperTag protocol ${PROTOCOL}, but the Gateway at ${url} runs SuperTag 0.4.2 (legacy protocol 10.9), and this command needs legacy protocol 10.9. Upgrade this client.`,
       required: 9,
     },
   ],
@@ -349,8 +349,8 @@ for (const [answer, expected] of [
 // deprecation reaches the caller.
 {
   const fake = await negotiationServer({
-    version: 9,
-    versions: [9],
+    version: 10,
+    versions: [10],
     build: "0.5.0",
     minor: 8,
     protocol: laterPatch,
@@ -382,8 +382,8 @@ for (const [answer, expected] of [
 // A Gateway that no longer accepts this version refuses it, naming the minimum.
 {
   const fake = await negotiationServer({
-    version: 9,
-    versions: [9],
+    version: 10,
+    versions: [10],
     build: "0.5.0",
     minor: 8,
     protocol: laterPatch,
@@ -406,8 +406,8 @@ for (const [answer, expected] of [
 {
   const fake = await negotiationServer({
     role: 1,
-    version: 9,
-    versions: [9],
+    version: 10,
+    versions: [10],
     build: "0.5.0",
     minor: 8,
     protocol: PROTOCOL,
@@ -587,13 +587,13 @@ async function tlsEdge(certificates, target) {
 }
 
 /** Every service the SDK added for the desktop app, through `client`. */
-async function verifyServices(client, taskId) {
+async function verifyServices(client, runId) {
   const options = { timeoutMs: 10_000 };
   const me = await client.enrollments.whoAmI({}, options);
   assert.equal(me.role, PrincipalRole.OPERATOR);
   assert.match(me.principal, /^operator:/u);
   assert.ok(Array.isArray((await client.networkLogs.list({ tagId: "node-sdk" }, options)).logs));
-  const located = await client.taskFiles.locate({ taskId, machineId: "" }, options);
+  const located = await client.runFiles.locate({ runId, machineId: "" }, options);
   assert.ok(Array.isArray(located.locations));
   // SpendGrouping.DAY: the report SuperTag Cloud meters from.
   assert.ok(Array.isArray((await client.spend.getSpend({ by: 3 }, options)).groups));
@@ -643,7 +643,7 @@ async function verifyTunnels(
   controlPlane,
   nativeUrl,
   tunnelAddress,
-  taskId,
+  runId,
 ) {
   const tunnelUrl = `http://${tunnelAddress}/supertag/tunnel`;
   const tunnel = createGatewayClient({ url: tunnelUrl, token });
@@ -676,7 +676,7 @@ async function verifyTunnels(
     const large = tags.filter((entry) => entry.tagId.startsWith("tunnel-sdk-"));
     assert.equal(large.length, 6);
     assert.ok(large.every((entry) => entry.instructions === instructions));
-    await verifyServices(tunnel, taskId);
+    await verifyServices(tunnel, runId);
   } finally {
     tunnel.close();
   }
@@ -803,7 +803,7 @@ async function verifyTunnels(
       const secure = createGatewayClient({ url, token, ca: certificates.ca });
       try {
         assert.equal(await secure.negotiate(), PROTOCOL);
-        await verifyServices(secure, taskId);
+        await verifyServices(secure, runId);
       } finally {
         secure.close();
       }
@@ -928,21 +928,21 @@ async function verifyRuntime(binary) {
       operationId: "sdk-conformance",
       prompt: "Verify the installed Gateway client.",
     };
-    const accepted = await client.operator.submitTask(submission, { timeoutMs: 3000 });
-    const replay = await client.operator.submitTask(submission, { timeoutMs: 3000 });
-    assert.ok(accepted.taskId);
-    assert.equal(replay.taskId, accepted.taskId);
-    console.log("Gateway authorization, Task replay, and streaming passed.");
+    const accepted = await client.operator.submitRun(submission, { timeoutMs: 3000 });
+    const replay = await client.operator.submitRun(submission, { timeoutMs: 3000 });
+    assert.ok(accepted.runId);
+    assert.equal(replay.runId, accepted.runId);
+    console.log("Gateway authorization, Run replay, and streaming passed.");
 
     const adapter = join(root, "adapter.mjs");
     const harnessImport = import.meta.resolve("supertag-ai/harness");
     await writeFile(
       adapter,
-      `import { EffectReceiptState, openHarness, receipt, TaskEventKind } from ${JSON.stringify(harnessImport)};
+      `import { EffectReceiptState, openHarness, receipt, RunEventKind } from ${JSON.stringify(harnessImport)};
 const harness = await openHarness(process.stdin);
 try {
-  const run = await receipt(() => harness.client.attach({}));
-  if (!run.task || process.env.SUPERTAG_HOST_TOKEN) throw new Error("invalid execution scope");
+  const harnessAttempt = await receipt(() => harness.client.attach({}));
+  if (!harnessAttempt.run || process.env.SUPERTAG_HOST_TOKEN) throw new Error("invalid execution scope");
   // Worker-managed effect receipts: a completed effect replays, an unsettled one is in doubt.
   const effect = { idempotencyKey: "ticket/1", operation: "create_ticket", argumentsJson: '{"title":"Release"}' };
   const begun = await harness.effects.begin(effect);
@@ -955,8 +955,8 @@ try {
   await harness.effects.begin(unsettled);
   if ((await harness.effects.begin(unsettled)).state !== EffectReceiptState.IN_DOUBT)
     throw new Error("unsettled effect was not in doubt");
-  const result = "Installed Node harness for " + run.task.tagId;
-  const event = { sequence: 1n, text: result, kind: TaskEventKind.MESSAGE };
+  const result = "Installed Node harness for " + harnessAttempt.run.tagId;
+  const event = { sequence: 1n, text: result, kind: RunEventKind.MESSAGE };
   await receipt(() => harness.client.publish(event));
   await receipt(() => harness.client.publish(event));
   await receipt(() => harness.client.complete({ succeeded: true, result }));
@@ -981,16 +981,13 @@ try {
       ],
       { env: { SUPERTAG_HOST_TOKEN: hostToken, PATH: "/usr/bin:/bin" }, timeout: 30_000 },
     );
-    const task = await client.operator.getTask({ taskId: accepted.taskId }, { timeoutMs: 3000 });
-    assert.equal(task.state, TaskState.SUCCEEDED);
-    assert.equal(task.result, "Installed Node harness for node-sdk");
-    const events = await client.operator.listEvents(
-      { taskId: accepted.taskId },
-      { timeoutMs: 3000 },
-    );
-    assert.equal(events.events.filter((event) => event.text === task.result).length, 1);
+    const run = await client.operator.getRun({ runId: accepted.runId }, { timeoutMs: 3000 });
+    assert.equal(run.state, RunState.SUCCEEDED);
+    assert.equal(run.result, "Installed Node harness for node-sdk");
+    const events = await client.operator.listEvents({ runId: accepted.runId }, { timeoutMs: 3000 });
+    assert.equal(events.events.filter((event) => event.text === run.result).length, 1);
     console.log(
-      "Installed Node harness executed one Task with an exact event replay and effect receipts.",
+      "Installed Node harness executed one Run with an exact event replay and effect receipts.",
     );
     await verifyTunnels(
       binary,
@@ -1000,7 +997,7 @@ try {
       controlPlane,
       url,
       tunnelAddress,
-      accepted.taskId,
+      accepted.runId,
     );
   } finally {
     abort.abort();

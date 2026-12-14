@@ -47,7 +47,7 @@ export async function createWorkspace(
   copies: readonly WorkspaceCopy[] = [],
   /**
    * The Tag's memory folder the Worker Host keeps for Cursor, which keeps no memory of its own:
-   * one more root of the file tools, always readable and writable, whatever the Task's file
+   * one more root of the file tools, always readable and writable, whatever the Run's file
    * actions. Only local tools reach it, so a remote Workspace's turn gets none.
    */
   memory?: string,

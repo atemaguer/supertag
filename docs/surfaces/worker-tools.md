@@ -1,15 +1,15 @@
 # MCP tools for GitHub, Slack, Linear, Teams, and Lark
 
-An MCP server gives a **Task**, one request accepted for a **Tag** (a persistent, proactive, multiplayer AI actor with
+An MCP server gives a **Run**, one request accepted for a **Tag** (a persistent, proactive, multiplayer AI actor with
 its own identity, responsibilities, permissions, and work history), tools to read or change an external service. The
-**Worker Host**, the machine that runs the Task, offers MCP servers from its catalog and holds
-their credentials. Each Task Attempt's **Worker**, the process that runs it, starts or connects
+**Worker Host**, the machine that executes the Run, offers MCP servers from its catalog and holds
+their credentials. Each Attempt's **Worker**, the process that runs it, starts or connects
 to them. A **Permission Set**, a set of allowed actions, selects which tools and
-resources a Task may use. The **Surface Account**, the connected account the Gateway uses for
+resources a Run may use. The **Surface Account**, the connected account the Gateway uses for
 incoming messages and thread replies, is separate. See the [glossary](../reference/glossary.md)
 for other terms.
 
-Catalog tools serve Claude Code Tasks.
+Catalog tools serve Claude Code Runs.
 
 ## Write the host's catalog
 
@@ -40,7 +40,7 @@ supertag worklet --control-plane https://supertag.example.com \
 
 `mcp list` shows each server, its auth form, and whether its credentials are ready, without
 printing them. A server can also sign in with OAuth (`"oauth": true`, then
-`supertag mcp login NAME --mcp-catalog PATH`), or mint credentials per Task Attempt from a refresh
+`supertag mcp login NAME --mcp-catalog PATH`), or mint credentials per Attempt from a refresh
 token, client credentials, a GitHub App, or a helper command. See
 [`supertag worklet`](../reference/cli.md#supertag-worklet) for every catalog form.
 
@@ -49,15 +49,15 @@ token, client credentials, a GitHub App, or a helper command. See
 The Worklet, the program that connects a Worker Host and runs its work, starts every catalog
 server when it starts. It keeps each one running and stops them when it stops. Every Tag on the
 host shares the one server: a stdio server is one process, and an HTTP server is one session.
-A Task still sees and calls only the tools its Permission Sets grant.
+A Run still sees and calls only the tools its Permission Sets grant.
 
 | Event | What the Worklet does |
 | --- | --- |
 | The Worklet starts | Starts each server and lists its tools once. It waits for none of them. |
-| A Task Attempt starts | Gives it the tool list it holds, filtered by the Task's grants. Nothing is launched. |
+| An Attempt starts | Gives it the tool list it holds, filtered by the Run's grants. Nothing is launched. |
 | A server exits, leaves a request unanswered for 10 seconds, or breaks its stream | Fails the calls in flight on that server and starts it again. |
-| A server says its tool list changed | Lists the tools again. Running Task Attempts keep the tools they started with. |
-| A stdio server's credential file changed | Starts the server again when the next Task Attempt that uses it starts. |
+| A server says its tool list changed | Lists the tools again. Running Attempts keep the tools they started with. |
+| A stdio server's credential file changed | Starts the server again when the next Attempt that uses it starts. |
 | The catalog file changes, or the Worklet gets SIGHUP | Reads the catalog again. Starts added servers, stops removed ones, and starts changed ones again; unchanged ones keep running. |
 | The Worklet stops | Stops each stdio server and its process group: SIGTERM, then SIGKILL after 2 seconds. |
 
@@ -66,8 +66,8 @@ doubles the wait after each failure in a row, up to 60 seconds. It keeps trying 
 runs, and prints a line when a server stops and when it runs again.
 
 To change the catalog, edit the file; you don't restart the host. The Worklet notices the edit
-within a second, and Task Attempts that start afterwards use the new catalog. SIGHUP, such as
-`kill -HUP PID` with the Worklet's process ID, forces a reload at once. A Task Attempt already
+within a second, and Attempts that start afterwards use the new catalog. SIGHUP, such as
+`kill -HUP PID` with the Worklet's process ID, forces a reload at once. An Attempt already
 running keeps its tool list, but loses the calls of a server the reload removed or changed. SIGHUP
 exists on Linux and macOS only.
 
@@ -79,25 +79,25 @@ naming it and why:
 The Worker Host does not offer MCP server slack: env must map variable names to Worker Host variables not named SUPERTAG_*
 ```
 
-Tasks that need a server left out wait for a host that offers it. Fix the entry and save the file;
+Runs that need a server left out wait for a host that offers it. Fix the entry and save the file;
 the next reload offers it. A file that can't be read as a catalog, such as one with broken JSON,
 starts the host without MCP servers. At a reload, the Worklet prints why once and keeps the
 servers it runs.
 
-A server that is down holds up nothing else. The host still starts, and Tasks that do not need the
-server run. A Task Attempt that needs it asks for a start right away and waits for that one start.
-If the start fails, the Task Attempt fails before its harness starts. A call made while the server
+A server that is down holds up nothing else. The host still starts, and Runs that do not need the
+server run. An Attempt that needs it asks for a start right away and waits for that one start.
+If the start fails, the Attempt fails before its harness starts. A call made while the server
 restarts waits up to 5 seconds for it.
 
-One Task Attempt's slow call does not delay another's. Each call waits only for its own answer,
-and no answer reaches another Task Attempt. A call that got no answer may still have run, so its
-Task Attempt sends that server no further call.
+One Attempt's slow call does not delay another's. Each call waits only for its own answer,
+and no answer reaches another Attempt. A call that got no answer may still have run, so its
+Attempt sends that server no further call.
 
 Because Tags share a server, they share what the server itself remembers between calls, such as
 an open browser page. Give Tags that must not share such state separate Worker Hosts.
 
 The Worklet signs in to an `"oauth": true` server when it starts. A login the server refuses
-lapses then, and Tasks that need the server wait for `supertag mcp login NAME`. A server this host
+lapses then, and Runs that need the server wait for `supertag mcp login NAME`. A server this host
 never logged in to is left out, with a warning that names the command.
 
 A Worklet that was killed can leave stdio servers running. The next Worklet of that host stops
@@ -127,18 +127,18 @@ description, when every Tag in that job needs the tools. When one Tag needs them
 set directly:
 
 ```sh
-supertag tag put assistant --instructions "Keep my task list tidy." --permission-set review-tools
+supertag tag put assistant --instructions "Keep my run list tidy." --permission-set review-tools
 ```
 
 A manifest does the same with `spec.permissionSets: [review-tools]` on the Tag. Either way, the
-Tag's Tasks run only on a Worker Host that offers each granted server, as they would through a
+Tag's Runs execute only on a Worker Host that offers each granted server, as they would through a
 Role.
 
 ## GitHub
 
 The `github` preset maps `owner` plus `repo` or `repository` to `repository:OWNER/REPO`.
 
-Git credentials for a GitHub **Workspace**, a repository that Tasks work in, are separate from MCP
+Git credentials for a GitHub **Workspace**, a repository that Runs work in, are separate from MCP
 credentials; see [Workspaces](../guides/workspaces.md).
 
 ## Slack

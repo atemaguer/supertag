@@ -31,7 +31,7 @@ impl Fixture {
         AttemptAccess::new(&self.host, attempt)
     }
 
-    /// A person's message to the Tag, in their conversation: its Task, claimed and started.
+    /// A person's message to the Tag, in their conversation: its Run, claimed and started.
     async fn person(&self, tag: &str, text: &str) -> InspectAttemptRequest {
         self.store
             .send_message(
@@ -49,8 +49,8 @@ impl Fixture {
         // Whatever else came due first, such as a Project's notice, runs and ends.
         for _ in 0..8 {
             let attempt = self.claim().await.expect("the person's turn is queued");
-            let task = self.task(&attempt.task_id).await;
-            if task.tag_id == tag && task.prompt.contains(text) {
+            let run = self.run(&attempt.run_id).await;
+            if run.tag_id == tag && run.prompt.contains(text) {
                 return attempt;
             }
             self.finish(&attempt).await;
@@ -58,23 +58,23 @@ impl Fixture {
         panic!("the person's turn was never claimable");
     }
 
-    /// Claims and starts the next Task, if one may run.
+    /// Claims and starts the next Run, if one may run.
     async fn claim(&self) -> Option<InspectAttemptRequest> {
         let assignment = self
             .store
-            .claim_task(&self.host, &Uuid::new_v4().to_string())
+            .claim_run(&self.host, &Uuid::new_v4().to_string())
             .await
             .unwrap()?;
         let attempt = InspectAttemptRequest {
-            task_id: assignment.task.unwrap().task_id,
+            run_id: assignment.run.unwrap().run_id,
             attempt_id: assignment.attempt_id,
             lease_token: assignment.lease_token,
         };
         self.store
-            .start_task(
+            .start_run(
                 &self.host,
-                &StartTaskRequest {
-                    task_id: attempt.task_id.clone(),
+                &StartRunRequest {
+                    run_id: attempt.run_id.clone(),
                     attempt_id: attempt.attempt_id.clone(),
                     lease_token: attempt.lease_token.clone(),
                 },
@@ -84,29 +84,29 @@ impl Fixture {
         Some(attempt)
     }
 
-    /// Claims and starts `task_id`, finishing whatever else is due before it, such as a Work
+    /// Claims and starts `run_id`, finishing whatever else is due before it, such as a Work
     /// Session's report or a Project's first turn.
-    async fn claim_task(&self, task_id: &str) -> InspectAttemptRequest {
+    async fn claim_run(&self, run_id: &str) -> InspectAttemptRequest {
         for _ in 0..8 {
-            let attempt = self.claim().await.expect("the Task is queued");
-            if attempt.task_id == task_id {
+            let attempt = self.claim().await.expect("the Run is queued");
+            if attempt.run_id == run_id {
                 return attempt;
             }
             self.finish(&attempt).await;
         }
-        panic!("Task {task_id} was never claimable");
+        panic!("Run {run_id} was never claimable");
     }
 
-    async fn task(&self, task_id: &str) -> Task {
-        self.store.get_task(task_id).await.unwrap()
+    async fn run(&self, run_id: &str) -> Run {
+        self.store.get_run(run_id).await.unwrap()
     }
 
     async fn finish(&self, attempt: &InspectAttemptRequest) {
         self.store
-            .finish_task(
+            .finish_run(
                 &self.host,
-                &FinishTaskRequest {
-                    task_id: attempt.task_id.clone(),
+                &FinishRunRequest {
+                    run_id: attempt.run_id.clone(),
                     attempt_id: attempt.attempt_id.clone(),
                     lease_token: attempt.lease_token.clone(),
                     succeeded: true,
@@ -138,7 +138,7 @@ impl Fixture {
             .await
             .unwrap();
         let attempt = self.claim().await.expect("the Work Session's turn");
-        assert_eq!(attempt.task_id, session.latest_task_id);
+        assert_eq!(attempt.run_id, session.latest_run_id);
         (session.work_session_id, attempt)
     }
 
@@ -175,13 +175,13 @@ impl Fixture {
             )
             .await
             .unwrap();
-        (response.outcome(), response.task_id)
+        (response.outcome(), response.run_id)
     }
 
-    /// The Tasks of the Session, of any state.
+    /// The Runs of the Session, of any state.
     async fn turns(&self, tag: &str, session: &str) -> i64 {
         sqlx::query_scalar(
-            "SELECT COUNT(*) FROM supertag_v2_tasks WHERE tag_id=$1 AND session_id=$2",
+            "SELECT COUNT(*) FROM supertag_v2_runs WHERE tag_id=$1 AND session_id=$2",
         )
         .bind(tag)
         .bind(session)
@@ -232,7 +232,7 @@ async fn contract(url: &str) {
     let (one, w1) = f.work(&lead_turn, "Rework charge()").await;
     f.finish(&w1).await;
     let helper_turn = f.person("helper", "Fix the billing bug").await;
-    let helper_session = f.task(&helper_turn.task_id).await.session_id;
+    let helper_session = f.run(&helper_turn.run_id).await.session_id;
     let (two, w2) = f.work(&helper_turn, "Fix billing").await;
     let (lead, helper) = (("lead", one.as_str()), ("helper", two.as_str()));
     let other_key = format!("helper/{two}");
@@ -266,7 +266,7 @@ async fn contract(url: &str) {
     // A Session that is unknown, the same, or whose Tag is retired is skipped, and so is a
     // warning about one. Nothing is recorded and nothing starts.
     let gone_turn = f.person("gone", "Hello").await;
-    let gone_session = f.task(&gone_turn.task_id).await.session_id;
+    let gone_session = f.run(&gone_turn.run_id).await.session_id;
     f.finish(&gone_turn).await;
     sqlx::query("UPDATE supertag_v2_tags SET retired_at_ms=$1 WHERE tag_id='gone'")
         .bind(NOW)
@@ -284,13 +284,13 @@ async fn contract(url: &str) {
         (lead, ("gone", gone_session.as_str())),
         (("gone", gone_session.as_str()), helper),
     ] {
-        let (outcome, task) = f.wake(session, other, "w-0").await;
+        let (outcome, run) = f.wake(session, other, "w-0").await;
         assert_eq!(
             outcome,
             SessionConflictWake::Skipped,
             "{session:?} {other:?}"
         );
-        assert_eq!(task, "");
+        assert_eq!(run, "");
     }
     assert_eq!(f.turns("lead", &one).await, before);
     let recorded: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_session_conflicts")
@@ -303,18 +303,18 @@ async fn contract(url: &str) {
     // conflict is, which Session it may message, and nothing mascc wrote for the Tag.
     let (outcome, first) = f.wake(lead, helper, "w-1").await;
     assert_eq!(outcome, SessionConflictWake::Started);
-    let task = f.task(&first).await;
-    assert_eq!((task.tag_id.as_str(), task.session_id.as_str()), lead);
-    assert_eq!(task.state(), TaskState::Queued);
+    let run = f.run(&first).await;
+    assert_eq!((run.tag_id.as_str(), run.session_id.as_str()), lead);
+    assert_eq!(run.state(), RunState::Queued);
     assert!(
-        task.prompt.starts_with("This is SuperTag's notice, not a person's message.")
-            && task.prompt.contains(
+        run.prompt.starts_with("This is SuperTag's notice, not a person's message.")
+            && run.prompt.contains(
                 "Tag helper's Work Session \"Fix billing\", now conflicts with this Session's in src/billing.rs lines 40-58: changed the same code."
             )
-            && task.prompt.contains(&format!("giving session \"{other_key}\""))
-            && task.prompt.contains("end it quietly"),
+            && run.prompt.contains(&format!("giving session \"{other_key}\""))
+            && run.prompt.contains("end it quietly"),
         "{}",
-        task.prompt
+        run.prompt
     );
     // The same warning never wakes the Session again: not while its turn waits, runs, or after.
     assert_eq!(
@@ -326,7 +326,7 @@ async fn contract(url: &str) {
         f.wake(lead, helper, "w-2").await,
         (SessionConflictWake::Busy, String::new())
     );
-    let turn = f.claim_task(&first).await;
+    let turn = f.claim_run(&first).await;
     assert_eq!(
         f.wake(lead, helper, "w-2").await.0,
         SessionConflictWake::Busy
@@ -365,7 +365,7 @@ async fn contract(url: &str) {
     let (outcome, second) = f.wake(lead, helper, "w-2").await;
     assert_eq!(outcome, SessionConflictWake::Started);
     assert_ne!(second, first);
-    let turn = f.claim_task(&second).await;
+    let turn = f.claim_run(&second).await;
     f.finish(&turn).await;
     for _ in 0..2 {
         assert_eq!(
@@ -402,12 +402,12 @@ async fn contract(url: &str) {
     }
     let (outcome, woken) = woke;
     assert_eq!(outcome, SessionConflictWake::Started);
-    let turn = f.claim_task(&woken).await;
-    assert_eq!(f.task(&woken).await.session_id, helper_session);
+    let turn = f.claim_run(&woken).await;
+    assert_eq!(f.run(&woken).await.session_id, helper_session);
     let capabilities = f.capabilities(&turn).await;
     assert!(capabilities.may_stay_quiet && capabilities.may_message_session);
     let (kind, requester, audience): (i64, String, String) = sqlx::query_as(
-        "SELECT kind,requester,audience FROM supertag_v2_session_inputs WHERE admitted_task_id=$1",
+        "SELECT kind,requester,audience FROM supertag_v2_session_inputs WHERE admitted_run_id=$1",
     )
     .bind(&woken)
     .fetch_one(&f.pool)
@@ -445,7 +445,7 @@ async fn contract(url: &str) {
     let (outcome, third) = f.wake(lead, conversation, "w-3").await;
     assert_eq!(outcome, SessionConflictWake::Started);
     assert!(
-        f.task(&third)
+        f.run(&third)
             .await
             .prompt
             .contains("a conversation of Tag helper")

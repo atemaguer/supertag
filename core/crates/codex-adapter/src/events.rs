@@ -1,17 +1,17 @@
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
-use supertag_protocol::v2::{NativeTokenUsage, TaskEventKind};
+use supertag_protocol::v2::{NativeTokenUsage, RunEventKind};
 
 use crate::config::Policy;
 
-/// A Task event this stream produces: its kind and text.
-pub(crate) type Event = (TaskEventKind, String);
+/// A Run event this stream produces: its kind and text.
+pub(crate) type Event = (RunEventKind, String);
 
 /// The most an activity line shows before it is cut short.
 const MAX_ACTIVITY_CHARS: usize = 160;
 
 fn activity(text: &str) -> Option<Event> {
-    Some((TaskEventKind::Activity, text.to_owned()))
+    Some((RunEventKind::Activity, text.to_owned()))
 }
 
 /// The first line of `text`, marked when more follows. It is cut to length only after it is
@@ -172,7 +172,7 @@ impl Stream {
                         "Codex final response exceeds its limit"
                     );
                     self.final_response = Some(text.into());
-                    return Ok(Some((TaskEventKind::Message, text.into())));
+                    return Ok(Some((RunEventKind::Message, text.into())));
                 }
             }
             "reasoning" => {
@@ -254,7 +254,7 @@ impl Stream {
                 }
             }
             // SDK error items are nonfatal diagnostics; their raw messages can
-            // contain provider credentials, and are not forwarded as Task events.
+            // contain provider credentials, and are not forwarded as Run events.
             "error" => {
                 item.get("message")
                     .and_then(Value::as_str)

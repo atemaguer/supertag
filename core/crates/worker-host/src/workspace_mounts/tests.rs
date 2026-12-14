@@ -788,7 +788,7 @@ fn a_remote_copy_reshaped_in_the_sandbox_writes_back_as_a_local_copy_would() {
         size: body.len() as u64,
         sha256: format!("{:x}", Sha256::digest(body)),
     };
-    // The Task turns the directory `nested` into a file and the file
+    // The Run turns the directory `nested` into a file and the file
     // `rows.csv` into a directory.
     let changed = [
         file("nested", b"flat\n"),
@@ -861,7 +861,7 @@ fn a_remote_copy_reshaped_in_the_sandbox_writes_back_as_a_local_copy_would() {
     cleanup(&fixture.state, "remote").unwrap();
 
     // The Volume still holds the directory `nested`, so both stop there with
-    // the same summary instead of failing the Task.
+    // the same summary instead of failing the Run.
     assert_eq!(status(&local[0]), WorkspaceMountWriteStatus::Partial);
     assert_eq!(local[0].error_key, "nested");
     for field in [
@@ -898,7 +898,7 @@ fn read_write_copies_write_changed_and_created_files_back_once() {
     assert_eq!(mode(&copy), 0o700);
     assert_eq!(mode(&copy.join("nested")), 0o700);
     assert_eq!(mode(&copy.join("rows.csv")), 0o600);
-    // The Task changes one file, creates two, deletes one, adds a link,
+    // The Run changes one file, creates two, deletes one, adds a link,
     // and even removes the ownership marker.
     fs::write(copy.join("rows.csv"), "a,b\n1,3\n").unwrap();
     fs::create_dir_all(copy.join("deep/er")).unwrap();

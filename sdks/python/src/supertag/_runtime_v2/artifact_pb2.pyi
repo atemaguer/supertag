@@ -98,40 +98,40 @@ class GitOutputSnapshot(_message.Message):
     def __init__(self, start_commit: _Optional[str] = ..., head_commit: _Optional[str] = ..., remote: _Optional[str] = ..., tracked_paths: _Optional[_Iterable[str]] = ..., deleted_paths: _Optional[_Iterable[str]] = ..., referenced_paths: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class ArtifactProducer(_message.Message):
-    __slots__ = ("task_id", "attempt_id", "tag_id", "session_id", "project_id", "harness_kind", "native_session_id")
-    TASK_ID_FIELD_NUMBER: _ClassVar[int]
+    __slots__ = ("run_id", "attempt_id", "tag_id", "session_id", "project_id", "harness_kind", "native_session_id")
+    RUN_ID_FIELD_NUMBER: _ClassVar[int]
     ATTEMPT_ID_FIELD_NUMBER: _ClassVar[int]
     TAG_ID_FIELD_NUMBER: _ClassVar[int]
     SESSION_ID_FIELD_NUMBER: _ClassVar[int]
     PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
     HARNESS_KIND_FIELD_NUMBER: _ClassVar[int]
     NATIVE_SESSION_ID_FIELD_NUMBER: _ClassVar[int]
-    task_id: str
+    run_id: str
     attempt_id: str
     tag_id: str
     session_id: str
     project_id: str
     harness_kind: _runtime_pb2.HarnessKind
     native_session_id: str
-    def __init__(self, task_id: _Optional[str] = ..., attempt_id: _Optional[str] = ..., tag_id: _Optional[str] = ..., session_id: _Optional[str] = ..., project_id: _Optional[str] = ..., harness_kind: _Optional[_Union[_runtime_pb2.HarnessKind, str]] = ..., native_session_id: _Optional[str] = ...) -> None: ...
+    def __init__(self, run_id: _Optional[str] = ..., attempt_id: _Optional[str] = ..., tag_id: _Optional[str] = ..., session_id: _Optional[str] = ..., project_id: _Optional[str] = ..., harness_kind: _Optional[_Union[_runtime_pb2.HarnessKind, str]] = ..., native_session_id: _Optional[str] = ...) -> None: ...
 
 class ArtifactSummary(_message.Message):
-    __slots__ = ("artifact_id", "description", "producer", "file_count", "byte_length", "captured_at_ms", "declared_task_output")
+    __slots__ = ("artifact_id", "description", "producer", "file_count", "byte_length", "captured_at_ms", "declared_run_output")
     ARTIFACT_ID_FIELD_NUMBER: _ClassVar[int]
     DESCRIPTION_FIELD_NUMBER: _ClassVar[int]
     PRODUCER_FIELD_NUMBER: _ClassVar[int]
     FILE_COUNT_FIELD_NUMBER: _ClassVar[int]
     BYTE_LENGTH_FIELD_NUMBER: _ClassVar[int]
     CAPTURED_AT_MS_FIELD_NUMBER: _ClassVar[int]
-    DECLARED_TASK_OUTPUT_FIELD_NUMBER: _ClassVar[int]
+    DECLARED_RUN_OUTPUT_FIELD_NUMBER: _ClassVar[int]
     artifact_id: str
     description: ArtifactDescription
     producer: ArtifactProducer
     file_count: int
     byte_length: int
     captured_at_ms: int
-    declared_task_output: bool
-    def __init__(self, artifact_id: _Optional[str] = ..., description: _Optional[_Union[ArtifactDescription, _Mapping]] = ..., producer: _Optional[_Union[ArtifactProducer, _Mapping]] = ..., file_count: _Optional[int] = ..., byte_length: _Optional[int] = ..., captured_at_ms: _Optional[int] = ..., declared_task_output: _Optional[bool] = ...) -> None: ...
+    declared_run_output: bool
+    def __init__(self, artifact_id: _Optional[str] = ..., description: _Optional[_Union[ArtifactDescription, _Mapping]] = ..., producer: _Optional[_Union[ArtifactProducer, _Mapping]] = ..., file_count: _Optional[int] = ..., byte_length: _Optional[int] = ..., captured_at_ms: _Optional[int] = ..., declared_run_output: _Optional[bool] = ...) -> None: ...
 
 class CapturedArtifact(_message.Message):
     __slots__ = ("summary", "files", "inputs", "volume_copies")
@@ -146,10 +146,10 @@ class CapturedArtifact(_message.Message):
     def __init__(self, summary: _Optional[_Union[ArtifactSummary, _Mapping]] = ..., files: _Optional[_Iterable[_Union[ArtifactFile, _Mapping]]] = ..., inputs: _Optional[_Iterable[_Union[_runtime_pb2.ArtifactSelection, _Mapping]]] = ..., volume_copies: _Optional[_Iterable[_Union[ArtifactVolumeCopy, _Mapping]]] = ...) -> None: ...
 
 class ArtifactAcquisition(_message.Message):
-    __slots__ = ("acquisition_id", "operation_id", "task_id", "attempt_id", "artifact_id", "files", "delivery", "destination", "state", "created_at_ms", "updated_at_ms")
+    __slots__ = ("acquisition_id", "operation_id", "run_id", "attempt_id", "artifact_id", "files", "delivery", "destination", "state", "created_at_ms", "updated_at_ms")
     ACQUISITION_ID_FIELD_NUMBER: _ClassVar[int]
     OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
-    TASK_ID_FIELD_NUMBER: _ClassVar[int]
+    RUN_ID_FIELD_NUMBER: _ClassVar[int]
     ATTEMPT_ID_FIELD_NUMBER: _ClassVar[int]
     ARTIFACT_ID_FIELD_NUMBER: _ClassVar[int]
     FILES_FIELD_NUMBER: _ClassVar[int]
@@ -160,7 +160,7 @@ class ArtifactAcquisition(_message.Message):
     UPDATED_AT_MS_FIELD_NUMBER: _ClassVar[int]
     acquisition_id: str
     operation_id: str
-    task_id: str
+    run_id: str
     attempt_id: str
     artifact_id: str
     files: _containers.RepeatedCompositeFieldContainer[ArtifactFile]
@@ -169,21 +169,21 @@ class ArtifactAcquisition(_message.Message):
     state: ArtifactAcquisitionState
     created_at_ms: int
     updated_at_ms: int
-    def __init__(self, acquisition_id: _Optional[str] = ..., operation_id: _Optional[str] = ..., task_id: _Optional[str] = ..., attempt_id: _Optional[str] = ..., artifact_id: _Optional[str] = ..., files: _Optional[_Iterable[_Union[ArtifactFile, _Mapping]]] = ..., delivery: _Optional[_Union[ArtifactDelivery, str]] = ..., destination: _Optional[str] = ..., state: _Optional[_Union[ArtifactAcquisitionState, str]] = ..., created_at_ms: _Optional[int] = ..., updated_at_ms: _Optional[int] = ...) -> None: ...
+    def __init__(self, acquisition_id: _Optional[str] = ..., operation_id: _Optional[str] = ..., run_id: _Optional[str] = ..., attempt_id: _Optional[str] = ..., artifact_id: _Optional[str] = ..., files: _Optional[_Iterable[_Union[ArtifactFile, _Mapping]]] = ..., delivery: _Optional[_Union[ArtifactDelivery, str]] = ..., destination: _Optional[str] = ..., state: _Optional[_Union[ArtifactAcquisitionState, str]] = ..., created_at_ms: _Optional[int] = ..., updated_at_ms: _Optional[int] = ...) -> None: ...
 
 class FindAttemptArtifactsRequest(_message.Message):
-    __slots__ = ("query", "kind", "task_id", "limit", "before_order")
+    __slots__ = ("query", "kind", "run_id", "limit", "before_order")
     QUERY_FIELD_NUMBER: _ClassVar[int]
     KIND_FIELD_NUMBER: _ClassVar[int]
-    TASK_ID_FIELD_NUMBER: _ClassVar[int]
+    RUN_ID_FIELD_NUMBER: _ClassVar[int]
     LIMIT_FIELD_NUMBER: _ClassVar[int]
     BEFORE_ORDER_FIELD_NUMBER: _ClassVar[int]
     query: str
     kind: str
-    task_id: str
+    run_id: str
     limit: int
     before_order: int
-    def __init__(self, query: _Optional[str] = ..., kind: _Optional[str] = ..., task_id: _Optional[str] = ..., limit: _Optional[int] = ..., before_order: _Optional[int] = ...) -> None: ...
+    def __init__(self, query: _Optional[str] = ..., kind: _Optional[str] = ..., run_id: _Optional[str] = ..., limit: _Optional[int] = ..., before_order: _Optional[int] = ...) -> None: ...
 
 class InspectAttemptArtifactRequest(_message.Message):
     __slots__ = ("artifact_id",)
@@ -222,18 +222,18 @@ class GetAcquiredArtifactFileRequest(_message.Message):
     def __init__(self, acquisition_id: _Optional[str] = ..., path: _Optional[str] = ...) -> None: ...
 
 class HarnessFindArtifactsRequest(_message.Message):
-    __slots__ = ("query", "kind", "task_id", "limit", "before_order")
+    __slots__ = ("query", "kind", "run_id", "limit", "before_order")
     QUERY_FIELD_NUMBER: _ClassVar[int]
     KIND_FIELD_NUMBER: _ClassVar[int]
-    TASK_ID_FIELD_NUMBER: _ClassVar[int]
+    RUN_ID_FIELD_NUMBER: _ClassVar[int]
     LIMIT_FIELD_NUMBER: _ClassVar[int]
     BEFORE_ORDER_FIELD_NUMBER: _ClassVar[int]
     query: str
     kind: str
-    task_id: str
+    run_id: str
     limit: int
     before_order: int
-    def __init__(self, query: _Optional[str] = ..., kind: _Optional[str] = ..., task_id: _Optional[str] = ..., limit: _Optional[int] = ..., before_order: _Optional[int] = ...) -> None: ...
+    def __init__(self, query: _Optional[str] = ..., kind: _Optional[str] = ..., run_id: _Optional[str] = ..., limit: _Optional[int] = ..., before_order: _Optional[int] = ...) -> None: ...
 
 class HarnessReadArtifactRequest(_message.Message):
     __slots__ = ("operation_id", "artifact_id", "path", "offset", "limit")
@@ -296,22 +296,22 @@ class HarnessCaptureArtifactRequest(_message.Message):
     def __init__(self, operation_id: _Optional[str] = ..., description: _Optional[_Union[ArtifactDescription, _Mapping]] = ..., paths: _Optional[_Iterable[str]] = ..., native_session_id: _Optional[str] = ...) -> None: ...
 
 class CommitArtifactCaptureRequest(_message.Message):
-    __slots__ = ("operation_id", "description", "files", "native_session_id", "managed_task_output", "declared_task_output", "source_storage_id")
+    __slots__ = ("operation_id", "description", "files", "native_session_id", "managed_run_output", "declared_run_output", "source_storage_id")
     OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
     DESCRIPTION_FIELD_NUMBER: _ClassVar[int]
     FILES_FIELD_NUMBER: _ClassVar[int]
     NATIVE_SESSION_ID_FIELD_NUMBER: _ClassVar[int]
-    MANAGED_TASK_OUTPUT_FIELD_NUMBER: _ClassVar[int]
-    DECLARED_TASK_OUTPUT_FIELD_NUMBER: _ClassVar[int]
+    MANAGED_RUN_OUTPUT_FIELD_NUMBER: _ClassVar[int]
+    DECLARED_RUN_OUTPUT_FIELD_NUMBER: _ClassVar[int]
     SOURCE_STORAGE_ID_FIELD_NUMBER: _ClassVar[int]
     operation_id: str
     description: ArtifactDescription
     files: _containers.RepeatedCompositeFieldContainer[ArtifactFile]
     native_session_id: str
-    managed_task_output: bool
-    declared_task_output: bool
+    managed_run_output: bool
+    declared_run_output: bool
     source_storage_id: str
-    def __init__(self, operation_id: _Optional[str] = ..., description: _Optional[_Union[ArtifactDescription, _Mapping]] = ..., files: _Optional[_Iterable[_Union[ArtifactFile, _Mapping]]] = ..., native_session_id: _Optional[str] = ..., managed_task_output: _Optional[bool] = ..., declared_task_output: _Optional[bool] = ..., source_storage_id: _Optional[str] = ...) -> None: ...
+    def __init__(self, operation_id: _Optional[str] = ..., description: _Optional[_Union[ArtifactDescription, _Mapping]] = ..., files: _Optional[_Iterable[_Union[ArtifactFile, _Mapping]]] = ..., native_session_id: _Optional[str] = ..., managed_run_output: _Optional[bool] = ..., declared_run_output: _Optional[bool] = ..., source_storage_id: _Optional[str] = ...) -> None: ...
 
 class GetCapturedArtifactRequest(_message.Message):
     __slots__ = ("artifact_id",)
@@ -320,14 +320,14 @@ class GetCapturedArtifactRequest(_message.Message):
     def __init__(self, artifact_id: _Optional[str] = ...) -> None: ...
 
 class ListCapturedArtifactsRequest(_message.Message):
-    __slots__ = ("task_id", "limit", "before_order")
-    TASK_ID_FIELD_NUMBER: _ClassVar[int]
+    __slots__ = ("run_id", "limit", "before_order")
+    RUN_ID_FIELD_NUMBER: _ClassVar[int]
     LIMIT_FIELD_NUMBER: _ClassVar[int]
     BEFORE_ORDER_FIELD_NUMBER: _ClassVar[int]
-    task_id: str
+    run_id: str
     limit: int
     before_order: int
-    def __init__(self, task_id: _Optional[str] = ..., limit: _Optional[int] = ..., before_order: _Optional[int] = ...) -> None: ...
+    def __init__(self, run_id: _Optional[str] = ..., limit: _Optional[int] = ..., before_order: _Optional[int] = ...) -> None: ...
 
 class ListCapturedArtifactsResponse(_message.Message):
     __slots__ = ("artifacts", "next_before_order")
@@ -418,10 +418,10 @@ class SearchTracesRequest(_message.Message):
     def __init__(self, query: _Optional[str] = ..., tag_id: _Optional[str] = ..., session_id: _Optional[str] = ..., harness: _Optional[str] = ..., since_ms: _Optional[int] = ..., until_ms: _Optional[int] = ..., limit: _Optional[int] = ..., before: _Optional[int] = ...) -> None: ...
 
 class TraceSearchHit(_message.Message):
-    __slots__ = ("tag_id", "session_id", "task_id", "attempt_id", "trajectory_id", "step", "source", "harness", "at_ms", "snippet")
+    __slots__ = ("tag_id", "session_id", "run_id", "attempt_id", "trajectory_id", "step", "source", "harness", "at_ms", "snippet")
     TAG_ID_FIELD_NUMBER: _ClassVar[int]
     SESSION_ID_FIELD_NUMBER: _ClassVar[int]
-    TASK_ID_FIELD_NUMBER: _ClassVar[int]
+    RUN_ID_FIELD_NUMBER: _ClassVar[int]
     ATTEMPT_ID_FIELD_NUMBER: _ClassVar[int]
     TRAJECTORY_ID_FIELD_NUMBER: _ClassVar[int]
     STEP_FIELD_NUMBER: _ClassVar[int]
@@ -431,7 +431,7 @@ class TraceSearchHit(_message.Message):
     SNIPPET_FIELD_NUMBER: _ClassVar[int]
     tag_id: str
     session_id: str
-    task_id: str
+    run_id: str
     attempt_id: str
     trajectory_id: str
     step: int
@@ -439,7 +439,7 @@ class TraceSearchHit(_message.Message):
     harness: str
     at_ms: int
     snippet: str
-    def __init__(self, tag_id: _Optional[str] = ..., session_id: _Optional[str] = ..., task_id: _Optional[str] = ..., attempt_id: _Optional[str] = ..., trajectory_id: _Optional[str] = ..., step: _Optional[int] = ..., source: _Optional[str] = ..., harness: _Optional[str] = ..., at_ms: _Optional[int] = ..., snippet: _Optional[str] = ...) -> None: ...
+    def __init__(self, tag_id: _Optional[str] = ..., session_id: _Optional[str] = ..., run_id: _Optional[str] = ..., attempt_id: _Optional[str] = ..., trajectory_id: _Optional[str] = ..., step: _Optional[int] = ..., source: _Optional[str] = ..., harness: _Optional[str] = ..., at_ms: _Optional[int] = ..., snippet: _Optional[str] = ...) -> None: ...
 
 class SearchTracesResponse(_message.Message):
     __slots__ = ("hits", "next_before")

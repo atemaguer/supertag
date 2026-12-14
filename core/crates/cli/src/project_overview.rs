@@ -6,7 +6,7 @@ use supertag_control_plane::project_limits::Timestamp;
 use supertag_protocol::v2::{
     HarnessKind, ProjectAttentionKind, ProjectBudgetMeasure, ProjectOverview,
     ProjectSessionDelivery, ProjectSessionFailure, ProjectSessionStage, ProjectSessionStatus,
-    ProjectSessionView, ProjectStatus, ProjectTurn, TaskState,
+    ProjectSessionView, ProjectStatus, ProjectTurn, RunState,
 };
 
 use crate::observe::money;
@@ -27,8 +27,8 @@ fn session_words(status: ProjectSessionStatus) -> String {
     words(status.as_str_name(), "PROJECT_SESSION_STATUS_")
 }
 
-fn task_words(state: TaskState) -> String {
-    words(state.as_str_name(), "TASK_STATE_")
+fn run_words(state: RunState) -> String {
+    words(state.as_str_name(), "RUN_STATE_")
 }
 
 fn time(ms: i64) -> String {
@@ -71,7 +71,7 @@ fn budget_line(view: &ProjectOverview) -> String {
     let unknown = if pool.unknown_cost_attempts > 0 {
         format!(
             "; {} with unknown cost, so the budget cannot count {}",
-            plural(u64::from(pool.unknown_cost_attempts), "Task Attempt"),
+            plural(u64::from(pool.unknown_cost_attempts), "Attempt"),
             if pool.unknown_cost_attempts == 1 {
                 "it"
             } else {
@@ -232,9 +232,9 @@ pub(crate) fn text(view: &ProjectOverview) -> String {
         for turn in &view.conversation {
             lines.push(format!(
                 "  {} ({}, {}): {}",
-                turn.task_id,
+                turn.run_id,
                 turn_from(turn, &project.owner_tag_id),
-                task_words(turn.state()),
+                run_words(turn.state()),
                 first_line(&turn.prompt)
             ));
             if !turn.result.trim().is_empty() {
@@ -280,10 +280,10 @@ pub(crate) fn text(view: &ProjectOverview) -> String {
             block(&notice.message, "    ")
         ));
     }
-    if view.total_tasks > 0 {
+    if view.total_runs > 0 {
         lines.push(format!(
-            "  Tasks: {}",
-            plural(u64::from(view.total_tasks), "Task")
+            "  Runs: {}",
+            plural(u64::from(view.total_runs), "Run")
         ));
     }
     if !closed {
@@ -373,13 +373,13 @@ fn session_lines(session: &ProjectSessionView) -> Vec<String> {
         _ if session.landing.is_empty() => session_words(session.status()),
         _ => format!("{}; {}", session_words(session.status()), session.landing),
     };
-    let latest = if session.latest_task_id.is_empty() {
+    let latest = if session.latest_run_id.is_empty() {
         String::new()
     } else {
         format!(
-            " ({}, latest Task {})",
-            plural(u64::from(session.task_count), "Task"),
-            session.latest_task_id
+            " ({}, latest Run {})",
+            plural(u64::from(session.run_count), "Run"),
+            session.latest_run_id
         )
     };
     let mut lines = vec![format!(
@@ -402,9 +402,9 @@ fn session_lines(session: &ProjectSessionView) -> Vec<String> {
 
 fn failure_lines(failure: &ProjectSessionFailure) -> Vec<String> {
     let mut lines = vec![format!(
-        "      Task {} {}{}",
-        failure.task_id,
-        task_words(failure.state()),
+        "      Run {} {}{}",
+        failure.run_id,
+        run_words(failure.state()),
         match failure.harness_kind() {
             HarnessKind::Unspecified => String::new(),
             kind => format!(" on {}", words(kind.as_str_name(), "HARNESS_KIND_")),
@@ -421,7 +421,7 @@ fn failure_lines(failure: &ProjectSessionFailure) -> Vec<String> {
 
 fn turn_json(turn: &ProjectTurn) -> Value {
     json!({
-        "task_id": turn.task_id,
+        "run_id": turn.run_id,
         "tag_id": turn.tag_id,
         "session_id": turn.session_id,
         "state": turn.state().as_str_name(),
@@ -458,7 +458,7 @@ pub(crate) fn json(view: &ProjectOverview) -> Value {
             "kind": item.kind().as_str_name(),
             "message": item.message,
             "next_actions": item.next_actions,
-            "task_id": item.task_id,
+            "run_id": item.run_id,
             "tag_id": item.tag_id,
         })).collect::<Vec<_>>(),
         "sessions": view.sessions.iter().map(|session| json!({
@@ -469,8 +469,8 @@ pub(crate) fn json(view: &ProjectOverview) -> Value {
             "parent_session_id": session.parent_session_id,
             "status": session.status().as_str_name(),
             "question": session.question,
-            "task_count": session.task_count,
-            "latest_task_id": session.latest_task_id,
+            "run_count": session.run_count,
+            "latest_run_id": session.latest_run_id,
             "latest_completed_at_ms": session.latest_completed_at_ms,
             "stage": session.stage().as_str_name(),
             "waiting_on": session.waiting_on,
@@ -478,7 +478,7 @@ pub(crate) fn json(view: &ProjectOverview) -> Value {
             "landing": session.landing,
             "summary": session.summary,
             "delivery": session.delivery.as_ref().map(|delivery| json!({
-                "task_id": delivery.task_id,
+                "run_id": delivery.run_id,
                 "workspace_id": delivery.workspace_id,
                 "base_commit": delivery.base_commit,
                 "head_commit": delivery.head_commit,
@@ -488,7 +488,7 @@ pub(crate) fn json(view: &ProjectOverview) -> Value {
                 "patch": delivery.patch,
             })),
             "failure": session.failure.as_ref().map(|failure| json!({
-                "task_id": failure.task_id,
+                "run_id": failure.run_id,
                 "state": failure.state().as_str_name(),
                 "harness_kind": failure.harness_kind().as_str_name(),
                 "message": failure.message,
@@ -497,8 +497,8 @@ pub(crate) fn json(view: &ProjectOverview) -> Value {
         })).collect::<Vec<_>>(),
         "total_sessions": view.total_sessions,
         "conversation": view.conversation.iter().map(turn_json).collect::<Vec<_>>(),
-        "tasks": view.tasks.iter().map(turn_json).collect::<Vec<_>>(),
-        "total_tasks": view.total_tasks,
+        "runs": view.runs.iter().map(turn_json).collect::<Vec<_>>(),
+        "total_runs": view.total_runs,
         "next_offset": view.next_offset,
         "notices": view.notices.iter().map(|notice| json!({
             "key": notice.key,
@@ -534,8 +534,8 @@ mod tests {
                 tag_id: "planner".into(),
                 owner: true,
                 status: ProjectSessionStatus::Running as i32,
-                task_count: 1,
-                latest_task_id: "t1".into(),
+                run_count: 1,
+                latest_run_id: "t1".into(),
                 ..Default::default()
             }],
             total_sessions: 1,
@@ -636,7 +636,7 @@ mod tests {
         });
         let text = text(&budgeted);
         assert!(
-            text.contains("Budget: $2.50 of $10.00 spent; 1 Task Attempt with unknown cost"),
+            text.contains("Budget: $2.50 of $10.00 spent; 1 Attempt with unknown cost"),
             "{text}"
         );
         assert!(!text.contains("Team"), "{text}");
@@ -650,10 +650,10 @@ mod tests {
             tag_id: "builder".into(),
             title: "Build the exporter".into(),
             status: ProjectSessionStatus::Succeeded as i32,
-            task_count: 1,
-            latest_task_id: "t2".into(),
+            run_count: 1,
+            latest_run_id: "t2".into(),
             delivery: Some(ProjectSessionDelivery {
-                task_id: "t2".into(),
+                run_id: "t2".into(),
                 workspace_id: "product".into(),
                 base_commit: "fedcba9876543210".into(),
                 head_commit: "0123456789abcdef".into(),
@@ -666,23 +666,23 @@ mod tests {
         });
         working.sessions[0].status = ProjectSessionStatus::Failed as i32;
         working.sessions[0].failure = Some(ProjectSessionFailure {
-            task_id: "t1".into(),
-            state: TaskState::Failed as i32,
+            run_id: "t1".into(),
+            state: RunState::Failed as i32,
             harness_kind: HarnessKind::Codex as i32,
             message: "The harness is not signed in.\u{1b}[2J".into(),
-            next_actions: vec!["supertag task events t1".into()],
+            next_actions: vec!["supertag run events t1".into()],
         });
         working.total_sessions = 2;
         let text = text(&working);
         assert!(
             text.contains(
-                "    Build the exporter (builder): succeeded (1 Task, latest Task t2)\n      Commit 0123456789ab on branch supertag/session/5e55 in Workspace product, 3 changed files since fedcba987654\n"
+                "    Build the exporter (builder): succeeded (1 Run, latest Run t2)\n      Commit 0123456789ab on branch supertag/session/5e55 in Workspace product, 3 changed files since fedcba987654\n"
             ),
             "{text}"
         );
         assert!(
             text.contains(
-                "    Project conversation (planner): failed (1 Task, latest Task t1)\n      Task t1 failed on codex\n        The harness is not signed in. [2J\n        supertag task events t1\n"
+                "    Project conversation (planner): failed (1 Run, latest Run t1)\n      Run t1 failed on codex\n        The harness is not signed in. [2J\n        supertag run events t1\n"
             ),
             "{text}"
         );
@@ -693,10 +693,10 @@ mod tests {
         let json = json(&working);
         assert_eq!(json["sessions"][1]["delivery"]["changed_files"], 3);
         assert_eq!(json["sessions"][1]["delivery"]["patch"], true);
-        assert_eq!(json["sessions"][0]["failure"]["state"], "TASK_STATE_FAILED");
+        assert_eq!(json["sessions"][0]["failure"]["state"], "RUN_STATE_FAILED");
         assert_eq!(
             json["sessions"][0]["failure"]["next_actions"][0],
-            "supertag task events t1"
+            "supertag run events t1"
         );
         // An uncommitted delivery names its Workspace without a commit.
         let mut uncommitted = working.sessions[1].delivery.clone().unwrap();
@@ -751,7 +751,7 @@ mod tests {
         let work = &text[text.find("Work: 7 Sessions").unwrap()..];
         assert!(
             work.starts_with(
-                "Work: 7 Sessions\n  Waiting on a person:\n    Rotate the keys (planner): waits on user alice or an operator to approve Run `vault rotate`\n    Pick a provider (planner): waits on an operator to answer \"Okta or Entra?\"\n  Working:\n    Project conversation (planner): running (1 Task, latest Task t1)\n    Write the docs (planner): asks the Project conversation \"Which audience?\"\n  In review:\n    Add SAML (planner): in review at https://example.com/pull/7\n  Landed:\n    Add the login page (planner): merged into main\n      Login page\n  Not working:\n    Spike on SCIM (planner): succeeded; landing held until someone acts\n"
+                "Work: 7 Sessions\n  Waiting on a person:\n    Rotate the keys (planner): waits on user alice or an operator to approve Run `vault rotate`\n    Pick a provider (planner): waits on an operator to answer \"Okta or Entra?\"\n  Working:\n    Project conversation (planner): running (1 Run, latest Run t1)\n    Write the docs (planner): asks the Project conversation \"Which audience?\"\n  In review:\n    Add SAML (planner): in review at https://example.com/pull/7\n  Landed:\n    Add the login page (planner): merged into main\n      Login page\n  Not working:\n    Spike on SCIM (planner): succeeded; landing held until someone acts\n"
             ),
             "{work}"
         );

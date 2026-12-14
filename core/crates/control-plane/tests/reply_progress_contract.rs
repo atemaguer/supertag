@@ -41,22 +41,22 @@ fn progress(summary: &str, active: &str) -> String {
     .to_string()
 }
 
-struct Run {
-    task_id: String,
+struct Claimed {
+    run_id: String,
     attempt_id: String,
     lease_token: String,
     sequence: u64,
 }
 
-impl Run {
+impl Claimed {
     async fn start(store: &Store, host: &HostAuthority, op: &str) -> Self {
-        let assignment = store.claim_task(host, op).await.unwrap().unwrap();
-        let task_id = assignment.task.unwrap().task_id;
+        let assignment = store.claim_run(host, op).await.unwrap().unwrap();
+        let run_id = assignment.run.unwrap().run_id;
         store
-            .start_task(
+            .start_run(
                 host,
-                &StartTaskRequest {
-                    task_id: task_id.clone(),
+                &StartRunRequest {
+                    run_id: run_id.clone(),
                     attempt_id: assignment.attempt_id.clone(),
                     lease_token: assignment.lease_token.clone(),
                 },
@@ -64,27 +64,21 @@ impl Run {
             .await
             .unwrap();
         Self {
-            task_id,
+            run_id,
             attempt_id: assignment.attempt_id,
             lease_token: assignment.lease_token,
             sequence: 0,
         }
     }
 
-    async fn event(
-        &mut self,
-        store: &Store,
-        host: &HostAuthority,
-        kind: TaskEventKind,
-        text: &str,
-    ) {
+    async fn event(&mut self, store: &Store, host: &HostAuthority, kind: RunEventKind, text: &str) {
         self.sequence += 1;
         store
             .append_event(
                 &supertag_control_plane::AttemptAccess::new(
                     host,
                     &supertag_protocol::v2::InspectAttemptRequest {
-                        task_id: self.task_id.clone(),
+                        run_id: self.run_id.clone(),
                         attempt_id: self.attempt_id.clone(),
                         lease_token: self.lease_token.clone(),
                     },
@@ -105,10 +99,10 @@ impl Run {
 
     async fn end(self, store: &Store, host: &HostAuthority, result: &str, succeeded: bool) {
         store
-            .finish_task(
+            .finish_run(
                 host,
-                &FinishTaskRequest {
-                    task_id: self.task_id,
+                &FinishRunRequest {
+                    run_id: self.run_id,
                     attempt_id: self.attempt_id,
                     lease_token: self.lease_token,
                     result: result.into(),
@@ -135,7 +129,7 @@ async fn claim(store: &Store, op: &str) -> ClaimReplyProgressResponse {
 
 async fn settle(
     store: &Store,
-    task: &str,
+    run: &str,
     lease: &str,
     state: ReplyState,
     receipt: Option<&str>,
@@ -144,7 +138,7 @@ async fn settle(
         .settle_reply_progress(
             PRINCIPAL,
             &SettleReplyProgressRequest {
-                task_id: task.into(),
+                run_id: run.into(),
                 lease_token: lease.into(),
                 state: state.into(),
                 provider_receipt: receipt.map(str::to_owned),
@@ -167,15 +161,15 @@ async fn contract(url: String) {
     let host = support::register_host(&store, "worker").await;
 
     // The acknowledgement is the first write. A claim replay returns the same lease.
-    let task = store
+    let run = store
         .accept_slack_event(PRINCIPAL, &mention("EvONE", "1794470000.000001"))
         .await
         .unwrap()
-        .task
+        .run
         .unwrap();
     let first = claim(&store, "p1").await;
     let update = first.update.clone().unwrap();
-    assert_eq!(update.task_id, task.task_id);
+    assert_eq!(update.run_id, run.run_id);
     assert_eq!(update.text, ACKNOWLEDGEMENT);
     assert_eq!(update.revision, 1);
     assert_eq!(update.provider_receipt, None);
@@ -194,7 +188,7 @@ async fn contract(url: String) {
             .settle_reply_progress(
                 "connector:another",
                 &SettleReplyProgressRequest {
-                    task_id: task.task_id.clone(),
+                    run_id: run.run_id.clone(),
                     lease_token: first.lease_token.clone(),
                     state: ReplyState::Delivered.into(),
                     provider_receipt: Some(ACK.into()),
@@ -206,7 +200,7 @@ async fn contract(url: String) {
     assert!(matches!(
         settle(
             &store,
-            &task.task_id,
+            &run.run_id,
             &first.lease_token,
             ReplyState::Delivered,
             None
@@ -216,7 +210,7 @@ async fn contract(url: String) {
     ));
     let settled = settle(
         &store,
-        &task.task_id,
+        &run.run_id,
         &first.lease_token,
         ReplyState::Delivered,
         Some(ACK),
@@ -227,7 +221,7 @@ async fn contract(url: String) {
     assert_eq!(
         settle(
             &store,
-            &task.task_id,
+            &run.run_id,
             &first.lease_token,
             ReplyState::Delivered,
             Some(ACK)
@@ -239,7 +233,7 @@ async fn contract(url: String) {
     assert!(matches!(
         settle(
             &store,
-            &task.task_id,
+            &run.run_id,
             &first.lease_token,
             ReplyState::Delivered,
             Some("1794470009.000002")
@@ -250,27 +244,30 @@ async fn contract(url: String) {
     assert_eq!(claim(&store, "p3").await.update, None);
 
     // Activity lines never change the message, and updates are paced per message.
-    let mut run = Run::start(&store, &host, "run-one").await;
-    assert_eq!(run.task_id, task.task_id);
-    run.event(&store, &host, TaskEventKind::Activity, "Running cargo test")
+    let mut claimed = Claimed::start(&store, &host, "run-one").await;
+    assert_eq!(claimed.run_id, run.run_id);
+    claimed
+        .event(&store, &host, RunEventKind::Activity, "Running cargo test")
         .await;
     assert_eq!(claim(&store, "p4").await.update, None);
     clock.fetch_add(UPDATE_INTERVAL_MS, Ordering::SeqCst);
     assert_eq!(claim(&store, "p5").await.update, None);
-    run.event(
-        &store,
-        &host,
-        TaskEventKind::Progress,
-        &progress("Fixing tests", "Patch"),
-    )
-    .await;
-    run.event(
-        &store,
-        &host,
-        TaskEventKind::Progress,
-        &progress("Fixing tests", "Patch"),
-    )
-    .await;
+    claimed
+        .event(
+            &store,
+            &host,
+            RunEventKind::Progress,
+            &progress("Fixing tests", "Patch"),
+        )
+        .await;
+    claimed
+        .event(
+            &store,
+            &host,
+            RunEventKind::Progress,
+            &progress("Fixing tests", "Patch"),
+        )
+        .await;
     let second = claim(&store, "p6").await;
     let update = second.update.clone().unwrap();
     assert_eq!(update.text, "Fixing tests\n\n• Patch");
@@ -279,22 +276,23 @@ async fn contract(url: String) {
         "identical progress is not a new revision"
     );
     assert_eq!(update.provider_receipt.as_deref(), Some(ACK));
-    run.event(
-        &store,
-        &host,
-        TaskEventKind::Progress,
-        &progress("Fixing tests", "Run CI"),
-    )
-    .await;
+    claimed
+        .event(
+            &store,
+            &host,
+            RunEventKind::Progress,
+            &progress("Fixing tests", "Run CI"),
+        )
+        .await;
 
     // The final reply waits for the in-flight update, then for the pace, then replaces the
     // acknowledgement in place. Stale progress is never sent after it.
-    run.finish(&store, &host, "**Done**").await;
+    claimed.finish(&store, &host, "**Done**").await;
     assert_eq!(held_claim(&store, "r1").await.reply, None);
     assert_eq!(claim(&store, "p7").await.update, None);
     settle(
         &store,
-        &task.task_id,
+        &run.run_id,
         &second.lease_token,
         ReplyState::Delivered,
         Some(ACK),
@@ -305,7 +303,7 @@ async fn contract(url: String) {
     clock.fetch_add(UPDATE_INTERVAL_MS, Ordering::SeqCst);
     let final_reply = held_claim(&store, "r3").await;
     let reply = final_reply.reply.clone().unwrap();
-    assert_eq!(reply.task_id, task.task_id);
+    assert_eq!(reply.run_id, run.run_id);
     assert_eq!(reply.text, "**Done**");
     assert_eq!(reply.replace_provider_receipt.as_deref(), Some(ACK));
     assert_eq!(reply.result_card, None);
@@ -328,27 +326,28 @@ async fn contract(url: String) {
         .unwrap();
 
     // An uncertain first post is never repeated; the final reply then posts on its own.
-    let task = store
+    let run = store
         .accept_slack_event(PRINCIPAL, &mention("EvTWO", "1794470000.000002"))
         .await
         .unwrap()
-        .task
+        .run
         .unwrap();
     let lease = claim(&store, "q1").await.lease_token;
-    settle(&store, &task.task_id, &lease, ReplyState::Uncertain, None)
+    settle(&store, &run.run_id, &lease, ReplyState::Uncertain, None)
         .await
         .unwrap();
-    let mut run = Run::start(&store, &host, "run-two").await;
-    run.event(
-        &store,
-        &host,
-        TaskEventKind::Progress,
-        &progress("Working", "Read"),
-    )
-    .await;
+    let mut claimed = Claimed::start(&store, &host, "run-two").await;
+    claimed
+        .event(
+            &store,
+            &host,
+            RunEventKind::Progress,
+            &progress("Working", "Read"),
+        )
+        .await;
     clock.fetch_add(UPDATE_INTERVAL_MS, Ordering::SeqCst);
     assert_eq!(claim(&store, "q2").await.update, None);
-    run.finish(&store, &host, "Two").await;
+    claimed.finish(&store, &host, "Two").await;
     let reply = store
         .claim_reply(PRINCIPAL, "q3")
         .await
@@ -363,16 +362,16 @@ async fn contract(url: String) {
 
     // A first post whose claim expired is treated the same way. A late receipt is accepted
     // without reopening progress, so a restarted Gateway can always clear its journal.
-    let task = store
+    let run = store
         .accept_slack_event(PRINCIPAL, &mention("EvTHREE", "1794470000.000003"))
         .await
         .unwrap()
-        .task
+        .run
         .unwrap();
     let lease = claim(&store, "s1").await.lease_token;
     clock.fetch_add(30_001, Ordering::SeqCst);
-    let run = Run::start(&store, &host, "run-three").await;
-    run.finish(&store, &host, "Three").await;
+    let claimed = Claimed::start(&store, &host, "run-three").await;
+    claimed.finish(&store, &host, "Three").await;
     let reply = store
         .claim_reply(PRINCIPAL, "s2")
         .await
@@ -382,7 +381,7 @@ async fn contract(url: String) {
     assert_eq!(reply.replace_provider_receipt, None);
     settle(
         &store,
-        &task.task_id,
+        &run.run_id,
         &lease,
         ReplyState::Delivered,
         Some(ACK),
@@ -392,12 +391,12 @@ async fn contract(url: String) {
     assert_eq!(claim(&store, "s3").await.update, None);
     settle_final(&store, &reply.reply_id, "s2").await;
 
-    // A Task that finishes before its acknowledgement is sent skips it.
+    // A Run that finishes before its acknowledgement is sent skips it.
     store
         .accept_slack_event(PRINCIPAL, &mention("EvFOUR", "1794470000.000004"))
         .await
         .unwrap();
-    Run::start(&store, &host, "run-four")
+    Claimed::start(&store, &host, "run-four")
         .await
         .finish(&store, &host, "Four")
         .await;
@@ -427,17 +426,17 @@ async fn contract(url: String) {
     // A Gateway that lost an update claim's response replays it only while its lease holds.
     // After the lease expired and the final reply replaced the message, the replay is empty,
     // so stale progress can never overwrite the final answer.
-    let task = store
+    let run = store
         .accept_slack_event(PRINCIPAL, &mention("EvFIVE", "1794470000.000005"))
         .await
         .unwrap()
-        .task
+        .run
         .unwrap();
     let ack = "1794470009.000005";
     let lease = claim(&store, "u1").await.lease_token;
     settle(
         &store,
-        &task.task_id,
+        &run.run_id,
         &lease,
         ReplyState::Delivered,
         Some(ack),
@@ -446,19 +445,21 @@ async fn contract(url: String) {
     .unwrap();
     // A message the Tag writes while it works, such as what it is about to do, replaces the
     // acknowledgement's text.
-    let mut run = Run::start(&store, &host, "run-five").await;
-    run.event(
-        &store,
-        &host,
-        TaskEventKind::Message,
-        "  I'll fix the failing tests first.\n",
-    )
-    .await;
+    let mut claimed = Claimed::start(&store, &host, "run-five").await;
+    claimed
+        .event(
+            &store,
+            &host,
+            RunEventKind::Message,
+            "  I'll fix the failing tests first.\n",
+        )
+        .await;
     clock.fetch_add(UPDATE_INTERVAL_MS, Ordering::SeqCst);
     // A message shows only once the Tag moves on: the last message is usually the result,
     // which only the final reply may write, so the provider never receives it twice.
     assert_eq!(claim(&store, "u1b").await.update, None);
-    run.event(&store, &host, TaskEventKind::Activity, "Running cargo test")
+    claimed
+        .event(&store, &host, RunEventKind::Activity, "Running cargo test")
         .await;
     let lost = claim(&store, "u2").await;
     assert_eq!(
@@ -466,7 +467,7 @@ async fn contract(url: String) {
         "I'll fix the failing tests first."
     );
     assert_eq!(claim(&store, "u2").await, lost, "a live lease replays");
-    run.finish(&store, &host, "Five").await;
+    claimed.finish(&store, &host, "Five").await;
     assert_eq!(
         store.claim_reply(PRINCIPAL, "u3").await.unwrap().reply,
         None,
@@ -490,16 +491,16 @@ async fn contract(url: String) {
     assert_eq!(claim(&store, "u2").await.update, None);
 
     // The same holds for an acknowledgement whose claim expired before the final posted.
-    let task = store
+    let run = store
         .accept_slack_event(PRINCIPAL, &mention("EvSIX", "1794470000.000006"))
         .await
         .unwrap()
-        .task
+        .run
         .unwrap();
     let lost = claim(&store, "v1").await;
-    assert_eq!(lost.update.as_ref().unwrap().task_id, task.task_id);
+    assert_eq!(lost.update.as_ref().unwrap().run_id, run.run_id);
     clock.fetch_add(30_001, Ordering::SeqCst);
-    Run::start(&store, &host, "run-six")
+    Claimed::start(&store, &host, "run-six")
         .await
         .finish(&store, &host, "Six")
         .await;
@@ -513,18 +514,18 @@ async fn contract(url: String) {
     settle_final(&store, &reply.reply_id, "v2").await;
     assert_eq!(claim(&store, "v1").await.update, None);
 
-    // A failed Task replaces its acknowledgement with the error, as TypeScript `failureText`.
-    let task = store
+    // A failed Run replaces its acknowledgement with the error, as TypeScript `failureText`.
+    let run = store
         .accept_slack_event(PRINCIPAL, &mention("EvSEVEN", "1794470000.000007"))
         .await
         .unwrap()
-        .task
+        .run
         .unwrap();
     let ack = "1794470009.000007";
     let lease = claim(&store, "w1").await.lease_token;
     settle(
         &store,
-        &task.task_id,
+        &run.run_id,
         &lease,
         ReplyState::Delivered,
         Some(ack),
@@ -532,13 +533,13 @@ async fn contract(url: String) {
     .await
     .unwrap();
     clock.fetch_add(UPDATE_INTERVAL_MS, Ordering::SeqCst);
-    Run::start(&store, &host, "run-seven")
+    Claimed::start(&store, &host, "run-seven")
         .await
         .end(&store, &host, "Harness exited\n   with code 2", false)
         .await;
     let failed = held_claim(&store, "w2").await;
     let reply = failed.reply.clone().unwrap();
-    assert_eq!(reply.task_id, task.task_id);
+    assert_eq!(reply.run_id, run.run_id);
     assert_eq!(
         reply.text,
         "I ran into a problem while working on this: Harness exited with code 2"
@@ -551,18 +552,18 @@ async fn contract(url: String) {
         None
     );
 
-    // A cancelled Task says that it stopped, also in place of its acknowledgement.
-    let task = store
+    // A cancelled Run says that it stopped, also in place of its acknowledgement.
+    let run = store
         .accept_slack_event(PRINCIPAL, &mention("EvEIGHT", "1794470000.000008"))
         .await
         .unwrap()
-        .task
+        .run
         .unwrap();
     let ack = "1794470009.000008";
     let lease = claim(&store, "x1").await.lease_token;
     settle(
         &store,
-        &task.task_id,
+        &run.run_id,
         &lease,
         ReplyState::Delivered,
         Some(ack),
@@ -570,7 +571,7 @@ async fn contract(url: String) {
     .await
     .unwrap();
     clock.fetch_add(UPDATE_INTERVAL_MS, Ordering::SeqCst);
-    store.cancel_task(&task.task_id).await.unwrap();
+    store.cancel_run(&run.run_id).await.unwrap();
     let reply = store
         .claim_reply(PRINCIPAL, "x2")
         .await

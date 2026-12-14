@@ -1,6 +1,6 @@
 //! A configured GitHub repository route and both receipt identities are durable.
 use super::*;
-use crate::surface_policy::{VerifiedConnectorOrigin, VerifiedScope, admit_connector_task_in};
+use crate::surface_policy::{VerifiedConnectorOrigin, VerifiedScope, admit_connector_run_in};
 use supertag_protocol::v2::{
     AcceptGithubEventRequest, AcceptGithubEventResponse, GithubEventAction, GithubEventKind,
 };
@@ -31,7 +31,7 @@ impl Store {
         // A merged pull request starts no work: it closes the Work Session that opened it.
         if input.action == GithubEventAction::Merged as i32 {
             self.close_merged(account, input).await?;
-            return Ok(AcceptGithubEventResponse { task: None });
+            return Ok(AcceptGithubEventResponse { run: None });
         }
         text("GitHub prompt", &input.prompt, 128 * 1024)?;
         if input.prompt.trim().is_empty()
@@ -82,7 +82,7 @@ impl Store {
         ))?;
         let delivery_digest = hash(&(&route_digest, input.action, &input.prompt))?;
         let (mut tx, order) = self.write().await?;
-        let prior = sqlx::query("SELECT request_digest,task_id FROM supertag_v2_github_deliveries WHERE account_id=$1 AND delivery_id=$2")
+        let prior = sqlx::query("SELECT request_digest,run_id FROM supertag_v2_github_deliveries WHERE account_id=$1 AND delivery_id=$2")
             .bind(account).bind(&input.delivery_id).fetch_optional(&mut *tx).await?;
         if let Some(prior) = prior {
             if prior.try_get::<String, _>("request_digest")? != delivery_digest {
@@ -90,9 +90,9 @@ impl Store {
                     "GitHub delivery ID was used with different content or routing".into(),
                 ));
             }
-            let task = task_in(&mut tx, &prior.try_get::<String, _>("task_id")?).await?;
+            let run = run_in(&mut tx, &prior.try_get::<String, _>("run_id")?).await?;
             tx.commit().await?;
-            return Ok(AcceptGithubEventResponse { task: Some(task) });
+            return Ok(AcceptGithubEventResponse { run: Some(run) });
         }
         let route = sqlx::query("SELECT repository,tag_id FROM supertag_v2_github_repositories WHERE account_id=$1 AND repository_id=$2")
             .bind(account).bind(input.repository_id as i64).fetch_optional(&mut *tx).await?;
@@ -105,7 +105,7 @@ impl Store {
                     .into(),
             ));
         }
-        let logical = sqlx::query("SELECT route_digest,task_id FROM supertag_v2_github_sources WHERE account_id=$1 AND repository_id=$2 AND kind=$3 AND source_id=$4")
+        let logical = sqlx::query("SELECT route_digest,run_id FROM supertag_v2_github_sources WHERE account_id=$1 AND repository_id=$2 AND kind=$3 AND source_id=$4")
             .bind(account).bind(input.repository_id as i64).bind(i64::from(input.kind)).bind(input.source_id as i64).fetch_optional(&mut *tx).await?;
         if let Some(logical) = logical {
             if logical.try_get::<String, _>("route_digest")? != route_digest {
@@ -114,21 +114,21 @@ impl Store {
                 ));
             }
             // An edit of an already admitted comment/issue/PR never replaces the
-            // original Task or silently starts another turn. A new comment can.
-            let task = task_in(&mut tx, &logical.try_get::<String, _>("task_id")?).await?;
+            // original Run or silently starts another turn. A new comment can.
+            let run = run_in(&mut tx, &logical.try_get::<String, _>("run_id")?).await?;
             record_delivery(
                 &mut tx,
                 account,
                 &input.delivery_id,
                 &delivery_digest,
-                &task.task_id,
+                &run.run_id,
             )
             .await?;
             tx.commit().await?;
-            return Ok(AcceptGithubEventResponse { task: Some(task) });
+            return Ok(AcceptGithubEventResponse { run: Some(run) });
         }
         let collision: Option<String> = sqlx::query_scalar(
-            "SELECT task_id FROM supertag_v2_inbound_events WHERE account_id=$1 AND event_id=$2",
+            "SELECT run_id FROM supertag_v2_inbound_events WHERE account_id=$1 AND event_id=$2",
         )
         .bind(account)
         .bind(&input.delivery_id)
@@ -148,7 +148,7 @@ impl Store {
             "github:{account}:{}:{thread_kind}:{}",
             input.repository_id, input.number
         );
-        let Some(task) = admit_connector_task_in(
+        let Some(run) = admit_connector_run_in(
             &mut tx,
             order,
             VerifiedConnectorOrigin {
@@ -166,7 +166,7 @@ impl Store {
         .await?
         else {
             tx.commit().await?;
-            return Ok(AcceptGithubEventResponse { task: None });
+            return Ok(AcceptGithubEventResponse { run: None });
         };
         if route.is_none() {
             sqlx::query("INSERT INTO supertag_v2_github_repositories (account_id,repository_id,repository,tag_id) VALUES ($1,$2,$3,$4)")
@@ -174,20 +174,20 @@ impl Store {
         }
         let thread = Some(input.number.to_string());
         let source_digest = hash(&(&input.tag_id, &session, &input.prompt, &repository, &thread))?;
-        sqlx::query("INSERT INTO supertag_v2_inbound_events (account_id,event_id,request_digest,task_id,conversation_id,thread_id) VALUES ($1,$2,$3,$4,$5,$6)")
-            .bind(account).bind(&input.delivery_id).bind(source_digest).bind(&task.task_id).bind(&repository).bind(&thread).execute(&mut *tx).await?;
-        sqlx::query("INSERT INTO supertag_v2_github_sources (account_id,repository_id,kind,source_id,route_digest,task_id) VALUES ($1,$2,$3,$4,$5,$6)")
-            .bind(account).bind(input.repository_id as i64).bind(i64::from(input.kind)).bind(input.source_id as i64).bind(route_digest).bind(&task.task_id).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO supertag_v2_inbound_events (account_id,event_id,request_digest,run_id,conversation_id,thread_id) VALUES ($1,$2,$3,$4,$5,$6)")
+            .bind(account).bind(&input.delivery_id).bind(source_digest).bind(&run.run_id).bind(&repository).bind(&thread).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO supertag_v2_github_sources (account_id,repository_id,kind,source_id,route_digest,run_id) VALUES ($1,$2,$3,$4,$5,$6)")
+            .bind(account).bind(input.repository_id as i64).bind(i64::from(input.kind)).bind(input.source_id as i64).bind(route_digest).bind(&run.run_id).execute(&mut *tx).await?;
         record_delivery(
             &mut tx,
             account,
             &input.delivery_id,
             &delivery_digest,
-            &task.task_id,
+            &run.run_id,
         )
         .await?;
         tx.commit().await?;
-        Ok(AcceptGithubEventResponse { task: Some(task) })
+        Ok(AcceptGithubEventResponse { run: Some(run) })
     }
 }
 
@@ -262,10 +262,10 @@ async fn record_delivery(
     account: &str,
     delivery: &str,
     digest: &str,
-    task: &str,
+    run: &str,
 ) -> Result<()> {
-    sqlx::query("INSERT INTO supertag_v2_github_deliveries (account_id,delivery_id,request_digest,task_id) VALUES ($1,$2,$3,$4)")
-        .bind(account).bind(delivery).bind(digest).bind(task).execute(&mut **tx).await?;
+    sqlx::query("INSERT INTO supertag_v2_github_deliveries (account_id,delivery_id,request_digest,run_id) VALUES ($1,$2,$3,$4)")
+        .bind(account).bind(delivery).bind(digest).bind(run).execute(&mut **tx).await?;
     Ok(())
 }
 
@@ -302,7 +302,7 @@ mod tests {
             .accept_github_event(PRINCIPAL, &first)
             .await
             .unwrap()
-            .task
+            .run
             .unwrap();
         assert_eq!(accepted.session_id, "github:github/shared:123:issue:7");
         assert_eq!(accepted.prompt, first.prompt);
@@ -313,8 +313,8 @@ mod tests {
             left.accept_github_event(PRINCIPAL, &first),
             right.accept_github_event(PRINCIPAL, &first)
         );
-        assert_eq!(a.unwrap().task, Some(accepted.clone()));
-        assert_eq!(b.unwrap().task, Some(accepted.clone()));
+        assert_eq!(a.unwrap().run, Some(accepted.clone()));
+        assert_eq!(b.unwrap().run, Some(accepted.clone()));
         let mut changed = first.clone();
         changed.prompt = "@supertag changed delivery".into();
         assert!(matches!(
@@ -330,11 +330,11 @@ mod tests {
             .accept_github_event(PRINCIPAL, &changed)
             .await
             .unwrap()
-            .task
+            .run
             .unwrap();
         assert_eq!(
             replay, accepted,
-            "an edit is the original logical input, not a new Task"
+            "an edit is the original logical input, not a new Run"
         );
         changed.prompt = "a changed replay of the edit delivery".into();
         assert!(matches!(
@@ -364,9 +364,9 @@ mod tests {
             .accept_github_event(PRINCIPAL, &next)
             .await
             .unwrap()
-            .task
+            .run
             .unwrap();
-        assert_ne!(next.task_id, accepted.task_id);
+        assert_ne!(next.run_id, accepted.run_id);
         assert_eq!(next.session_id, accepted.session_id);
         assert_eq!(next.instructions, "New instructions");
         // A mention added in an edit is valid when that object has never been admitted.
@@ -377,7 +377,7 @@ mod tests {
             left.accept_github_event(PRINCIPAL, &edited_first)
                 .await
                 .unwrap()
-                .task
+                .run
                 .is_some()
         );
         let mut wrong_account = first.clone();
@@ -403,13 +403,13 @@ mod tests {
             mention_tag_id: Some("builder".into()),
             actor_id: "UALICE1".into(),
         };
-        let slack_task = left
+        let slack_run = left
             .accept_slack_event("connector:shared", &slack)
             .await
             .unwrap()
-            .task
+            .run
             .unwrap();
-        assert_ne!(slack_task.session_id, accepted.session_id);
+        assert_ne!(slack_run.session_id, accepted.session_id);
         let accounts: Vec<String> = sqlx::query_scalar(
             "SELECT DISTINCT account_id FROM supertag_v2_inbound_events ORDER BY account_id",
         )
@@ -417,7 +417,7 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(accounts, vec!["github/shared", "shared"]);
-        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_tasks")
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_runs")
             .fetch_one(&left.pool)
             .await
             .unwrap();

@@ -104,7 +104,7 @@ with `--non-interactive`, a missing value fails instead of prompting.
 the tunnel. It checks gRPC health, that an
 anonymous operator request and an invalid Worker Host credential are refused, and that the
 operator token works. Readiness means at least one Worker Host is ready; `--require-ready` makes
-that required. It registers no Worker Host and runs no Task.
+that required. It registers no Worker Host and runs no Run.
 
 Worker Hosts are not part of setup. Create an Auth Key with `supertag auth-key create NAME --role
 host`, then run `supertag host enroll` and `supertag worklet` on each host against the Control
@@ -364,4 +364,4 @@ seconds, idle or not, and drops a connection whose ping goes unanswered for 10 s
 includes direct artifact transfer between Worker Hosts. A connection that a
 proxy or NAT drops without closing it therefore fails within about 20 seconds, and the caller
 reconnects, instead of waiting for a call's deadline. That is within the Control Plane's
-30-second execution lease, so a running Task survives the drop.
+30-second execution lease, so a running Run survives the drop.

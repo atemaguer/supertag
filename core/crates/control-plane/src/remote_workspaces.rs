@@ -1,5 +1,5 @@
 //! Remote Workspaces: a git source on any git server and where Session changes land. The
-//! catalog holds names, never secrets; a Task receives an immutable copy at admission.
+//! catalog holds names, never secrets; a Run receives an immutable copy at admission.
 use prost::Message;
 use sqlx::{Any, Row, Transaction};
 use supertag_protocol::{
@@ -12,7 +12,7 @@ use tonic::{Request, Response, Status};
 
 use crate::{
     ControlPlane, Store, StoreError, policy,
-    store::{HostAuthority, Result, invalid, lease_is_live, name, owned, task_row},
+    store::{HostAuthority, Result, invalid, lease_is_live, name, owned, run_row},
 };
 
 pub(crate) mod pins;
@@ -243,7 +243,7 @@ pub(crate) async fn validate_binding_in(
     Ok(())
 }
 
-/// Copies the cataloged remote into a Task's Workspace. The commit is pinned per Session later.
+/// Copies the cataloged remote into a Run's Workspace. The commit is pinned per Session later.
 pub(crate) async fn admission_in(
     tx: &mut Transaction<'_, Any>,
     workspace: &mut Option<WorkspaceSpec>,
@@ -399,21 +399,21 @@ impl Store {
         let row = owned(
             &mut tx,
             host,
-            &attempt.task_id,
+            &attempt.run_id,
             &attempt.attempt_id,
             &attempt.lease_token,
         )
         .await?;
-        if row.try_get::<i64, _>("state")? != TaskState::Running as i64
+        if row.try_get::<i64, _>("state")? != RunState::Running as i64
             || !lease_is_live(&row, self.execution_now_ms())?
         {
             return Err(StoreError::FailedPrecondition(
                 "Workspace source requires a live running Attempt".into(),
             ));
         }
-        let spec = task_row(&row)?
+        let spec = run_row(&row)?
             .workspace
-            .ok_or_else(|| StoreError::NotFound("Task has no Workspace".into()))?;
+            .ok_or_else(|| StoreError::NotFound("Run has no Workspace".into()))?;
         if !input.reference.is_empty() {
             if input.merge {
                 return Err(invalid("a Workspace reference has no merge commit"));
@@ -424,7 +424,7 @@ impl Store {
                 .find(|reference| reference.workspace_id == input.reference)
                 .ok_or_else(|| {
                     StoreError::NotFound(format!(
-                        "Task does not reference Workspace {}",
+                        "Run does not reference Workspace {}",
                         input.reference
                     ))
                 })?;
@@ -446,18 +446,18 @@ impl Store {
                 workspace: Some(remote),
                 bundle: None,
                 minted_credentials_only: self
-                    .minted_credentials_only(host, &attempt.task_id)
+                    .minted_credentials_only(host, &attempt.run_id)
                     .await?,
             });
         }
         let remote = spec
             .remote
             .filter(|remote| supertag_protocol::valid_git_commit(&remote.commit))
-            .ok_or_else(|| StoreError::NotFound("Task has no remote Workspace source".into()))?;
+            .ok_or_else(|| StoreError::NotFound("Run has no remote Workspace source".into()))?;
         let commit = if input.merge {
             if !supertag_protocol::valid_git_commit(&spec.merge_commit) {
                 return Err(StoreError::NotFound(
-                    "Task has no merge commit to download".into(),
+                    "Run has no merge commit to download".into(),
                 ));
             }
             spec.merge_commit
@@ -469,7 +469,7 @@ impl Store {
             workspace: Some(remote),
             bundle: None,
             commit,
-            minted_credentials_only: self.minted_credentials_only(host, &attempt.task_id).await?,
+            minted_credentials_only: self.minted_credentials_only(host, &attempt.run_id).await?,
         })
     }
 }

@@ -48,7 +48,7 @@ fn follow(after: u64, conversation_id: &str) -> FollowConversationRequest {
         tag_id: "engineer".into(),
         conversation_id: conversation_id.into(),
         after,
-        refresh_task_ids: vec![],
+        refresh_run_ids: vec![],
     }
 }
 
@@ -126,15 +126,15 @@ async fn the_tail_fans_out_each_notice_to_the_streams_subscribed_to_it() {
         .unwrap();
     let quiet = Duration::from_millis(200);
 
-    // A Task of `a` wakes `a`'s follow alone, and no Watch of Tags.
-    let task = record(&store, WatchKind::Task, "a").await;
+    // A Run of `a` wakes `a`'s follow alone, and no Watch of Tags.
+    let run = record(&store, WatchKind::Run, "a").await;
     store.live.bus.hint();
     let wake = timeout(Duration::from_secs(2), a.wait()).await.unwrap();
-    assert_eq!((wake.through, wake.gap, wake.text), (task, false, false));
+    assert_eq!((wake.through, wake.gap, wake.text), (run, false, false));
     assert!(timeout(quiet, b.wait()).await.is_err());
 
     // A change to Tag `b` reaches the Watch of Tags, and no follow: they hear only of their
-    // Tag's Tasks and messages.
+    // Tag's Runs and messages.
     let tag = record(&store, WatchKind::Tag, "b").await;
     store.live.bus.hint();
     match timeout(Duration::from_secs(2), tags.next()).await.unwrap() {
@@ -165,8 +165,8 @@ async fn the_tail_fans_out_each_notice_to_the_streams_subscribed_to_it() {
     assert_eq!(reads(&store).0, tail);
 
     // Pruned notices the tail never read are a gap for every stream.
-    record(&store, WatchKind::Task, "a").await;
-    record(&store, WatchKind::Task, "a").await;
+    record(&store, WatchKind::Run, "a").await;
+    record(&store, WatchKind::Run, "a").await;
     store.retain_watch(0).await.unwrap();
     store.live.bus.hint();
     assert!(timeout(Duration::from_secs(2), a.wait()).await.unwrap().gap);
@@ -196,7 +196,7 @@ async fn a_follow_drops_what_its_first_read_already_returned() {
         .unwrap();
     // A tail that runs behind the feed: a notice recorded without a hint waits for the poll.
     let _other = store.follow_feed("other").await.unwrap();
-    record(&store, WatchKind::Task, "engineer").await;
+    record(&store, WatchKind::Run, "engineer").await;
     let mut alice = store
         .follow_conversation(ALICE, follow(0, ""))
         .await
@@ -211,7 +211,7 @@ async fn a_follow_drops_what_its_first_read_already_returned() {
     assert_eq!(next(&mut alice, Duration::from_millis(300)).await, None);
     assert_eq!(reads(&store).1, before);
     // A later one is read.
-    record(&store, WatchKind::Task, "engineer").await;
+    record(&store, WatchKind::Run, "engineer").await;
     store.live.bus.hint();
     assert_eq!(next(&mut alice, Duration::from_millis(300)).await, None);
     assert_eq!(reads(&store).1, before + 1);
@@ -247,7 +247,7 @@ async fn a_follow_replays_after_its_cursor_and_resyncs_one_too_old_to_replay() {
                 .unwrap(),
         );
     }
-    let task_id = |message: &ConversationMessage| message.task.as_ref().unwrap().task_id.clone();
+    let run_id = |message: &ConversationMessage| message.run.as_ref().unwrap().run_id.clone();
     // A cursor one message behind replays that message, then pushes.
     let mut current = store
         .follow_conversation(ALICE, follow(sent[32].order, &conversation))
@@ -258,15 +258,15 @@ async fn a_follow_replays_after_its_cursor_and_resyncs_one_too_old_to_replay() {
         .unwrap();
     assert!(replayed.incremental);
     assert_eq!(
-        replayed.messages.iter().map(task_id).collect::<Vec<_>>(),
-        [task_id(&sent[33])]
+        replayed.messages.iter().map(run_id).collect::<Vec<_>>(),
+        [run_id(&sent[33])]
     );
     let pushed = store.send_message(ALICE, &send("34")).await.unwrap();
     let page = next_messages(&mut current, Duration::from_secs(1))
         .await
         .unwrap();
     assert!(page.incremental);
-    assert_eq!(page.messages[0].task, pushed.task);
+    assert_eq!(page.messages[0].run, pushed.run);
     // One more than a page behind is not replayed: the newest page replaces the copy.
     let mut behind = store
         .follow_conversation(ALICE, follow(sent[0].order, &conversation))
@@ -278,7 +278,7 @@ async fn a_follow_replays_after_its_cursor_and_resyncs_one_too_old_to_replay() {
     assert!(!resync.incremental);
     assert_eq!(resync.conversation_id, conversation);
     assert_eq!(resync.messages.len(), 32);
-    assert_eq!(resync.messages[0].task, pushed.task);
+    assert_eq!(resync.messages[0].run, pushed.run);
 }
 
 #[tokio::test]
@@ -387,7 +387,7 @@ async fn replicas(url: &str) -> anyhow::Result<()> {
         .await
         .ok_or_else(|| anyhow::anyhow!("the message did not reach the other replica in time"))?;
     assert!(accepted.elapsed() < Duration::from_secs(1));
-    assert_eq!(page.messages[0].task, first.task);
+    assert_eq!(page.messages[0].run, first.run);
 
     // With its listener killed and kept down, B still gets the next message from its poll.
     b.live.bus.set_poll(Duration::from_secs(1));
@@ -406,7 +406,7 @@ async fn replicas(url: &str) -> anyhow::Result<()> {
     let page = next_messages(&mut follower, Duration::from_secs(3))
         .await
         .ok_or_else(|| anyhow::anyhow!("the poll did not bring the message"))?;
-    assert_eq!(page.messages[0].task, second.task);
+    assert_eq!(page.messages[0].run, second.run);
     assert_eq!(listeners(&mut admin).await?, 0);
 
     // The listener comes back, and with it the push.
@@ -420,7 +420,7 @@ async fn replicas(url: &str) -> anyhow::Result<()> {
         .await
         .ok_or_else(|| anyhow::anyhow!("the reconnected listener did not push the message"))?;
     assert!(accepted.elapsed() < Duration::from_secs(1));
-    assert_eq!(page.messages[0].task, third.task);
+    assert_eq!(page.messages[0].run, third.run);
     a.close().await;
     b.close().await;
     Ok(())
@@ -547,19 +547,19 @@ async fn messages(
         )
         .await?;
     let assignment = writer
-        .claim_task(&host, "claim")
+        .claim_run(&host, "claim")
         .await?
-        .ok_or_else(|| anyhow::anyhow!("no Task to claim"))?;
+        .ok_or_else(|| anyhow::anyhow!("no Run to claim"))?;
     let attempt = InspectAttemptRequest {
-        task_id: assignment.task.unwrap().task_id,
+        run_id: assignment.run.unwrap().run_id,
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     };
     writer
-        .start_task(
+        .start_run(
             &host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -572,9 +572,9 @@ async fn messages(
         |kind: WatchKind| move |notice: &crate::watch::Notice| notice.change.kind == kind as i32;
     let mut mailbox = watcher.watch_feed(of(WatchKind::MailboxMessage)).await?;
     let mut posts = watcher.watch_feed(of(WatchKind::WorkstreamPost)).await?;
-    let mut tasks = watcher
+    let mut runs = watcher
         .watch_feed(|notice| {
-            notice.change.kind == WatchKind::Task as i32 && notice.change.tag_id == "reviewer"
+            notice.change.kind == WatchKind::Run as i32 && notice.change.tag_id == "reviewer"
         })
         .await?;
     let mut reads = watcher
@@ -631,20 +631,20 @@ async fn messages(
     // Neither wakes a follow of the recipient's conversations.
     assert!(timeout(quiet, reviewer.wait()).await.is_err());
 
-    // Once the debounce passes, the sweep's inbox Task is pushed too.
+    // Once the debounce passes, the sweep's inbox Run is pushed too.
     clock.fetch_add(3_000, Ordering::SeqCst);
     writer.sweep_mailbox().await?;
-    let notice = delivered(&mut tasks, within)
+    let notice = delivered(&mut runs, within)
         .await
-        .ok_or_else(|| anyhow::anyhow!("the inbox Task was not pushed"))?;
+        .ok_or_else(|| anyhow::anyhow!("the inbox Run was not pushed"))?;
     assert_eq!(notice.change.tag_id, "reviewer");
 
     // A person marking their conversation read is pushed.
     writer
-        .finish_task(
+        .finish_run(
             &host,
-            &FinishTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &FinishRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
                 succeeded: true,

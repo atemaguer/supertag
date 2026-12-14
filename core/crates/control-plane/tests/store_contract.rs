@@ -5,13 +5,12 @@ use std::path::Path;
 use sqlx::{Connection, Executor};
 use supertag_control_plane::{Store, StoreError};
 use supertag_protocol::v2::{
-    AppendEventRequest, FinishTaskRequest, StartTaskRequest, SubmitTaskRequest, TaskEventKind,
-    TaskState,
+    AppendEventRequest, FinishRunRequest, RunEventKind, RunState, StartRunRequest, SubmitRunRequest,
 };
 use uuid::Uuid;
 
-fn request(operation: &str) -> SubmitTaskRequest {
-    SubmitTaskRequest {
+fn request(operation: &str) -> SubmitRunRequest {
+    SubmitRunRequest {
         output_policy: None,
         execution_limits: None,
         tag_id: "reviewer".into(),
@@ -38,8 +37,8 @@ async fn contract(store: &Store) {
     // Concurrent retries return the same accepted work and immutable policy snapshot.
     let body = request("lost-response");
     let (first, retry) = tokio::join!(
-        store.submit_task("operator:alice", &body),
-        store.submit_task("operator:alice", &body),
+        store.submit_run("operator:alice", &body),
+        store.submit_run("operator:alice", &body),
     );
     let first = first.unwrap();
     assert_eq!(first, retry.unwrap());
@@ -51,73 +50,73 @@ async fn contract(store: &Store) {
         )
         .await
         .unwrap();
-    let replay = store.submit_task("operator:alice", &body).await.unwrap();
+    let replay = store.submit_run("operator:alice", &body).await.unwrap();
     assert_eq!(replay.instructions, "Be precise");
     assert_eq!(replay.allowed_actions, ["files:read"]);
     assert_eq!(replay.tag_revision, 1);
     let mut conflicting = body.clone();
     conflicting.prompt = "A different operation".into();
     assert!(matches!(
-        store.submit_task("operator:alice", &conflicting).await,
+        store.submit_run("operator:alice", &conflicting).await,
         Err(StoreError::Conflict(_))
     ));
 
-    // Competing hosts cannot both own the same accepted Task.
+    // Competing hosts cannot both own the same accepted Run.
     let (left, right) = tokio::join!(
-        store.claim_task(&left_host, "claim-left"),
-        store.claim_task(&right_host, "claim-right"),
+        store.claim_run(&left_host, "claim-left"),
+        store.claim_run(&right_host, "claim-right"),
     );
     let (owner, claim_operation, assignment) = match (left.unwrap(), right.unwrap()) {
         (Some(assignment), None) => (&left_host, "claim-left", assignment),
         (None, Some(assignment)) => (&right_host, "claim-right", assignment),
         other => panic!("one claim must win: {other:?}"),
     };
-    assert_eq!(assignment.task.as_ref().unwrap().task_id, first.task_id);
+    assert_eq!(assignment.run.as_ref().unwrap().run_id, first.run_id);
     assert_eq!(
-        store.claim_task(owner, claim_operation).await.unwrap(),
+        store.claim_run(owner, claim_operation).await.unwrap(),
         Some(assignment.clone())
     );
-    let start = StartTaskRequest {
-        task_id: first.task_id.clone(),
+    let start = StartRunRequest {
+        run_id: first.run_id.clone(),
         attempt_id: assignment.attempt_id.clone(),
         lease_token: assignment.lease_token.clone(),
     };
     assert!(matches!(
-        store.start_task(&intruder_host, &start).await,
+        store.start_run(&intruder_host, &start).await,
         Err(StoreError::PermissionDenied)
     ));
     let mut forged = start.clone();
     forged.lease_token = "wrong".into();
     assert!(matches!(
-        store.start_task(owner, &forged).await,
+        store.start_run(owner, &forged).await,
         Err(StoreError::PermissionDenied)
     ));
     assert_eq!(
         store
-            .start_task(owner, &start)
+            .start_run(owner, &start)
             .await
             .unwrap()
-            .task
+            .run
             .unwrap()
             .state,
-        TaskState::Running as i32
+        RunState::Running as i32
     );
     assert_eq!(
         store
-            .start_task(owner, &start)
+            .start_run(owner, &start)
             .await
             .unwrap()
-            .task
+            .run
             .unwrap()
             .state,
-        TaskState::Running as i32
+        RunState::Running as i32
     );
 
     // Event replay is content checked, ordered, and independently readable.
     let access = supertag_control_plane::AttemptAccess::new(
         owner,
         &supertag_protocol::v2::InspectAttemptRequest {
-            task_id: first.task_id.clone(),
+            run_id: first.run_id.clone(),
             attempt_id: start.attempt_id.clone(),
             lease_token: start.lease_token.clone(),
         },
@@ -125,16 +124,16 @@ async fn contract(store: &Store) {
     let event = AppendEventRequest {
         sequence: 1,
         text: "I'll inspect the patch.".into(),
-        kind: TaskEventKind::Message as i32,
+        kind: RunEventKind::Message as i32,
     };
     let mut untyped = event.clone();
-    untyped.kind = TaskEventKind::Unspecified as i32;
+    untyped.kind = RunEventKind::Unspecified as i32;
     assert!(matches!(
         store.append_event(&access, &untyped).await,
         Err(StoreError::InvalidArgument(_))
     ));
     let accepted = store.append_event(&access, &event).await.unwrap();
-    assert_eq!(accepted.kind(), TaskEventKind::Message);
+    assert_eq!(accepted.kind(), RunEventKind::Message);
     assert_eq!(store.append_event(&access, &event).await.unwrap(), accepted);
     let mut conflict = event.clone();
     conflict.text = "Conflicting replay".into();
@@ -144,7 +143,7 @@ async fn contract(store: &Store) {
     ));
     // The same text replayed as another kind is a different event.
     let mut retyped = event.clone();
-    retyped.kind = TaskEventKind::Activity as i32;
+    retyped.kind = RunEventKind::Activity as i32;
     assert!(matches!(
         store.append_event(&access, &retyped).await,
         Err(StoreError::Conflict(_))
@@ -155,13 +154,13 @@ async fn contract(store: &Store) {
         Err(StoreError::FailedPrecondition(_))
     ));
     assert_eq!(
-        store.list_events(&first.task_id, 0, 10).await.unwrap(),
+        store.list_events(&first.run_id, 0, 10).await.unwrap(),
         [accepted]
     );
     let progress = |sequence, text: &str| AppendEventRequest {
         sequence,
         text: text.into(),
-        kind: TaskEventKind::Progress as i32,
+        kind: RunEventKind::Progress as i32,
     };
     for (sequence, text) in [(2, "Reading"), (3, "Testing")] {
         store
@@ -170,12 +169,12 @@ async fn contract(store: &Store) {
             .unwrap();
     }
 
-    let finish = FinishTaskRequest {
+    let finish = FinishRunRequest {
         failure_detail: vec![],
         waiting_approval_ids: vec![],
         artifacts: vec![],
         workspace_delivery: None,
-        task_id: first.task_id.clone(),
+        run_id: first.run_id.clone(),
         attempt_id: start.attempt_id.clone(),
         lease_token: start.lease_token.clone(),
         result: "Review complete".into(),
@@ -184,22 +183,18 @@ async fn contract(store: &Store) {
         checkpoint_sha256: None,
         quiet: false,
     };
-    let completed = store.finish_task(owner, &finish).await.unwrap();
-    assert_eq!(completed.state, TaskState::Succeeded as i32);
-    assert_eq!(store.finish_task(owner, &finish).await.unwrap(), completed);
-    assert_eq!(store.cancel_task(&first.task_id).await.unwrap(), completed);
+    let completed = store.finish_run(owner, &finish).await.unwrap();
+    assert_eq!(completed.state, RunState::Succeeded as i32);
+    assert_eq!(store.finish_run(owner, &finish).await.unwrap(), completed);
+    assert_eq!(store.cancel_run(&first.run_id).await.unwrap(), completed);
     // A progress update retried after the sweep removed it is a no-op; a new one is refused.
-    assert_eq!(store.sweep_task_progress().await.unwrap(), 1);
+    assert_eq!(store.sweep_run_progress().await.unwrap(), 1);
     store
         .append_event(&access, &progress(2, "Reading"))
         .await
         .unwrap();
     assert_eq!(
-        store
-            .list_events(&first.task_id, 0, 10)
-            .await
-            .unwrap()
-            .len(),
+        store.list_events(&first.run_id, 0, 10).await.unwrap().len(),
         2
     );
     assert!(matches!(
@@ -209,72 +204,72 @@ async fn contract(store: &Store) {
     let mut conflicting_result = finish;
     conflicting_result.result = "Another result".into();
     assert!(matches!(
-        store.finish_task(owner, &conflicting_result).await,
+        store.finish_run(owner, &conflicting_result).await,
         Err(StoreError::Conflict(_))
     ));
 
     // A new request gets the new policy, and cancelling before start prevents execution.
     let second = store
-        .submit_task("operator:alice", &request("new-work"))
+        .submit_run("operator:alice", &request("new-work"))
         .await
         .unwrap();
     assert_eq!(second.instructions, "Changed instructions");
     assert_eq!(second.allowed_actions, ["files:write"]);
     let assignment = store
-        .claim_task(&left_host, "next-claim")
+        .claim_run(&left_host, "next-claim")
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(assignment.task.as_ref().unwrap().task_id, second.task_id);
-    store.cancel_task(&second.task_id).await.unwrap();
-    let start = StartTaskRequest {
-        task_id: second.task_id.clone(),
+    assert_eq!(assignment.run.as_ref().unwrap().run_id, second.run_id);
+    store.cancel_run(&second.run_id).await.unwrap();
+    let start = StartRunRequest {
+        run_id: second.run_id.clone(),
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     };
     assert!(matches!(
-        store.start_task(&left_host, &start).await,
+        store.start_run(&left_host, &start).await,
         Err(StoreError::FailedPrecondition(_))
     ));
     assert_eq!(
-        store.get_task(&second.task_id).await.unwrap().state,
-        TaskState::Cancelled as i32
+        store.get_run(&second.run_id).await.unwrap().state,
+        RunState::Cancelled as i32
     );
 
     // A running cancellation retains Session ownership until the host observes cleanup.
     let running = store
-        .submit_task("operator:alice", &request("cleanup-running"))
+        .submit_run("operator:alice", &request("cleanup-running"))
         .await
         .unwrap();
     let assignment = store
-        .claim_task(&cleanup_host, "cleanup-claim")
+        .claim_run(&cleanup_host, "cleanup-claim")
         .await
         .unwrap()
         .unwrap();
-    let start = StartTaskRequest {
-        task_id: running.task_id.clone(),
+    let start = StartRunRequest {
+        run_id: running.run_id.clone(),
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     };
-    store.start_task(&cleanup_host, &start).await.unwrap();
+    store.start_run(&cleanup_host, &start).await.unwrap();
     let waiting = store
-        .submit_task("operator:alice", &request("cleanup-waiting"))
+        .submit_run("operator:alice", &request("cleanup-waiting"))
         .await
         .unwrap();
-    store.cancel_task(&running.task_id).await.unwrap();
+    store.cancel_run(&running.run_id).await.unwrap();
     assert!(
         store
-            .claim_task(&next_host, "empty-claim")
+            .claim_run(&next_host, "empty-claim")
             .await
             .unwrap()
             .is_none()
     );
-    let finish = FinishTaskRequest {
+    let finish = FinishRunRequest {
         failure_detail: vec![],
         waiting_approval_ids: vec![],
         artifacts: vec![],
         workspace_delivery: None,
-        task_id: running.task_id.clone(),
+        run_id: running.run_id.clone(),
         attempt_id: start.attempt_id,
         lease_token: start.lease_token,
         result: "late success".into(),
@@ -283,45 +278,45 @@ async fn contract(store: &Store) {
         checkpoint_sha256: None,
         quiet: false,
     };
-    let cancelled = store.finish_task(&cleanup_host, &finish).await.unwrap();
-    assert_eq!(cancelled.state, TaskState::Cancelled as i32);
+    let cancelled = store.finish_run(&cleanup_host, &finish).await.unwrap();
+    assert_eq!(cancelled.state, RunState::Cancelled as i32);
     assert!(cancelled.result.is_none());
     assert_eq!(
-        store.finish_task(&cleanup_host, &finish).await.unwrap(),
+        store.finish_run(&cleanup_host, &finish).await.unwrap(),
         cancelled
     );
     // No receipt is retained for an empty poll; the same ID may claim subsequently.
     let next = store
-        .claim_task(&next_host, "empty-claim")
+        .claim_run(&next_host, "empty-claim")
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(next.task.unwrap().task_id, waiting.task_id);
-    store.cancel_task(&waiting.task_id).await.unwrap();
+    assert_eq!(next.run.unwrap().run_id, waiting.run_id);
+    store.cancel_run(&waiting.run_id).await.unwrap();
 
     // Cancellation and completion share a transaction boundary: neither can resurrect the other.
     for n in 0..8 {
-        let task = store
-            .submit_task("operator:alice", &request(&format!("race-{n}")))
+        let run = store
+            .submit_run("operator:alice", &request(&format!("race-{n}")))
             .await
             .unwrap();
         let assignment = store
-            .claim_task(&racer_host, &format!("claim-race-{n}"))
+            .claim_run(&racer_host, &format!("claim-race-{n}"))
             .await
             .unwrap()
             .unwrap();
-        let start = StartTaskRequest {
-            task_id: task.task_id.clone(),
+        let start = StartRunRequest {
+            run_id: run.run_id.clone(),
             attempt_id: assignment.attempt_id,
             lease_token: assignment.lease_token,
         };
-        store.start_task(&racer_host, &start).await.unwrap();
-        let finish = FinishTaskRequest {
+        store.start_run(&racer_host, &start).await.unwrap();
+        let finish = FinishRunRequest {
             failure_detail: vec![],
             waiting_approval_ids: vec![],
             artifacts: vec![],
             workspace_delivery: None,
-            task_id: task.task_id.clone(),
+            run_id: run.run_id.clone(),
             attempt_id: start.attempt_id,
             lease_token: start.lease_token,
             result: "done".into(),
@@ -331,16 +326,16 @@ async fn contract(store: &Store) {
             quiet: false,
         };
         let (cancel, complete) = tokio::join!(
-            store.cancel_task(&task.task_id),
-            store.finish_task(&racer_host, &finish)
+            store.cancel_run(&run.run_id),
+            store.finish_run(&racer_host, &finish)
         );
-        let final_task = store.get_task(&task.task_id).await.unwrap();
-        assert_eq!(cancel.unwrap().state, final_task.state);
-        match TaskState::try_from(final_task.state).unwrap() {
-            TaskState::Succeeded => assert_eq!(complete.unwrap(), final_task),
-            TaskState::Cancelled => {
-                assert_eq!(complete.unwrap(), final_task);
-                assert!(final_task.result.is_none());
+        let final_run = store.get_run(&run.run_id).await.unwrap();
+        assert_eq!(cancel.unwrap().state, final_run.state);
+        match RunState::try_from(final_run.state).unwrap() {
+            RunState::Succeeded => assert_eq!(complete.unwrap(), final_run),
+            RunState::Cancelled => {
+                assert_eq!(complete.unwrap(), final_run);
+                assert!(final_run.result.is_none());
             }
             other => panic!("invalid race result {other:?}"),
         }
@@ -358,18 +353,15 @@ async fn sqlite_store_contract_and_reopen() {
     let store = Store::open(&url).await.unwrap();
     contract(&store).await;
     let accepted = store
-        .submit_task("operator:alice", &request("restart"))
+        .submit_run("operator:alice", &request("restart"))
         .await
         .unwrap();
     store.close().await;
     let reopened = Store::open(&url).await.unwrap();
-    assert_eq!(
-        reopened.get_task(&accepted.task_id).await.unwrap(),
-        accepted
-    );
+    assert_eq!(reopened.get_run(&accepted.run_id).await.unwrap(), accepted);
     assert_eq!(
         reopened
-            .submit_task("operator:alice", &request("restart"))
+            .submit_run("operator:alice", &request("restart"))
             .await
             .unwrap(),
         accepted
@@ -383,7 +375,7 @@ async fn refuses_existing_legacy_sqlite_database() {
     let url = sqlite_url(&directory.path().join("legacy.db"));
     let mut connection = sqlx::SqliteConnection::connect(&url).await.unwrap();
     connection
-        .execute("CREATE TABLE Task (id TEXT PRIMARY KEY)")
+        .execute("CREATE TABLE Run (id TEXT PRIMARY KEY)")
         .await
         .unwrap();
     connection.close().await.unwrap();
@@ -438,18 +430,15 @@ async fn postgres_store_contract_and_reopen() {
                 let store = Store::open(url.as_str()).await.unwrap();
                 contract(&store).await;
                 let accepted = store
-                    .submit_task("operator:alice", &request("restart"))
+                    .submit_run("operator:alice", &request("restart"))
                     .await
                     .unwrap();
                 store.close().await;
                 let reopened = Store::open(url.as_str()).await.unwrap();
-                assert_eq!(
-                    reopened.get_task(&accepted.task_id).await.unwrap(),
-                    accepted
-                );
+                assert_eq!(reopened.get_run(&accepted.run_id).await.unwrap(), accepted);
                 assert_eq!(
                     reopened
-                        .submit_task("operator:alice", &request("restart"))
+                        .submit_run("operator:alice", &request("restart"))
                         .await
                         .unwrap(),
                     accepted
@@ -464,5 +453,5 @@ async fn postgres_store_contract_and_reopen() {
         .await
         .unwrap();
     admin.close().await.unwrap();
-    outcome.expect("PostgreSQL contract task failed");
+    outcome.expect("PostgreSQL contract run failed");
 }

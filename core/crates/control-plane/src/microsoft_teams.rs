@@ -1,7 +1,7 @@
 //! Durable Microsoft Teams activity routing and authenticated reply destinations.
 use super::*;
 use crate::surface_policy::{
-    Admission, VerifiedConnectorOrigin, VerifiedScope, admit_connector_task_in,
+    Admission, VerifiedConnectorOrigin, VerifiedScope, admit_connector_run_in,
 };
 use supertag_protocol::v2::{
     AcceptMicrosoftTeamsActivityRequest, AcceptMicrosoftTeamsActivityResponse,
@@ -54,7 +54,7 @@ impl Store {
             &input.tag_id,
         ))?;
         let (mut tx, order) = self.write().await?;
-        let prior=sqlx::query("SELECT request_digest,task_id FROM supertag_v2_microsoft_teams_activities WHERE account_id=$1 AND conversation_id=$2 AND activity_id=$3").bind(account).bind(&input.conversation_id).bind(&input.activity_id).fetch_optional(&mut *tx).await?;
+        let prior=sqlx::query("SELECT request_digest,run_id FROM supertag_v2_microsoft_teams_activities WHERE account_id=$1 AND conversation_id=$2 AND activity_id=$3").bind(account).bind(&input.conversation_id).bind(&input.activity_id).fetch_optional(&mut *tx).await?;
         if let Some(prior) = prior {
             if prior.try_get::<String, _>("request_digest")? != digest {
                 return Err(StoreError::Conflict(
@@ -62,12 +62,12 @@ impl Store {
                 ));
             }
             // A refused activity replays as answered: its notice was posted once.
-            let task = match prior.try_get::<Option<String>, _>("task_id")? {
-                Some(task) => Some(task_in(&mut tx, &task).await?),
+            let run = match prior.try_get::<Option<String>, _>("run_id")? {
+                Some(run) => Some(run_in(&mut tx, &run).await?),
                 None => None,
             };
             tx.commit().await?;
-            return Ok(AcceptMicrosoftTeamsActivityResponse { task });
+            return Ok(AcceptMicrosoftTeamsActivityResponse { run });
         }
         let route=sqlx::query("SELECT app_id,tenant_id,team_id,channel_id,tag_id FROM supertag_v2_microsoft_teams_routes WHERE account_id=$1").bind(account).fetch_optional(&mut *tx).await?;
         if let Some(route) = &route {
@@ -106,7 +106,7 @@ impl Store {
                 )
                 .await?;
                 tx.commit().await?;
-                return Ok(AcceptMicrosoftTeamsActivityResponse { task: None });
+                return Ok(AcceptMicrosoftTeamsActivityResponse { run: None });
             }
         }
         let session = format!(
@@ -154,8 +154,8 @@ impl Store {
             Err(error) => return Err(error),
         };
         let audit_call = crate::surface_projects::audit_call_id(account, &event);
-        let (task, answered) = match admitted {
-            Admission::Admitted(task, answered) => (*task, answered),
+        let (run, answered) = match admitted {
+            Admission::Admitted(run, answered) => (*run, answered),
             Admission::Refused(text) => {
                 if route.is_none() {
                     insert_route(&mut tx, account, input).await?;
@@ -172,13 +172,13 @@ impl Store {
                 .await?;
                 tx.commit().await?;
                 self.emit_audit_call(&audit_call).await;
-                return Ok(AcceptMicrosoftTeamsActivityResponse { task: None });
+                return Ok(AcceptMicrosoftTeamsActivityResponse { run: None });
             }
         };
-        let Some(task) = task else {
+        let Some(run) = run else {
             tx.commit().await?;
             self.emit_audit_call(&audit_call).await;
-            return Ok(AcceptMicrosoftTeamsActivityResponse { task: None });
+            return Ok(AcceptMicrosoftTeamsActivityResponse { run: None });
         };
         if route.is_none() {
             insert_route(&mut tx, account, input).await?;
@@ -191,14 +191,14 @@ impl Store {
             &input.conversation_id,
             &thread,
         ))?;
-        sqlx::query("INSERT INTO supertag_v2_inbound_events (account_id,event_id,request_digest,task_id,conversation_id,thread_id) VALUES ($1,$2,$3,$4,$5,$6)").bind(account).bind(event).bind(source).bind(&task.task_id).bind(&input.conversation_id).bind(thread).execute(&mut *tx).await?;
-        sqlx::query("INSERT INTO supertag_v2_microsoft_teams_activities (account_id,conversation_id,activity_id,root_activity_id,service_url,request_digest,task_id) VALUES ($1,$2,$3,$4,$5,$6,$7)").bind(account).bind(&input.conversation_id).bind(&input.activity_id).bind(&input.root_activity_id).bind(&input.service_url).bind(digest).bind(&task.task_id).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO supertag_v2_inbound_events (account_id,event_id,request_digest,run_id,conversation_id,thread_id) VALUES ($1,$2,$3,$4,$5,$6)").bind(account).bind(event).bind(source).bind(&run.run_id).bind(&input.conversation_id).bind(thread).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO supertag_v2_microsoft_teams_activities (account_id,conversation_id,activity_id,root_activity_id,service_url,request_digest,run_id) VALUES ($1,$2,$3,$4,$5,$6,$7)").bind(account).bind(&input.conversation_id).bind(&input.activity_id).bind(&input.root_activity_id).bind(&input.service_url).bind(digest).bind(&run.run_id).execute(&mut *tx).await?;
         if answered {
-            crate::surface_projects::reply_in(&mut tx, &task).await?;
+            crate::surface_projects::reply_in(&mut tx, &run).await?;
         }
         tx.commit().await?;
         self.emit_audit_call(&audit_call).await;
-        Ok(AcceptMicrosoftTeamsActivityResponse { task: Some(task) })
+        Ok(AcceptMicrosoftTeamsActivityResponse { run: Some(run) })
     }
     pub async fn get_microsoft_teams_reply_route(
         &self,
@@ -211,25 +211,25 @@ impl Store {
         }
         name("reply ID", &input.reply_id)?;
         name("lease token", &input.lease_token)?;
-        // A continued Work Session reports through the Task that continued it.
+        // A continued Work Session reports through the Run that continued it.
         // A Project report can itself start a continuation, so follow older
-        // starter Tasks until reaching the original authenticated activity.
+        // starter Runs until reaching the original authenticated activity.
         let row = sqlx::query(
-            "WITH RECURSIVE ancestry(task_id, accepted_order) AS (
-                SELECT r.task_id,t.accepted_order FROM supertag_v2_replies r
-                JOIN supertag_v2_tasks t ON t.task_id=r.task_id
+            "WITH RECURSIVE ancestry(run_id, accepted_order) AS (
+                SELECT r.run_id,t.accepted_order FROM supertag_v2_replies r
+                JOIN supertag_v2_runs t ON t.run_id=r.run_id
                 WHERE r.reply_id=$1 AND r.account_id=$2 AND r.lease_token=$3 AND r.state=$4
                 UNION ALL
-                SELECT starter.task_id,starter.accepted_order FROM ancestry
-                JOIN supertag_v2_work_session_reports wr ON wr.report_task_id=ancestry.task_id
+                SELECT starter.run_id,starter.accepted_order FROM ancestry
+                JOIN supertag_v2_work_session_reports wr ON wr.report_run_id=ancestry.run_id
                 JOIN supertag_v2_work_sessions ws ON ws.work_session_id=wr.work_session_id
-                JOIN supertag_v2_work_session_tasks child ON child.task_id=wr.child_task_id
+                JOIN supertag_v2_work_session_runs child ON child.run_id=wr.child_run_id
                     AND child.work_session_id=ws.work_session_id AND child.kind=1
-                JOIN supertag_v2_tasks starter ON starter.task_id=COALESCE(child.starter_task_id,ws.starter_task_id)
+                JOIN supertag_v2_runs starter ON starter.run_id=COALESCE(child.starter_run_id,ws.starter_run_id)
                     AND starter.accepted_order<ancestry.accepted_order
             )
             SELECT a.service_url,a.conversation_id,a.root_activity_id,c.app_id,c.tenant_id,c.team_id,c.channel_id
-            FROM ancestry JOIN supertag_v2_microsoft_teams_activities a ON a.task_id=ancestry.task_id
+            FROM ancestry JOIN supertag_v2_microsoft_teams_activities a ON a.run_id=ancestry.run_id
             JOIN supertag_v2_microsoft_teams_routes c ON c.account_id=a.account_id
             WHERE a.account_id=$2 ORDER BY ancestry.accepted_order DESC LIMIT 1",
         )
@@ -248,7 +248,7 @@ impl Store {
                  FROM supertag_v2_replies r
                  JOIN supertag_v2_microsoft_teams_activities a ON a.account_id=r.account_id
                      AND a.conversation_id=r.conversation_id AND a.root_activity_id=r.thread_id
-                 LEFT JOIN supertag_v2_tasks t ON t.task_id=a.task_id
+                 LEFT JOIN supertag_v2_runs t ON t.run_id=a.run_id
                  JOIN supertag_v2_microsoft_teams_routes c ON c.account_id=a.account_id
                  WHERE r.reply_id=$1 AND r.account_id=$2 AND r.lease_token=$3 AND r.state=$4
                  ORDER BY COALESCE(t.accepted_order, 0) DESC LIMIT 1",
@@ -314,7 +314,7 @@ async fn admit(
         Some(admission) => admission,
         None => Admission::Admitted(
             Box::new(
-                admit_connector_task_in(tx, order, origin, session, event, &input.prompt, now_ms)
+                admit_connector_run_in(tx, order, origin, session, event, &input.prompt, now_ms)
                     .await?,
             ),
             false,
@@ -388,7 +388,7 @@ mod tests {
             .accept_microsoft_teams_activity(PRINCIPAL, &input)
             .await
             .unwrap()
-            .task
+            .run
             .unwrap();
         store.close().await;
         let left = Store::open(url).await.unwrap();
@@ -397,8 +397,8 @@ mod tests {
             left.accept_microsoft_teams_activity(PRINCIPAL, &input),
             right.accept_microsoft_teams_activity(PRINCIPAL, &input)
         );
-        assert_eq!(a.unwrap().task, Some(original.clone()));
-        assert_eq!(b.unwrap().task, Some(original.clone()));
+        assert_eq!(a.unwrap().run, Some(original.clone()));
+        assert_eq!(b.unwrap().run, Some(original.clone()));
         for field in ["text", "url", "tenant", "app", "actor", "tag", "root"] {
             let mut changed = input.clone();
             match field {
@@ -424,7 +424,7 @@ mod tests {
             .accept_microsoft_teams_activity(PRINCIPAL, &event("1741000000002"))
             .await
             .unwrap()
-            .task
+            .run
             .unwrap();
         assert_eq!(next.session_id, original.session_id);
         assert_eq!(next.instructions, "Updated");
@@ -435,10 +435,10 @@ mod tests {
             .accept_microsoft_teams_activity(PRINCIPAL, &another)
             .await
             .unwrap()
-            .task
+            .run
             .unwrap();
-        assert_ne!(distinct.task_id, original.task_id);
-        // The channel now routed to another Tag: no Task, one notice in the thread, even when
+        assert_ne!(distinct.run_id, original.run_id);
+        // The channel now routed to another Tag: no Run, one notice in the thread, even when
         // Teams redelivers the activity.
         let mut moved = event("1741000000003");
         moved.tag_id = "other".into();
@@ -447,12 +447,12 @@ mod tests {
                 left.accept_microsoft_teams_activity(PRINCIPAL, &moved)
                     .await
                     .unwrap()
-                    .task,
+                    .run,
                 None
             );
         }
         let notices: Vec<(String, Option<String>)> = sqlx::query_as(
-            "SELECT text,thread_id FROM supertag_v2_replies WHERE notice_key LIKE 'refusal:teams/shared:%' AND task_id IS NULL",
+            "SELECT text,thread_id FROM supertag_v2_replies WHERE notice_key LIKE 'refusal:teams/shared:%' AND run_id IS NULL",
         )
         .fetch_all(&left.pool)
         .await
@@ -483,7 +483,7 @@ mod tests {
         // The route is available only to the connector holding this reply's actual claim.
         let reply = Uuid::new_v4().to_string();
         let lease = Uuid::new_v4().to_string();
-        sqlx::query("INSERT INTO supertag_v2_replies (reply_id,task_id,account_id,conversation_id,thread_id,text,state,lease_token,ready_order) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,1)").bind(&reply).bind(&original.task_id).bind(&input.account_id).bind(&input.conversation_id).bind(&input.root_activity_id).bind("result").bind(i64::from(ReplyState::Claimed as i32)).bind(&lease).execute(&left.pool).await.unwrap();
+        sqlx::query("INSERT INTO supertag_v2_replies (reply_id,run_id,account_id,conversation_id,thread_id,text,state,lease_token,ready_order) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,1)").bind(&reply).bind(&original.run_id).bind(&input.account_id).bind(&input.conversation_id).bind(&input.root_activity_id).bind("result").bind(i64::from(ReplyState::Claimed as i32)).bind(&lease).execute(&left.pool).await.unwrap();
         let request = GetMicrosoftTeamsReplyRouteRequest {
             reply_id: reply,
             lease_token: lease,
@@ -507,7 +507,7 @@ mod tests {
                 .is_err()
         );
         assert_eq!(
-            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM supertag_v2_tasks")
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM supertag_v2_runs")
                 .fetch_one(&left.pool)
                 .await
                 .unwrap(),
@@ -523,7 +523,7 @@ mod tests {
             .accept_microsoft_teams_activity(PRINCIPAL, &goal)
             .await
             .unwrap()
-            .task
+            .run
             .unwrap();
         let projects = left
             .list_projects("operator:local", &Default::default())
@@ -532,7 +532,7 @@ mod tests {
             .projects;
         assert_eq!(projects.len(), 1);
         let project = &projects[0];
-        assert_eq!(project.starting_task_id, started.task_id);
+        assert_eq!(project.starting_run_id, started.run_id);
         assert_eq!(project.owner_tag_id, "builder");
         assert_eq!(project.outcome, "Ship the release notes");
         let (ack, text): (String, String) =
@@ -577,9 +577,9 @@ mod tests {
             .accept_microsoft_teams_activity(PRINCIPAL, &again)
             .await
             .unwrap()
-            .task
+            .run
             .unwrap();
-        assert_eq!(answered.state(), TaskState::Succeeded);
+        assert_eq!(answered.state(), RunState::Succeeded);
         assert!(
             answered
                 .result
@@ -593,7 +593,7 @@ mod tests {
             .accept_microsoft_teams_activity(PRINCIPAL, &steer)
             .await
             .unwrap()
-            .task
+            .run
             .unwrap();
         assert_eq!(steer.session_id, started.session_id);
         left.close().await;

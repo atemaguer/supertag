@@ -1,8 +1,8 @@
 //! The client API a Gateway serves: every operator and client call, client enrollment, and a
-//! running Task Attempt's data calls, forwarded to the Control Plane.
+//! running Attempt's data calls, forwarded to the Control Plane.
 //!
 //! Clients (the desktop app, the CLI and the SDKs) connect to a Gateway, and a
-//! Worker may send its Task Attempt's data calls through one with its Attempt credential. The
+//! Worker may send its Attempt's data calls through one with its Attempt credential. The
 //! Gateway authorizes nothing itself and adds no authority: it passes the caller's own bearer
 //! credential through unchanged, and the Control Plane resolves it and checks the method against
 //! its one authorization table on every call, exactly as for a direct call. No header naming a
@@ -442,9 +442,9 @@ mod tests {
         assert!(api.forwards(&path("AttemptMailbox/ReadMailbox")));
         assert!(!api.forwards(&path("ProtocolNegotiation/Negotiate")));
         assert!(!api.forwards("/grpc.health.v1.Health/Check"));
-        assert!(!api.forwards(&path("WorkerHost/ClaimTask")));
-        assert!(!api.forwards(&path("WorkerHost/StartTask")));
-        assert!(!api.forwards(&path("WorkerHost/FinishTask")));
+        assert!(!api.forwards(&path("WorkerHost/ClaimRun")));
+        assert!(!api.forwards(&path("WorkerHost/StartRun")));
+        assert!(!api.forwards(&path("WorkerHost/FinishRun")));
         assert!(!api.forwards(&path("Connector/ClaimConnector")));
         assert!(!api.forwards(&path("OperatorNotificationTest/SendTestNotification")));
         let every = api.forwarding_every_call();

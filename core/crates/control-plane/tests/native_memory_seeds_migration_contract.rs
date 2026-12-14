@@ -226,9 +226,9 @@ async fn contract(url: String) {
         .await
         .unwrap();
     let assignment = store
-        .claim_task_waiting(
+        .claim_run_waiting(
             &host,
-            &ClaimTaskRequest {
+            &ClaimRunRequest {
                 operation_id: Uuid::new_v4().to_string(),
                 harness_kind: HarnessKind::Codex.into(),
                 ..Default::default()
@@ -251,7 +251,7 @@ async fn contract(url: String) {
         )]
     );
     let attempt = InspectAttemptRequest {
-        task_id: assignment.task.as_ref().unwrap().task_id.clone(),
+        run_id: assignment.run.as_ref().unwrap().run_id.clone(),
         attempt_id: assignment.attempt_id.clone(),
         lease_token: assignment.lease_token.clone(),
     };

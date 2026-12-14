@@ -18,11 +18,11 @@ fn encoded_set<M: Message>(items: &[M]) -> Vec<Vec<u8>> {
 /// Set's approvers and permissions, the surface origin's actions, the runtime grants, the
 /// harness, and the Workspace. Never instructions, Role text, revisions, or base commits: an
 /// instruction-only Role revision or a branch that moved changes no grant.
-fn grants(task: &Task) -> impl PartialEq {
-    let mut actions = task.allowed_actions.clone();
+fn grants(run: &Run) -> impl PartialEq {
+    let mut actions = run.allowed_actions.clone();
     actions.sort();
     actions.dedup();
-    let snapshot = task.policy_snapshot.clone().unwrap_or_default();
+    let snapshot = run.policy_snapshot.clone().unwrap_or_default();
     let origin = snapshot.origin.map(|mut origin| {
         origin.origin_actions.sort();
         origin.origin_actions.dedup();
@@ -41,23 +41,21 @@ fn grants(task: &Task) -> impl PartialEq {
     permission_sets.sort();
     permission_sets.dedup();
     (
-        task.tag_id.clone(),
+        run.tag_id.clone(),
         actions,
-        encoded_set(&task.approval_rules),
+        encoded_set(&run.approval_rules),
         permission_sets,
         origin,
-        runtime_grants(task),
-        task.harness_kind,
-        task.workspace
-            .as_ref()
-            .map(|spec| spec.workspace_id.clone()),
+        runtime_grants(run),
+        run.harness_kind,
+        run.workspace.as_ref().map(|spec| spec.workspace_id.clone()),
     )
 }
 
 type RuntimeGrants = (Vec<String>, Vec<Vec<u8>>, Option<Vec<u8>>, Option<Vec<u8>>);
 
-fn runtime_grants(task: &Task) -> RuntimeGrants {
-    let mut runtime = crate::policy::runtime_authority(task);
+fn runtime_grants(run: &Run) -> RuntimeGrants {
+    let mut runtime = crate::policy::runtime_authority(run);
     fn normalize(values: &mut Vec<String>) {
         values.sort();
         values.dedup();
@@ -67,7 +65,7 @@ fn runtime_grants(task: &Task) -> RuntimeGrants {
         normalize(&mut approval.permission_set_ids);
         normalize(&mut approval.approvers);
     }
-    // Project revisions and the initiating Task identify provenance, not grants. Path and
+    // Project revisions and the initiating Run identify provenance, not grants. Path and
     // network scopes are grants.
     let files = runtime
         .files
@@ -86,7 +84,7 @@ fn runtime_grants(task: &Task) -> RuntimeGrants {
 }
 
 /// Whether an approval decided under `approved` still holds for `current`: the same grants.
-pub(super) fn same_grants(approved: &Task, current: &Task) -> bool {
+pub(super) fn same_grants(approved: &Run, current: &Run) -> bool {
     grants(approved) == grants(current)
 }
 
@@ -95,8 +93,8 @@ pub(super) fn same_grants(approved: &Task, current: &Task) -> bool {
 /// is the latest report for that child Session.
 pub(crate) async fn may_continue_in(
     tx: &mut Transaction<'_, Any>,
-    parent: &Task,
-    scope: Option<&WorkSessionTaskScope>,
+    parent: &Run,
+    scope: Option<&WorkSessionRunScope>,
 ) -> Result<bool> {
     if reserved_session(&parent.session_id) || crate::mailbox::private_session(&parent.session_id) {
         return Ok(false);
@@ -114,15 +112,15 @@ pub(crate) async fn may_continue_in(
             // the report prompt asks the person only when it cannot.
             let asked: i64 = sqlx::query_scalar(
                 "SELECT COUNT(*) FROM supertag_v2_work_session_reports r
-                 JOIN supertag_v2_work_sessions w ON w.latest_task_id=r.child_task_id
-                 JOIN supertag_v2_tasks t ON t.task_id=r.child_task_id
-                 JOIN supertag_v2_work_session_questions q ON q.task_id=t.task_id
+                 JOIN supertag_v2_work_sessions w ON w.latest_run_id=r.child_run_id
+                 JOIN supertag_v2_runs t ON t.run_id=r.child_run_id
+                 JOIN supertag_v2_work_session_questions q ON q.run_id=t.run_id
                    AND q.attempt_id=t.attempt_id AND q.published_at_ms IS NOT NULL
-                   AND q.answer_task_id IS NULL
-                 WHERE r.report_task_id=$1 AND w.project_id IS NULL
+                   AND q.answer_run_id IS NULL
+                 WHERE r.report_run_id=$1 AND w.project_id IS NULL
                    AND w.parent_tag_id=$2 AND w.parent_session_id=$3",
             )
-            .bind(&scope.task_id)
+            .bind(&scope.run_id)
             .bind(&parent.tag_id)
             .bind(&parent.session_id)
             .fetch_one(&mut **tx)
@@ -133,11 +131,11 @@ pub(crate) async fn may_continue_in(
     }
 }
 
-pub(super) async fn budget_in(tx: &mut Transaction<'_, Any>, parent: &Task) -> Result<()> {
+pub(super) async fn budget_in(tx: &mut Transaction<'_, Any>, parent: &Run) -> Result<()> {
     let count: i64 = sqlx::query_scalar(
-        "SELECT (SELECT COUNT(*) FROM supertag_v2_work_session_starts WHERE starter_task_id=$1)
-              + (SELECT COUNT(*) FROM supertag_v2_work_session_continuations WHERE starter_task_id=$1)",
-    ).bind(&parent.task_id).fetch_one(&mut **tx).await?;
+        "SELECT (SELECT COUNT(*) FROM supertag_v2_work_session_starts WHERE starter_run_id=$1)
+              + (SELECT COUNT(*) FROM supertag_v2_work_session_continuations WHERE starter_run_id=$1)",
+    ).bind(&parent.run_id).fetch_one(&mut **tx).await?;
     let per_turn = parent
         .execution_limits
         .as_ref()
@@ -146,7 +144,7 @@ pub(super) async fn budget_in(tx: &mut Transaction<'_, Any>, parent: &Task) -> R
         .min(MAX_PER_TURN as u64);
     if count as u64 >= per_turn {
         return Err(StoreError::FailedPrecondition(format!(
-            "this Task permits at most {per_turn} Work Session Tasks"
+            "this Run permits at most {per_turn} Work Session Runs"
         )));
     }
     Ok(())
@@ -176,14 +174,14 @@ impl Store {
         let parent_row = owned(
             &mut tx,
             host,
-            &attempt.task_id,
+            &attempt.run_id,
             &attempt.attempt_id,
             &attempt.lease_token,
         )
         .await?;
-        let parent = task_row(&parent_row)?;
-        if let Some(prior) = sqlx::query("SELECT request_digest,response FROM supertag_v2_work_session_continuations WHERE starter_task_id=$1 AND operation_id=$2")
-            .bind(&parent.task_id).bind(&input.operation_id).fetch_optional(&mut *tx).await? {
+        let parent = run_row(&parent_row)?;
+        if let Some(prior) = sqlx::query("SELECT request_digest,response FROM supertag_v2_work_session_continuations WHERE starter_run_id=$1 AND operation_id=$2")
+            .bind(&parent.run_id).bind(&input.operation_id).fetch_optional(&mut *tx).await? {
             if prior.try_get::<String,_>("request_digest")? != digest {
                 return Err(StoreError::Conflict("operation ID was used with different Work Session content".into()));
             }
@@ -192,20 +190,20 @@ impl Store {
             tx.rollback().await?;
             return Ok(result);
         }
-        let started: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_work_session_starts WHERE starter_task_id=$1 AND operation_id=$2")
-            .bind(&parent.task_id).bind(&input.operation_id).fetch_one(&mut *tx).await?;
+        let started: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_work_session_starts WHERE starter_run_id=$1 AND operation_id=$2")
+            .bind(&parent.run_id).bind(&input.operation_id).fetch_one(&mut *tx).await?;
         if started != 0 {
             return Err(StoreError::Conflict(
                 "operation ID was used to start a Work Session".into(),
             ));
         }
         let now = self.execution_now_ms();
-        if parent.state() != TaskState::Running || !lease_is_live(&parent_row, now)? {
+        if parent.state() != RunState::Running || !lease_is_live(&parent_row, now)? {
             return Err(StoreError::FailedPrecondition(
                 "continuing work requires a live running Attempt".into(),
             ));
         }
-        let scope = task_scope_in(&mut tx, &parent.task_id).await?;
+        let scope = run_scope_in(&mut tx, &parent.run_id).await?;
         // A conversation's report turn reaches only the Work Session it reports. Every turn of a
         // Project's owner Session, a report too, continues any of the Project's Work Sessions.
         let confined = match crate::projects::owner_session_project_in(&mut tx, &parent).await? {
@@ -217,7 +215,7 @@ impl Store {
         {
             return Err(StoreError::PermissionDenied);
         }
-        let session = sqlx::query("SELECT w.*,k.starter_task_id AS latest_starter_task_id FROM supertag_v2_work_sessions w JOIN supertag_v2_work_session_tasks k ON k.task_id=w.latest_task_id AND k.kind=1 WHERE w.work_session_id=$1 AND w.parent_tag_id=$2")
+        let session = sqlx::query("SELECT w.*,k.starter_run_id AS latest_starter_run_id FROM supertag_v2_work_sessions w JOIN supertag_v2_work_session_runs k ON k.run_id=w.latest_run_id AND k.kind=1 WHERE w.work_session_id=$1 AND w.parent_tag_id=$2")
             .bind(&input.work_session_id).bind(&parent.tag_id)
             .fetch_optional(&mut *tx).await?.ok_or_else(|| StoreError::NotFound("Work Session was not found on this Tag".into()))?;
         let owner_session: String = session.try_get("parent_session_id")?;
@@ -233,7 +231,7 @@ impl Store {
             ));
         }
         super::reopen_in(&mut tx, &parent, &input.work_session_id).await?;
-        let previous_id: String = session.try_get("latest_task_id")?;
+        let previous_id: String = session.try_get("latest_run_id")?;
         let target: String = session.try_get("tag_id")?;
         // A Work Session delegated to another Tag before Work Sessions always ran on their
         // parent's Tag finishes and reports, but takes no more work from here.
@@ -242,34 +240,33 @@ impl Store {
                 "this Work Session ran on Tag {target}, so it cannot be continued; start a new Work Session on this Tag"
             )));
         }
-        let previous =
-            sqlx::query("SELECT * FROM supertag_v2_tasks WHERE task_id=$1 AND tag_id=$2")
-                .bind(&previous_id)
-                .bind(&target)
-                .fetch_one(&mut *tx)
-                .await?;
-        let child = task_row(&previous)?;
-        let running_child = child.state() == TaskState::Running && lease_is_live(&previous, now)?;
+        let previous = sqlx::query("SELECT * FROM supertag_v2_runs WHERE run_id=$1 AND tag_id=$2")
+            .bind(&previous_id)
+            .bind(&target)
+            .fetch_one(&mut *tx)
+            .await?;
+        let child = run_row(&previous)?;
+        let running_child = child.state() == RunState::Running && lease_is_live(&previous, now)?;
         if !running_child
-            && (!matches!(child.state(), TaskState::Succeeded | TaskState::Failed)
+            && (!matches!(child.state(), RunState::Succeeded | RunState::Failed)
                 || previous.try_get::<i64, _>("cleanup_pending")? != 0)
         {
             return Err(StoreError::FailedPrecondition(
                 "Work Session must finish without cancellation before it can continue".into(),
             ));
         }
-        let starter: String = session.try_get("latest_starter_task_id")?;
+        let starter: String = session.try_get("latest_starter_run_id")?;
         let starter_order: i64 =
-            sqlx::query_scalar("SELECT accepted_order FROM supertag_v2_tasks WHERE task_id=$1")
+            sqlx::query_scalar("SELECT accepted_order FROM supertag_v2_runs WHERE run_id=$1")
                 .bind(&starter)
                 .fetch_one(&mut *tx)
                 .await?;
         if parent_row.try_get::<i64, _>("accepted_order")? <= starter_order {
             return Err(StoreError::FailedPrecondition(
-                "continue the Work Session from a later parent Task".into(),
+                "continue the Work Session from a later parent Run".into(),
             ));
         }
-        let report = sqlx::query("SELECT t.task_id,t.state,t.cleanup_pending FROM supertag_v2_work_session_reports r JOIN supertag_v2_tasks t ON t.task_id=r.report_task_id WHERE r.child_task_id=$1")
+        let report = sqlx::query("SELECT t.run_id,t.state,t.cleanup_pending FROM supertag_v2_work_session_reports r JOIN supertag_v2_runs t ON t.run_id=r.report_run_id WHERE r.child_run_id=$1")
             .bind(&previous_id).fetch_optional(&mut *tx).await?;
         if !running_child && report.is_none() {
             return Err(StoreError::FailedPrecondition(
@@ -291,8 +288,7 @@ impl Store {
             && scope.as_ref().is_some_and(|scope| {
                 scope.kind == REPORT
                     && report.as_ref().is_some_and(|report| {
-                        report.try_get::<String, _>("task_id").ok().as_deref()
-                            == Some(&scope.task_id)
+                        report.try_get::<String, _>("run_id").ok().as_deref() == Some(&scope.run_id)
                     })
             });
         if confined.is_some() && !project_report {
@@ -300,15 +296,15 @@ impl Store {
         }
         let report_state = match &report {
             Some(report) => {
-                TaskState::try_from(report.try_get::<i64, _>("state")? as i32).unwrap_or_default()
+                RunState::try_from(report.try_get::<i64, _>("state")? as i32).unwrap_or_default()
             }
-            None => TaskState::Unspecified,
+            None => RunState::Unspecified,
         };
         if !running_child
             && !project_report
             && (!matches!(
                 report_state,
-                TaskState::Succeeded | TaskState::Failed | TaskState::Cancelled
+                RunState::Succeeded | RunState::Failed | RunState::Cancelled
             ) || report.as_ref().is_some_and(|report| {
                 report.try_get::<i64, _>("cleanup_pending").unwrap_or(1) != 0
             }))
@@ -320,9 +316,9 @@ impl Store {
         budget_in(&mut tx, &parent).await?;
         let source = if crate::mailbox::private_session(&parent.session_id) {
             let senders: Vec<String> = sqlx::query_scalar(
-                "SELECT DISTINCT requester FROM supertag_v2_session_inputs WHERE task_id=$1 AND kind=$2 ORDER BY requester LIMIT 8",
+                "SELECT DISTINCT requester FROM supertag_v2_session_inputs WHERE run_id=$1 AND kind=$2 ORDER BY requester LIMIT 8",
             )
-            .bind(&parent.task_id)
+            .bind(&parent.run_id)
             .bind(crate::session_inputs::InputKind::TagMessage as i64)
             .fetch_all(&mut *tx)
             .await?;
@@ -344,8 +340,8 @@ impl Store {
         // A Work Session keeps the harness it started on.
         crate::store::retarget_harness_in(&mut tx, &mut next, child.harness_kind()).await?;
         // Its branch lives in its Workspace: a Tag now on another Workspace starts anew there.
-        let workspace = |task: &Task| {
-            task.workspace
+        let workspace = |run: &Run| {
+            run.workspace
                 .as_ref()
                 .map(|spec| spec.workspace_id.clone())
                 .unwrap_or_default()
@@ -365,23 +361,22 @@ impl Store {
         )
         .await?;
         crate::budget_pool::set_in(&mut tx, &mut next, allocation).await?;
-        sqlx::query("INSERT INTO supertag_v2_work_session_tasks (task_id,work_session_id,kind,starter_task_id) VALUES ($1,$2,$3,$4)")
-            .bind(&next.task_id).bind(&input.work_session_id).bind(CHILD).bind(&parent.task_id).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO supertag_v2_work_session_runs (run_id,work_session_id,kind,starter_run_id) VALUES ($1,$2,$3,$4)")
+            .bind(&next.run_id).bind(&input.work_session_id).bind(CHILD).bind(&parent.run_id).execute(&mut *tx).await?;
         if let Some(id) = project_id {
-            sqlx::query("INSERT INTO supertag_v2_project_tasks (task_id,project_id,kind) VALUES ($1,$2,'work')").bind(&next.task_id).bind(id).execute(&mut *tx).await?;
+            sqlx::query("INSERT INTO supertag_v2_project_runs (run_id,project_id,kind) VALUES ($1,$2,'work')").bind(&next.run_id).bind(id).execute(&mut *tx).await?;
         }
         if !running_child {
-            super::questions::continued_in(&mut tx, &previous_id, &next.task_id).await?;
+            super::questions::continued_in(&mut tx, &previous_id, &next.run_id).await?;
         }
         sqlx::query(
-            "UPDATE supertag_v2_work_sessions SET latest_task_id=$1 WHERE work_session_id=$2",
+            "UPDATE supertag_v2_work_sessions SET latest_run_id=$1 WHERE work_session_id=$2",
         )
-        .bind(&next.task_id)
+        .bind(&next.run_id)
         .bind(&input.work_session_id)
         .execute(&mut *tx)
         .await?;
-        let mut result =
-            crate::conversations::work_session_child_in(&mut tx, &next.task_id).await?;
+        let mut result = crate::conversations::work_session_child_in(&mut tx, &next.run_id).await?;
         if running_child
             && supertag_protocol::harness::has_anywhere(
                 child.harness_kind(),
@@ -397,7 +392,7 @@ impl Store {
                     kind: crate::session_inputs::InputKind::Person,
                     source_key: crate::session_inputs::key(&[
                         "work-steer",
-                        &parent.task_id,
+                        &parent.run_id,
                         &input.operation_id,
                     ]),
                     requester: &requester,
@@ -416,8 +411,8 @@ impl Store {
             .await?
             .is_some_and(|offer| offer.state() == LiveInputState::Pending);
         }
-        sqlx::query("INSERT INTO supertag_v2_work_session_continuations (starter_task_id,operation_id,request_digest,work_session_id,child_task_id,response) VALUES ($1,$2,$3,$4,$5,$6)")
-            .bind(&parent.task_id).bind(&input.operation_id).bind(digest).bind(&input.work_session_id).bind(&next.task_id).bind(result.encode_to_vec()).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO supertag_v2_work_session_continuations (starter_run_id,operation_id,request_digest,work_session_id,child_run_id,response) VALUES ($1,$2,$3,$4,$5,$6)")
+            .bind(&parent.run_id).bind(&input.operation_id).bind(digest).bind(&input.work_session_id).bind(&next.run_id).bind(result.encode_to_vec()).execute(&mut *tx).await?;
         tx.commit().await?;
         Ok(result)
     }
@@ -429,14 +424,14 @@ mod tests {
 
     #[test]
     fn approval_grants_fence_runtime_grants_but_not_provenance() {
-        let historical = Task {
+        let historical = Run {
             tag_id: "lead".into(),
             allowed_actions: vec!["files:read".into()],
             ..Default::default()
         };
         let mut later = historical.clone();
-        later.policy_snapshot = Some(TaskPolicySnapshot {
-            runtime_authority: Some(TaskRuntimeAuthority {
+        later.policy_snapshot = Some(RunPolicySnapshot {
+            runtime_authority: Some(RunRuntimeAuthority {
                 actions: vec!["files:read".into()],
                 project_id: Some("goal".into()),
                 project_revision: Some(2),
@@ -469,7 +464,7 @@ mod tests {
 
     #[test]
     fn approval_grants_ignore_instructions_role_text_revisions_and_base_commits() {
-        let original = Task {
+        let original = Run {
             tag_id: "lead".into(),
             instructions: "Original".into(),
             allowed_actions: vec!["files:read".into()],
@@ -483,7 +478,7 @@ mod tests {
                 base_commit: "1".repeat(40),
                 ..Default::default()
             }),
-            policy_snapshot: Some(TaskPolicySnapshot {
+            policy_snapshot: Some(RunPolicySnapshot {
                 version: 1,
                 roles: vec![PolicyRoleSnapshot {
                     assignment: None,

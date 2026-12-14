@@ -6,7 +6,7 @@
 //! credential name; each Control Plane maps a Volume ID to its storage endpoint and credentials. So
 //! the CLI and the Control Plane refuse every setting in a source, and storage that two
 //! endpoints could alias can only be reached through Control Plane mappings, never through a Volume
-//! that a Task mounts. A Workspace data Volume is a file Volume, or an S3 Volume that names the
+//! that a Run mounts. A Workspace data Volume is a file Volume, or an S3 Volume that names the
 //! credential its Worker Hosts map; a path alias, or an S3 bucket and prefix, of artifact storage
 //! is refused in both directions.
 #[path = "support/children.rs"]

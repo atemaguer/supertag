@@ -7,8 +7,8 @@ export {
   ExecutionLimitEnforcement,
   LiveInputReceipt,
   ProjectSignal,
-  TaskEventKind,
-  TaskState,
+  RunEventKind,
+  RunState,
 } from "../../../harnesses/sdk/src/rust-harness/gen/supertag/runtime/v2/runtime_pb.js";
 
 /** Read one execution bootstrap from the Worker Host and connect to its private service. */

@@ -1,8 +1,8 @@
-//! Workspace references: another repository a Task reads beside its own, written as a plain,
+//! Workspace references: another repository a Run reads beside its own, written as a plain,
 //! read-only file tree outside its checkout.
 //!
 //! The commit's objects are copied from the source repository into private state, never read in
-//! place, and the files are checked out from them and verified as a Task checkout is. The tree
+//! place, and the files are checked out from them and verified as a Run checkout is. The tree
 //! keeps no `.git`: a reference is read, never delivered, so it carries no history or metadata a
 //! harness could write through.
 use std::{

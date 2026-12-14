@@ -1,4 +1,4 @@
-//! The trace of one Codex turn, from Codex's own rollout files, left in the Task Attempt's trace
+//! The trace of one Codex turn, from Codex's own rollout files, left in the Attempt's trace
 //! directory for the Worker to ship (see `supertag_protocol::traces`).
 //!
 //! - `raw/<rollout>.jsonl`: what the turn appended to each rollout under its private
@@ -22,7 +22,7 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
-use supertag_protocol::{atif, traces, v2::Task};
+use supertag_protocol::{atif, traces, v2::Run};
 use tokio_util::sync::CancellationToken;
 
 /// How long each rollout was before the turn, by its path under `sessions`.
@@ -671,9 +671,9 @@ impl Capture {
     }
 
     /// Once Codex has stopped: copies what is left of the rollouts, and writes the normalized
-    /// trace for `task`'s Attempt. A turn never fails because its trace could not be left: the
+    /// trace for `run`'s Attempt. A turn never fails because its trace could not be left: the
     /// reason goes to this host's log.
-    pub(crate) async fn finish(self, task: &Task, attempt_id: &str, secrets: &[String]) {
+    pub(crate) async fn finish(self, run: &Run, attempt_id: &str, secrets: &[String]) {
         self.stop.cancel();
         let left = async {
             let mut copied = self
@@ -685,9 +685,9 @@ impl Capture {
                 return Ok(());
             };
             document["extra"] = json!({"supertag": {
-                "tag_id": task.tag_id,
-                "session_id": task.session_id,
-                "task_id": task.task_id,
+                "tag_id": run.tag_id,
+                "session_id": run.session_id,
+                "run_id": run.run_id,
                 "attempt_id": attempt_id,
             }});
             // Written whole under another name, so the Worker never reads half a document.
@@ -1087,14 +1087,14 @@ mod tests {
             lines(&[json!({"type": "session_meta", "payload": {"id": "thread-2"}})]),
         )
         .unwrap();
-        let task = Task {
-            task_id: "task-1".into(),
+        let run = Run {
+            run_id: "run-1".into(),
             tag_id: "tag".into(),
             session_id: "session".into(),
             ..Default::default()
         };
         capture
-            .finish(&task, "attempt-1", &[SECRET.to_owned()])
+            .finish(&run, "attempt-1", &[SECRET.to_owned()])
             .await;
         assert_eq!(
             std::fs::read_to_string(&raw).unwrap(),
@@ -1108,7 +1108,7 @@ mod tests {
         assert_eq!(atif::validate(&trace), Ok(5));
         assert_eq!(
             trace["extra"]["supertag"],
-            json!({"tag_id": "tag", "session_id": "session", "task_id": "task-1", "attempt_id": "attempt-1"})
+            json!({"tag_id": "tag", "session_id": "session", "run_id": "run-1", "attempt_id": "attempt-1"})
         );
         // A rollout path that is not a raw file's name gets one from its digest.
         assert!(traces::valid_raw_file(&raw_file("a b/rollout.jsonl")));

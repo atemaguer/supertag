@@ -82,7 +82,7 @@ async fn source_bundle_delivers_exact_git_parent_without_mutating_source() -> an
     let checkout = workspace
         .prepare(
             PrepareRequest {
-                task_id: "task".into(),
+                run_id: "run".into(),
                 attempt_id: "attempt".into(),
                 session_id: "session".into(),
                 expected_head: Some(base.clone()),

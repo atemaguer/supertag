@@ -1,5 +1,5 @@
 //! Prepared remote Workspace artifacts: a provider snapshot of a preparation sandbox that holds
-//! only the trusted commit and its devcontainer setup, which later Task sandboxes start from.
+//! only the trusted commit and its devcontainer setup, which later Run sandboxes start from.
 //!
 //! One artifact serves every Attempt whose prepared digest matches: the provider authority,
 //! the Workspace, the devcontainer translation, and the trusted commit. On a miss, the newest artifact with the

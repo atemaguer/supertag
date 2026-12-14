@@ -373,9 +373,9 @@ pub(crate) struct RemoteProvider {
     channel: Channel,
     token: String,
     allocate_timeout: Duration,
-    /// The Task's network through the sandbox's relay to the Attempt's egress proxy.
+    /// The Run's network through the sandbox's relay to the Attempt's egress proxy.
     egress: Option<RemoteWorkspaceEgress>,
-    /// The Task's dependency cache key; empty for a preparation sandbox.
+    /// The Run's dependency cache key; empty for a preparation sandbox.
     dependency_cache: String,
     /// This host's Codex version for a Codex Attempt's sandbox; empty otherwise.
     codex_version: String,
@@ -1111,7 +1111,7 @@ fn validate_owner(owner: &RemoteWorkspaceOwner) -> Result<()> {
         owner.host_generation > 0
             && [
                 &owner.host_id,
-                &owner.task_id,
+                &owner.run_id,
                 &owner.attempt_id,
                 &owner.allocation_id
             ]
@@ -1130,7 +1130,7 @@ pub(crate) enum Start {
     Fresh,
     /// A preparation sandbox, warm when it starts from an earlier prepared artifact.
     Prepare { from: Option<String> },
-    /// A Task sandbox from a prepared artifact.
+    /// A Run sandbox from a prepared artifact.
     Prepared(String),
 }
 
@@ -1712,7 +1712,7 @@ mod tests {
         RemoteWorkspaceOwner {
             host_id: "host".into(),
             host_generation: 2,
-            task_id: "task".into(),
+            run_id: "run".into(),
             attempt_id: "attempt".into(),
             allocation_id: "allocation".into(),
         }
@@ -1801,7 +1801,7 @@ mod tests {
         // The devcontainer translation reaches the provider only over the private channel.
         assert_eq!(*mock.environment.lock().unwrap(), Some(environment));
         assert_eq!(*mock.start.lock().unwrap(), (None, false));
-        // A warm preparation names the artifact it starts from; a Task sandbox starts from one.
+        // A warm preparation names the artifact it starts from; a Run sandbox starts from one.
         for (start, expected) in [
             (
                 Start::Prepare {

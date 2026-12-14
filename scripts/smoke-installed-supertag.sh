@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Starts an installed supertag command's local services in a temporary state directory, lists
 # Tags through the local Control Plane, and stops the services. No harness or credential is used:
-# the Worker Host's adapter is /usr/bin/true, and no Task is submitted.
+# the Worker Host's adapter is /usr/bin/true, and no Run is submitted.
 set -euo pipefail
 
 supertag=${1:?Usage: smoke-installed-supertag.sh PATH_TO_SUPERTAG}

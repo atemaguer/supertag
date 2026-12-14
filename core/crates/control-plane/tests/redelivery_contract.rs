@@ -1,7 +1,7 @@
 //! Redelivery after a lost Worker (session-input-queue design, stage 1): when the Attempt's own
-//! Worker Host reclaims an interrupted Attempt, the Control Plane runs its Task again as a new
-//! Attempt, keeping the Task ID, after a short backoff, unless the lost Attempt did something
-//! repeating could do twice, or the Task already had three Attempts. A Task that is not run
+//! Worker Host reclaims an interrupted Attempt, the Control Plane runs its Run again as a new
+//! Attempt, keeping the Run ID, after a short backoff, unless the lost Attempt did something
+//! repeating could do twice, or the Run already had three Attempts. A Run that is not run
 //! again fails, says why, and raises one operator Inbox item.
 mod support;
 
@@ -16,8 +16,8 @@ use supertag_protocol::v2::{
     AppendEventRequest, Assignment, AttemptDecision, BeginEffectRequest, HarnessBeginEffectRequest,
     HarnessExecutionProfile, HarnessKind, InboxItem, InboxItemKind, InspectAttemptRequest,
     ListInboxItemsRequest, LiveInputReceipt, LiveInputState, QueueInputRequest,
-    ReclaimAttemptRequest, SettleInputRequest, StartTaskRequest, SubmitTaskRequest, TaskEventKind,
-    TaskState,
+    ReclaimAttemptRequest, RunEventKind, RunState, SettleInputRequest, StartRunRequest,
+    SubmitRunRequest,
 };
 use uuid::Uuid;
 
@@ -39,9 +39,9 @@ impl Fixture {
 
     async fn submit(&self, tag: &str, session: &str, operation: &str) -> String {
         self.store
-            .submit_task(
+            .submit_run(
                 OPERATOR,
-                &SubmitTaskRequest {
+                &SubmitRunRequest {
                     output_policy: None,
                     execution_limits: None,
                     tag_id: tag.into(),
@@ -53,28 +53,28 @@ impl Fixture {
             )
             .await
             .unwrap()
-            .task_id
+            .run_id
     }
 
     async fn claim(&self, operation: &str, harness: HarnessKind) -> Option<Assignment> {
         let profile = HarnessExecutionProfile::default();
         self.store
-            .claim_task_with_profile(&self.host, operation, &[], harness, &[], Some(&profile))
+            .claim_run_with_profile(&self.host, operation, &[], harness, &[], Some(&profile))
             .await
             .unwrap()
     }
 
     async fn start(&self, assignment: &Assignment) -> InspectAttemptRequest {
         let attempt = InspectAttemptRequest {
-            task_id: assignment.task.as_ref().unwrap().task_id.clone(),
+            run_id: assignment.run.as_ref().unwrap().run_id.clone(),
             attempt_id: assignment.attempt_id.clone(),
             lease_token: assignment.lease_token.clone(),
         };
         self.store
-            .start_task(
+            .start_run(
                 &self.host,
-                &StartTaskRequest {
-                    task_id: attempt.task_id.clone(),
+                &StartRunRequest {
+                    run_id: attempt.run_id.clone(),
                     attempt_id: attempt.attempt_id.clone(),
                     lease_token: attempt.lease_token.clone(),
                 },
@@ -84,19 +84,19 @@ impl Fixture {
         attempt
     }
 
-    /// Submits a Task, claims it on a `harness` lane, and starts its harness.
+    /// Submits a Run, claims it on a `harness` lane, and starts its harness.
     async fn running(
         &self,
         tag: &str,
         session: &str,
         harness: HarnessKind,
     ) -> InspectAttemptRequest {
-        let task_id = self.submit(tag, session, session).await;
+        let run_id = self.submit(tag, session, session).await;
         let claimed = self
             .claim(&format!("claim-{session}"), harness)
             .await
             .unwrap();
-        assert_eq!(claimed.task.as_ref().unwrap().task_id, task_id);
+        assert_eq!(claimed.run.as_ref().unwrap().run_id, run_id);
         self.start(&claimed).await
     }
 
@@ -119,7 +119,7 @@ impl Fixture {
         attempt: &InspectAttemptRequest,
         sequence: u64,
         text: &str,
-        kind: TaskEventKind,
+        kind: RunEventKind,
     ) {
         self.store
             .append_event(
@@ -140,7 +140,7 @@ impl Fixture {
                 OPERATOR,
                 &ListInboxItemsRequest {
                     project_id: String::new(),
-                    kind: InboxItemKind::TaskAttention as i32,
+                    kind: InboxItemKind::RunAttention as i32,
                     page_size: 100,
                     cursor: String::new(),
                 },
@@ -149,37 +149,37 @@ impl Fixture {
             .unwrap()
             .items
             .into_iter()
-            .filter(|item| item.key.starts_with("task_interrupted:"))
+            .filter(|item| item.key.starts_with("run_interrupted:"))
             .collect()
     }
 
-    /// Reclaims `attempt` and asserts its Task failed for `reason`, with one Inbox item naming
-    /// the Task, its Tag, and the reason.
+    /// Reclaims `attempt` and asserts its Run failed for `reason`, with one Inbox item naming
+    /// the Run, its Tag, and the reason.
     async fn refused(&self, attempt: &InspectAttemptRequest, tag: &str, reason: &str) {
         assert_eq!(self.reclaim(attempt).await, AttemptDecision::Failed);
-        let task = self.store.get_task(&attempt.task_id).await.unwrap();
-        assert_eq!(task.state(), TaskState::Failed, "{task:?}");
-        let result = task.result.unwrap();
+        let run = self.store.get_run(&attempt.run_id).await.unwrap();
+        assert_eq!(run.state(), RunState::Failed, "{run:?}");
+        let result = run.result.unwrap();
         assert!(
             result.contains("The outcome is unknown")
-                && result.contains(&format!("did not run the Task again because {reason}")),
+                && result.contains(&format!("did not run the Run again because {reason}")),
             "{result}"
         );
         let items: Vec<_> = self
             .interrupted_items()
             .await
             .into_iter()
-            .filter(|item| item.task_id == attempt.task_id)
+            .filter(|item| item.run_id == attempt.run_id)
             .collect();
         assert_eq!(items.len(), 1, "{items:?}");
         let item = &items[0];
-        assert_eq!(item.kind(), InboxItemKind::TaskAttention);
+        assert_eq!(item.kind(), InboxItemKind::RunAttention);
         assert_eq!(
             item.attempt_id.as_deref(),
             Some(attempt.attempt_id.as_str())
         );
         assert!(
-            item.reason.contains(&format!("Task {}", attempt.task_id))
+            item.reason.contains(&format!("Run {}", attempt.run_id))
                 && item.reason.contains(&format!("of Tag {tag}"))
                 && item.reason.contains(reason),
             "{}",
@@ -227,19 +227,19 @@ async fn contract(url: &str) {
         pool,
     };
 
-    // Allowed: the Task keeps its ID and gets a new Attempt once its backoff ends, told what
-    // the lost run already said. A later Task of the Session waits behind it.
+    // Allowed: the Run keeps its ID and gets a new Attempt once its backoff ends, told what
+    // the lost run already said. A later Run of the Session waits behind it.
     let first = f
         .running("worker", "allowed", HarnessKind::Unspecified)
         .await;
-    f.say(&first, 1, "Looking into it.", TaskEventKind::Message)
+    f.say(&first, 1, "Looking into it.", RunEventKind::Message)
         .await;
-    f.say(&first, 2, "Reading the logs", TaskEventKind::Activity)
+    f.say(&first, 2, "Reading the logs", RunEventKind::Activity)
         .await;
     assert_eq!(f.reclaim(&first).await, AttemptDecision::Retry);
-    let task = f.store.get_task(&first.task_id).await.unwrap();
-    assert_eq!(task.state(), TaskState::Queued, "{task:?}");
-    assert!(task.result.is_none() && task.attempt_id.is_none());
+    let run = f.store.get_run(&first.run_id).await.unwrap();
+    assert_eq!(run.state(), RunState::Queued, "{run:?}");
+    assert!(run.result.is_none() && run.attempt_id.is_none());
     let later = f.submit("worker", "allowed", "later").await;
     assert!(f.interrupted_items().await.is_empty());
     f.at(4_999);
@@ -247,14 +247,14 @@ async fn contract(url: &str) {
         f.claim("during-backoff", HarnessKind::Unspecified)
             .await
             .is_none(),
-        "neither the redelivered Task nor the later one is claimable before 5 s"
+        "neither the redelivered Run nor the later one is claimable before 5 s"
     );
     f.at(5_000);
     let second = f
         .claim("redelivered", HarnessKind::Unspecified)
         .await
         .unwrap();
-    assert_eq!(second.task.as_ref().unwrap().task_id, first.task_id);
+    assert_eq!(second.run.as_ref().unwrap().run_id, first.run_id);
     assert_ne!(second.attempt_id, first.attempt_id);
     let redelivery = second.redelivery.clone().unwrap();
     assert_eq!(redelivery.interrupted_attempts, 1);
@@ -268,7 +268,7 @@ async fn contract(url: &str) {
         Some(redelivery)
     );
     let second = f.start(&second).await;
-    f.say(&second, 1, "Still on it.", TaskEventKind::Message)
+    f.say(&second, 1, "Still on it.", RunEventKind::Message)
         .await;
 
     // The second redelivery waits 30 s.
@@ -284,7 +284,7 @@ async fn contract(url: &str) {
         .claim("redelivered-again", HarnessKind::Unspecified)
         .await
         .unwrap();
-    assert_eq!(third.task.as_ref().unwrap().task_id, first.task_id);
+    assert_eq!(third.run.as_ref().unwrap().run_id, first.run_id);
     assert!(third.attempt_id != first.attempt_id && third.attempt_id != second.attempt_id);
     let redelivery = third.redelivery.clone().unwrap();
     assert_eq!(redelivery.interrupted_attempts, 2);
@@ -293,13 +293,13 @@ async fn contract(url: &str) {
         ["Looking into it.", "Still on it."]
     );
 
-    // The cap: a third interrupted Attempt fails the Task, with one Inbox item.
+    // The cap: a third interrupted Attempt fails the Run, with one Inbox item.
     let third = f.start(&third).await;
-    f.refused(&third, "worker", "it had already run 3 Task Attempts")
+    f.refused(&third, "worker", "it had already run 3 Attempts")
         .await;
-    // The later Task of the Session runs now, and is no redelivery.
+    // The later Run of the Session runs now, and is no redelivery.
     let next = f.claim("later", HarnessKind::Unspecified).await.unwrap();
-    assert_eq!(next.task.as_ref().unwrap().task_id, later);
+    assert_eq!(next.run.as_ref().unwrap().run_id, later);
     assert!(next.redelivery.is_none());
     f.reclaim(&f.start(&next).await).await;
 
@@ -330,8 +330,8 @@ async fn contract(url: &str) {
         .running("worker", "delivery", HarnessKind::Unspecified)
         .await;
     f.insert(
-        "INSERT INTO supertag_v2_workspace_deliveries (attempt_id, task_id, reference) VALUES ($1, $2, 'reference')",
-        &[&delivery.attempt_id, &delivery.task_id],
+        "INSERT INTO supertag_v2_workspace_deliveries (attempt_id, run_id, reference) VALUES ($1, $2, 'reference')",
+        &[&delivery.attempt_id, &delivery.run_id],
     )
     .await;
     f.refused(
@@ -346,8 +346,8 @@ async fn contract(url: &str) {
         .running("worker", "artifact", HarnessKind::Unspecified)
         .await;
     f.insert(
-        "INSERT INTO supertag_v2_artifact_captures (artifact_id, attempt_id, task_id, operation_id, request_digest, payload) VALUES ('artifact-1', $1, $2, 'capture', 'digest', 'payload')",
-        &[&artifact.attempt_id, &artifact.task_id],
+        "INSERT INTO supertag_v2_artifact_captures (artifact_id, attempt_id, run_id, operation_id, request_digest, payload) VALUES ('artifact-1', $1, $2, 'capture', 'digest', 'payload')",
+        &[&artifact.attempt_id, &artifact.run_id],
     )
     .await;
     f.refused(&artifact, "worker", "it published an artifact")
@@ -358,8 +358,8 @@ async fn contract(url: &str) {
         .running("worker", "approved", HarnessKind::Unspecified)
         .await;
     f.insert(
-        "INSERT INTO supertag_v2_approvals (approval_id, attempt_id, task_id, tag_id, session_id, action, resource, canonical_arguments_json, arguments_digest, rule_digest, summary, operator_ids, state, requested_at_ms, requested_order) VALUES ('approval-1', $1, $2, 'worker', 'approved', 'workstream:post', 'engineering', '{}', 'digest', 'rule', 'Post', '[]', 2, 0, 900000000)",
-        &[&approved.attempt_id, &approved.task_id],
+        "INSERT INTO supertag_v2_approvals (approval_id, attempt_id, run_id, tag_id, session_id, action, resource, canonical_arguments_json, arguments_digest, rule_digest, summary, operator_ids, state, requested_at_ms, requested_order) VALUES ('approval-1', $1, $2, 'worker', 'approved', 'workstream:post', 'engineering', '{}', 'digest', 'rule', 'Post', '[]', 2, 0, 900000000)",
+        &[&approved.attempt_id, &approved.run_id],
     )
     .await;
     f.insert(
@@ -380,7 +380,7 @@ async fn contract(url: &str) {
         "it could run commands with network access outside a sandbox",
     )
     .await;
-    // Codex runs them in its own sandbox, without network unless the Task has web:fetch.
+    // Codex runs them in its own sandbox, without network unless the Run has web:fetch.
     let sandboxed = f.running("runner", "sandboxed", HarnessKind::Codex).await;
     assert_eq!(f.reclaim(&sandboxed).await, AttemptDecision::Retry);
     let online = f.running("fetcher", "online", HarnessKind::Codex).await;
@@ -398,15 +398,15 @@ async fn contract(url: &str) {
     assert!(f.interrupted_items().await.is_empty());
 
     // Live input (stage 2): a message on its way to the lost Attempt, or one it may have read, is
-    // covered by the redelivery of the same Task and given to its next Attempt once; one it was
-    // never given falls back to its own turn. A Task that is not run again leaves its uncertain
+    // covered by the redelivery of the same Run and given to its next Attempt once; one it was
+    // never given falls back to its own turn. A Run that is not run again leaves its uncertain
     // input for the operator.
-    for leftover in [&later, &sandboxed.task_id] {
-        f.store.cancel_task(leftover).await.unwrap();
+    for leftover in [&later, &sandboxed.run_id] {
+        f.store.cancel_run(leftover).await.unwrap();
     }
     let t0 = 5_000 + 30_000 + 7 * 24 * 60 * 60 * 1000;
-    let queue = |task: &InspectAttemptRequest, operation: &str| QueueInputRequest {
-        task_id: task.task_id.clone(),
+    let queue = |run: &InspectAttemptRequest, operation: &str| QueueInputRequest {
+        run_id: run.run_id.clone(),
         operation_id: operation.into(),
         text: format!("Also {operation}"),
     };
@@ -427,15 +427,15 @@ async fn contract(url: &str) {
     assert_eq!(f.reclaim(&live).await, AttemptDecision::Retry);
     let settled = f.store.get_input(&in_flight.input_id).await.unwrap();
     assert_eq!(settled.state(), LiveInputState::Accepted);
-    assert_eq!(settled.task_id, live.task_id);
+    assert_eq!(settled.run_id, live.run_id);
     assert_eq!(
         f.store
-            .get_task(&in_flight.follower_task_id)
+            .get_run(&in_flight.follower_run_id)
             .await
             .unwrap()
             .state(),
-        TaskState::Succeeded,
-        "the redelivered Task answers it"
+        RunState::Succeeded,
+        "the redelivered Run answers it"
     );
     assert_eq!(
         f.store
@@ -447,11 +447,11 @@ async fn contract(url: &str) {
     );
     assert_eq!(
         f.store
-            .get_task(&never_given.follower_task_id)
+            .get_run(&never_given.follower_run_id)
             .await
             .unwrap()
             .state(),
-        TaskState::Queued,
+        RunState::Queued,
         "a message the lost Attempt never had keeps its own turn"
     );
     f.at(t0 + 5_000);
@@ -459,15 +459,15 @@ async fn contract(url: &str) {
         .claim("live-redelivered", HarnessKind::Unspecified)
         .await
         .unwrap();
-    assert_eq!(next_attempt.task.as_ref().unwrap().task_id, live.task_id);
+    assert_eq!(next_attempt.run.as_ref().unwrap().run_id, live.run_id);
     let joined: Vec<_> = next_attempt
         .joined
         .iter()
-        .map(|message| (message.task_id.clone(), message.text.clone()))
+        .map(|message| (message.run_id.clone(), message.text.clone()))
         .collect();
     assert_eq!(
         joined,
-        [(in_flight.follower_task_id.clone(), "Also in-flight".into())]
+        [(in_flight.follower_run_id.clone(), "Also in-flight".into())]
     );
     // A replayed claim presents the same message, once.
     assert_eq!(
@@ -511,17 +511,14 @@ async fn contract(url: &str) {
         .claim("uncertain-redelivered", HarnessKind::Unspecified)
         .await
         .unwrap();
-    assert_eq!(
-        redelivered.task.as_ref().unwrap().task_id,
-        uncertain.task_id
-    );
+    assert_eq!(redelivered.run.as_ref().unwrap().run_id, uncertain.run_id);
     assert_eq!(
         redelivered
             .joined
             .iter()
-            .map(|message| message.task_id.as_str())
+            .map(|message| message.run_id.as_str())
             .collect::<Vec<_>>(),
-        [unknown.follower_task_id.as_str()]
+        [unknown.follower_run_id.as_str()]
     );
     let redelivered = f.start(&redelivered).await;
 
@@ -569,14 +566,14 @@ async fn contract(url: &str) {
     );
     assert_eq!(
         f.store
-            .get_task(&doubtful.follower_task_id)
+            .get_run(&doubtful.follower_run_id)
             .await
             .unwrap()
             .state(),
-        TaskState::Queued
+        RunState::Queued
     );
     for attempt in [&next_attempt, &redelivered] {
-        f.store.cancel_task(&attempt.task_id).await.unwrap();
+        f.store.cancel_run(&attempt.run_id).await.unwrap();
     }
     f.pool.close().await;
     f.store.close().await;

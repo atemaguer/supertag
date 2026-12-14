@@ -139,7 +139,7 @@ export function jsonResult(ran: Ran): Record<string, unknown> | null {
 
 /** How long `supertag up` may take to report its services ready. */
 const UP_LIMIT_MS = 180_000;
-/** How long `supertag down` may take: it waits up to five minutes for running Task Attempts. */
+/** How long `supertag down` may take: it waits up to five minutes for running Attempts. */
 const DOWN_LIMIT_MS = 360_000;
 
 /** Whether to start the local services: SuperTag is set up in the state directory, but stopped. */

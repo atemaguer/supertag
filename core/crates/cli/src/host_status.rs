@@ -10,9 +10,9 @@ use crate::{Connection, connect_operator, request};
 
 #[derive(Subcommand)]
 pub enum HostCommand {
-    /// Stop assigning new Tasks while the Worker Host finishes current work.
+    /// Stop assigning new Runs while the Worker Host finishes current work.
     Drain { host_id: String },
-    /// Assign new Tasks to the Worker Host again.
+    /// Assign new Runs to the Worker Host again.
     Resume { host_id: String },
     /// Bind an enrolled Worker Host to more Tags without enrolling it again. A personal Tag runs
     /// only on hosts bound to it, even a host for every Tag.
@@ -30,7 +30,7 @@ pub enum HostCommand {
         #[arg(long)]
         operation_id: Option<String>,
     },
-    /// Remove Tags from a Worker Host's bindings. It claims no new Task of them; Task Attempts
+    /// Remove Tags from a Worker Host's bindings. It claims no new Run of them; Attempts
     /// it already holds run to the end.
     Unbind {
         host_id: String,

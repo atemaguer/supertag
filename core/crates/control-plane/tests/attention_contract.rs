@@ -30,31 +30,31 @@ async fn open(url: &str, clock: &Arc<AtomicI64>) -> Store {
         .unwrap()
 }
 
-/// Claims and starts the next queued Task.
-async fn next(store: &Store, host: &HostAuthority) -> (Task, InspectAttemptRequest) {
+/// Claims and starts the next queued Run.
+async fn next(store: &Store, host: &HostAuthority) -> (Run, InspectAttemptRequest) {
     let claim = store
-        .claim_task(host, &Uuid::new_v4().to_string())
+        .claim_run(host, &Uuid::new_v4().to_string())
         .await
         .unwrap()
-        .expect("a queued Task");
-    let task = claim.task.unwrap();
+        .expect("a queued Run");
+    let run = claim.run.unwrap();
     let identity = InspectAttemptRequest {
-        task_id: task.task_id.clone(),
+        run_id: run.run_id.clone(),
         attempt_id: claim.attempt_id,
         lease_token: claim.lease_token,
     };
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: identity.task_id.clone(),
+            &StartRunRequest {
+                run_id: identity.run_id.clone(),
                 attempt_id: identity.attempt_id.clone(),
                 lease_token: identity.lease_token.clone(),
             },
         )
         .await
         .unwrap();
-    (task, identity)
+    (run, identity)
 }
 
 async fn finish(
@@ -63,12 +63,12 @@ async fn finish(
     identity: &InspectAttemptRequest,
     result: &str,
     quiet: bool,
-) -> Task {
+) -> Run {
     store
-        .finish_task(
+        .finish_run(
             host,
-            &FinishTaskRequest {
-                task_id: identity.task_id.clone(),
+            &FinishRunRequest {
+                run_id: identity.run_id.clone(),
                 attempt_id: identity.attempt_id.clone(),
                 lease_token: identity.lease_token.clone(),
                 result: result.into(),
@@ -121,7 +121,7 @@ async fn shown(store: &Store) -> Vec<String> {
         .unwrap()
         .messages
         .into_iter()
-        .map(|message| message.task.unwrap().task_id)
+        .map(|message| message.run.unwrap().run_id)
         .collect()
 }
 
@@ -196,7 +196,7 @@ async fn conversation_fires(store: &Store, host: &HostAuthority, clock: &Arc<Ato
         .await
         .unwrap();
 
-    // A check that finds nothing stays quiet: no message, no unread, but its Task is recorded.
+    // A check that finds nothing stays quiet: no message, no unread, but its Run is recorded.
     clock.store(NOW + HOUR, Ordering::SeqCst);
     assert_eq!(store.sweep_schedules().await.unwrap(), 1);
     let (fired, turn) = next(store, host).await;
@@ -223,11 +223,11 @@ async fn conversation_fires(store: &Store, host: &HostAuthority, clock: &Arc<Ato
         .unwrap()
         .messages
         .into_iter()
-        .find(|message| message.task.as_ref().unwrap().task_id == fired.task_id)
+        .find(|message| message.run.as_ref().unwrap().run_id == fired.run_id)
         .expect("the running turn");
     let quiet = finish(store, host, &turn, "", true).await;
-    assert!(quiet.quiet && quiet.state() == TaskState::Succeeded);
-    assert!(!shown(store).await.contains(&quiet.task_id));
+    assert!(quiet.quiet && quiet.state() == RunState::Succeeded);
+    assert!(!shown(store).await.contains(&quiet.run_id));
     let listed = conversation(store).await;
     assert_eq!(listed.unread_count, 0);
     assert_eq!(listed.latest_order, hello.order);
@@ -242,7 +242,7 @@ async fn conversation_fires(store: &Store, host: &HostAuthority, clock: &Arc<Ato
                 limit: 50,
                 after: running.order,
                 conversation_id: listed.conversation_id.clone(),
-                refresh_task_ids: vec![quiet.task_id.clone()],
+                refresh_run_ids: vec![quiet.run_id.clone()],
                 ..Default::default()
             },
         )
@@ -252,16 +252,16 @@ async fn conversation_fires(store: &Store, host: &HostAuthority, clock: &Arc<Ato
     let refreshed: Vec<_> = refreshed
         .messages
         .iter()
-        .filter_map(|message| message.task.as_ref())
+        .filter_map(|message| message.run.as_ref())
         .collect();
     assert_eq!(refreshed.len(), 1);
-    assert!(refreshed[0].quiet && refreshed[0].task_id == quiet.task_id);
+    assert!(refreshed[0].quiet && refreshed[0].run_id == quiet.run_id);
     // The Schedule still records the turn it ran.
     let read = store
         .get_schedule(ALICE, &schedule.schedule_id)
         .await
         .unwrap();
-    assert_eq!(read.last_task_id.as_deref(), Some(quiet.task_id.as_str()));
+    assert_eq!(read.last_run_id.as_deref(), Some(quiet.run_id.as_str()));
     assert_eq!(counts(&attention(store).await), (0, 0, 0, 1));
 
     // A check that finds something posts, and the next fire's prompt says how the last went.
@@ -277,7 +277,7 @@ async fn conversation_fires(store: &Store, host: &HostAuthority, clock: &Arc<Ato
     );
     let posted = finish(store, host, &turn, "CI is red on main", false).await;
     assert!(!posted.quiet);
-    assert!(shown(store).await.contains(&posted.task_id));
+    assert!(shown(store).await.contains(&posted.run_id));
     let listed = conversation(store).await;
     assert_eq!(
         (listed.unread_count, listed.preview.as_str()),
@@ -348,8 +348,8 @@ async fn surface_fires(store: &Store, host: &HostAuthority, clock: &Arc<AtomicI6
         )
         .await
         .unwrap();
-    let (task, turn) = next(store, host).await;
-    assert_eq!(task.task_id, accepted.task_id);
+    let (run, turn) = next(store, host).await;
+    assert_eq!(run.run_id, accepted.run_id);
     store
         .create_attempt_schedule(
             &supertag_control_plane::AttemptAccess::new(host, &turn),

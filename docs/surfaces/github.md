@@ -7,7 +7,7 @@ when you need installation identity and manage its infrastructure.
 
 A **collaboration surface** links SuperTag to an
 external work tool. The **Gateway** is the SuperTag service that
-receives GitHub webhooks and posts replies. Each mention becomes a **Task**, one request accepted for a Tag. See the
+receives GitHub webhooks and posts replies. Each mention becomes a **Run**, one request accepted for a Tag. See the
 [glossary](../reference/glossary.md) for other terms.
 
 ## Before you start
@@ -94,7 +94,7 @@ Mention `@supertag` in an issue in the added repository. The Tag replies as the 
 
 ## Rules
 
-- A repository without a Tag fails before the Control Plane accepts a Task.
+- A repository without a Tag fails before the Control Plane accepts a Run.
 - A pull request event starts no work when the pull request is merged or closed. A merged pull
   request that a Workspace's [review landing](../guides/workspaces.md#review-changes-in-github-pull-requests)
   opened closes the Work Session that opened it.

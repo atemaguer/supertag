@@ -61,7 +61,7 @@ pub struct UpdateArgs {
     /// instance. If it fails, nothing changes.
     #[arg(long, value_name = "COMMAND", conflicts_with = "check")]
     verify: Option<String>,
-    /// When Task Attempts are running, wait for them to finish and then restart the local
+    /// When Attempts are running, wait for them to finish and then restart the local
     /// services, instead of leaving them on the previous release.
     #[arg(long, conflicts_with = "check")]
     wait: bool,
@@ -794,7 +794,7 @@ fn switch_link(command: &Path, target: &Path, version: &str) -> Result<()> {
     Ok(())
 }
 
-/// Restart the local services on the installed release when they run another and no Task
+/// Restart the local services on the installed release when they run another and no
 /// Attempt is running; otherwise say what to run later.
 async fn restart(
     state_directory: Option<PathBuf>,
@@ -847,7 +847,7 @@ async fn restart(
     let waited = if wait {
         wait_for_attempts(&state, |attempts| {
             format!(
-                "Task Attempts are running ({attempts}); the local services restart on SuperTag {installed} when they finish."
+                "Attempts are running ({attempts}); the local services restart on SuperTag {installed} when they finish."
             )
         })
         .await
@@ -855,7 +855,7 @@ async fn restart(
         attempts_running(&state).await.map(|attempts| {
             if attempts > 0 {
                 outln!(
-                    "Task Attempts are running ({attempts}), so the local services keep running SuperTag {running}. When they finish, run {later} to restart them on {installed}."
+                    "Attempts are running ({attempts}), so the local services keep running SuperTag {running}. When they finish, run {later} to restart them on {installed}."
                 );
             }
             attempts == 0
@@ -864,7 +864,7 @@ async fn restart(
     match waited {
         Err(error) => {
             outln!(
-                "Could not check for running Task Attempts ({}), so the local services keep running SuperTag {running}. Run {later} to restart them on {installed}.",
+                "Could not check for running Attempts ({}), so the local services keep running SuperTag {running}. Run {later} to restart them on {installed}.",
                 crate::terminal::text(&format!("{error:#}"))
             );
             Ok(())
@@ -876,7 +876,7 @@ async fn restart(
     }
 }
 
-/// Wait until no Task Attempt runs on the local services in `state`, saying once what it waits
+/// Wait until no Attempt runs on the local services in `state`, saying once what it waits
 /// for. `supertag update --wait` and `supertag up` onto a newer build restart only after it.
 /// Returns `true` when none runs.
 pub(crate) async fn wait_for_attempts(
@@ -897,7 +897,7 @@ pub(crate) async fn wait_for_attempts(
     }
 }
 
-/// Running Task Attempts as the Control Plane counts them, or from the hosts' journals when it
+/// Running Attempts as the Control Plane counts them, or from the hosts' journals when it
 /// cannot answer this CLI, as a Control Plane from another protocol cannot.
 async fn attempts_running(state: &Path) -> Result<u64> {
     match running_attempts(state).await {
@@ -1053,7 +1053,7 @@ fn restore_database(state: &Path, backup: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Task Attempts running on this machine's Worker Hosts: those serving the local Control Plane as
+/// Attempts running on this machine's Worker Hosts: those serving the local Control Plane as
 /// it counts them, plus, from their journals, those serving another Control Plane, which the
 /// local one does not see.
 async fn running_attempts(state: &Path) -> Result<u64> {
@@ -1064,7 +1064,7 @@ async fn running_attempts(state: &Path) -> Result<u64> {
         + journal_attempts(state, Some(&local.url))?)
 }
 
-/// Task Attempts the local Control Plane counts on its Worker Hosts.
+/// Attempts the local Control Plane counts on its Worker Hosts.
 async fn local_attempts(url: String, token: String) -> Result<u64> {
     let endpoint = crate::network::endpoint(url).await?;
     let mut client = OperatorClient::new(crate::network::operator_channel(&endpoint).await?);
@@ -1095,7 +1095,7 @@ async fn local_attempts(url: String, token: String) -> Result<u64> {
     Ok(total)
 }
 
-/// Task Attempts the local hosts' journals hold: each Worker slot keeps `attempt.json` while it
+/// Attempts the local hosts' journals hold: each Worker slot keeps `attempt.json` while it
 /// runs one (and `claim.json` while it waits for work). With `local`, only hosts enrolled with
 /// another Control Plane count: the local one counts its own hosts itself, which take its
 /// credentials without an enrollment or enroll with it. Journals alone are not used for them
@@ -1121,7 +1121,7 @@ fn journal_attempts(state: &Path, local: Option<&str>) -> Result<u64> {
     Ok(total)
 }
 
-/// Task Attempts one Worker Host's slot journal records as running.
+/// Attempts one Worker Host's slot journal records as running.
 pub(crate) fn host_journal_attempts(host: &Path) -> Result<u64> {
     let mut total = 0;
     let slots = match fs::read_dir(host.join("slots")) {

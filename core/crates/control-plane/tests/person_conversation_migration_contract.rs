@@ -143,7 +143,7 @@ async fn contract(url: String) {
 
     // Every turn, in the order the conversation showed it; the Tag sends fires and reports.
     let messages: Vec<(i64, String, i64, String, String, i64)> = sqlx::query(
-        "SELECT seq,task_id,sender_kind,sender_id,text,created_at_ms FROM supertag_v2_messages
+        "SELECT seq,run_id,sender_kind,sender_id,text,created_at_ms FROM supertag_v2_messages
          WHERE conversation_id=$1 ORDER BY seq",
     )
     .bind(&alice)
@@ -154,7 +154,7 @@ async fn contract(url: String) {
     .map(|row| {
         (
             row.get("seq"),
-            row.get("task_id"),
+            row.get("run_id"),
             row.get("sender_kind"),
             row.get("sender_id"),
             row.get("text"),
@@ -214,7 +214,7 @@ async fn contract(url: String) {
     assert_eq!(sessions[1], ("conversation/b".into(), alice.clone()));
     assert_eq!(sessions[2].1, conversations[1].0);
     let post: Option<i64> = sqlx::query_scalar(
-        "SELECT conversation_seq FROM supertag_v2_proactive_posts WHERE task_id='t2'",
+        "SELECT conversation_seq FROM supertag_v2_proactive_posts WHERE run_id='t2'",
     )
     .fetch_one(&pool)
     .await
@@ -242,12 +242,7 @@ async fn contract(url: String) {
     let shown: Vec<_> = page
         .messages
         .iter()
-        .map(|message| {
-            (
-                message.task.as_ref().unwrap().task_id.as_str(),
-                message.order,
-            )
-        })
+        .map(|message| (message.run.as_ref().unwrap().run_id.as_str(), message.order))
         .collect();
     assert_eq!(shown, [("t4", 4), ("t3", 3), ("t2", 2), ("t1", 1)]);
     assert_eq!(
@@ -302,7 +297,7 @@ async fn contract(url: String) {
         )
         .await
         .unwrap();
-    assert_eq!(replay.task.unwrap().task_id, "t1");
+    assert_eq!(replay.run.unwrap().run_id, "t1");
     assert_eq!(replay.order, 1);
     assert!(
         store
@@ -368,14 +363,14 @@ async fn contract(url: String) {
         .await
         .unwrap();
     assert_eq!(next.order, 5);
-    let next_task = next.task.unwrap();
-    assert_eq!(next_task.session_id, "conversation/a");
+    let next_run = next.run.unwrap();
+    assert_eq!(next_run.session_id, "conversation/a");
     let announced: Vec<(i64, String)> = sqlx::query(
         "SELECT kind,owner FROM supertag_v2_watch_notices WHERE position>$1 AND resource_id=$2
          ORDER BY position",
     )
     .bind(mark)
-    .bind(&next_task.task_id)
+    .bind(&next_run.run_id)
     .fetch_all(&pool)
     .await
     .unwrap()

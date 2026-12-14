@@ -6,7 +6,7 @@ package supertag.runtime.v2;
 // Worker-managed effect receipts. A harness that performs an external write itself names the
 // intended effect with a stable idempotency key, begins a receipt before calling the provider,
 // and completes or fails it afterwards. Receipts are durable in the Control Plane and scoped to
-// the Tag, so a later Attempt or Task of that Tag replays a completed result instead of calling
+// the Tag, so a later Attempt or Run of that Tag replays a completed result instead of calling
 // the provider again. A receipt that was begun but never settled is in doubt: SuperTag never
 // acquires it again, and the integration must reconcile it with the provider and settle it.
 // While the Attempt that began it is still running, the receipt is in flight instead and only
@@ -53,8 +53,8 @@ message EffectReceipt {
   string result_json = 5;
   // Set when failed.
   string error = 6;
-  // The Task and Attempt that last began the effect.
-  string task_id = 7;
+  // The Run and Attempt that last began the effect.
+  string run_id = 7;
   string attempt_id = 8;
   int64 started_at_ms = 9;
   optional int64 settled_at_ms = 10;

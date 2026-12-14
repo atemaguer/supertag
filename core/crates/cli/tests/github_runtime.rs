@@ -30,8 +30,8 @@ use sha2::Sha256;
 use supertag_protocol::{
     authenticated_request,
     v2::{
-        AcceptGithubEventRequest, GetTaskRequest, GithubEventAction, GithubEventKind,
-        PutTagRequest, ReplyState, Task, TaskState, connector_client::ConnectorClient,
+        AcceptGithubEventRequest, GetRunRequest, GithubEventAction, GithubEventKind, PutTagRequest,
+        ReplyState, Run, RunState, connector_client::ConnectorClient,
         operator_client::OperatorClient,
     },
 };
@@ -293,9 +293,9 @@ async fn mock_request(stream: &mut TcpStream) -> Result<Value> {
     Ok(request.body)
 }
 
-async fn task_count(database: &str) -> Result<i64> {
+async fn run_count(database: &str) -> Result<i64> {
     let mut connection = database::connect(database).await?;
-    Ok(sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_tasks")
+    Ok(sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_runs")
         .fetch_one(&mut connection)
         .await?)
 }
@@ -429,7 +429,7 @@ async fn receipt(
     credentials: &Credentials,
     id: &str,
     payload: &Value,
-) -> Result<Task> {
+) -> Result<Run> {
     ConnectorClient::new(protocol::dial(private.to_owned()).await?)
         .accept_github_event(credentials.connector(AcceptGithubEventRequest {
             account_id: format!("github/{ACCOUNT}"),
@@ -450,7 +450,7 @@ async fn receipt(
         })?)
         .await?
         .into_inner()
-        .task
+        .run
         .context("GitHub event was not accepted")
 }
 async fn put_tag(public: &str, credentials: &Credentials) -> Result<()> {
@@ -481,7 +481,7 @@ async fn execute(
     credentials: &Credentials,
     directory: &Path,
     public: &str,
-    task: &Task,
+    run: &Run,
 ) -> Result<()> {
     let mut command = credentials.command(&[
         "worklet",
@@ -497,22 +497,22 @@ async fn execute(
         .success()
         .await?;
     let completed = OperatorClient::new(protocol::dial(public.to_owned()).await?)
-        .get_task(credentials.operator(GetTaskRequest {
-            task_id: task.task_id.clone(),
+        .get_run(credentials.operator(GetRunRequest {
+            run_id: run.run_id.clone(),
         })?)
         .await?
         .into_inner();
-    assert_eq!(completed.state(), TaskState::Succeeded);
+    assert_eq!(completed.state(), RunState::Succeeded);
     Ok(())
 }
-async fn settled(database: &str, task: &Task, expected: ReplyState) -> Result<Option<String>> {
+async fn settled(database: &str, run: &Run, expected: ReplyState) -> Result<Option<String>> {
     let mut connection = database::connect(database).await?;
     let deadline = Instant::now() + WAIT;
     loop {
         let row: Option<(i64, Option<String>)> = sqlx::query_as(
-            "SELECT state,provider_receipt FROM supertag_v2_replies WHERE task_id=$1",
+            "SELECT state,provider_receipt FROM supertag_v2_replies WHERE run_id=$1",
         )
-        .bind(&task.task_id)
+        .bind(&run.run_id)
         .fetch_optional(&mut connection)
         .await?;
         if let Some((state, receipt)) = row
@@ -587,7 +587,7 @@ async fn concurrent_github_gateways_deduplicate_and_replay_saved_receipt_after_r
         signed(&http, "wrong-repository", &wrong).await?,
         reqwest::StatusCode::FORBIDDEN
     );
-    assert_eq!(task_count(&database).await?, 0);
+    assert_eq!(run_count(&database).await?, 0);
     let input = payload();
     let (left, right) = tokio::join!(
         signed(&http, "delivery-one", &input),
@@ -595,9 +595,9 @@ async fn concurrent_github_gateways_deduplicate_and_replay_saved_receipt_after_r
     );
     assert_eq!(left?, reqwest::StatusCode::ACCEPTED);
     assert_eq!(right?, reqwest::StatusCode::ACCEPTED);
-    let task = receipt(&private, &credentials, "delivery-one", &input).await?;
-    assert_eq!(task_count(&database).await?, 1);
-    execute(&credentials, directory.path(), &public, &task).await?;
+    let run = receipt(&private, &credentials, "delivery-one", &input).await?;
+    assert_eq!(run_count(&database).await?, 1);
+    execute(&credentials, directory.path(), &public, &run).await?;
     mock.wait_for(1).await?;
     cp.stop().await?;
     mock.responses.add_permits(1);
@@ -613,7 +613,7 @@ async fn concurrent_github_gateways_deduplicate_and_replay_saved_receipt_after_r
     let (mut second, _, second_http) =
         gateway(&credentials, directory.path(), &private, "second", &mock).await?;
     assert_eq!(
-        settled(&database, &task, ReplyState::Delivered)
+        settled(&database, &run, ReplyState::Delivered)
             .await?
             .as_deref(),
         Some("12345")
@@ -636,10 +636,10 @@ async fn concurrent_github_gateways_deduplicate_and_replay_saved_receipt_after_r
     assert_eq!(
         receipt(&private, &credentials, "delivery-edit", &changed)
             .await?
-            .task_id,
-        task.task_id
+            .run_id,
+        run.run_id
     );
-    assert_eq!(task_count(&database).await?, 1);
+    assert_eq!(run_count(&database).await?, 1);
     assert_eq!(
         mock.requests.lock().await.len(),
         1,
@@ -666,23 +666,20 @@ async fn github_post_interrupted_after_provider_acceptance_stays_uncertain_after
         signed(&http, "delivery-one", &input).await?,
         reqwest::StatusCode::ACCEPTED
     );
-    let task = receipt(&private, &credentials, "delivery-one", &input).await?;
-    execute(&credentials, directory.path(), &public, &task).await?;
+    let run = receipt(&private, &credentials, "delivery-one", &input).await?;
+    execute(&credentials, directory.path(), &public, &run).await?;
     mock.wait_for(1).await?;
     saved_stage(directory.path(), &["gateway"], "sending").await?;
     gateway_process.crash()?;
     let (mut restarted, _, http) =
         gateway(&credentials, directory.path(), &private, "gateway", &mock).await?;
-    assert_eq!(
-        settled(&database, &task, ReplyState::Uncertain).await?,
-        None
-    );
+    assert_eq!(settled(&database, &run, ReplyState::Uncertain).await?, None);
     mock.responses.add_permits(1);
     assert_eq!(
         signed(&http, "delivery-one", &input).await?,
         reqwest::StatusCode::ACCEPTED
     );
-    assert_eq!(task_count(&database).await?, 1);
+    assert_eq!(run_count(&database).await?, 1);
     assert_eq!(mock.requests.lock().await.len(), 1);
     restarted.stop().await?;
     cp.stop().await?;
@@ -912,7 +909,7 @@ async fn github_app_cli_authenticates_signed_pr_discussion_and_reuses_scoped_tok
         signed(http, "wrong-installation", &input).await?,
         reqwest::StatusCode::FORBIDDEN
     );
-    assert_eq!(task_count(&database).await?, 0);
+    assert_eq!(run_count(&database).await?, 0);
     input["installation"] = json!({"id":88});
     assert_eq!(
         signed(http, "app-delivery-one", &input).await?,

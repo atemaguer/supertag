@@ -1,6 +1,6 @@
-//! The Task execution report's threshold and cleanup classifications, and the host's redacted
-//! cleanup failure reasons (TypeScript `packages/control-plane/task-execution-report.test.ts`,
-//! `tests/task-execution-report-recovery.test.ts`, and the second case of
+//! The Run execution report's threshold and cleanup classifications, and the host's redacted
+//! cleanup failure reasons (TypeScript `packages/control-plane/run-execution-report.test.ts`,
+//! `tests/run-execution-report-recovery.test.ts`, and the second case of
 //! `tests/durable-cleanup-unknown.test.ts`), on SQLite and PostgreSQL.
 mod support;
 
@@ -13,10 +13,10 @@ use sqlx::{Connection, Executor};
 use supertag_control_plane::{HostAuthority, Store, StoreError};
 use supertag_protocol::v2::{
     AppliedExecutionLimits, AttemptCleanup, AttemptDecision, ExecutionLimitEnforcement,
-    ExecutionLimitOutcome, ExecutionLimits, ExecutionThreshold, FinishTaskRequest,
+    ExecutionLimitOutcome, ExecutionLimits, ExecutionThreshold, FinishRunRequest,
     InspectAttemptRequest, NativeTokenUsage, ProjectSignal, ReportAppliedLimitsRequest,
-    ReportAttemptUsageRequest, ReportCleanupFailureRequest, ResolveAttemptRequest,
-    StartTaskRequest, SubmitTaskRequest, Task, TaskExecutionReport, TaskState,
+    ReportAttemptUsageRequest, ReportCleanupFailureRequest, ResolveAttemptRequest, Run,
+    RunExecutionReport, RunState, StartRunRequest, SubmitRunRequest,
 };
 use uuid::Uuid;
 
@@ -27,9 +27,9 @@ const LEASE: i64 = 30_000;
 
 async fn submit(store: &Store, operation: &str, limit: Option<u64>) -> String {
     store
-        .submit_task(
+        .submit_run(
             "operator:alice",
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 execution_limits: limit.map(|limit| ExecutionLimits {
                     max_reported_tokens: Some(limit),
                     ..Default::default()
@@ -43,21 +43,21 @@ async fn submit(store: &Store, operation: &str, limit: Option<u64>) -> String {
         )
         .await
         .unwrap()
-        .task_id
+        .run_id
 }
 
 async fn start(store: &Store, host: &HostAuthority, operation: &str) -> InspectAttemptRequest {
-    let claim = store.claim_task(host, operation).await.unwrap().unwrap();
+    let claim = store.claim_run(host, operation).await.unwrap().unwrap();
     let attempt = InspectAttemptRequest {
-        task_id: claim.task.as_ref().unwrap().task_id.clone(),
+        run_id: claim.run.as_ref().unwrap().run_id.clone(),
         attempt_id: claim.attempt_id.clone(),
         lease_token: claim.lease_token.clone(),
     };
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -112,10 +112,10 @@ async fn used(
 
 async fn finish(store: &Store, host: &HostAuthority, attempt: &InspectAttemptRequest) {
     store
-        .finish_task(
+        .finish_run(
             host,
-            &FinishTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &FinishRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
                 result: "Done".into(),
@@ -135,10 +135,10 @@ fn failure(attempt: &InspectAttemptRequest, reasons: &[&str]) -> ReportCleanupFa
     }
 }
 
-async fn report(store: &Store, task_id: &str) -> (Task, TaskExecutionReport) {
-    let task = store.get_task(task_id).await.unwrap();
-    let report = store.task_execution_report(&task, OPERATOR).await.unwrap();
-    (task, report)
+async fn report(store: &Store, run_id: &str) -> (Run, RunExecutionReport) {
+    let run = store.get_run(run_id).await.unwrap();
+    let report = store.run_execution_report(&run, OPERATOR).await.unwrap();
+    (run, report)
 }
 
 async fn execution_report_contract(url: &str) {
@@ -195,8 +195,8 @@ async fn execution_report_contract(url: &str) {
         AttemptCleanup::Unknown
     );
     finish(&store, &host, &attempt).await;
-    let (task, within) = report(&store, &second).await;
-    assert_eq!(task.state(), TaskState::Succeeded);
+    let (run, within) = report(&store, &second).await;
+    assert_eq!(run.state(), RunState::Succeeded);
     assert_eq!(within.limit_outcome(), ExecutionLimitOutcome::WithinLimits);
     assert_eq!(within.max_reported_tokens(), ExecutionThreshold::NotReached);
     assert!(within.complete && within.usage_complete == Some(true));
@@ -279,8 +279,8 @@ async fn execution_report_contract(url: &str) {
         )
         .await
         .unwrap();
-    let (task, uncertain) = report(&store, &third).await;
-    assert_eq!(task.state(), TaskState::Uncertain);
+    let (run, uncertain) = report(&store, &third).await;
+    assert_eq!(run.state(), RunState::Uncertain);
     assert_eq!(uncertain.cleanup(), AttemptCleanup::Unknown);
     assert_eq!(
         uncertain.cleanup_failure,
@@ -294,7 +294,7 @@ async fn execution_report_contract(url: &str) {
         .resolve_attempt(
             "operator:alice",
             &ResolveAttemptRequest {
-                task_id: attempt.task_id.clone(),
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 operation_id: "resolve-third".into(),
                 decision: AttemptDecision::Failed.into(),
@@ -304,13 +304,13 @@ async fn execution_report_contract(url: &str) {
         )
         .await
         .unwrap();
-    let (task, resolved) = report(&store, &third).await;
-    assert_eq!(task.state(), TaskState::Failed);
+    let (run, resolved) = report(&store, &third).await;
+    assert_eq!(run.state(), RunState::Failed);
     assert_eq!(resolved.cleanup(), AttemptCleanup::Unknown);
     assert_eq!(resolved.limit_outcome(), ExecutionLimitOutcome::Unknown);
     assert_eq!(resolved.cleanup_failure.len(), 1);
 
-    // A Task without limits reports none, and a retry's new Attempt starts clean.
+    // A Run without limits reports none, and a retry's new Attempt starts clean.
     let fourth = submit(&store, "fourth", None).await;
     let attempt = start(&store, &restarted, "fourth").await;
     store
@@ -323,7 +323,7 @@ async fn execution_report_contract(url: &str) {
         .resolve_attempt(
             "operator:alice",
             &ResolveAttemptRequest {
-                task_id: attempt.task_id.clone(),
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 operation_id: "retry-fourth".into(),
                 decision: AttemptDecision::Retry.into(),
@@ -340,9 +340,9 @@ async fn execution_report_contract(url: &str) {
     store.close().await;
 }
 
-fn failed(attempt: &InspectAttemptRequest, detail: &[&str]) -> FinishTaskRequest {
-    FinishTaskRequest {
-        task_id: attempt.task_id.clone(),
+fn failed(attempt: &InspectAttemptRequest, detail: &[&str]) -> FinishRunRequest {
+    FinishRunRequest {
+        run_id: attempt.run_id.clone(),
         attempt_id: attempt.attempt_id.clone(),
         lease_token: attempt.lease_token.clone(),
         result: "Remote Workspace output could not be captured safely".into(),
@@ -352,12 +352,12 @@ fn failed(attempt: &InspectAttemptRequest, detail: &[&str]) -> FinishTaskRequest
     }
 }
 
-/// A failed Attempt's failure detail: bounded, redacted, and read by operators only. Clients get the Task's fixed result, as surface replies and conversations do.
+/// A failed Attempt's failure detail: bounded, redacted, and read by operators only. Clients get the Run's fixed result, as surface replies and conversations do.
 async fn failure_detail_contract(url: &str) {
     let store = Store::open(url).await.unwrap();
     let host = support::register_host(&store, "laptop").await;
     store.put_tag("worker", "Edit files", vec![]).await.unwrap();
-    let task = submit(&store, "detail", None).await;
+    let run = submit(&store, "detail", None).await;
     let attempt = start(&store, &host, "detail").await;
 
     // Only a failed Attempt carries detail, of at most eight one-line reasons of 160 characters.
@@ -372,12 +372,12 @@ async fn failure_detail_contract(url: &str) {
         failed(&attempt, &[" "]),
     ] {
         assert!(matches!(
-            store.finish_task(&host, &refused).await,
+            store.finish_run(&host, &refused).await,
             Err(StoreError::InvalidArgument(_))
         ));
     }
     let finished = store
-        .finish_task(
+        .finish_run(
             &host,
             &failed(
                 &attempt,
@@ -389,16 +389,16 @@ async fn failure_detail_contract(url: &str) {
         )
         .await
         .unwrap();
-    assert_eq!(finished.state(), TaskState::Failed);
-    let task_row = store.get_task(&task).await.unwrap();
-    // The Task, which surfaces and conversations read, carries the fixed result alone.
+    assert_eq!(finished.state(), RunState::Failed);
+    let run_row = store.get_run(&run).await.unwrap();
+    // The Run, which surfaces and conversations read, carries the fixed result alone.
     assert_eq!(
-        task_row.result.as_deref(),
+        run_row.result.as_deref(),
         Some("Remote Workspace output could not be captured safely")
     );
-    assert!(task_row.execution_report.is_none());
+    assert!(run_row.execution_report.is_none());
     let operator = store
-        .task_execution_report(&task_row, OPERATOR)
+        .run_execution_report(&run_row, OPERATOR)
         .await
         .unwrap();
     assert_eq!(operator.failure_detail.len(), 2);
@@ -407,14 +407,11 @@ async fn failure_detail_contract(url: &str) {
         "Remote Workspace output could not be captured safely: capture: provider exited 1"
     );
     assert!(!operator.failure_detail[1].contains("hunter2-secret"));
-    let client = store
-        .task_execution_report(&task_row, CLIENT)
-        .await
-        .unwrap();
+    let client = store.run_execution_report(&run_row, CLIENT).await.unwrap();
     assert!(client.failure_detail.is_empty(), "{client:?}");
     assert_eq!(
         client,
-        TaskExecutionReport {
+        RunExecutionReport {
             failure_detail: vec![],
             ..operator.clone()
         }

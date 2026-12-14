@@ -14,14 +14,14 @@ use crate::v2::{HarnessExecutionProfile, HarnessKind};
 /// What a missing capability costs a Tag.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Class {
-    /// Enforces a Permission Set or approval rule. Missing, the Tag's Tasks don't run.
+    /// Enforces a Permission Set or approval rule. Missing, the Tag's Runs don't run.
     Security,
-    /// Holds a ceiling a person asked for. Missing, a Task that asks for it is refused, and a
+    /// Holds a ceiling a person asked for. Missing, a Run that asks for it is refused, and a
     /// Project's pool is counted without a per-turn cap.
     Limit,
-    /// Does something a Task may need. Missing, only a Task that needs it waits.
+    /// Does something a Run may need. Missing, only a Run that needs it waits.
     Function,
-    /// Makes work better or quicker. Missing, the Task runs without it.
+    /// Makes work better or quicker. Missing, the Run executes without it.
     Convenience,
 }
 
@@ -66,10 +66,10 @@ pub const ANY_ACTION: &str = "any-action";
 pub const LIMIT_TOKENS: &str = "limit.tokens";
 pub const LIMIT_COST: &str = "limit.cost";
 pub const LIMIT_NATIVE_AGENTS: &str = "limit.native-agents";
-pub const MCP_TASK: &str = "mcp.task";
+pub const MCP_RUN: &str = "mcp.run";
 pub const SKILLS: &str = "skills";
 pub const SKILLS_REQUIRED: &str = "skills.required";
-pub const TASK_OUTPUTS: &str = "task-outputs";
+pub const RUN_OUTPUTS: &str = "run-outputs";
 pub const ARTIFACT_INPUTS: &str = "artifact-inputs";
 pub const REMOTE_WORKSPACE: &str = "remote-workspace";
 pub const REMOTE_WITHOUT_COMMANDS: &str = "remote-workspace.without-commands";
@@ -134,7 +134,7 @@ pub const CAPABILITIES: &[Capability] = &[
     capability(
         WITHOUT_FILE_ACCESS,
         Class::Security,
-        "Runs a Task that may not read files.",
+        "Runs a Run that may not read files.",
     ),
     capability(
         ANY_ACTION,
@@ -157,7 +157,7 @@ pub const CAPABILITIES: &[Capability] = &[
         "Enforces a native agent limit of 0.",
     ),
     capability(
-        MCP_TASK,
+        MCP_RUN,
         Class::Function,
         "Serves the MCP tools the Tag's Permission Sets grant.",
     ),
@@ -165,17 +165,17 @@ pub const CAPABILITIES: &[Capability] = &[
     capability(
         SKILLS_REQUIRED,
         Class::Function,
-        "Runs a Task that requires a Skill.",
+        "Runs a Run that requires a Skill.",
     ),
     capability(
-        TASK_OUTPUTS,
+        RUN_OUTPUTS,
         Class::Function,
-        "Keeps the output files a Task declares.",
+        "Keeps the output files a Run declares.",
     ),
     capability(
         ARTIFACT_INPUTS,
         Class::Function,
-        "Gives a Task the artifact files it was handed.",
+        "Gives a Run the artifact files it was handed.",
     ),
     capability(
         REMOTE_WORKSPACE,
@@ -185,7 +185,7 @@ pub const CAPABILITIES: &[Capability] = &[
     capability(
         REMOTE_WITHOUT_COMMANDS,
         Class::Function,
-        "Runs a Task without commands:execute in a remote Workspace sandbox.",
+        "Runs a Run without commands:execute in a remote Workspace sandbox.",
     ),
     capability(
         WORKSPACE_MOUNTS,
@@ -205,7 +205,7 @@ pub const CAPABILITIES: &[Capability] = &[
     capability(
         EFFORT,
         Class::Convenience,
-        "Applies a Task's reasoning effort.",
+        "Applies a Run's reasoning effort.",
     ),
     capability(
         LIVE_INPUT,
@@ -331,7 +331,7 @@ const CODEX: &[(&str, On)] = &[
     (LIMIT_NATIVE_AGENTS, On::Any),
     (SKILLS, On::Any),
     (SKILLS_REQUIRED, On::Any),
-    (TASK_OUTPUTS, On::Local),
+    (RUN_OUTPUTS, On::Local),
     (ARTIFACT_INPUTS, On::Local),
     (REMOTE_WORKSPACE, On::Remote),
     (WORKSPACE_MOUNTS, On::Any),
@@ -358,10 +358,10 @@ const CLAUDE_CODE: &[(&str, On)] = &[
     (WITHOUT_FILE_ACCESS, On::Any),
     (ANY_ACTION, On::Any),
     (LIMIT_COST, On::Any),
-    (MCP_TASK, On::Local),
+    (MCP_RUN, On::Local),
     (SKILLS, On::Any),
     (SKILLS_REQUIRED, On::Any),
-    (TASK_OUTPUTS, On::Any),
+    (RUN_OUTPUTS, On::Any),
     (ARTIFACT_INPUTS, On::Local),
     (REMOTE_WORKSPACE, On::Remote),
     (REMOTE_WITHOUT_COMMANDS, On::Remote),
@@ -381,8 +381,8 @@ const CURSOR: &[(&str, On)] = &[
     (NETWORK_SCOPE_COMMANDS, On::Relayed),
     (NETWORK_SCOPE_CREDENTIALS, On::Relayed),
     (WITHOUT_FILE_ACCESS, On::Any),
-    (MCP_TASK, On::Remote),
-    (TASK_OUTPUTS, On::Remote),
+    (MCP_RUN, On::Remote),
+    (RUN_OUTPUTS, On::Remote),
     (ARTIFACT_INPUTS, On::Any),
     (REMOTE_WORKSPACE, On::Remote),
     (REMOTE_WITHOUT_COMMANDS, On::Remote),

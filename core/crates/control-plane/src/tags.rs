@@ -1,7 +1,7 @@
 use sqlx::{Any, Row, Transaction, any::AnyRow};
 use supertag_protocol::v2::{
-    PermissionSet, ProjectStatus, PutTagRequest, RetireTagResponse, RoleAssignmentStatus, Tag,
-    TaskState,
+    PermissionSet, ProjectStatus, PutTagRequest, RetireTagResponse, RoleAssignmentStatus, RunState,
+    Tag,
 };
 use tokio_stream::StreamExt;
 
@@ -267,13 +267,13 @@ pub(crate) async fn follow_sponsors_in(
     // Only a question asked outside a Project names a recipient: the Sponsor of its time.
     sqlx::query(&format!(
         "UPDATE supertag_v2_project_questions SET recipient_user=({current})
-         WHERE recipient_user IS NOT NULL AND answer_task_id IS NULL
+         WHERE recipient_user IS NOT NULL AND answer_run_id IS NULL
          AND ({current})<>recipient_user
-         AND ($1='' OR task_id IN (SELECT task_id FROM supertag_v2_tasks WHERE tag_id=$1))",
+         AND ($1='' OR run_id IN (SELECT run_id FROM supertag_v2_runs WHERE tag_id=$1))",
         current = format_args!(
-            "SELECT {SPONSOR_SQL} FROM supertag_v2_tasks task
-             JOIN supertag_v2_tags tag ON tag.tag_id=task.tag_id
-             WHERE task.task_id=supertag_v2_project_questions.task_id"
+            "SELECT {SPONSOR_SQL} FROM supertag_v2_runs run
+             JOIN supertag_v2_tags tag ON tag.tag_id=run.tag_id
+             WHERE run.run_id=supertag_v2_project_questions.run_id"
         )
     ))
     .bind(tag_id.unwrap_or_default())
@@ -729,11 +729,11 @@ async fn blockers(tx: &mut Transaction<'_, Any>, tag_id: &str) -> Result<Vec<Str
     // Bound the response even when a Tag is used by a large organization.
     let mut reasons = sqlx::query_scalar(
         "SELECT reason FROM (
-           SELECT 'open Task ' || t.task_id AS reason
-           FROM supertag_v2_tasks t
+           SELECT 'open Run ' || t.run_id AS reason
+           FROM supertag_v2_runs t
            WHERE (t.state IN ($2,$3,$4,$5) OR t.cleanup_pending<>0) AND
              (t.tag_id=$1 OR EXISTS (SELECT 1 FROM supertag_v2_work_sessions w
-              WHERE w.latest_task_id=t.task_id AND w.parent_tag_id=$1))
+              WHERE w.latest_run_id=t.run_id AND w.parent_tag_id=$1))
            UNION ALL
            SELECT 'Project ' || project_id || ' (owner)'
            FROM supertag_v2_projects o WHERE owner_tag_id=$1 AND status NOT IN ($6,$7)
@@ -744,10 +744,10 @@ async fn blockers(tx: &mut Transaction<'_, Any>, tag_id: &str) -> Result<Vec<Str
          ) refs ORDER BY reason LIMIT 10",
     )
     .bind(tag_id)
-    .bind(TaskState::Queued as i64)
-    .bind(TaskState::Claimed as i64)
-    .bind(TaskState::Running as i64)
-    .bind(TaskState::Uncertain as i64)
+    .bind(RunState::Queued as i64)
+    .bind(RunState::Claimed as i64)
+    .bind(RunState::Running as i64)
+    .bind(RunState::Uncertain as i64)
     .bind(ProjectStatus::Completed as i64)
     .bind(ProjectStatus::Cancelled as i64)
     .fetch_all(&mut **tx)

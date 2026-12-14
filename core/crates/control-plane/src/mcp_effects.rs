@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use crate::{
     ControlPlane, Store, StoreError, approvals,
-    store::{Result, invalid, lease_is_live, name, owned, task_row},
+    store::{Result, invalid, lease_is_live, name, owned, run_row},
 };
 
 const RESERVED: i64 = 1;
@@ -45,21 +45,21 @@ impl Store {
         let owned = owned(
             &mut tx,
             host,
-            &attempt.task_id,
+            &attempt.run_id,
             &attempt.attempt_id,
             &attempt.lease_token,
         )
         .await?;
-        let task = task_row(&owned)?;
-        let execution = task
+        let run = run_row(&owned)?;
+        let execution = run
             .attempt_execution
             .as_ref()
             .filter(|execution| mcp::execution_serves_mcp(execution))
             .ok_or(StoreError::PermissionDenied)?;
         // A Workspace server is the one this Attempt recorded before it started; the host
-        // catalog cannot supply a server of the same name for this Task.
-        let recorded = if mcp::workspace_servers(&task).contains(input.server.as_str()) {
-            workspace_record_in(&mut tx, &attempt.task_id, &attempt.attempt_id)
+        // catalog cannot supply a server of the same name for this Run.
+        let recorded = if mcp::workspace_servers(&run).contains(input.server.as_str()) {
+            workspace_record_in(&mut tx, &attempt.run_id, &attempt.attempt_id)
                 .await?
                 .ok_or(StoreError::PermissionDenied)?
                 .servers
@@ -77,7 +77,7 @@ impl Store {
             .find(|entry| entry.tool == input.tool)
             .map(|entry| entry.rules.as_slice())
             .unwrap_or_default();
-        let authority = mcp::authorize(&task, &input.server, &input.tool, rules, &parsed)
+        let authority = mcp::authorize(&run, &input.server, &input.tool, rules, &parsed)
             .map_err(|_| StoreError::PermissionDenied)?;
         let requires_approval = !authority.gates.is_empty();
         let requirements: BTreeSet<_> = authority
@@ -103,8 +103,8 @@ impl Store {
             &requirements,
         ))?;
         let effect_digest = identity(&(
-            &task.tag_id,
-            &task.session_id,
+            &run.tag_id,
+            &run.session_id,
             &action,
             &resource,
             &arguments,
@@ -112,7 +112,7 @@ impl Store {
         ))?;
         // Drift may require fresh approval, but it does not prove an earlier
         // call of these exact arguments had no external effect.
-        let uncertainty_digest = identity(&(&task.tag_id, &task.session_id, &action, &arguments))?;
+        let uncertainty_digest = identity(&(&run.tag_id, &run.session_id, &action, &arguments))?;
         if let Some(prior) = sqlx::query("SELECT effect_digest,approval_id,state,result_json FROM supertag_v2_mcp_effects WHERE attempt_id=$1 AND operation_id=$2")
             .bind(&attempt.attempt_id).bind(&input.operation_id).fetch_optional(&mut *tx).await? {
             if prior.try_get::<String,_>("effect_digest")? != effect_digest {
@@ -126,7 +126,7 @@ impl Store {
                 ..Default::default()
             });
         }
-        if task.state() != TaskState::Running || !lease_is_live(&owned, now)? {
+        if run.state() != RunState::Running || !lease_is_live(&owned, now)? {
             return Err(StoreError::FailedPrecondition(
                 "MCP dispatch requires a live running Attempt".into(),
             ));
@@ -195,8 +195,8 @@ impl Store {
                 ));
             }
             let id = Uuid::new_v4().to_string();
-            sqlx::query("INSERT INTO supertag_v2_mcp_effects(attempt_id,operation_id,task_id,approval_id,effect_digest,uncertainty_digest,dispatch_id,state,reserved_at_ms) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)")
-                .bind(&attempt.attempt_id).bind(&input.operation_id).bind(&attempt.task_id)
+            sqlx::query("INSERT INTO supertag_v2_mcp_effects(attempt_id,operation_id,run_id,approval_id,effect_digest,uncertainty_digest,dispatch_id,state,reserved_at_ms) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)")
+                .bind(&attempt.attempt_id).bind(&input.operation_id).bind(&attempt.run_id)
                 .bind(&approval.approval_id).bind(effect_digest).bind(uncertainty_digest).bind(&id).bind(RESERVED).bind(now)
                 .execute(&mut *tx).await?;
             Some(id)
@@ -244,13 +244,13 @@ impl Store {
         owned(
             &mut tx,
             host,
-            &attempt.task_id,
+            &attempt.run_id,
             &attempt.attempt_id,
             &attempt.lease_token,
         )
         .await?;
-        let prior = sqlx::query("SELECT state,result_json,dispatch_id FROM supertag_v2_mcp_effects WHERE attempt_id=$1 AND operation_id=$2 AND task_id=$3")
-            .bind(&attempt.attempt_id).bind(&input.operation_id).bind(&attempt.task_id)
+        let prior = sqlx::query("SELECT state,result_json,dispatch_id FROM supertag_v2_mcp_effects WHERE attempt_id=$1 AND operation_id=$2 AND run_id=$3")
+            .bind(&attempt.attempt_id).bind(&input.operation_id).bind(&attempt.run_id)
             .fetch_optional(&mut *tx).await?.ok_or(StoreError::PermissionDenied)?;
         if prior.try_get::<String, _>("dispatch_id")? != input.dispatch_id {
             return Err(StoreError::PermissionDenied);
@@ -279,13 +279,13 @@ impl Store {
 
 async fn workspace_record_in(
     tx: &mut sqlx::Transaction<'_, sqlx::Any>,
-    task_id: &str,
+    run_id: &str,
     attempt_id: &str,
 ) -> Result<Option<WorkspaceMcpRecord>> {
     let record: Option<Vec<u8>> = sqlx::query_scalar(
-        "SELECT record FROM supertag_v2_workspace_mcp_attempts WHERE task_id=$1 AND attempt_id=$2",
+        "SELECT record FROM supertag_v2_workspace_mcp_attempts WHERE run_id=$1 AND attempt_id=$2",
     )
-    .bind(task_id)
+    .bind(run_id)
     .bind(attempt_id)
     .fetch_optional(&mut **tx)
     .await?;
@@ -302,7 +302,7 @@ fn valid_workspace_digest(digest: &str) -> bool {
 
 impl Store {
     /// Records the Workspace MCP servers one Attempt resolved, before any of them starts. The
-    /// first recorded digest of a Task binds every later Attempt: a retry whose selected
+    /// first recorded digest of a Run binds every later Attempt: a retry whose selected
     /// `.mcp.json` entries differ is refused, so the Worker Host starts none of them.
     pub async fn record_workspace_mcp(
         &self,
@@ -330,19 +330,19 @@ impl Store {
         let owned = owned(
             &mut tx,
             host,
-            &attempt.task_id,
+            &attempt.run_id,
             &attempt.attempt_id,
             &attempt.lease_token,
         )
         .await?;
-        let task = task_row(&owned)?;
-        if task.state() != TaskState::Running || !lease_is_live(&owned, now)? {
+        let run = run_row(&owned)?;
+        if run.state() != RunState::Running || !lease_is_live(&owned, now)? {
             return Err(StoreError::FailedPrecondition(
                 "Workspace MCP servers are recorded by a live running Attempt".into(),
             ));
         }
-        let selected = mcp::workspace_servers(&task);
-        if task
+        let selected = mcp::workspace_servers(&run);
+        if run
             .attempt_execution
             .as_ref()
             .is_none_or(|execution| !mcp::execution_serves_mcp(execution))
@@ -356,7 +356,7 @@ impl Store {
             return Err(StoreError::PermissionDenied);
         }
         if let Some(prior) =
-            workspace_record_in(&mut tx, &attempt.task_id, &attempt.attempt_id).await?
+            workspace_record_in(&mut tx, &attempt.run_id, &attempt.attempt_id).await?
         {
             if prior != record {
                 return Err(StoreError::Conflict(
@@ -366,18 +366,18 @@ impl Store {
             return Ok(());
         }
         let pinned: Option<String> = sqlx::query_scalar(
-            "SELECT digest FROM supertag_v2_workspace_mcp_attempts WHERE task_id=$1 LIMIT 1",
+            "SELECT digest FROM supertag_v2_workspace_mcp_attempts WHERE run_id=$1 LIMIT 1",
         )
-        .bind(&attempt.task_id)
+        .bind(&attempt.run_id)
         .fetch_optional(&mut *tx)
         .await?;
         if pinned.is_some_and(|pinned| pinned != record.digest) {
             return Err(StoreError::FailedPrecondition(
-                "Workspace MCP servers changed since this Task's first Task Attempt; SuperTag started none of them. Start a new Task to use the changed configuration".into(),
+                "Workspace MCP servers changed since this Run's first Attempt; SuperTag started none of them. Start a new Run to use the changed configuration".into(),
             ));
         }
-        sqlx::query("INSERT INTO supertag_v2_workspace_mcp_attempts(task_id,attempt_id,digest,record) VALUES($1,$2,$3,$4)")
-            .bind(&attempt.task_id)
+        sqlx::query("INSERT INTO supertag_v2_workspace_mcp_attempts(run_id,attempt_id,digest,record) VALUES($1,$2,$3,$4)")
+            .bind(&attempt.run_id)
             .bind(&attempt.attempt_id)
             .bind(&record.digest)
             .bind(prost::Message::encode_to_vec(&record))

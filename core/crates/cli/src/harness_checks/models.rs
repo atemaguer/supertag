@@ -373,7 +373,7 @@ pub async fn check_claude_models(
         ModelCheck::Ok
     } else {
         ModelCheck::Skipped(format!(
-            "Claude Code's model list doesn't include {} (it lists {}). Continuing; a Task Attempt reports the provider's error if the model is rejected.",
+            "Claude Code's model list doesn't include {} (it lists {}). Continuing; an Attempt reports the provider's error if the model is rejected.",
             missing.join(", "),
             available.join(", ")
         ))

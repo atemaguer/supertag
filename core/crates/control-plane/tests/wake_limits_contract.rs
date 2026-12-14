@@ -28,9 +28,9 @@ struct Fixture {
 impl Fixture {
     async fn ordinary(&self, tag: &str) -> InspectAttemptRequest {
         self.store
-            .submit_task(
+            .submit_run(
                 OPERATOR,
-                &SubmitTaskRequest {
+                &SubmitRunRequest {
                     tag_id: tag.into(),
                     session_id: "ordinary".into(),
                     operation_id: Uuid::new_v4().to_string(),
@@ -45,26 +45,26 @@ impl Fixture {
 
     async fn try_claim(&self) -> Option<Assignment> {
         self.store
-            .claim_task(&self.host, &Uuid::new_v4().to_string())
+            .claim_run(&self.host, &Uuid::new_v4().to_string())
             .await
             .unwrap()
     }
 
-    /// Claims and starts the next Task, which must be the Tag's.
+    /// Claims and starts the next Run, which must be the Tag's.
     async fn claim(&self, tag: &str) -> InspectAttemptRequest {
-        let assignment = self.try_claim().await.expect("queued Task");
-        let task = assignment.task.unwrap();
-        assert_eq!(task.tag_id, tag);
+        let assignment = self.try_claim().await.expect("queued Run");
+        let run = assignment.run.unwrap();
+        assert_eq!(run.tag_id, tag);
         let attempt = InspectAttemptRequest {
-            task_id: task.task_id,
+            run_id: run.run_id,
             attempt_id: assignment.attempt_id,
             lease_token: assignment.lease_token,
         };
         self.store
-            .start_task(
+            .start_run(
                 &self.host,
-                &StartTaskRequest {
-                    task_id: attempt.task_id.clone(),
+                &StartRunRequest {
+                    run_id: attempt.run_id.clone(),
                     attempt_id: attempt.attempt_id.clone(),
                     lease_token: attempt.lease_token.clone(),
                 },
@@ -75,15 +75,15 @@ impl Fixture {
     }
 
     async fn prompt(&self, attempt: &InspectAttemptRequest) -> String {
-        self.store.get_task(&attempt.task_id).await.unwrap().prompt
+        self.store.get_run(&attempt.run_id).await.unwrap().prompt
     }
 
     async fn finish(&self, attempt: &InspectAttemptRequest) {
         self.store
-            .finish_task(
+            .finish_run(
                 &self.host,
-                &FinishTaskRequest {
-                    task_id: attempt.task_id.clone(),
+                &FinishRunRequest {
+                    run_id: attempt.run_id.clone(),
                     attempt_id: attempt.attempt_id.clone(),
                     lease_token: attempt.lease_token.clone(),
                     succeeded: true,
@@ -114,7 +114,7 @@ impl Fixture {
             .await
     }
 
-    /// Lets the debounce pass and turns due wakes into inbox Tasks.
+    /// Lets the debounce pass and turns due wakes into inbox Runs.
     async fn settle(&self, by: i64) {
         self.clock.fetch_add(by, Ordering::SeqCst);
         self.store.sweep_mailbox().await.unwrap();
@@ -270,8 +270,10 @@ async fn debounced(f: &Fixture) {
         .unwrap()
         .messages;
     assert_eq!(mailbox.len(), 2);
-    assert!(mailbox.iter().all(|m| m.kind() == MessageKind::Unspecified
-        && m.task_id.as_deref() == Some(b1.task_id.as_str())));
+    assert!(
+        mailbox.iter().all(|m| m.kind() == MessageKind::Unspecified
+            && m.run_id.as_deref() == Some(b1.run_id.as_str()))
+    );
 
     // b's turn continues a's chain.
     f.send(&b1, "a", "Reply one").await.unwrap();
@@ -279,7 +281,7 @@ async fn debounced(f: &Fixture) {
     f.finish(&a0).await;
 }
 
-/// Wakes between a and b continuing one originating Task stop at three. Over the limit a message
+/// Wakes between a and b continuing one originating Run stop at three. Over the limit a message
 /// is delivered after an hour; the sender is told and the operator gets one Inbox item.
 async fn mutual_limit(f: &Fixture) {
     // a ← b (wake 2 of the pair, from debounced) is due.
@@ -298,7 +300,7 @@ async fn mutual_limit(f: &Fixture) {
     assert_eq!(notified.kinds, ["wake_limit"]);
     assert!(
         notified.text.starts_with(
-            "SuperTag needs you: Wake limit: a and b hit the mutual wake limit (3) for Task "
+            "SuperTag needs you: Wake limit: a and b hit the mutual wake limit (3) for Run "
         ) && notified
             .text
             .contains("; 1 message waited, the first from Tag b to Tag a\n"),
@@ -311,7 +313,7 @@ async fn mutual_limit(f: &Fixture) {
     );
     assert!(
         held.wake_deferred
-            .starts_with("a and b already woke each other 3 times for Task ")
+            .starts_with("a and b already woke each other 3 times for Run ")
             && held
                 .wake_deferred
                 .ends_with("; Tag a gets this message when the limit resets, within the hour."),
@@ -344,7 +346,7 @@ async fn mutual_limit(f: &Fixture) {
     assert!(
         items[0]
             .reason
-            .starts_with("a and b hit the mutual wake limit (3) for Task ")
+            .starts_with("a and b hit the mutual wake limit (3) for Run ")
             && items[0]
                 .reason
                 .contains("; 2 messages waited, the first from Tag b to Tag a."),
@@ -437,38 +439,38 @@ async fn hourly_limit(f: &Fixture) {
     );
 }
 
-/// A wake the pair limit deferred while its originating Task runs is released when that Task
+/// A wake the pair limit deferred while its originating Run executes is released when that Run
 /// ends, in the same transaction; an hour stays the ceiling.
 async fn pair_release(f: &Fixture) {
     f.set_limits(
         "pair-release",
         TeamWakeLimits {
-            mutual_per_task: Some(1),
+            mutual_per_run: Some(1),
             ..Default::default()
         },
     )
     .await;
     f.settle(HOUR_MS).await;
 
-    // Released when the originating Task ends.
+    // Released when the originating Run ends.
     let a0 = f.ordinary("a").await;
     let first = f.send(&a0, "b", "Please check the parser").await.unwrap();
     assert_eq!(first.wake_deferred, "");
     f.settle(DEBOUNCE_MS).await;
     let b1 = f.claim("b").await;
     let held = f.send(&b1, "a", "Which branch ships?").await.unwrap();
-    let origin = &a0.task_id;
+    let origin = &a0.run_id;
     assert_eq!(
         held.wake_deferred,
         format!(
-            "a and b already woke each other once for Task {origin}; Tag a gets this message when Task {origin} ends, within the hour."
+            "a and b already woke each other once for Run {origin}; Tag a gets this message when Run {origin} ends, within the hour."
         )
     );
     f.finish(&b1).await;
     f.settle(DEBOUNCE_MS).await;
     assert!(
         f.try_claim().await.is_none(),
-        "the message waits for Task {origin}"
+        "the message waits for Run {origin}"
     );
     f.finish(&a0).await;
     let a1 = f.claim("a").await;
@@ -480,12 +482,12 @@ async fn pair_release(f: &Fixture) {
     assert!(prompt.contains("Which branch ships?"), "{prompt}");
     f.finish(&a1).await;
 
-    // Released by the ceiling while the originating Task still runs. It runs in a Session of its
+    // Released by the ceiling while the originating Run still runs. It runs in a Session of its
     // own: its lease lapses within the hour, and its Session stays held after that.
     f.store
-        .submit_task(
+        .submit_run(
             OPERATOR,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 tag_id: "c".into(),
                 session_id: "ceiling".into(),
                 operation_id: Uuid::new_v4().to_string(),
@@ -502,7 +504,7 @@ async fn pair_release(f: &Fixture) {
     let held = f.send(&d1, "c", "Is the review urgent?").await.unwrap();
     assert!(
         held.wake_deferred
-            .ends_with(&format!("when Task {} ends, within the hour.", c0.task_id)),
+            .ends_with(&format!("when Run {} ends, within the hour.", c0.run_id)),
         "{}",
         held.wake_deferred
     );
@@ -526,7 +528,7 @@ async fn team_overrides(f: &Fixture) {
         .set_limits(
             "all",
             TeamWakeLimits {
-                mutual_per_task: Some(0),
+                mutual_per_run: Some(0),
                 per_tag_per_hour: Some(1000),
                 per_project_per_hour: Some(5),
             },
@@ -550,7 +552,7 @@ async fn team_overrides(f: &Fixture) {
                 name: "Too high".into(),
                 member_tag_ids: vec!["a".into()],
                 wake_limits: Some(TeamWakeLimits {
-                    mutual_per_task: Some(1001),
+                    mutual_per_run: Some(1001),
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -563,7 +565,7 @@ async fn team_overrides(f: &Fixture) {
     let held = f.send(&a5, "b", "Never wakes").await.unwrap();
     assert!(
         held.wake_deferred
-            .starts_with("a and b already woke each other 0 times for Task "),
+            .starts_with("a and b already woke each other 0 times for Run "),
         "{}",
         held.wake_deferred
     );

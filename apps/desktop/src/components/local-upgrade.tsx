@@ -64,7 +64,7 @@ export function LocalUpgradeOffer({
               <DialogTitle>Restart SuperTag with {upgrade.version}?</DialogTitle>
               <DialogDescription>
                 This stops SuperTag {upgrade.running} on this machine and starts {upgrade.version}{" "}
-                in its place, which updates its database. Tasks running now are interrupted and
+                in its place, which updates its database. Runs running now are interrupted and
                 follow the recovery rules once SuperTag is back.
               </DialogDescription>
             </DialogHeader>

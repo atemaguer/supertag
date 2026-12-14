@@ -165,7 +165,7 @@ fn binary(args: &[&str]) -> Command {
     command
 }
 
-async fn run(mut command: Command) -> Result<std::process::Output> {
+async fn invoke(mut command: Command) -> Result<std::process::Output> {
     command.stdin(Stdio::null()).kill_on_drop(true);
     Ok(timeout(STARTUP, command.output())
         .await
@@ -173,7 +173,7 @@ async fn run(mut command: Command) -> Result<std::process::Output> {
 }
 
 async fn run_json(command: Command) -> Result<Value> {
-    let output = run(command).await?;
+    let output = invoke(command).await?;
     ensure!(
         output.status.success(),
         "SuperTag command failed: {}",
@@ -196,7 +196,7 @@ async fn git(source: &Path, arguments: &[&str]) -> Result<String> {
         .env("GIT_AUTHOR_EMAIL", "fixture@example.invalid")
         .env("GIT_COMMITTER_NAME", "Fixture")
         .env("GIT_COMMITTER_EMAIL", "fixture@example.invalid");
-    let output = run(command).await?;
+    let output = invoke(command).await?;
     ensure!(
         output.status.success(),
         "git {arguments:?} failed: {}",
@@ -601,7 +601,7 @@ async fn watch(channel: ProtocolChannel, token: &str) -> Result<tonic::Streaming
     let request = authenticated_request(
         WatchRequest {
             resume_token: String::new(),
-            kinds: vec![WatchKind::Task as i32],
+            kinds: vec![WatchKind::Run as i32],
         },
         token,
         None,
@@ -612,46 +612,46 @@ async fn watch(channel: ProtocolChannel, token: &str) -> Result<tonic::Streaming
         .into_inner())
 }
 
-async fn watched_change(watch: &mut tonic::Streaming<WatchEvent>, task_id: &str) -> Result<()> {
+async fn watched_change(watch: &mut tonic::Streaming<WatchEvent>, run_id: &str) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         let remaining = deadline.saturating_duration_since(Instant::now());
         let event = timeout(remaining, watch.message())
             .await
-            .context("Watch never reported the Task")??
+            .context("Watch never reported the Run")??
             .context("Watch ended")?;
         if let Some(Update::Change(WatchChange { id, .. })) = event.update
-            && id == task_id
+            && id == run_id
         {
             return Ok(());
         }
     }
 }
 
-async fn wait_for_task(
+async fn wait_for_run(
     command: impl Fn() -> Command,
     done: impl Fn(&Value) -> bool,
     context: impl Fn() -> String,
 ) -> Result<Value> {
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
-        let task = run_json(command()).await?;
-        if done(&task) {
-            return Ok(task);
+        let run = run_json(command()).await?;
+        if done(&run) {
+            return Ok(run);
         }
         ensure!(
             Instant::now() < deadline,
-            "Task never reached the expected state: {task}\n{}",
+            "Run never reached the expected state: {run}\n{}",
             context()
         );
         sleep(Duration::from_millis(100)).await;
     }
 }
 
-fn finished(task: &Value) -> bool {
+fn finished(run: &Value) -> bool {
     matches!(
-        task["state"].as_str(),
-        Some("TASK_STATE_SUCCEEDED" | "TASK_STATE_FAILED" | "TASK_STATE_CANCELLED")
+        run["state"].as_str(),
+        Some("RUN_STATE_SUCCEEDED" | "RUN_STATE_FAILED" | "RUN_STATE_CANCELLED")
     )
 }
 
@@ -664,13 +664,13 @@ mod roles {
         AUTH_KEY_SECRET_PREFIX, CREDENTIAL_SECRET_PREFIX, new_secret,
         v2::{
             AcceptEventRequest, ClaimConnectorRequest, ClaimOperatorNotificationRequest,
-            ClaimTaskRequest, CreateAuthKeyRequest, CreateOperatorTokenRequest,
-            CreateProjectRequest, EnrollRequest, GetProjectRequest, GetTagRequest, GetTaskRequest,
+            ClaimRunRequest, CreateAuthKeyRequest, CreateOperatorTokenRequest,
+            CreateProjectRequest, EnrollRequest, GetProjectRequest, GetRunRequest, GetTagRequest,
             InviteUserRequest, ListAuditEntriesRequest, ListAuthKeysRequest,
             ListConversationsRequest, ListHostsRequest, ListInboxItemsRequest,
             ListOperatorTokensRequest, ListProjectsRequest, PrincipalRole, PutTagRequest,
             RegisterHostRequest, RevokeAuthKeyRequest, RevokeEnrollmentRequest,
-            RotateCredentialRequest, SendMessageRequest, SubmitTaskRequest, WhoAmIRequest,
+            RotateCredentialRequest, SendMessageRequest, SubmitRunRequest, WhoAmIRequest,
             auth_keys_client::AuthKeysClient, connector_client::ConnectorClient,
             conversations_client::ConversationsClient, enrollments_client::EnrollmentsClient,
             inbox_client::InboxClient, operator_access_client::OperatorAccessClient,
@@ -1038,15 +1038,15 @@ mod roles {
                 )?)
                 .await,
         )?;
-        // A User's device starts Tasks only on the Tags its User reaches (another looks missing),
+        // A User's device starts Runs only on the Tags its User reaches (another looks missing),
         // in Sessions named for its User.
         for (tag, session, expected) in [
             ("closed", "user/alice/s", Code::NotFound),
             ("open", "s", Code::FailedPrecondition),
         ] {
             let refused = as_alice
-                .submit_task(call(
-                    SubmitTaskRequest {
+                .submit_run(call(
+                    SubmitRunRequest {
                         tag_id: tag.into(),
                         session_id: session.into(),
                         operation_id: format!("{tag}-{session}"),
@@ -1074,8 +1074,8 @@ mod roles {
         )?;
         denied(
             WorkerHostClient::new(native.clone())
-                .claim_task(call(
-                    ClaimTaskRequest {
+                .claim_run(call(
+                    ClaimRunRequest {
                         operation_id: "steal".into(),
                         ..Default::default()
                     },
@@ -1142,15 +1142,15 @@ mod roles {
         )?;
         denied(
             WorkerHostClient::new(native.clone())
-                .claim_task(call(ClaimTaskRequest::default(), &gateway)?)
+                .claim_run(call(ClaimRunRequest::default(), &gateway)?)
                 .await,
         )?;
         denied(
             operator
                 .clone()
-                .get_task(call(
-                    GetTaskRequest {
-                        task_id: "any".into(),
+                .get_run(call(
+                    GetRunRequest {
+                        run_id: "any".into(),
                     },
                     &gateway,
                 )?)
@@ -1205,7 +1205,7 @@ mod roles {
             )?)
             .await?
             .into_inner();
-        let alice_task = sent.task.context("message Task")?.task_id;
+        let alice_run = sent.run.context("message Run")?.run_id;
         denied(
             conversations
                 .clone()
@@ -1246,18 +1246,18 @@ mod roles {
         );
         operator
             .clone()
-            .get_task(call(
-                GetTaskRequest {
-                    task_id: alice_task.clone(),
+            .get_run(call(
+                GetRunRequest {
+                    run_id: alice_run.clone(),
                 },
                 &alice,
             )?)
             .await?;
         operator
             .clone()
-            .get_task(call(
-                GetTaskRequest {
-                    task_id: alice_task.clone(),
+            .get_run(call(
+                GetRunRequest {
+                    run_id: alice_run.clone(),
                 },
                 &admin,
             )?)
@@ -1265,9 +1265,9 @@ mod roles {
         denied(
             operator
                 .clone()
-                .get_task(call(
-                    GetTaskRequest {
-                        task_id: alice_task.clone(),
+                .get_run(call(
+                    GetRunRequest {
+                        run_id: alice_run.clone(),
                     },
                     &bob,
                 )?)
@@ -1275,8 +1275,8 @@ mod roles {
         )?;
         let submitted = operator
             .clone()
-            .submit_task(call(
-                SubmitTaskRequest {
+            .submit_run(call(
+                SubmitRunRequest {
                     tag_id: "open".into(),
                     session_id: "ops".into(),
                     operation_id: "ops".into(),
@@ -1290,9 +1290,9 @@ mod roles {
         denied(
             operator
                 .clone()
-                .get_task(call(
-                    GetTaskRequest {
-                        task_id: submitted.task_id,
+                .get_run(call(
+                    GetRunRequest {
+                        run_id: submitted.run_id,
                     },
                     &alice,
                 )?)
@@ -1623,7 +1623,7 @@ async fn tunnel_carries_every_service_role_and_call_shape_with_mutual_tls(
 
     let state = deployment.enroll("tunnel-host", "builder", &public).await?;
     let submitted = run_json(deployment.operator(&[
-        "task",
+        "run",
         "submit",
         "--tag",
         "builder",
@@ -1632,7 +1632,7 @@ async fn tunnel_carries_every_service_role_and_call_shape_with_mutual_tls(
         "through the tunnel",
     ]))
     .await?;
-    let task_id = submitted["task_id"].as_str().context("task_id")?.to_owned();
+    let run_id = submitted["run_id"].as_str().context("run_id")?.to_owned();
     let mut host = deployment.worker_host(&public, &state, Path::new(ADAPTER));
     host.args([
         "--once",
@@ -1642,25 +1642,25 @@ async fn tunnel_carries_every_service_role_and_call_shape_with_mutual_tls(
         "--workspace-source",
     ])
     .arg(&source);
-    let output = run(host).await?;
+    let output = invoke(host).await?;
     ensure!(
         output.status.success(),
         "tunnelled Worker Host failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let task = run_json(deployment.operator(&["get", "task", &task_id])).await?;
-    assert_eq!(task["state"], "TASK_STATE_SUCCEEDED", "{task}");
+    let run = run_json(deployment.operator(&["get", "run", &run_id])).await?;
+    assert_eq!(run["state"], "RUN_STATE_SUCCEEDED", "{run}");
     assert_eq!(
-        task["result"],
+        run["result"],
         "through the tunnel\nWorkspace before:\nbase\n"
     );
-    watched_change(&mut events, &task_id).await?;
+    watched_change(&mut events, &run_id).await?;
 
-    assert_eq!(task["workspace_delivery"]["changed_files"], 2, "{task}");
+    assert_eq!(run["workspace_delivery"]["changed_files"], 2, "{run}");
 
     // The native listener still answers on the same Control Plane.
-    let native = run_json(deployment.native_operator(&["get", "task", &task_id])).await?;
-    assert_eq!(native["state"], "TASK_STATE_SUCCEEDED");
+    let native = run_json(deployment.native_operator(&["get", "run", &run_id])).await?;
+    assert_eq!(native["state"], "RUN_STATE_SUCCEEDED");
 
     // Inner TLS is required inside the tunnel: no client certificate, or one from another
     // authority, is refused even though the edge accepted the outer connection.
@@ -1672,7 +1672,7 @@ async fn tunnel_carries_every_service_role_and_call_shape_with_mutual_tls(
         (None, "no client certificate"),
         (Some(&rogue), "a rogue certificate"),
     ] {
-        let output = run(deployment.operator_at(&public, &["get", "tags"], leaf)).await?;
+        let output = invoke(deployment.operator_at(&public, &["get", "tags"], leaf)).await?;
         ensure!(
             !output.status.success(),
             "an operator with {case} reached the Control Plane through the tunnel"
@@ -1705,7 +1705,7 @@ async fn tunnel_carries_every_service_role_and_call_shape_with_mutual_tls(
         &deployment.pki.ca(),
         Some(&deployment.operator_leaf),
     );
-    let output = run(test).await?;
+    let output = invoke(test).await?;
     ensure!(
         output.status.success() && String::from_utf8_lossy(&output.stdout).starts_with("webhook: "),
         "test notification through the Gateway tunnel: {}{}",
@@ -1777,7 +1777,7 @@ async fn severed_tunnels_reconnect_and_the_attempt_completes_once(database: Stri
     let mut host = Service::spawn(command, root, "worklet")?;
 
     let submitted = run_json(deployment.operator(&[
-        "task",
+        "run",
         "submit",
         "--tag",
         "steady",
@@ -1786,11 +1786,11 @@ async fn severed_tunnels_reconnect_and_the_attempt_completes_once(database: Stri
         "Survive the drop",
     ]))
     .await?;
-    let task_id = submitted["task_id"].as_str().context("task_id")?.to_owned();
-    let get = || deployment.native_operator(&["get", "task", &task_id]);
-    let running = wait_for_task(
+    let run_id = submitted["run_id"].as_str().context("run_id")?.to_owned();
+    let get = || deployment.native_operator(&["get", "run", &run_id]);
+    let running = wait_for_run(
         get,
-        |task| task["state"] == "TASK_STATE_RUNNING" && launches.exists(),
+        |run| run["state"] == "RUN_STATE_RUNNING" && launches.exists(),
         || host.logs(),
     )
     .await?;
@@ -1807,7 +1807,7 @@ async fn severed_tunnels_reconnect_and_the_attempt_completes_once(database: Stri
     );
     let current = run_json(get()).await?;
     ensure!(
-        current["state"] == "TASK_STATE_RUNNING" && current["attempt_id"] == attempt,
+        current["state"] == "RUN_STATE_RUNNING" && current["attempt_id"] == attempt,
         "the Attempt did not survive the severed tunnel: {current}\n{}",
         host.logs()
     );
@@ -1832,10 +1832,10 @@ async fn severed_tunnels_reconnect_and_the_attempt_completes_once(database: Stri
     sleep(Duration::from_secs(4)).await;
 
     std::fs::write(&release, "")?;
-    let task = wait_for_task(get, finished, || host.logs()).await?;
-    assert_eq!(task["state"], "TASK_STATE_SUCCEEDED", "{task}");
-    assert_eq!(task["result"], "Answer: Survive the drop []");
-    assert_eq!(task["attempt_id"], attempt, "the Task was retried: {task}");
+    let run = wait_for_run(get, finished, || host.logs()).await?;
+    assert_eq!(run["state"], "RUN_STATE_SUCCEEDED", "{run}");
+    assert_eq!(run["result"], "Answer: Survive the drop []");
+    assert_eq!(run["attempt_id"], attempt, "the Run was retried: {run}");
     let launched = std::fs::read_to_string(&launches)?.lines().count();
     assert_eq!(launched, 1, "the adapter ran {launched} times");
     ensure!(
@@ -2002,7 +2002,7 @@ async fn tunnel_crosses_an_http1_only_nginx_and_outlives_its_idle_timeout() -> R
     let public = nginx.url();
 
     // Native gRPC cannot cross this proxy: it speaks only HTTP/1.1.
-    let native = run(deployment.operator_at(
+    let native = invoke(deployment.operator_at(
         &format!("https://{}", nginx.address),
         &["get", "tags"],
         Some(&deployment.operator_leaf),
@@ -2025,7 +2025,7 @@ async fn tunnel_crosses_an_http1_only_nginx_and_outlives_its_idle_timeout() -> R
     .await?;
     let state = deployment.enroll("nginx-host", "edge", &public).await?;
     let submitted = run_json(operator(&[
-        "task",
+        "run",
         "submit",
         "--tag",
         "edge",
@@ -2034,18 +2034,18 @@ async fn tunnel_crosses_an_http1_only_nginx_and_outlives_its_idle_timeout() -> R
         "Cross the proxy",
     ]))
     .await?;
-    let task_id = submitted["task_id"].as_str().context("task_id")?.to_owned();
+    let run_id = submitted["run_id"].as_str().context("run_id")?.to_owned();
     let mut host = deployment.worker_host(&public, &state, Path::new(ADAPTER));
     host.arg("--once");
-    let output = run(host).await?;
+    let output = invoke(host).await?;
     ensure!(
         output.status.success(),
         "Worker Host through nginx failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let task = run_json(operator(&["get", "task", &task_id])).await?;
-    assert_eq!(task["state"], "TASK_STATE_SUCCEEDED", "{task}");
-    assert_eq!(task["result"], "Answer through nginx: Cross the proxy []");
+    let run = run_json(operator(&["get", "run", &run_id])).await?;
+    assert_eq!(run["state"], "RUN_STATE_SUCCEEDED", "{run}");
+    assert_eq!(run["result"], "Answer through nginx: Cross the proxy []");
 
     // An idle tunnel outlives nginx's 25-second idle timeout because both ends ping.
     let mut client = OperatorClient::new(deployment.operator_channel(&public).await?);
@@ -2114,7 +2114,7 @@ async fn operator_clients_verify_and_save_an_https_tunnel_control_plane(
         &deployment.pki.ca(),
         Some(&deployment.operator_leaf),
     );
-    let output = run(verify).await?;
+    let output = invoke(verify).await?;
     ensure!(
         output.status.success(),
         "verify deployment through the tunnel failed: {}",
@@ -2135,7 +2135,7 @@ async fn operator_clients_verify_and_save_an_https_tunnel_control_plane(
     assert_eq!(profiles["gateways"][0]["url"], public.as_str());
     let mut tags = binary(&["get", "tags", "--gateway", "tunnel"]);
     tags.env("HOME", &home);
-    let output = run(tags).await?;
+    let output = invoke(tags).await?;
     ensure!(
         output.status.success(),
         "a saved https:// tunnel Control Plane was not reachable by name: {}",
@@ -2181,7 +2181,7 @@ async fn a_platform_mode_control_plane_serves_clients_without_a_ca_file(
         .env("SUPERTAG_TLS_KEY_FILE", &edge_leaf.key)
         .env("SUPERTAG_OPERATOR_TOKEN", &operator_token)
         .env("SUPERTAG_DATABASE_URL", &database);
-    let output = run(misconfigured).await?;
+    let output = invoke(misconfigured).await?;
     ensure!(
         !output.status.success()
             && String::from_utf8_lossy(&output.stderr).contains("serves no certificate"),
@@ -2217,14 +2217,14 @@ async fn a_platform_mode_control_plane_serves_clients_without_a_ca_file(
         false,
     ))
     .await?;
-    let output = run(operator(&["get", "tags"], false)).await?;
+    let output = invoke(operator(&["get", "tags"], false)).await?;
     ensure!(
         output.status.success() && String::from_utf8_lossy(&output.stdout).contains("builder"),
         "the operator CLI did not reach the platform-mode Control Plane: {}\n{}",
         String::from_utf8_lossy(&output.stderr),
         control_plane.logs()
     );
-    let output = run(operator(&["get", "tags"], true)).await?;
+    let output = invoke(operator(&["get", "tags"], true)).await?;
     ensure!(
         !output.status.success(),
         "a client with a CA file accepted supertag.plain"

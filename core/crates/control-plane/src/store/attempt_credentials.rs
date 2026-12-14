@@ -1,7 +1,7 @@
-//! Attempt credentials: the bearer secret `StartTask` returns for one Task Attempt's data calls.
+//! Attempt credentials: the bearer secret `StartRun` returns for one Attempt's data calls.
 //!
-//! Only its SHA-256 is stored, one per Task, bound to the Attempt, its lease, and the Worker Host
-//! generation holding it. It resolves only while the Task still runs that Attempt under that
+//! Only its SHA-256 is stored, one per Run, bound to the Attempt, its lease, and the Worker Host
+//! generation holding it. It resolves only while the Run still runs that Attempt under that
 //! lease and generation, the lease is live, and the host is not revoked: renewing the lease
 //! extends it, and finishing, reclaiming, lease expiry, revocation, or a new generation ends it
 //! without touching this table. Starting the Attempt again replaces it. A cancelled Attempt's
@@ -12,12 +12,12 @@ use sha2::{Digest, Sha256};
 use sqlx::{Any, Row, Transaction};
 use supertag_protocol::{
     ATTEMPT_CREDENTIAL_SECRET_PREFIX, new_secret,
-    v2::{InspectAttemptRequest, TaskState},
+    v2::{InspectAttemptRequest, RunState},
 };
 
 use super::{HostAuthority, Result, Store, StoreError, enrollments::credential_digest};
 
-/// What an Attempt credential grants: the data calls of one Task Attempt, as the Worker Host
+/// What an Attempt credential grants: the data calls of one Attempt, as the Worker Host
 /// generation holding its lease. The store's data operations take it in place of an Attempt named
 /// in the request, and still check the lease it names on every call.
 #[derive(Clone, Debug)]
@@ -40,8 +40,8 @@ impl AttemptAccess {
         &self.host
     }
 
-    pub fn task_id(&self) -> &str {
-        &self.lease.task_id
+    pub fn run_id(&self) -> &str {
+        &self.lease.run_id
     }
 
     pub fn attempt_id(&self) -> &str {
@@ -54,7 +54,7 @@ impl AttemptAccess {
     }
 }
 
-/// Mints the credential for the Attempt `lease` names, replacing the Task's previous one.
+/// Mints the credential for the Attempt `lease` names, replacing the Run's previous one.
 pub(super) async fn mint_in(
     transaction: &mut Transaction<'_, Any>,
     host: &HostAuthority,
@@ -63,8 +63,8 @@ pub(super) async fn mint_in(
 ) -> Result<String> {
     let secret = new_secret(ATTEMPT_CREDENTIAL_SECRET_PREFIX);
     let digest = credential_digest(&Sha256::digest(secret.as_bytes()))?;
-    sqlx::query("INSERT INTO supertag_v2_attempt_credentials (task_id,attempt_id,lease_token,host_id,host_generation,token_digest,issued_at_ms) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (task_id) DO UPDATE SET attempt_id=excluded.attempt_id,lease_token=excluded.lease_token,host_id=excluded.host_id,host_generation=excluded.host_generation,token_digest=excluded.token_digest,issued_at_ms=excluded.issued_at_ms")
-        .bind(&lease.task_id)
+    sqlx::query("INSERT INTO supertag_v2_attempt_credentials (run_id,attempt_id,lease_token,host_id,host_generation,token_digest,issued_at_ms) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (run_id) DO UPDATE SET attempt_id=excluded.attempt_id,lease_token=excluded.lease_token,host_id=excluded.host_id,host_generation=excluded.host_generation,token_digest=excluded.token_digest,issued_at_ms=excluded.issued_at_ms")
+        .bind(&lease.run_id)
         .bind(&lease.attempt_id)
         .bind(&lease.lease_token)
         .bind(host.id())
@@ -79,10 +79,10 @@ pub(super) async fn mint_in(
 /// What a presented Attempt credential is used for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AttemptCall {
-    /// A data call of the running Attempt: it needs the Task running and the lease live.
+    /// A data call of the running Attempt: it needs the Run running and the lease live.
     Data,
     /// A report of what the Attempt did (usage, a milestone, the network log): it also resolves
-    /// after the Task is cancelled, until the host's Finish confirms execution stopped.
+    /// after the Run is cancelled, until the host's Finish confirms execution stopped.
     Report,
 }
 
@@ -100,12 +100,12 @@ impl Store {
         };
         // Cancellation leaves the Attempt bound to its host, which stops renewing the lease; its
         // Finish sets `cleanup_observed` once execution stopped.
-        let row = sqlx::query("SELECT c.task_id,c.attempt_id,c.lease_token,c.host_id,c.host_generation FROM supertag_v2_attempt_credentials c JOIN supertag_v2_tasks t ON t.task_id=c.task_id AND t.attempt_id=c.attempt_id AND t.lease_token=c.lease_token AND t.host_principal=('host:' || c.host_id) AND t.host_generation=c.host_generation JOIN supertag_v2_hosts h ON h.host_id=c.host_id AND h.generation=c.host_generation AND h.revoked_at_ms IS NULL WHERE c.token_digest=$1 AND ((t.state=$2 AND t.lease_expires_at_ms>$3) OR ($4=1 AND t.state=$5 AND t.cleanup_observed=0))")
+        let row = sqlx::query("SELECT c.run_id,c.attempt_id,c.lease_token,c.host_id,c.host_generation FROM supertag_v2_attempt_credentials c JOIN supertag_v2_runs t ON t.run_id=c.run_id AND t.attempt_id=c.attempt_id AND t.lease_token=c.lease_token AND t.host_principal=('host:' || c.host_id) AND t.host_generation=c.host_generation JOIN supertag_v2_hosts h ON h.host_id=c.host_id AND h.generation=c.host_generation AND h.revoked_at_ms IS NULL WHERE c.token_digest=$1 AND ((t.state=$2 AND t.lease_expires_at_ms>$3) OR ($4=1 AND t.state=$5 AND t.cleanup_observed=0))")
             .bind(&digest)
-            .bind(TaskState::Running as i64)
+            .bind(RunState::Running as i64)
             .bind(self.execution_now_ms())
             .bind(i64::from(call == AttemptCall::Report))
-            .bind(TaskState::Cancelled as i64)
+            .bind(RunState::Cancelled as i64)
             .fetch_optional(&self.pool)
             .await?;
         let Some(row) = row else {
@@ -119,7 +119,7 @@ impl Store {
         Ok(Some(AttemptAccess {
             host,
             lease: InspectAttemptRequest {
-                task_id: row.try_get("task_id")?,
+                run_id: row.try_get("run_id")?,
                 attempt_id: row.try_get("attempt_id")?,
                 lease_token: row.try_get("lease_token")?,
             },

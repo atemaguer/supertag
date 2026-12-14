@@ -71,7 +71,7 @@ impl WorkspaceDirectory for Directory {
         }
         // The state owner answers a live Attempt's own Workspace: the coordination check.
         let expected = InspectAttemptRequest {
-            task_id: "reviewer-task".into(),
+            run_id: "reviewer-run".into(),
             attempt_id: "reviewer-attempt".into(),
             lease_token: "lease".into(),
         };
@@ -107,7 +107,7 @@ impl WorkspaceDirectory for Directory {
         assert!(!request.metadata().contains_key("x-forged"));
         let input = request.into_inner();
         let expected = InspectAttemptRequest {
-            task_id: "reviewer-task".into(),
+            run_id: "reviewer-run".into(),
             attempt_id: "reviewer-attempt".into(),
             lease_token: "lease".into(),
         };
@@ -162,7 +162,7 @@ fn request(review_id: &str, token: &str, generation: u64) -> Request<GetReviewAr
         GetReviewArtifactRequest {
             review_id: review_id.into(),
             attempt: Some(InspectAttemptRequest {
-                task_id: "reviewer-task".into(),
+                run_id: "reviewer-run".into(),
                 attempt_id: "reviewer-attempt".into(),
                 lease_token: "lease".into(),
             }),

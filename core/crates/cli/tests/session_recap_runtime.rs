@@ -81,11 +81,11 @@ struct Operator {
 }
 
 impl Operator {
-    async fn submit(&mut self, text: &str) -> Result<Task> {
+    async fn submit(&mut self, text: &str) -> Result<Run> {
         Ok(self
             .client
-            .submit_task(authenticated_request(
-                SubmitTaskRequest {
+            .submit_run(authenticated_request(
+                SubmitRunRequest {
                     tag_id: "keeper".into(),
                     session_id: "long-running".into(),
                     operation_id: Uuid::new_v4().to_string(),
@@ -100,25 +100,23 @@ impl Operator {
     }
 
     /// The turn's summary of what it started from.
-    async fn summary(&mut self, task: &str) -> Result<Value> {
-        let task = self
+    async fn summary(&mut self, run: &str) -> Result<Value> {
+        let run = self
             .client
-            .get_task(authenticated_request(
-                GetTaskRequest {
-                    task_id: task.into(),
-                },
+            .get_run(authenticated_request(
+                GetRunRequest { run_id: run.into() },
                 &self.token,
                 None,
             )?)
             .await?
             .into_inner();
         ensure!(
-            task.state() == TaskState::Succeeded,
+            run.state() == RunState::Succeeded,
             "{:?} failed: {:?}",
-            task.prompt,
-            task.result
+            run.prompt,
+            run.result
         );
-        Ok(serde_json::from_str(&task.result.context("result")?)?)
+        Ok(serde_json::from_str(&run.result.context("result")?)?)
     }
 }
 
@@ -171,27 +169,27 @@ async fn oversized_checkpoint_is_dropped_and_the_next_turn_starts_from_the_recap
     // The first turn starts fresh; the second resumes its checkpoint.
     let first = operator.submit("plan the release").await?;
     run_host(&public, &host_token, &host).await?;
-    let summary = operator.summary(&first.task_id).await?;
+    let summary = operator.summary(&first.run_id).await?;
     assert_eq!(summary["resumed"], Value::Null, "{summary}");
     assert_eq!(summary["recap"], json!([]), "{summary}");
     let second = operator.submit("draft the oversized notes").await?;
     run_host(&public, &host_token, &host).await?;
-    let summary = operator.summary(&second.task_id).await?;
+    let summary = operator.summary(&second.run_id).await?;
     assert_eq!(summary["resumed"], "plan the release", "{summary}");
 
     // The second turn's checkpoint was too big to resume, yet the turn succeeded. The third
     // starts fresh from the recap of both earlier turns, with the messages the Tag wrote.
     let third = operator.submit("what were we doing?").await?;
     run_host(&public, &host_token, &host).await?;
-    let summary = operator.summary(&third.task_id).await?;
+    let summary = operator.summary(&third.run_id).await?;
     assert_eq!(summary["resumed"], Value::Null, "{summary}");
     let recap = summary["recap"].as_array().context("recap")?;
     assert_eq!(
         recap
             .iter()
-            .map(|turn| turn["taskId"].as_str().unwrap_or_default())
+            .map(|turn| turn["runId"].as_str().unwrap_or_default())
             .collect::<Vec<_>>(),
-        [first.task_id.as_str(), second.task_id.as_str()],
+        [first.run_id.as_str(), second.run_id.as_str()],
         "{summary}"
     );
     assert_eq!(recap[1]["prompt"], "draft the oversized notes");
@@ -209,7 +207,7 @@ async fn oversized_checkpoint_is_dropped_and_the_next_turn_starts_from_the_recap
     // The fourth resumes the third's checkpoint again.
     let fourth = operator.submit("carry on").await?;
     run_host(&public, &host_token, &host).await?;
-    let summary = operator.summary(&fourth.task_id).await?;
+    let summary = operator.summary(&fourth.run_id).await?;
     assert_eq!(summary["resumed"], "what were we doing?", "{summary}");
     plane.kill().await?;
     Ok(())

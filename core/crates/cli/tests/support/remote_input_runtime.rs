@@ -1,6 +1,6 @@
 use super::*;
 use supertag_protocol::v2::{
-    CreateProjectRequest, TaskArtifactInputSelection, projects_client::ProjectsClient,
+    CreateProjectRequest, RunArtifactInputSelection, projects_client::ProjectsClient,
 };
 
 async fn finish_worker(worker: Child) -> Result<()> {
@@ -17,11 +17,11 @@ async fn submit(
     runtime: &mut Runtime<'_>,
     session: &str,
     mode: &str,
-    inputs: Vec<TaskArtifactInputSelection>,
-) -> Result<Task> {
+    inputs: Vec<RunArtifactInputSelection>,
+) -> Result<Run> {
     Ok(runtime
         .operator
-        .submit_task(runtime.credentials.request(SubmitTaskRequest {
+        .submit_run(runtime.credentials.request(SubmitRunRequest {
             tag_id: TAG.into(),
             session_id: session.into(),
             operation_id: Uuid::new_v4().to_string(),
@@ -64,7 +64,7 @@ async fn contract(provider: RemoteWorkspace, database: &str) -> Result<()> {
     };
     finish_worker(worker(&runtime, "input-producer")?).await?;
     let produced = runtime
-        .assert_success(&project.starting_task_id, "remote-input-producer")
+        .assert_success(&project.starting_run_id, "remote-input-producer")
         .await
         .with_context(|| {
             format!(
@@ -74,27 +74,24 @@ async fn contract(provider: RemoteWorkspace, database: &str) -> Result<()> {
             )
         })?;
     let artifact = produced.artifacts.first().context("submitted artifact")?;
-    let selection = vec![TaskArtifactInputSelection {
+    let selection = vec![RunArtifactInputSelection {
         artifact_id: artifact.artifact_id.clone(),
         paths: artifact.paths.clone(),
         require_accepted: false,
     }];
-    let task = submit(
+    let run = submit(
         &mut runtime,
         &project.session_id,
         "remote-input-consumer",
         selection.clone(),
     )
     .await?;
-    let pin = task
-        .input_artifacts
-        .first()
-        .context("admitted source pin")?;
+    let pin = run.input_artifacts.first().context("admitted source pin")?;
     assert_eq!(pin.source_attempt_id, produced.attempt_id.unwrap());
     assert_eq!(pin.files[0].path, artifact.paths[0]);
     finish_worker(worker(&runtime, "input-consumer")?).await?;
     let consumed = runtime
-        .assert_success(&task.task_id, "remote-input-consumer")
+        .assert_success(&run.run_id, "remote-input-consumer")
         .await
         .with_context(|| {
             format!(
@@ -132,8 +129,8 @@ async fn contract(provider: RemoteWorkspace, database: &str) -> Result<()> {
     )
     .await?;
     finish_worker(worker(&runtime, "unsafe-input-return")?).await?;
-    let result = runtime.task(&leak.task_id).await?;
-    assert_eq!(result.state(), TaskState::Failed);
+    let result = runtime.run(&leak.run_id).await?;
+    assert_eq!(result.state(), RunState::Failed);
     assert!(result.workspace_delivery.is_none());
     assert!(result.artifacts.is_empty());
     std::fs::remove_file(fixture.root.join("return-private-input"))?;
@@ -211,23 +208,23 @@ async fn contract(provider: RemoteWorkspace, database: &str) -> Result<()> {
         3
     );
     assert!(matches!(
-        runtime.task(&interruption.task_id).await?.state(),
-        TaskState::Running | TaskState::Uncertain
+        runtime.run(&interruption.run_id).await?.state(),
+        RunState::Running | RunState::Uncertain
     ));
     runtime.stop().await
 }
 
 database_tests! {
     #[tokio::test]
-    cursor_stages_exact_remote_task_artifact_inputs;
+    cursor_stages_exact_remote_run_artifact_inputs;
     #[tokio::test]
-    cursor_stages_exact_modal_task_artifact_inputs;
+    cursor_stages_exact_modal_run_artifact_inputs;
 }
 
-async fn cursor_stages_exact_modal_task_artifact_inputs(database: String) -> Result<()> {
+async fn cursor_stages_exact_modal_run_artifact_inputs(database: String) -> Result<()> {
     Box::pin(contract(RemoteWorkspace::Modal, &database)).await
 }
 
-async fn cursor_stages_exact_remote_task_artifact_inputs(database: String) -> Result<()> {
+async fn cursor_stages_exact_remote_run_artifact_inputs(database: String) -> Result<()> {
     Box::pin(contract(RemoteWorkspace::Generic, &database)).await
 }

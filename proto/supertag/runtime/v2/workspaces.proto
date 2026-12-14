@@ -26,7 +26,7 @@ message Workspace {
   // Absent: Session changes stay on their Session branches.
   WorkspaceLand land = 5;
   uint64 revision = 6;
-  // Set only on a Task's copy: the commit its Session started from, and the branch the
+  // Set only on a Run's copy: the commit its Session started from, and the branch the
   // Control Plane read it from.
   string commit = 7;
   string resolved_ref = 8;
@@ -69,7 +69,7 @@ message WorkspaceCredentialNames {
 }
 
 // Where a Session's changes land.
-// Every delivered Task updates the Session's branch `supertag/session/ID` on the remote; `land`
+// Every delivered Run updates the Session's branch `supertag/session/ID` on the remote; `land`
 // adds a merge or a review.
 message WorkspaceLand {
   reserved 1;
@@ -77,7 +77,7 @@ message WorkspaceLand {
     // A Session's finished work is merged into `target`, which is pushed.
     WorkspaceLandMerge merge = 2;
     // A draft pull request from the Session's branch against `base` is opened or updated for
-    // each delivered Task. Needs a forge.
+    // each delivered Run. Needs a forge.
     WorkspaceLandReview review = 3;
   }
 }

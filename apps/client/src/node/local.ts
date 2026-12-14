@@ -24,7 +24,7 @@ export interface LocalDiscovery {
   stateDirectory: string;
   /** SuperTag is set up in the state directory, so stopped services can be started. */
   setUp: boolean;
-  /** This machine's identifier, which tells a Control Plane a Task's files are on its disk. */
+  /** This machine's identifier, which tells a Control Plane a Run's files are on its disk. */
   machineId: string | null;
   /** Why no local Gateway runs, when none does. */
   message?: string;

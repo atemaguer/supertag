@@ -1,11 +1,11 @@
-//! Immutable per-Task allowances drawn from reported pool spend, without reservations.
+//! Immutable per-Run allowances drawn from reported pool spend, without reservations.
 use crate::{
     StoreError,
     store::{Result, invalid},
 };
 use prost::Message;
 use sqlx::{Any, Row, Transaction, any::AnyRow};
-use supertag_protocol::v2::{ExecutionLimits, ReportedCostLimit, Task};
+use supertag_protocol::v2::{ExecutionLimits, ReportedCostLimit, Run};
 
 const MAX_SAFE: u64 = 9_007_199_254_740_991;
 
@@ -141,7 +141,7 @@ pub(crate) async fn project_in(
         return Ok(base.cloned());
     }
     let ids: Vec<String> =
-        sqlx::query_scalar("SELECT task_id FROM supertag_v2_project_tasks WHERE project_id=$1")
+        sqlx::query_scalar("SELECT run_id FROM supertag_v2_project_runs WHERE project_id=$1")
             .bind(project)
             .fetch_all(&mut **tx)
             .await?;
@@ -182,7 +182,7 @@ pub(crate) async fn root_in(
 
 pub(crate) async fn child_in(
     tx: &mut Transaction<'_, Any>,
-    parent: &Task,
+    parent: &Run,
     project: Option<&str>,
     base: Option<&ExecutionLimits>,
 ) -> Result<Option<ExecutionLimits>> {
@@ -191,7 +191,7 @@ pub(crate) async fn child_in(
 
 pub(crate) async fn owed_in(
     tx: &mut Transaction<'_, Any>,
-    parent: &Task,
+    parent: &Run,
     project: Option<&str>,
     base: Option<&ExecutionLimits>,
 ) -> Result<Option<ExecutionLimits>> {
@@ -200,7 +200,7 @@ pub(crate) async fn owed_in(
 
 async fn draw_in(
     tx: &mut Transaction<'_, Any>,
-    parent: &Task,
+    parent: &Run,
     project: Option<&str>,
     base: Option<&ExecutionLimits>,
     owed: bool,
@@ -210,17 +210,17 @@ async fn draw_in(
     }
     // Approval-driven root turns remain draws on the same original allowance.
     // A later operator-created parent has no approval ancestor and owns a new pool.
-    let anchor:String=sqlx::query_scalar("WITH RECURSIVE lineage(task_id) AS (SELECT CAST($1 AS TEXT) UNION SELECT w.task_id FROM supertag_v2_approval_waits w JOIN lineage l ON l.task_id=w.continuation_task_id) SELECT t.task_id FROM lineage l JOIN supertag_v2_tasks t ON t.task_id=l.task_id WHERE t.tag_id=$2 AND t.session_id=$3 ORDER BY t.accepted_order LIMIT 1")
-        .bind(&parent.task_id).bind(&parent.tag_id).bind(&parent.session_id).fetch_one(&mut **tx).await?;
-    let anchor = crate::store::task_in(tx, &anchor).await?;
+    let anchor:String=sqlx::query_scalar("WITH RECURSIVE lineage(run_id) AS (SELECT CAST($1 AS TEXT) UNION SELECT w.run_id FROM supertag_v2_approval_waits w JOIN lineage l ON l.run_id=w.continuation_run_id) SELECT t.run_id FROM lineage l JOIN supertag_v2_runs t ON t.run_id=l.run_id WHERE t.tag_id=$2 AND t.session_id=$3 ORDER BY t.accepted_order LIMIT 1")
+        .bind(&parent.run_id).bind(&parent.tag_id).bind(&parent.session_id).fetch_one(&mut **tx).await?;
+    let anchor = crate::store::run_in(tx, &anchor).await?;
     let Some(pool) = &anchor.execution_limits else {
         return Ok(base.cloned());
     };
     if pool.max_reported_tokens.is_none() && pool.max_reported_cost.is_none() {
         return Ok(base.cloned());
     }
-    let ids:Vec<String>=sqlx::query_scalar("WITH RECURSIVE edges(parent_id,child_id) AS (SELECT task_id,continuation_task_id FROM supertag_v2_approval_waits WHERE continuation_task_id IS NOT NULL UNION SELECT starter_task_id,task_id FROM supertag_v2_work_session_tasks WHERE kind=1 AND starter_task_id IS NOT NULL), draws(task_id) AS (SELECT CAST($1 AS TEXT) UNION SELECT e.child_id FROM edges e JOIN draws d ON d.task_id=e.parent_id) SELECT task_id FROM draws")
-        .bind(&anchor.task_id).fetch_all(&mut **tx).await?;
+    let ids:Vec<String>=sqlx::query_scalar("WITH RECURSIVE edges(parent_id,child_id) AS (SELECT run_id,continuation_run_id FROM supertag_v2_approval_waits WHERE continuation_run_id IS NOT NULL UNION SELECT starter_run_id,run_id FROM supertag_v2_work_session_runs WHERE kind=1 AND starter_run_id IS NOT NULL), draws(run_id) AS (SELECT CAST($1 AS TEXT) UNION SELECT e.child_id FROM edges e JOIN draws d ON d.run_id=e.parent_id) SELECT run_id FROM draws")
+        .bind(&anchor.run_id).fetch_all(&mut **tx).await?;
     let spent = crate::usage::pool_spend_in(
         tx,
         &ids,
@@ -230,24 +230,24 @@ async fn draw_in(
     allocate(pool,&spent,&base.cloned().unwrap_or_default(),owed).map(optional).ok_or_else(||StoreError::FailedPrecondition("this turn and its Work Sessions have too little of their reported limits left for new work".into()))
 }
 
-/// Records a Task's drawn limits. A reported token or cost limit its harness cannot enforce is
-/// dropped rather than stranding the Task in the queue: the pool's reported spend still refuses
+/// Records a Run's drawn limits. A reported token or cost limit its harness cannot enforce is
+/// dropped rather than stranding the Run in the queue: the pool's reported spend still refuses
 /// the next draw once too little is left, so such a turn may overrun its pool but no turn starts
-/// after the pool is spent. A limit a Task requests itself was already checked at admission.
+/// after the pool is spent. A limit a Run requests itself was already checked at admission.
 pub(crate) async fn set_in(
     tx: &mut Transaction<'_, Any>,
-    task: &mut Task,
+    run: &mut Run,
     value: Option<ExecutionLimits>,
 ) -> Result<()> {
     let value = value
-        .map(|limits| crate::placement::enforceable_reported_limits(task.harness_kind(), limits))
+        .map(|limits| crate::placement::enforceable_reported_limits(run.harness_kind(), limits))
         .and_then(optional);
-    sqlx::query("UPDATE supertag_v2_tasks SET execution_limits=$1 WHERE task_id=$2")
+    sqlx::query("UPDATE supertag_v2_runs SET execution_limits=$1 WHERE run_id=$2")
         .bind(encoded(value.as_ref()))
-        .bind(&task.task_id)
+        .bind(&run.run_id)
         .execute(&mut **tx)
         .await?;
-    task.execution_limits = value;
+    run.execution_limits = value;
     Ok(())
 }
 

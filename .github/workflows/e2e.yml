@@ -118,7 +118,7 @@ jobs:
           sh scripts/stack.sh tag lead
           sh scripts/tmux-e2e.sh engineer
 
-  # The Workspace journeys end to end (scripts/test_e2e_journeys.py): a Task sent to a throwaway
+  # The Workspace journeys end to end (scripts/test_e2e_journeys.py): a Run sent to a throwaway
   # local SuperTag whose Worker Host runs the fixture adapter, with a local repository, a file://
   # git server, one behind HTTP basic auth, and one over SSH in a Docker container. Session
   # branches, continuation, merges, a merge conflict and its follow-up, and Workspace Credentials
@@ -149,7 +149,7 @@ jobs:
         run: python scripts/test_e2e_journeys.py -v
 
   # Upgrades from every supported release (scripts/test_upgrades.py): each published release from
-  # protocol 8 on writes a Tag and a Task in its local services, and this build's `supertag up`
+  # protocol 8 on writes a Tag and a Run in its local services, and this build's `supertag up`
   # migrates that state and still lists them.
   upgrades:
     runs-on: ubuntu-latest

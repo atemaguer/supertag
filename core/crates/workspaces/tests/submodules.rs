@@ -1,6 +1,6 @@
 //! A local Workspace whose repository has submodules. Each submodule is an empty directory in a
-//! Task's checkout, nothing of it is fetched, and every delivery pins it where the repository
-//! does, whatever the Task left at its path.
+//! Run's checkout, nothing of it is fetched, and every delivery pins it where the repository
+//! does, whatever the Run left at its path.
 use std::{
     fs,
     os::unix::fs::MetadataExt,
@@ -153,9 +153,9 @@ fn open(state: &Path, source: &Path, base: &str) -> Workspace {
     .unwrap()
 }
 
-fn request(task: &str, head: Option<&str>) -> PrepareRequest {
+fn request(run: &str, head: Option<&str>) -> PrepareRequest {
     PrepareRequest {
-        task_id: task.into(),
+        run_id: run.into(),
         attempt_id: "attempt".into(),
         session_id: "session".into(),
         expected_head: head.map(str::to_owned),
@@ -255,7 +255,7 @@ async fn submodules_are_empty_directories_and_every_delivery_keeps_their_pins() 
             .unwrap();
     assert_eq!((changed, truncated), (vec!["README.md".to_owned()], false));
 
-    // The Task fills one submodule as `git submodule update` would, leaves a file in another,
+    // The Run fills one submodule as `git submodule update` would, leaves a file in another,
     // removes a third's directory, and puts a file and a link that leaves the checkout where
     // two more were.
     fs::write(
@@ -271,7 +271,7 @@ async fn submodules_are_empty_directories_and_every_delivery_keeps_their_pins() 
     fs::write(path.join("many/mod-7"), "a file\n").unwrap();
     fs::remove_dir(path.join("many/mod-8")).unwrap();
     std::os::unix::fs::symlink("/etc/hosts", path.join("many/mod-8")).unwrap();
-    // The changed paths SuperTag reports while the Task runs are the repository's own.
+    // The changed paths SuperTag reports while the Run is running are the repository's own.
     let (changed, _) = supertag_workspaces::changed_paths(&checkout, |_| true, 100, &cancel)
         .await
         .unwrap();
@@ -285,7 +285,7 @@ async fn submodules_are_empty_directories_and_every_delivery_keeps_their_pins() 
     );
     assert_eq!(
         first.submodule_note().unwrap(),
-        "SuperTag did not deliver what this Task left inside Git submodules (`deep/er/path/lib`, `many/mod-7`, `many/mod-8`, `vendor/sub`). A delivery holds the repository's own files and keeps each submodule at the commit the repository pins."
+        "SuperTag did not deliver what this Run left inside Git submodules (`deep/er/path/lib`, `many/mod-7`, `many/mod-8`, `vendor/sub`). A delivery holds the repository's own files and keeps each submodule at the commit the repository pins."
     );
     // The delivered commit changes the one file and pins every submodule as before.
     assert_eq!(pins(&private, &first.head_commit), pins(source, base));
@@ -310,7 +310,7 @@ async fn submodules_are_empty_directories_and_every_delivery_keeps_their_pins() 
     );
     workspace.park_checkout(&checkout).unwrap();
 
-    // The Session's next Task starts with every submodule an empty directory again.
+    // The Session's next Run starts with every submodule an empty directory again.
     let checkout = workspace
         .prepare(request("second", Some(&first.head_commit)), &cancel)
         .await
@@ -319,7 +319,7 @@ async fn submodules_are_empty_directories_and_every_delivery_keeps_their_pins() 
     assert_empty_directories(path, &fixture.paths);
     assert_eq!(fs::read(path.join("README.md")).unwrap(), b"changed\n");
     assert_eq!(git(path, &["status", "--porcelain"]), "");
-    // A Task that changes no file of the repository delivers its start commit, whatever it
+    // A Run that changes no file of the repository delivers its start commit, whatever it
     // left in a submodule.
     fs::write(path.join("unknown/left.txt"), "left\n").unwrap();
     fs::remove_dir(path.join("many/mod-9")).unwrap();
@@ -330,7 +330,7 @@ async fn submodules_are_empty_directories_and_every_delivery_keeps_their_pins() 
     let kept = fs::metadata(path.join("deep/keep.txt")).unwrap().ino();
     workspace.park_checkout(&checkout).unwrap();
 
-    // A kept checkout is reused, with what the last Task left in a submodule removed and the
+    // A kept checkout is reused, with what the last Run left in a submodule removed and the
     // directory it removed back.
     let checkout = workspace
         .prepare(request("third", Some(&first.head_commit)), &cancel)
@@ -370,7 +370,7 @@ async fn a_file_where_a_submodules_parent_directory_was_refuses_the_delivery() {
         .unwrap_err();
     assert_eq!(
         failure_cause(&error),
-        "the Task replaced `deep/er`, the directory that holds the Git submodule `deep/er/path/lib`, with a file, and a delivery cannot remove a submodule. Have the Tag restore the directory"
+        "the Run replaced `deep/er`, the directory that holds the Git submodule `deep/er/path/lib`, with a file, and a delivery cannot remove a submodule. Have the Tag restore the directory"
     );
     fs::remove_file(path.join("deep/er")).unwrap();
     fs::remove_dir_all(path.join("deep")).unwrap();
@@ -380,7 +380,7 @@ async fn a_file_where_a_submodules_parent_directory_was_refuses_the_delivery() {
         .await
         .unwrap_err();
     assert!(
-        failure_cause(&error).starts_with("the Task replaced `deep`, the directory that holds"),
+        failure_cause(&error).starts_with("the Run replaced `deep`, the directory that holds"),
         "{error:#}"
     );
     // Removing the directories a submodule is under removes nothing from the delivery but the
@@ -497,7 +497,7 @@ async fn a_merge_follow_up_takes_the_targets_pins_and_refuses_a_submodule_confli
         .unwrap_err();
     assert_eq!(
         failure_cause(&error),
-        "merging the target into the Session conflicts in the Git submodule at `vendor/sub`, and a Task cannot change which commit a submodule pins. Merge the Session's branch by hand"
+        "merging the target into the Session conflicts in the Git submodule at `vendor/sub`, and a Run cannot change which commit a submodule pins. Merge the Session's branch by hand"
     );
 }
 
@@ -542,7 +542,7 @@ async fn setup_cannot_fill_a_submodule_and_a_remote_sandbox_refuses_one() {
     ] {
         assert_eq!(
             failure_cause(&error),
-            "the repository has a Git submodule at `deep/er/path/lib`, and a Task that runs in a remote sandbox does not support repositories with submodules. Run the Tag on the Worker Host itself"
+            "the repository has a Git submodule at `deep/er/path/lib`, and a Run that runs in a remote sandbox does not support repositories with submodules. Run the Tag on the Worker Host itself"
         );
     }
 }

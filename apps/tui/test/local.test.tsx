@@ -197,12 +197,12 @@ test(
     expect(offer).toContain("The local SuperTag runs 0.3.0");
     expect(given.calls().some((call) => call.startsWith("down"))).toBe(false);
     await screen.press("RETURN");
-    await screen.waitFor("Its running Tasks are interrupted.", ROUNDS);
+    await screen.waitFor("Its running Runs are interrupted.", ROUNDS);
     await screen.press("ESCAPE");
     await screen.waitFor("Enter  Restart SuperTag with 0.3.4", ROUNDS);
     expect(given.calls().some((call) => call.startsWith("down"))).toBe(false);
     await screen.press("RETURN");
-    await screen.waitFor("Its running Tasks are interrupted.", ROUNDS);
+    await screen.waitFor("Its running Runs are interrupted.", ROUNDS);
     await screen.press("RETURN");
     await screen.waitFor("Message lead", ROUNDS);
     const state = path.join(given.root, "state");

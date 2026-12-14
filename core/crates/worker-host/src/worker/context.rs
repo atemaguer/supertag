@@ -12,7 +12,7 @@ use std::{
 };
 use supertag_protocol::v2::{
     ContextContract, ContextPin, ContextResolutionManifest, HarnessKind, OmittedContextItem,
-    PolicyContextItem, ResolvedSkill, SkippedSkill, Task,
+    PolicyContextItem, ResolvedSkill, Run, SkippedSkill,
 };
 use supertag_workspaces::{packages, repository_skills::SkippedRepositorySkill};
 use tokio_util::sync::CancellationToken;
@@ -20,15 +20,15 @@ use tokio_util::sync::CancellationToken;
 mod github;
 
 const TYPE: &str = "supertag/skill";
-/// The `reference` of a Skill Context Item that loads every Skill available to the Task.
+/// The `reference` of a Skill Context Item that loads every Skill available to the Run.
 pub const WILDCARD: &str = "*";
 const MAX_SKILLS: usize = 64;
 const MANIFEST_BYTES: usize = 128 * 1024;
 /// The most skipped Skills one manifest records.
 const MAX_SKIPPED: usize = 128;
 const MAX_REASON: usize = 256;
-/// The omission a `*` item records when the Task has no Skill to load.
-pub const NO_SKILLS: &str = "No Skills are available to this Task";
+/// The omission a `*` item records when the Run has no Skill to load.
+pub const NO_SKILLS: &str = "No Skills are available to this Run";
 const CATALOG_SOURCE: &str = "catalog";
 const USER_SOURCES: [(&str, &str); 2] = [
     (".claude/skills", "user:~/.claude/skills"),
@@ -36,7 +36,7 @@ const USER_SOURCES: [(&str, &str); 2] = [
 ];
 
 /// The Skills a Worker Host can load: its configured catalog, if any, the repository Skills of
-/// each Task's checkout, and its user's own Skills. A Worklet hands the one it read to each
+/// each Run's checkout, and its user's own Skills. A Worklet hands the one it read to each
 /// Worker it starts.
 #[derive(Clone, Default, Deserialize, Serialize)]
 pub struct ContextCatalog {
@@ -74,7 +74,7 @@ struct Catalog {
     version: u32,
     #[serde(default)]
     skills: Vec<CatalogEntry>,
-    /// Catalogs in GitHub repositories, fetched at an exact commit when a Task needs a Skill.
+    /// Catalogs in GitHub repositories, fetched at an exact commit when a Run needs a Skill.
     #[serde(default)]
     github: Vec<github::GithubCatalog>,
 }
@@ -86,7 +86,7 @@ struct SkillConfig {
     digest: Option<String>,
 }
 
-/// The repository Skills of a Task's checkout, written by its Workspace under `root` (see
+/// The repository Skills of a Run's checkout, written by its Workspace under `root` (see
 /// `supertag_workspaces::repository_skills`).
 pub struct RepositorySkills {
     pub root: PathBuf,
@@ -109,7 +109,7 @@ struct Candidate {
     source: String,
     origin: Origin,
 }
-/// Every Skill available to one Task, by name; the first source's Skill takes precedence.
+/// Every Skill available to one Run, by name; the first source's Skill takes precedence.
 #[derive(Default)]
 struct Available {
     skills: BTreeMap<String, Candidate>,
@@ -136,19 +136,19 @@ impl Available {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct PreparedContext {
     state_root: PathBuf,
-    task_id: String,
+    run_id: String,
     attempt_id: String,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Owner {
     version: u32,
-    task_id: String,
+    run_id: String,
     attempt_id: String,
     manifest_digest: String,
 }
 
-/// One Task's resolution in progress.
+/// One Run's resolution in progress.
 struct Resolution<'a> {
     packages_root: PathBuf,
     cache: PathBuf,
@@ -157,11 +157,11 @@ struct Resolution<'a> {
     /// The version, digest, and source each delivered reference resolved to.
     delivered: BTreeMap<String, (String, String, String)>,
     total: usize,
-    /// The commit each GitHub catalog resolved to for this Task, by catalog.
+    /// The commit each GitHub catalog resolved to for this Run, by catalog.
     catalog_commits: BTreeMap<String, String>,
 }
 impl Resolution<'_> {
-    /// Resolves, captures, and privately copies one Skill, once per Task.
+    /// Resolves, captures, and privately copies one Skill, once per Run.
     fn resolve(
         &mut self,
         reference: &str,
@@ -190,7 +190,7 @@ impl Resolution<'_> {
                 (path.clone(), version.clone().unwrap_or_default())
             }
             Origin::Github(source) => {
-                // A retry keeps its Task's commit; a new Task may name one.
+                // A retry keeps its Run's commit; a new Run may name one.
                 // Every Skill of one catalog takes the commit the first resolved.
                 let key = source.key();
                 let resolved = self.catalog_commits.get(&key);
@@ -360,10 +360,10 @@ impl ContextCatalog {
             vec![]
         }
     }
-    /// Whether the Task has a Skill Context Item this catalog resolves.
-    pub fn resolves_skills(&self, task: &Task) -> bool {
+    /// Whether the Run has a Skill Context Item this catalog resolves.
+    pub fn resolves_skills(&self, run: &Run) -> bool {
         self.enabled
-            && task.policy_snapshot.as_ref().is_some_and(|snapshot| {
+            && run.policy_snapshot.as_ref().is_some_and(|snapshot| {
                 snapshot
                     .context_sets
                     .iter()
@@ -371,7 +371,7 @@ impl ContextCatalog {
                     .any(|item| item.r#type == TYPE && item.version == 1)
             })
     }
-    /// The Skills available to one Task, in precedence order: the configured catalog, then the
+    /// The Skills available to one Run, in precedence order: the configured catalog, then the
     /// repository's `.claude/skills` and `.agents/skills`, then the user's.
     fn available(&self, repository: Option<&RepositorySkills>) -> Result<Available> {
         let mut available = Available::default();
@@ -441,7 +441,7 @@ impl ContextCatalog {
     }
     pub async fn prepare(
         &self,
-        task: &Task,
+        run: &Run,
         state_root: &Path,
         attempt_id: &str,
         expected: &ContextResolutionManifest,
@@ -449,14 +449,14 @@ impl ContextCatalog {
         cancel: &CancellationToken,
     ) -> Result<PreparedContext> {
         let catalog = self.clone();
-        let task = task.clone();
+        let run = run.clone();
         let state_root = state_root.to_owned();
         let attempt_id = attempt_id.to_owned();
         let expected = expected.clone();
         let cancel = cancel.clone();
         tokio::task::spawn_blocking(move || {
             catalog.prepare_blocking(
-                &task,
+                &run,
                 &state_root,
                 &attempt_id,
                 &expected,
@@ -465,18 +465,18 @@ impl ContextCatalog {
             )
         })
         .await
-        .context("context capture task stopped")?
+        .context("context capture run stopped")?
     }
     fn prepare_blocking(
         &self,
-        task: &Task,
+        run: &Run,
         state_root: &Path,
         attempt_id: &str,
         expected: &ContextResolutionManifest,
         repository: Option<&RepositorySkills>,
         cancel: &CancellationToken,
     ) -> Result<PreparedContext> {
-        validate_identity(&task.task_id)?;
+        validate_identity(&run.run_id)?;
         validate_identity(attempt_id)?;
         ensure!(!cancel.is_cancelled(), "context preparation cancelled");
         let state_root = absolute(state_root)?;
@@ -486,7 +486,7 @@ impl ContextCatalog {
         let destination = attempt_path(&state_root, attempt_id);
         let prepared = PreparedContext {
             state_root,
-            task_id: task.task_id.clone(),
+            run_id: run.run_id.clone(),
             attempt_id: attempt_id.into(),
         };
         if destination.try_exists()? {
@@ -507,7 +507,7 @@ impl ContextCatalog {
         let packages_root = temporary.path().join("skills");
         create_private(&packages_root)?;
         let mut manifest = ContextResolutionManifest::default();
-        let available = if self.resolves_skills(task) {
+        let available = if self.resolves_skills(run) {
             self.available(repository)?
         } else {
             Available::default()
@@ -524,7 +524,7 @@ impl ContextCatalog {
         let mut wildcards = vec![];
         let mut skipped = BTreeMap::new();
         // Named Skills resolve first, so their pins hold when a `*` item loads them too.
-        if let Some(snapshot) = &task.policy_snapshot {
+        if let Some(snapshot) = &run.policy_snapshot {
             for set in &snapshot.context_sets {
                 for item in &set.items {
                     ensure!(!cancel.is_cancelled(), "context preparation cancelled");
@@ -624,7 +624,7 @@ impl ContextCatalog {
         if !is_empty(expected) {
             ensure!(
                 manifest == *expected,
-                "Skill context differs from this Task's durable resolution"
+                "Skill context differs from this Run's durable resolution"
             );
         }
         let bytes = manifest.encode_to_vec();
@@ -635,7 +635,7 @@ impl ContextCatalog {
         write_private(&temporary.path().join("manifest.pb"), &bytes)?;
         let owner = Owner {
             version: 1,
-            task_id: task.task_id.clone(),
+            run_id: run.run_id.clone(),
             attempt_id: attempt_id.into(),
             manifest_digest: hex_digest(&bytes),
         };
@@ -753,8 +753,8 @@ impl PreparedContext {
         let root = attempt_path(&self.state_root, &self.attempt_id);
         let (owner, manifest) = read_owned(&root, &self.attempt_id)?;
         ensure!(
-            owner.task_id == self.task_id,
-            "context directory belongs to another Task"
+            owner.run_id == self.run_id,
+            "context directory belongs to another Run"
         );
         Ok(manifest)
     }
@@ -927,11 +927,11 @@ fn canonicalize(manifest: &mut ContextResolutionManifest) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use supertag_protocol::v2::{ContextSet, PolicyContextItem, TaskPolicySnapshot};
-    fn task(required: bool, kind: &str) -> Task {
-        Task {
-            task_id: "task".into(),
-            policy_snapshot: Some(TaskPolicySnapshot {
+    use supertag_protocol::v2::{ContextSet, PolicyContextItem, RunPolicySnapshot};
+    fn run(required: bool, kind: &str) -> Run {
+        Run {
+            run_id: "run".into(),
+            policy_snapshot: Some(RunPolicySnapshot {
                 version: 1,
                 context_sets: vec![ContextSet {
                     set_id: "set".into(),
@@ -954,12 +954,12 @@ mod tests {
     #[test]
     fn admitted_artifact_metadata_requires_no_skill_catalog() {
         let temp = tempfile::tempdir().unwrap();
-        let mut task = task(true, "supertag/artifacts");
-        task.policy_snapshot.as_mut().unwrap().context_sets[0].items[0].artifact_snapshot =
+        let mut run = run(true, "supertag/artifacts");
+        run.policy_snapshot.as_mut().unwrap().context_sets[0].items[0].artifact_snapshot =
             Some(Default::default());
         let prepared = ContextCatalog::default()
             .prepare_blocking(
-                &task,
+                &run,
                 temp.path(),
                 "artifact-metadata",
                 &ContextResolutionManifest::default(),
@@ -986,7 +986,7 @@ mod tests {
         let resolver = ContextCatalog::load(Some(&catalog), None).unwrap();
         let prepared = resolver
             .prepare_blocking(
-                &task(true, TYPE),
+                &run(true, TYPE),
                 &root,
                 "attempt",
                 &ContextResolutionManifest::default(),
@@ -1005,7 +1005,7 @@ mod tests {
         assert!(
             resolver
                 .prepare_blocking(
-                    &task(true, TYPE),
+                    &run(true, TYPE),
                     &root,
                     "other-attempt",
                     &manifest,
@@ -1018,7 +1018,7 @@ mod tests {
         assert!(
             resolver
                 .prepare_blocking(
-                    &task(true, TYPE),
+                    &run(true, TYPE),
                     &root,
                     "attempt",
                     &manifest,
@@ -1038,7 +1038,7 @@ mod tests {
         let resolver = ContextCatalog::default();
         let prepared = resolver
             .prepare_blocking(
-                &task(false, "example/unknown"),
+                &run(false, "example/unknown"),
                 &root,
                 "optional",
                 &ContextResolutionManifest::default(),
@@ -1051,7 +1051,7 @@ mod tests {
         assert!(
             resolver
                 .prepare_blocking(
-                    &task(true, TYPE),
+                    &run(true, TYPE),
                     &root,
                     "required",
                     &ContextResolutionManifest::default(),
@@ -1066,7 +1066,7 @@ mod tests {
         assert!(
             resolver
                 .prepare_blocking(
-                    &task(false, TYPE),
+                    &run(false, TYPE),
                     &root,
                     "missing",
                     &ContextResolutionManifest::default(),
@@ -1088,7 +1088,7 @@ mod tests {
         let resolver = ContextCatalog::load(Some(&catalog), None).unwrap();
         let prepared = resolver
             .prepare_blocking(
-                &task(true, TYPE),
+                &run(true, TYPE),
                 &root,
                 "attempt",
                 &ContextResolutionManifest::default(),
@@ -1101,7 +1101,7 @@ mod tests {
         assert!(prepared.delivery().is_err());
         fs::write(
             attempt_path(&root, "attempt").join("owner.json"),
-            r#"{"version":1,"task_id":"task","attempt_id":"other","manifest_digest":"fake"}"#,
+            r#"{"version":1,"run_id":"run","attempt_id":"other","manifest_digest":"fake"}"#,
         )
         .unwrap();
         assert!(prepared.discard().is_err());
@@ -1121,10 +1121,10 @@ mod tests {
             config_json: config.to_string(),
         }
     }
-    fn with_items(items: Vec<PolicyContextItem>) -> Task {
-        let mut task = task(false, TYPE);
-        task.policy_snapshot.as_mut().unwrap().context_sets[0].items = items;
-        task
+    fn with_items(items: Vec<PolicyContextItem>) -> Run {
+        let mut run = run(false, TYPE);
+        run.policy_snapshot.as_mut().unwrap().context_sets[0].items = items;
+        run
     }
     fn private_root() -> (tempfile::TempDir, PathBuf) {
         let temp = tempfile::tempdir().unwrap();
@@ -1164,7 +1164,7 @@ mod tests {
             }],
         };
         let resolver = ContextCatalog::load(Some(&catalog), Some(&home)).unwrap();
-        let task = with_items(vec![
+        let run = with_items(vec![
             item("named", true, serde_json::json!({"reference": "review"})),
             item("all", false, serde_json::json!({"reference": "*"})),
         ]);
@@ -1173,7 +1173,7 @@ mod tests {
         fs::set_permissions(&state, fs::Permissions::from_mode(0o700)).unwrap();
         let prepared = resolver
             .prepare_blocking(
-                &task,
+                &run,
                 &state,
                 "attempt",
                 &Default::default(),
@@ -1243,7 +1243,7 @@ mod tests {
         // A retry that finds the same Skills resolves the same way; a changed one is refused.
         let retry = resolver
             .prepare_blocking(
-                &task,
+                &run,
                 &state,
                 "retry",
                 &manifest,
@@ -1257,7 +1257,7 @@ mod tests {
         assert!(
             resolver
                 .prepare_blocking(
-                    &task,
+                    &run,
                     &state,
                     "changed",
                     &manifest,
@@ -1275,9 +1275,9 @@ mod tests {
         let resolver = ContextCatalog::load(None, Some(&home)).unwrap();
         // A host that loads Skills advertises the contract with no catalog configured.
         assert_eq!(resolver.supported_contracts().len(), 1);
-        let prepare = |task: &Task, attempt: &str| {
+        let prepare = |run: &Run, attempt: &str| {
             resolver.prepare_blocking(
-                task,
+                run,
                 &root,
                 attempt,
                 &Default::default(),
@@ -1385,7 +1385,7 @@ mod tests {
         fs::create_dir_all(root).unwrap();
         fs::set_permissions(root, fs::Permissions::from_mode(0o700)).unwrap();
         resolver.prepare_blocking(
-            &task(true, TYPE),
+            &run(true, TYPE),
             root,
             attempt,
             expected,
@@ -1434,7 +1434,7 @@ mod tests {
             assert_eq!(fs::read_to_string(path.join("SKILL.md")).unwrap(), "first");
             retry.discard().unwrap();
         }
-        // A new Task pins the branch as it is now.
+        // A new Run pins the branch as it is now.
         let next = prepare(&resolver, &host, "next", &Default::default()).unwrap();
         let moved = next.manifest().unwrap();
         assert_ne!(moved.pins[0].version, first_commit);
@@ -1462,12 +1462,12 @@ mod tests {
                 && error.contains("not available on this Worker Host")
                 && error.contains("restore the commit")
                 && error.contains("original host")
-                && error.contains("new Task to re-pin"),
+                && error.contains("new Run to re-pin"),
             "{error}"
         );
     }
     #[test]
-    fn github_catalog_pins_every_skill_of_a_task_to_one_commit() {
+    fn github_catalog_pins_every_skill_of_a_run_to_one_commit() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();
         let repository = root.join("skills");
@@ -1500,8 +1500,8 @@ mod tests {
         }
         // `review` names the first commit; `lint`, named without one, takes the same commit
         // rather than main as it is now.
-        let mut task = task(true, TYPE);
-        let items = &mut task.policy_snapshot.as_mut().unwrap().context_sets[0].items;
+        let mut run = run(true, TYPE);
+        let items = &mut run.policy_snapshot.as_mut().unwrap().context_sets[0].items;
         items[0].config_json =
             serde_json::json!({"reference":"review","version":first_commit}).to_string();
         let mut lint = items[0].clone();
@@ -1514,7 +1514,7 @@ mod tests {
         fs::set_permissions(&host, fs::Permissions::from_mode(0o700)).unwrap();
         let prepared = resolver
             .prepare_blocking(
-                &task,
+                &run,
                 &host,
                 "one",
                 &Default::default(),
@@ -1531,11 +1531,11 @@ mod tests {
         }
         // Two Skills of one catalog naming different commits are refused.
         let main = git(&repository, &["rev-parse", "HEAD"]);
-        let items = &mut task.policy_snapshot.as_mut().unwrap().context_sets[0].items;
+        let items = &mut run.policy_snapshot.as_mut().unwrap().context_sets[0].items;
         items[1].config_json = serde_json::json!({"reference":"lint","version":main}).to_string();
         let error = resolver
             .prepare_blocking(
-                &task,
+                &run,
                 &host,
                 "two",
                 &Default::default(),

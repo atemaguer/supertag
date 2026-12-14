@@ -106,15 +106,15 @@ async fn contract(url: String) {
     // The old tables and columns are gone, not copied.
     for old in [
         "SELECT 1 FROM supertag_v2_objectives",
-        "SELECT 1 FROM supertag_v2_objective_tasks",
+        "SELECT 1 FROM supertag_v2_objective_runs",
         "SELECT objective_id FROM supertag_v2_projects",
-        "SELECT objective_id FROM supertag_v2_watch_tasks",
-        "SELECT finish_objective_signal FROM supertag_v2_tasks",
+        "SELECT objective_id FROM supertag_v2_watch_runs",
+        "SELECT finish_objective_signal FROM supertag_v2_runs",
     ] {
         assert!(sqlx::query(old).fetch_all(&pool).await.is_err(), "{old}");
     }
 
-    // The Objective reads back as a Project, with its Session and Tasks.
+    // The Objective reads back as a Project, with its Session and Runs.
     let project = store.get_project(OPERATOR, "goal").await.unwrap();
     assert_eq!(project.project_id, "goal");
     assert_eq!(project.owner_tag_id, "lead");
@@ -124,7 +124,7 @@ async fn contract(url: String) {
     assert_eq!(
         strings(
             &pool,
-            "SELECT task_id FROM supertag_v2_project_tasks WHERE project_id='goal' ORDER BY task_id"
+            "SELECT run_id FROM supertag_v2_project_runs WHERE project_id='goal' ORDER BY run_id"
         )
         .await,
         ["notice", "start"]

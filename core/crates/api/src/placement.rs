@@ -117,12 +117,12 @@ impl Placement for Api {
         .await
     }
 
-    async fn diagnose_task(
+    async fn diagnose_run(
         &self,
-        request: Request<DiagnoseTaskPlacementRequest>,
-    ) -> Result<Response<TaskPlacementDiagnosis>, Status> {
+        request: Request<DiagnoseRunPlacementRequest>,
+    ) -> Result<Response<RunPlacementDiagnosis>, Status> {
         self.forward(request, |channel, request| async move {
-            PlacementClient::new(channel).diagnose_task(request).await
+            PlacementClient::new(channel).diagnose_run(request).await
         })
         .await
     }

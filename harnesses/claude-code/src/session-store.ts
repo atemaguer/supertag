@@ -20,7 +20,7 @@ export class ClaudeSessionStore implements SessionStore {
   readonly #unsaved = new Map<string, { key: SessionKey; entries: SessionStoreEntry[] }>();
   #snapshotUnsaved: string | undefined;
   #failure: unknown;
-  // The Task Attempt's trace: every entry this turn appended, by transcript, and the directory
+  // The Attempt's trace: every entry this turn appended, by transcript, and the directory
   // each is written through to as it arrives (`<raw>/<transcript>.jsonl`), if the Worker named
   // one. An entry lands there before it is saved, so a transcript too big to save keeps its
   // trace.

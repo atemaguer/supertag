@@ -84,7 +84,7 @@ struct Operator {
 }
 
 impl Operator {
-    async fn say(&mut self, text: &str) -> Result<Task> {
+    async fn say(&mut self, text: &str) -> Result<Run> {
         self.conversations
             .send_message(authenticated_request(
                 SendMessageRequest {
@@ -98,16 +98,16 @@ impl Operator {
             )?)
             .await?
             .into_inner()
-            .task
-            .context("Task")
+            .run
+            .context("Run")
     }
 
-    /// A turn in a Session of its own, as `supertag task submit` sends one.
-    async fn submit(&mut self, session: &str, text: &str) -> Result<Task> {
+    /// A turn in a Session of its own, as `supertag run submit` sends one.
+    async fn submit(&mut self, session: &str, text: &str) -> Result<Run> {
         Ok(self
             .operator
-            .submit_task(authenticated_request(
-                SubmitTaskRequest {
+            .submit_run(authenticated_request(
+                SubmitRunRequest {
                     tag_id: "owner".into(),
                     session_id: session.into(),
                     operation_id: Uuid::new_v4().to_string(),
@@ -121,24 +121,22 @@ impl Operator {
             .into_inner())
     }
 
-    async fn result(&mut self, task: &str) -> Result<String> {
-        let task = self
+    async fn result(&mut self, run: &str) -> Result<String> {
+        let run = self
             .operator
-            .get_task(authenticated_request(
-                GetTaskRequest {
-                    task_id: task.into(),
-                },
+            .get_run(authenticated_request(
+                GetRunRequest { run_id: run.into() },
                 &self.token,
                 None,
             )?)
             .await?
             .into_inner();
         ensure!(
-            task.state() == TaskState::Succeeded,
+            run.state() == RunState::Succeeded,
             "fixture failed: {:?}",
-            task.result
+            run.result
         );
-        task.result.context("result")
+        run.result.context("result")
     }
 }
 
@@ -209,15 +207,15 @@ async fn tag_reads_its_sessions_and_the_project_its_goal_created(database: Strin
     // Alice drafted notes in a Session of her own; her conversation with the Tag recalls it.
     let notes = alice.submit("notes", "Draft release notes").await?;
     run_host(&public, &host_token, &host).await?;
-    alice.result(&notes.task_id).await?;
+    alice.result(&notes.run_id).await?;
     let hiring = bob.say("Plan the release hiring").await?;
     run_host(&public, &host_token, &host).await?;
-    bob.result(&hiring.task_id).await?;
+    bob.result(&hiring.run_id).await?;
 
     // Alice's turn sees her own Sessions, never Bob's.
     let recall = alice.say("recall release").await?;
     run_host(&public, &host_token, &host).await?;
-    let summary: Value = serde_json::from_str(&alice.result(&recall.task_id).await?)?;
+    let summary: Value = serde_json::from_str(&alice.result(&recall.run_id).await?)?;
     assert_eq!(summary["mayRead"], true, "{summary}");
     assert_eq!(summary["sessions"], json!([notes.session_id]), "{summary}");
     assert_eq!(summary["firstRequests"], json!(["Draft release notes"]));
@@ -240,8 +238,8 @@ async fn tag_reads_its_sessions_and_the_project_its_goal_created(database: Strin
 
     // `/goal` creates the Project in the Control Plane, as Alice, and answers without a turn.
     let command_turn = alice.say("/goal Publish the v2 release notes").await?;
-    assert_eq!(command_turn.state(), TaskState::Succeeded);
-    let answer = alice.result(&command_turn.task_id).await?;
+    assert_eq!(command_turn.state(), RunState::Succeeded);
+    let answer = alice.result(&command_turn.run_id).await?;
     let project = answer
         .strip_prefix("Created Project ")
         .and_then(|rest| rest.split(':').next())
@@ -261,7 +259,7 @@ async fn tag_reads_its_sessions_and_the_project_its_goal_created(database: Strin
     assert_eq!(record.owner_tag_id, "owner");
     assert_eq!(record.created_by, "operator:alice");
     assert_eq!(record.outcome, "Publish the v2 release notes");
-    let started = record.starting_task_id;
+    let started = record.starting_run_id;
 
     // The Project's own turn reads only its own Project, and sees itself in its portfolio.
     run_host(&public, &host_token, &host).await?;
@@ -302,7 +300,7 @@ async fn tag_reads_its_sessions_and_the_project_its_goal_created(database: Strin
     // Bob's turn sees neither Alice's conversations nor the Project she created.
     let bob_recall = bob.say("recall release").await?;
     run_host(&public, &host_token, &host).await?;
-    let summary: Value = serde_json::from_str(&bob.result(&bob_recall.task_id).await?)?;
+    let summary: Value = serde_json::from_str(&bob.result(&bob_recall.run_id).await?)?;
     assert_eq!(summary["sessions"], json!([]), "{summary}");
     assert_eq!(summary["matches"], json!([]), "{summary}");
     assert_eq!(summary["projects"], json!([]), "{summary}");

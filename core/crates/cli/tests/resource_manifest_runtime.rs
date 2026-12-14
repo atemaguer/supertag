@@ -16,7 +16,7 @@ use serde_json::Value;
 use supertag_protocol::{
     authenticated_request,
     v2::{
-        ApplySetDeclaration, GetTagRequest, GetTaskRequest, ProvisionTag, ProvisionTagsRequest,
+        ApplySetDeclaration, GetRunRequest, GetTagRequest, ProvisionTag, ProvisionTagsRequest,
         PutTagRequest, ReconcileApplySetRequest,
         manifest_relationships_client::ManifestRelationshipsClient,
         operator_client::OperatorClient,
@@ -134,7 +134,7 @@ spec:
         r#"[
       {"apiVersion":"supertag/v1","kind":"Team","metadata":{"name":"engineering"},
        "spec":{"members":["builder","reviewer"],
-               "wakeLimits":{"mutualPerTask":5}}}
+               "wakeLimits":{"mutualPerRun":5}}}
     ]"#,
     )?;
     std::fs::write(
@@ -220,18 +220,18 @@ spec: {source: "file:///var/lib/supertag/archive"}
     }
     let team: Value =
         serde_json::from_str(&command(&gateway, &["get", "team", "engineering"], true).await?)?;
-    assert_eq!(team["wake_limits"]["mutual_per_task"], 5, "{team}");
+    assert_eq!(team["wake_limits"]["mutual_per_run"], 5, "{team}");
     assert!(team["wake_limits"]["per_tag_per_hour"].is_null(), "{team}");
     let project: Value =
         serde_json::from_str(&command(&gateway, &["get", "project", "release"], true).await?)?;
     assert_eq!(project["owner_tag_id"], "builder");
-    let task_id = project["starting_task_id"]
+    let run_id = project["starting_run_id"]
         .as_str()
-        .context("missing starting Task")?;
-    let task = OperatorClient::new(protocol::dial(gateway.clone()).await?)
-        .get_task(authenticated_request(
-            GetTaskRequest {
-                task_id: task_id.into(),
+        .context("missing starting Run")?;
+    let run = OperatorClient::new(protocol::dial(gateway.clone()).await?)
+        .get_run(authenticated_request(
+            GetRunRequest {
+                run_id: run_id.into(),
             },
             OPERATOR,
             None,
@@ -239,10 +239,10 @@ spec: {source: "file:///var/lib/supertag/archive"}
         .await?
         .into_inner();
     assert!(
-        task.allowed_actions
+        run.allowed_actions
             .iter()
             .any(|action| action == "files:read"),
-        "{task:?}"
+        "{run:?}"
     );
     assert_eq!(
         command(&gateway, &["diff", "-f", path], true).await?.trim(),

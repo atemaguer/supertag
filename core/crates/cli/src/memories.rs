@@ -38,7 +38,7 @@ pub struct ListArgs {
 #[derive(Args)]
 pub struct DeleteArgs {
     /// Instead of one memory, drop all of this Tag's memory: each Worker Host deletes its copies
-    /// before it next runs one of the Tag's Tasks, and those on this machine at once. Operators
+    /// before it next runs one of the Tag's Runs, and those on this machine at once. Operators
     /// only.
     #[arg(long, value_name = "TAG")]
     pub(crate) tag: Option<String>,
@@ -210,7 +210,7 @@ fn native_json(record: &Record, host: Option<&str>, audiences: &Audiences) -> Va
             "path": record.path,
             "revision": record.revision,
         },
-        "source_task_id": record.provenance.as_ref().map(|turn| &turn.task_id),
+        "source_run_id": record.provenance.as_ref().map(|turn| &turn.run_id),
         "source_session_id": record.provenance.as_ref().map(|turn| &turn.session_id),
         "content_hash": record.content_hash,
         "created_at": at(record.created_at_ms),
@@ -574,6 +574,6 @@ pub(crate) fn native_store_json(store: &NativeMemoryStore) -> Value {
         "bytes": store.bytes,
         "digest": store.digest,
         "updated_at": at(store.updated_at_ms),
-        "task_id": store.task_id,
+        "run_id": store.run_id,
     })
 }

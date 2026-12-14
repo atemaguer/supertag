@@ -8,16 +8,16 @@ use super::*;
 
 impl PendingOutputs {
     pub(crate) fn prepare_remote(
-        task: &Task,
+        run: &Run,
         workspace: &PreparedWorkspace,
         attempt: &Attempt,
     ) -> Result<Option<Self>> {
         let checkout = &workspace.checkout.path;
-        let directory = if let Some(policy) = &task.output_policy {
+        let directory = if let Some(policy) = &run.output_policy {
             let directory = policy.directory.as_deref().unwrap_or("outputs");
             supertag_workspaces::prepare_declared_output_directory(checkout, directory)?;
             directory.to_owned()
-        } else if task
+        } else if run
             .allowed_actions
             .iter()
             .any(|action| action == "files:write")
@@ -30,7 +30,7 @@ impl PendingOutputs {
         } else {
             return Ok(None);
         };
-        Ok(Some(Self::intent(directory, task)))
+        Ok(Some(Self::intent(directory, run)))
     }
 
     pub(crate) async fn freeze_remote(
@@ -43,7 +43,7 @@ impl PendingOutputs {
     ) -> Result<Self> {
         let (_, attempt) = authority;
         let policy = self.policy()?;
-        let git_mode = policy.as_ref().map(TaskOutputPolicy::git);
+        let git_mode = policy.as_ref().map(RunOutputPolicy::git);
         let tracked = if policy
             .as_ref()
             .is_some_and(|policy| policy.git() == OutputGitMode::Ignore)
@@ -132,7 +132,7 @@ impl PendingOutputs {
         let cancel = cancel.clone();
         tokio::task::spawn_blocking(move || {
             if cancel.is_cancelled() {
-                return Err(Status::cancelled("Task output capture cancelled").into());
+                return Err(Status::cancelled("Run output capture cancelled").into());
             }
             if let Some((git, remote)) = git {
                 let files = collect_git_outputs(

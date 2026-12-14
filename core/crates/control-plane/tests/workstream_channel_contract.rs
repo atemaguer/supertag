@@ -17,13 +17,13 @@ const NOW: i64 = 1_893_456_000_000;
 
 async fn claim(store: &Store, host: &HostAuthority) -> InspectAttemptRequest {
     let claim = store
-        .claim_task(host, &Uuid::new_v4().to_string())
+        .claim_run(host, &Uuid::new_v4().to_string())
         .await
         .unwrap()
         .expect("expected one claim");
-    let task = claim.task.unwrap();
+    let run = claim.run.unwrap();
     InspectAttemptRequest {
-        task_id: task.task_id,
+        run_id: run.run_id,
         attempt_id: claim.attempt_id,
         lease_token: claim.lease_token,
     }
@@ -33,7 +33,7 @@ async fn claim(store: &Store, host: &HostAuthority) -> InspectAttemptRequest {
 async fn claim_inbox(store: &Store, host: &HostAuthority, tag: &str) -> InspectAttemptRequest {
     for _ in 0..4 {
         let attempt = claim(store, host).await;
-        if store.get_task(&attempt.task_id).await.unwrap().session_id == format!("inbox:{tag}") {
+        if store.get_run(&attempt.run_id).await.unwrap().session_id == format!("inbox:{tag}") {
             return attempt;
         }
         start(store, host, &attempt).await;
@@ -45,10 +45,10 @@ async fn claim_inbox(store: &Store, host: &HostAuthority, tag: &str) -> InspectA
 
 async fn start(store: &Store, host: &HostAuthority, attempt: &InspectAttemptRequest) {
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -59,10 +59,10 @@ async fn start(store: &Store, host: &HostAuthority, attempt: &InspectAttemptRequ
 
 async fn finish(store: &Store, host: &HostAuthority, attempt: &InspectAttemptRequest) {
     store
-        .finish_task(
+        .finish_run(
             host,
-            &FinishTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &FinishRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
                 succeeded: true,
@@ -135,9 +135,9 @@ async fn contract(url: String) {
     // Only the inbox Session and person conversations reach other Tags: the lead posts from a
     // root Session that is not a Project's.
     let shipping = store
-        .submit_task(
+        .submit_run(
             OPERATOR,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 operation_id: "ship".into(),
                 tag_id: "lead".into(),
                 session_id: "ship".into(),
@@ -149,7 +149,7 @@ async fn contract(url: String) {
         .unwrap();
     let host = support::register_host(&store, "worker").await;
     let lead = claim(&store, &host).await;
-    assert_eq!(lead.task_id, shipping.task_id);
+    assert_eq!(lead.run_id, shipping.run_id);
     start(&store, &host, &lead).await;
     let as_lead = AttemptAccess::new(&host, &lead);
 
@@ -196,7 +196,7 @@ async fn contract(url: String) {
     let addressed = mailbox(&store, "reviewer").await;
     assert_eq!(addressed.len(), 1);
     assert_eq!(addressed[0].state(), TagMessageState::Pending);
-    assert_eq!(addressed[0].task_id, None);
+    assert_eq!(addressed[0].run_id, None);
 
     // A direct message wakes its recipient, and the turn opens with the Team's digest: the post
     // addressed to the reviewer first, then the rest, then the message.
@@ -212,7 +212,7 @@ async fn contract(url: String) {
     store.sweep_mailbox().await.unwrap();
     let reviewer = claim_inbox(&store, &host, "reviewer").await;
     start(&store, &host, &reviewer).await;
-    let prompt = store.get_task(&reviewer.task_id).await.unwrap().prompt;
+    let prompt = store.get_run(&reviewer.run_id).await.unwrap().prompt;
     let positions: Vec<usize> = [
         "Please check the changelog.",
         "Which branch ships?",
@@ -272,7 +272,7 @@ async fn contract(url: String) {
     store.sweep_mailbox().await.unwrap();
     let owner = claim_inbox(&store, &host, "lead").await;
     start(&store, &host, &owner).await;
-    let prompt = store.get_task(&owner.task_id).await.unwrap().prompt;
+    let prompt = store.get_run(&owner.run_id).await.unwrap().prompt;
     assert!(
         prompt.contains("The release notes are missing."),
         "{prompt}"
@@ -295,7 +295,7 @@ async fn contract(url: String) {
     store.sweep_mailbox().await.unwrap();
     let again = claim_inbox(&store, &host, "reviewer").await;
     start(&store, &host, &again).await;
-    let prompt = store.get_task(&again.task_id).await.unwrap().prompt;
+    let prompt = store.get_run(&again.run_id).await.unwrap().prompt;
     assert!(prompt.contains("Writing them now."), "{prompt}");
     assert!(!prompt.contains("Please check the changelog."), "{prompt}");
     assert!(!prompt.contains("<workstream-post"), "{prompt}");

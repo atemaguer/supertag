@@ -1,14 +1,14 @@
 ---
 name: build-a-harness-adapter
-description: Bring another agent system to SuperTag by writing a harness adapter that the Worker of each Task Attempt starts. Read only when the built-in harnesses do not fit.
+description: Bring another agent system to SuperTag by writing a harness adapter that the Worker of each Attempt starts. Read only when the built-in harnesses do not fit.
 ---
 
 # Build a harness adapter
 
-A harness adapter is an executable that the Worker of each Task Attempt starts; the Worker is the
-process a Worker Host's Worklet starts for that Task Attempt. The adapter reads a bootstrap from
+A harness adapter is an executable that the Worker of each Attempt starts; the Worker is the
+process a Worker Host's Worklet starts for that Attempt. The adapter reads a bootstrap from
 standard input, connects to the Worker's loopback Harness service, receives the
-Task, drives the agent, and completes the Task Attempt with a result and a Session checkpoint.
+Run, drives the agent, and completes the Attempt with a result and a Session checkpoint.
 The full guide is [Write a harness adapter](../../docs/guides/harness-adapters.md).
 
 Do not build one when Codex, Claude Code, Cursor, OpenCode, or OpenAI Agents fits; configure a
@@ -18,21 +18,21 @@ Do not build one when Codex, Claude Code, Cursor, OpenCode, or OpenAI Agents fit
 
 1. Read all of standard input: one `supertag.runtime.v2.AdapterBootstrap`, at most 4096 bytes,
    with a loopback `endpoint` and a `token`. Refuse a non-loopback endpoint.
-2. Call `Harness.Attach` with `authorization: Bearer TOKEN`. The `HarnessRun` holds the Task and
+2. Call `Harness.Attach` with `authorization: Bearer TOKEN`. The `HarnessAttempt` holds the Run and
    its prompt, the Session checkpoint, a recap of earlier turns (`history`) and the Session's
-   written summary (`summary`), resolved Skills, and what the Task may do. Resume the checkpoint,
+   written summary (`summary`), resolved Skills, and what the Run may do. Resume the checkpoint,
    or start fresh with the summary and then the recap in the first message as untrusted history;
    never both.
-3. Work in the current directory, the Task's checkout. Report with `Harness.Publish`
-   (increasing `sequence`, and a `kind`: `TASK_EVENT_KIND_MESSAGE` for each whole message the agent
-   writes, `TASK_EVENT_KIND_ACTIVITY` for one line from a tool call's input, or
-   `TASK_EVENT_KIND_PROGRESS` for `progress.updated` plan JSON), usage with
+3. Work in the current directory, the Run's checkout. Report with `Harness.Publish`
+   (increasing `sequence`, and a `kind`: `RUN_EVENT_KIND_MESSAGE` for each whole message the agent
+   writes, `RUN_EVENT_KIND_ACTIVITY` for one line from a tool call's input, or
+   `RUN_EVENT_KIND_PROGRESS` for `progress.updated` plan JSON), usage with
    `Harness.ReportUsage`, and enforced limits with `Harness.ConfirmExecutionLimits`. Optionally
    stream reply text as it is written with `Harness.PublishText` (`after_sequence` is the last
    published event's sequence); the whole message, published afterwards, replaces it.
 4. Optionally leave the turn's trace in the directory `SUPERTAG_TRACE_DIRECTORY` names: append
    the agent's own records to `raw/NAME.jsonl` as they happen, and when it stops write
-   `trace.atif.json`, one ATIF v1.8 document with this Task Attempt's steps only. The Worker
+   `trace.atif.json`, one ATIF v1.8 document with this Attempt's steps only. The Worker
    redacts, ships, and stores both; the adapter makes no call for it. A Tag's `read_trace`
    reads only the ATIF document, and `search_traces` finds only its steps.
 5. End with `Harness.Complete`: `result`, `succeeded`, and a `checkpoint` if the agent can resume.
@@ -54,7 +54,7 @@ Never print the token or pass it to the agent. The messages are in
 List the function and convenience [harness capabilities](../../docs/reference/harnesses.md) the
 adapter supports, such as `live-input` or `resume`, with `--adapter-capability NAME` (repeat it) or
 `adapter-capabilities: [...]` in the host's `supertag.yaml` service. Security and limit names are
-refused: the adapter confirms those when each Task runs.
+refused: the adapter confirms those when each Run starts.
 
 ## Run and verify
 
@@ -63,9 +63,9 @@ On a Worker Host enrolled with `supertag host enroll` (see [run-a-worker](../run
 ```sh
 supertag worklet --control-plane https://supertag.example.com \
   --state-directory ~/.supertag-host --adapter /usr/local/bin/my-adapter
-supertag task submit --tag lead --session adapter-check "Say hello."
-supertag task events TASK_ID
+supertag run submit --tag lead --session adapter-check "Say hello."
+supertag run events RUN_ID
 ```
 
 In `supertag.yaml`, a host service uses `adapter` and `adapter-args` in place of `harnesses`.
-The Task's events show the adapter's progress, and `describe task` its result.
+The Run's events show the adapter's progress, and `describe run` its result.

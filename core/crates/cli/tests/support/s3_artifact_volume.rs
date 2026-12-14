@@ -546,8 +546,8 @@ async fn after_the_producer(
         .await?;
     let finish = |attempt: &InspectAttemptRequest, checkpoint: Option<String>| {
         credentials.host(
-            FinishTaskRequest {
-                task_id: attempt.task_id.clone(),
+            FinishRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
                 succeeded: true,
@@ -558,7 +558,7 @@ async fn after_the_producer(
             generation,
         )
     };
-    host.finish_task(finish(&reader, Some(reference.sha256.clone())))
+    host.finish_run(finish(&reader, Some(reference.sha256.clone())))
         .await?;
 
     // The next turn reads it back, then ends without one: the Session's checkpoint is dropped and
@@ -579,7 +579,7 @@ async fn after_the_producer(
     ensure!(resumed.key == written.key);
     let back = presigned(reqwest::Method::GET, &resumed, None).await?;
     ensure!(back.bytes().await? == payload);
-    host.finish_task(finish(&next, None)).await?;
+    host.finish_run(finish(&next, None)).await?;
     let deadline = tokio::time::Instant::now() + WAIT;
     while state.lock().unwrap().objects.contains_key(&object) {
         ensure!(

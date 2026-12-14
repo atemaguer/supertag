@@ -1,6 +1,6 @@
 # Sandbox provider contract
 
-A sandbox provider runs a Task's Workspace in a sandbox away from the
+A sandbox provider runs a Run's Workspace in a sandbox away from the
 [Worker Host](worker.md), while the harness and its credentials stay on the host. SuperTag calls
 this split execution. Modal and the local-vm container provider are built in. This page is the contract a new
 provider, such as Fly, Firecracker, or Docker, implements, and the conformance suite it passes.
@@ -15,9 +15,9 @@ Worker Host (harness, model keys, delivery)        sandbox (no keys, no network)
   ── Stop ─────────────────────────────────────────>  gone, with every process in it
 ```
 
-The host's [Worklet](glossary.md#worklet), the program that delivers its Task Attempts' work,
-never trusts what comes back. It checks the returned tree and the Task's path scope at delivery,
-exactly as it does for a local Task Attempt.
+The host's [Worklet](glossary.md#worklet), the program that delivers its Attempts' work,
+never trusts what comes back. It checks the returned tree and the Run's path scope at delivery,
+exactly as it does for a local Attempt.
 
 ## Two ways to implement
 
@@ -44,7 +44,7 @@ implements these calls:
 
 ## The helper process
 
-The [Worker](glossary.md#worker), the process that runs one Task Attempt, starts one helper
+The [Worker](glossary.md#worker), the process that runs one Attempt, starts one helper
 process for it:
 
 1. It runs the helper's executable with a cleared environment: `PATH`, `LANG=C`, a private
@@ -77,7 +77,7 @@ Limits the helper must accept and must not exceed:
 
 ### Allocate
 
-Allocate creates one sandbox for one owner: the host ID, host generation, Task ID, Task Attempt
+Allocate creates one sandbox for one owner: the host ID, host generation, Run ID, Attempt
 ID, and allocation ID. The provider:
 
 - labels the sandbox with all five values, and reads the labels back before it returns the
@@ -86,13 +86,13 @@ ID, and allocation ID. The provider:
 - gives it no network access and no host environment variable;
 - builds the devcontainer image first when the request carries one (see
   [Devcontainer settings](devcontainer-subset.md)), or starts from a prepared artifact;
-- records the sandbox's own processes before the Task can start any, when the Task may run
+- records the sandbox's own processes before the Run can start any, when the Run may run
   commands (see [The seal](#the-seal)).
 
-A Task with `commands:execute` gets a sandbox only from a provider that can seal it. Otherwise
+A Run with `commands:execute` gets a sandbox only from a provider that can seal it. Otherwise
 Allocate fails.
 
-For a Codex Task Attempt, the request also carries the Worker Host's Codex version. The provider
+For a Codex Attempt, the request also carries the Worker Host's Codex version. The provider
 then checks, as the Workspace user, that `codex --version` on the fixed PATH
 `/usr/local/bin:/usr/bin:/bin` reports exactly that version. As the sandbox's privileged user, it
 recreates `/opt/supertag-codex-home` empty, owned by root, and read-only. A mismatch, a missing
@@ -113,7 +113,7 @@ sandbox takes the trusted commit alone, then runs the devcontainer's setup lines
 ### File tools and commands
 
 After Stage, the harness reads, writes, edits, globs, greps, and lists inside the checkout, under
-the Task's path scope. No tool reaches `.git`. Edits run one at a time. Each command:
+the Run's path scope. No tool reaches `.git`. Edits run one at a time. Each command:
 
 - runs in its own process group in the checkout;
 - has its own time limit, enforced inside the sandbox, plus a 15-second grace before the provider
@@ -124,7 +124,7 @@ the Task's path scope. No tool reaches `.git`. Edits run one at a time. Each com
 
 When a tool call fails because its sandbox no longer exists, the provider answers that call with
 `sandbox_lost` set, and every later call the same way. The Worker then stops and journals the
-lost sandbox and replaces it from the turn's starting files, at most twice per Task Attempt; the call
+lost sandbox and replaces it from the turn's starting files, at most twice per Attempt; the call
 tells the harness that its earlier changes in the turn are gone. Set `sandbox_lost` only on the
 provider's own confirmation: a timeout, a network error, or a sandbox that is merely unresponsive
 is an ordinary tool error. On the SDK path, `sandboxGone` is asked only after a call failed, and
@@ -139,7 +139,7 @@ Capture returns the Workspace as one tree file:
 - symbolic links kept as links, never followed;
 - no `.git` entry, no staged input, and no Volume copy;
 - no untracked path the checkout's `.gitignore` files match, except the paths the Worker asks to
-  keep, such as the Task output directory.
+  keep, such as the Run output directory.
 
 The provider prints a receipt of the tree's length and SHA-256. The Worker reads the tree and
 refuses it when either differs. A tool call that did not settle, such as an edit whose wrapper
@@ -156,16 +156,16 @@ missing acknowledgement is `uncertain`, and the Worker retries. Stop on a stoppe
 | Call | When |
 | --- | --- |
 | `StageCopy`, `CaptureCopy` | The Worker maps [Workspace Volume](worker.md#workspace-volumes) copies |
-| `RunStdioServer` | The Workspace declares stdio MCP servers, which run from a trusted copy of the start commit; or a Codex Task Attempt runs Codex's exec-server (see below) |
+| `RunStdioServer` | The Workspace declares stdio MCP servers, which run from a trusted copy of the start commit; or a Codex Attempt runs Codex's exec-server (see below) |
 | `Snapshot`, `RemoveArtifact` | The provider keeps prepared artifacts, so later sandboxes skip the image build and setup |
 
-A provider that lacks one refuses the call. The Task Attempt that needed it fails; nothing falls
+A provider that lacks one refuses the call. The Attempt that needed it fails; nothing falls
 back to the host.
 
 `RunStdioServer` with the Codex kind runs `codex exec-server --listen stdio` in the checkout, as the
-Workspace user. Its environment is exactly what a Task command gets, plus
+Workspace user. Its environment is exactly what a Run command gets, plus
 `CODEX_HOME=/opt/supertag-codex-home`. Codex reads its configuration layers, such as MCP servers
-and hooks, from `CODEX_HOME`, so nothing a Task writes in the sandbox, such as `~/.codex` or a
+and hooks, from `CODEX_HOME`, so nothing a Run writes in the sandbox, such as `~/.codex` or a
 repository's `.codex/config.toml`, adds tools or commands. Codex applies its environment policy to
 this environment for every command it runs, so no Worker Host variable reaches a command.
 Codex itself stays on the Worker Host with its keys, including the host that runs code-mode
@@ -183,7 +183,7 @@ an outside caller can observe.
    gets no credential, no host environment variable, and no path on the host.
 3. **Nothing returned is trusted.** The provider passes back what the sandbox holds, bounded and
    digested. The Worklet validates the tree and enforces the path scope at delivery, so a provider
-   never needs to filter the Task's work for safety.
+   never needs to filter the Run's work for safety.
 4. **The seal is a reliability property.** See [The seal](#the-seal). A provider that cannot seal
    must not admit commands.
 5. **Capture rules.** Capture returns exactly what [Capture](#capture) lists, within the size
@@ -191,7 +191,7 @@ an outside caller can observe.
 6. **Network rules.** The sandbox has no network access, DNS included. Egress, if offered, must
    go only to the Worker's egress proxy, with no other egress, DNS included. SuperTag's own
    Modal and local-vm providers offer it through an egress relay in the sandbox, carried
-   over the provider's own command channel. A Task with `web:search`, `browser:use`, or a
+   over the provider's own command channel. A Run with `web:search`, `browser:use`, or a
    `web:fetch` without a [network scope](iam.md#network-scopes) never runs on such a host,
    because those tools would run on the host.
 7. **Ownership.** Every sandbox carries its owner's five labels. Stop and recovery act only on a
@@ -199,24 +199,24 @@ an outside caller can observe.
 
 ### The seal
 
-After a Task ran commands or a Workspace MCP server, a process it left behind could change the
+After a Run ran commands or a Workspace MCP server, a process it left behind could change the
 Workspace while Capture reads it. Before Capture, the provider stops every process in the
 sandbox except the ones it recorded at Allocate. It confirms none is left, then reads the tree
 in the same process, with no gap in between. Every step fails closed: the provider refuses
 Capture when it cannot confirm the seal.
 
-The seal is not a security boundary. A Task that can become root in its sandbox can defeat it.
-It keeps an honest Task's leftovers, such as a dev server or a file watcher, from racing Capture.
+The seal is not a security boundary. A Run that can become root in its sandbox can defeat it.
+It keeps an honest Run's leftovers, such as a dev server or a file watcher, from racing Capture.
 What protects the host is rule 1 and rule 3: nothing runs on the host, and nothing returned is
 trusted.
 
-Where the Task can never become root, the seal is also a boundary. The local-vm container
-provider runs every Task process as an unprivileged user, with every capability dropped and no
+Where the Run can never become root, the seal is also a boundary. The local-vm container
+provider runs every Run process as an unprivileged user, with every capability dropped and no
 way to gain privileges, and refuses a root Workspace user. Only the seal, Capture, and the egress
 relay run as root, holding just the capabilities they need: to stop processes and to read and
 return files, never a privileged container's. The provider refuses a container whose Workspace
 user could write anything root runs: the interpreter, the libraries and modules it loads, `git`,
-or a directory on the way to them. A Task process there cannot hide from the seal or replace the
+or a directory on the way to them. A Run process there cannot hide from the seal or replace the
 program that reads the tree. Rules 1 and 3 still protect the host.
 
 ### Planned additions
@@ -226,7 +226,7 @@ them.
 
 - **Egress relay.** A sandbox will reach the network only through a relay that carries its
   traffic over the provider's exec stream to the Worker's egress proxy, while the sandbox's
-  own network stays fully blocked. The proxy applies the Task's
+  own network stays fully blocked. The proxy applies the Run's
   [network scope](iam.md#network-scopes). Egress, if offered, must go only to the Worker's proxy,
   with no other egress, DNS included. A tunnel that leaves the sandbox's resolver working does
   not meet this.
@@ -250,7 +250,7 @@ supertag worklet --harness claude-code --workspace-id repository \
   allocates. A Worklet restarted with another value, such as a rotated key, never stops or recovers
   a sandbox the earlier one made.
 - SuperTag has not verified your provider's network rules, so placement never gives such a host
-  a Task with a [network scope](iam.md#network-scopes). `supertag placement explain` names this
+  a Run with a [network scope](iam.md#network-scopes). `supertag placement explain` names this
   as `network-scope`. Only SuperTag's own Modal and local-vm providers carry the egress
   relay.
 - Your provider must pass the [conformance suite](#conformance-suite) with `isolated` set before
@@ -283,7 +283,7 @@ of every sandbox it allocates. The options:
 | `commands` | The provider can seal its sandboxes and admits `commands:execute`. Without it, the suite checks that Allocate refuses commands |
 | `snapshots` | The provider keeps prepared artifacts |
 | `isolated` | The sandbox is a separate machine or container. Set it for a real provider. A test double that runs on the test machine leaves it unset, and the host-reach and seal cases then check the protocol only |
-| `egress` | The provider carries a network-scoped Task's connections over an egress relay. The case runs a command in the sandbox that connects through the relay to a proxy the suite runs. A test double whose relay runs on the test machine returns its port from `relayPort()`, and the suite connects to it directly |
+| `egress` | The provider carries a network-scoped Run's connections over an egress relay. The case runs a command in the sandbox that connects through the relay to a proxy the suite runs. A test double whose relay runs on the test machine returns its port from `relayPort()`, and the suite connects to it directly |
 
 A session may also offer `lose()`, which ends its sandbox out of band, to run the lost-sandbox
 case. Find the sandbox by the case's `hostId`, so another run against the same provider keeps its

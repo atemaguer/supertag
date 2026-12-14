@@ -318,7 +318,7 @@ function WorkspaceField({ tag, admin }: { tag: Tag; admin: TagAdmin }) {
   );
 }
 
-/** How often the network log is read again; it changes only when a Task Attempt ends. */
+/** How often the network log is read again; it changes only when an Attempt ends. */
 const NETWORK_INTERVAL = 30_000;
 
 /** One line of the network log: `GET https://api.github.com/repos/acme → 200 · github`. */
@@ -330,7 +330,7 @@ export function networkRequestLine(request: NetworkRequest): string {
   return parts.join(" · ");
 }
 
-/** A Task Attempt's totals: `3 allowed · 1 refused`, and how many were not kept. */
+/** An Attempt's totals: `3 allowed · 1 refused`, and how many were not kept. */
 export function networkTotals(log: NetworkLog): string {
   const parts = [`${log.allowed} allowed`, `${log.denied} refused`];
   if (log.unrecorded) parts.push(`${log.unrecorded} more not listed`);
@@ -338,8 +338,8 @@ export function networkTotals(log: NetworkLog): string {
 }
 
 /**
- * What the Tag's Task Attempts sent through their Worker Host's egress proxy, for Tasks whose
- * Permission Sets limit web:fetch: each request allowed or refused, newest Task Attempt first.
+ * What the Tag's Attempts sent through their Worker Host's egress proxy, for Runs whose
+ * Permission Sets limit web:fetch: each request allowed or refused, newest Attempt first.
  * Only operators may read it.
  */
 export function NetworkSection({
@@ -392,12 +392,12 @@ export function NetworkSection({
       ? "Loading the network log…"
       : logs.length
         ? ""
-        : `No network log yet. ${name}'s Tasks get one when its Permission Sets limit web:fetch to hosts.`);
+        : `No network log yet. ${name}'s Runs get one when its Permission Sets limit web:fetch to hosts.`);
   return (
     <section className="details-section" aria-labelledby="tag-details-network">
       <h3 id="tag-details-network">Network</h3>
       <p className="tag-details-intro">
-        Web requests {name}'s Tasks made through the Worker Host, allowed or refused.
+        Web requests {name}'s Runs made through the Worker Host, allowed or refused.
       </p>
       {status && (
         <p className="activity-status" role="status">
@@ -408,7 +408,7 @@ export function NetworkSection({
         {logs?.map((log) => (
           <li key={log.attemptId} className="network-log">
             <div className="details-footer">
-              <small>Task {log.taskId.slice(0, 8)}</small>
+              <small>Run {log.runId.slice(0, 8)}</small>
               <small>{networkTotals(log)}</small>
             </div>
             <ul className="network-requests">

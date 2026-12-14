@@ -1,4 +1,4 @@
-//! A Task Attempt's credential, through the Control Plane's public listener: it reaches only that
+//! An Attempt's credential, through the Control Plane's public listener: it reaches only that
 //! Attempt's data calls, never a lease or host operation; the host credential no longer reaches
 //! the data calls; and the credential stops working when the Attempt finishes or its host is
 //! revoked.
@@ -77,7 +77,7 @@ fn event(sequence: u64, text: &str) -> AppendEventRequest {
     AppendEventRequest {
         sequence,
         text: text.into(),
-        kind: TaskEventKind::Message as i32,
+        kind: RunEventKind::Message as i32,
     }
 }
 
@@ -122,7 +122,7 @@ async fn an_attempt_credential_reaches_only_its_attempts_data_calls(
         .await?;
     let submit = |operation: &str| {
         authenticated_request(
-            SubmitTaskRequest {
+            SubmitRunRequest {
                 tag_id: "worker".into(),
                 session_id: operation.into(),
                 operation_id: operation.into(),
@@ -134,8 +134,8 @@ async fn an_attempt_credential_reaches_only_its_attempts_data_calls(
         )
     };
     let mut operator = operator_client::OperatorClient::new(plane.clone());
-    let first_task = operator.submit_task(submit("first")?).await?.into_inner();
-    let second_task = operator.submit_task(submit("second")?).await?.into_inner();
+    let first_run = operator.submit_run(submit("first")?).await?.into_inner();
+    let second_run = operator.submit_run(submit("second")?).await?.into_inner();
     let mut host = worker_host_client::WorkerHostClient::new(plane.clone());
     let generation = host
         .register_host(authenticated_request(
@@ -151,8 +151,8 @@ async fn an_attempt_credential_reaches_only_its_attempts_data_calls(
     let mut leases = vec![];
     for operation in ["claim-first", "claim-second"] {
         let assignment = host
-            .claim_task(as_host(
-                ClaimTaskRequest {
+            .claim_run(as_host(
+                ClaimRunRequest {
                     operation_id: operation.into(),
                     ..Default::default()
                 },
@@ -164,7 +164,7 @@ async fn an_attempt_credential_reaches_only_its_attempts_data_calls(
             .assignment
             .context("Attempt missing")?;
         leases.push(InspectAttemptRequest {
-            task_id: assignment.task.context("Task missing")?.task_id,
+            run_id: assignment.run.context("Run missing")?.run_id,
             attempt_id: assignment.attempt_id,
             lease_token: assignment.lease_token,
         });
@@ -172,9 +172,9 @@ async fn an_attempt_credential_reaches_only_its_attempts_data_calls(
     let mut credentials = vec![];
     for lease in &leases {
         let started = host
-            .start_task(as_host(
-                StartTaskRequest {
-                    task_id: lease.task_id.clone(),
+            .start_run(as_host(
+                StartRunRequest {
+                    run_id: lease.run_id.clone(),
                     attempt_id: lease.attempt_id.clone(),
                     lease_token: lease.lease_token.clone(),
                 },
@@ -214,24 +214,24 @@ async fn an_attempt_credential_reaches_only_its_attempts_data_calls(
             generation,
         )?)
         .await?;
-    let events = |task_id: &str| {
+    let events = |run_id: &str| {
         authenticated_request(
             ListEventsRequest {
-                task_id: task_id.into(),
+                run_id: run_id.into(),
                 ..Default::default()
             },
             &token,
             None,
         )
     };
-    let listed = operator.list_events(events(&first_task.task_id)?).await?;
+    let listed = operator.list_events(events(&first_run.run_id)?).await?;
     assert_eq!(listed.into_inner().events.len(), 1);
-    let listed = operator.list_events(events(&second_task.task_id)?).await?;
+    let listed = operator.list_events(events(&second_run.run_id)?).await?;
     assert!(
         listed.into_inner().events.is_empty(),
-        "the first Attempt's credential wrote to the second Task"
+        "the first Attempt's credential wrote to the second Run"
     );
-    assert_eq!(first.task_id, first_task.task_id);
+    assert_eq!(first.run_id, first_run.run_id);
 
     // It reaches no lease or host operation.
     let denied = Code::PermissionDenied;
@@ -258,8 +258,8 @@ async fn an_attempt_credential_reaches_only_its_attempts_data_calls(
         "ReportHost",
     );
     refused(
-        host.claim_task(as_attempt(
-            ClaimTaskRequest {
+        host.claim_run(as_attempt(
+            ClaimRunRequest {
                 operation_id: "attempt-claim".into(),
                 ..Default::default()
             },
@@ -268,12 +268,12 @@ async fn an_attempt_credential_reaches_only_its_attempts_data_calls(
         )?)
         .await,
         denied,
-        "ClaimTask",
+        "ClaimRun",
     );
     refused(
-        host.start_task(as_attempt(
-            StartTaskRequest {
-                task_id: first.task_id.clone(),
+        host.start_run(as_attempt(
+            StartRunRequest {
+                run_id: first.run_id.clone(),
                 attempt_id: first.attempt_id.clone(),
                 lease_token: first.lease_token.clone(),
             },
@@ -282,7 +282,7 @@ async fn an_attempt_credential_reaches_only_its_attempts_data_calls(
         )?)
         .await,
         denied,
-        "StartTask",
+        "StartRun",
     );
     for (name, result) in [
         (
@@ -319,8 +319,8 @@ async fn an_attempt_credential_reaches_only_its_attempts_data_calls(
         denied,
         "ReclaimAttempt",
     );
-    let finish = FinishTaskRequest {
-        task_id: first.task_id.clone(),
+    let finish = FinishRunRequest {
+        run_id: first.run_id.clone(),
         attempt_id: first.attempt_id.clone(),
         lease_token: first.lease_token.clone(),
         succeeded: true,
@@ -328,10 +328,10 @@ async fn an_attempt_credential_reaches_only_its_attempts_data_calls(
         ..Default::default()
     };
     refused(
-        host.finish_task(as_attempt(finish.clone(), credential, generation)?)
+        host.finish_run(as_attempt(finish.clone(), credential, generation)?)
             .await,
         denied,
-        "FinishTask",
+        "FinishRun",
     );
     refused(
         transfers_client::TransfersClient::new(plane.clone())
@@ -353,14 +353,14 @@ async fn an_attempt_credential_reaches_only_its_attempts_data_calls(
     );
     refused(
         operator
-            .list_tasks(as_attempt(
-                ListTasksRequest::default(),
+            .list_runs(as_attempt(
+                ListRunsRequest::default(),
                 credential,
                 generation,
             )?)
             .await,
         denied,
-        "Operator.ListTasks",
+        "Operator.ListRuns",
     );
 
     // The host credential no longer reaches the data calls.
@@ -392,7 +392,7 @@ async fn an_attempt_credential_reaches_only_its_attempts_data_calls(
     );
 
     // Finishing the Attempt ends its credential.
-    host.finish_task(as_host(finish, &host_token, generation)?)
+    host.finish_run(as_host(finish, &host_token, generation)?)
         .await?;
     refused(
         host.append_event(as_attempt(
@@ -402,7 +402,7 @@ async fn an_attempt_credential_reaches_only_its_attempts_data_calls(
         )?)
         .await,
         Code::Unauthenticated,
-        "AppendEvent after FinishTask",
+        "AppendEvent after FinishRun",
     );
 
     // Revoking the host ends the credential of the Attempt it still holds.

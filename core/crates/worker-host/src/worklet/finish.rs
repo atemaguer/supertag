@@ -4,7 +4,7 @@
 use anyhow::{Context, Result};
 use supertag_protocol::v2::{
     AttemptMilestone, HarnessCompleteRequest, HostRecord, ReportAttemptMilestoneRequest,
-    StartTaskRequest,
+    StartRunRequest,
 };
 use tokio_util::sync::CancellationToken;
 use tonic::Status;
@@ -70,7 +70,7 @@ pub(crate) async fn deliver_reply(
 /// Reports `milestone` for `attempt` with an Attempt credential minted for it, as the Worker
 /// would: a repeated start mints one and ends the last, which no running Worker holds now.
 /// Returns whether the report is settled: acknowledged, or refused because the Attempt no
-/// longer runs under this lease, which has no running Task left to show the reply on. A report
+/// longer runs under this lease, which has no running Run left to show the reply on. A report
 /// that may succeed later returns `false`; one refused otherwise, an error.
 async fn report_reply(
     host: &mut RegisteredHost,
@@ -79,9 +79,9 @@ async fn report_reply(
     milestone: ReportAttemptMilestoneRequest,
 ) -> Result<bool> {
     let started = host
-        .start_task(request(
-            StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+        .start_run(request(
+            StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -94,9 +94,9 @@ async fn report_reply(
     };
     ensure_attempt(
         started
-            .task
+            .run
             .as_ref()
-            .context("Control Plane started the Attempt without its Task")?,
+            .context("Control Plane started the Attempt without its Run")?,
         attempt,
     )?;
     anyhow::ensure!(
@@ -146,8 +146,8 @@ pub(crate) fn save_finish(
 ) -> Result<()> {
     if !outcome.succeeded {
         supertag_protocol::terminal_text::warn(&format!(
-            "Task {} Attempt {} failed: {}",
-            attempt.task_id, attempt.attempt_id, outcome.result
+            "Run {} Attempt {} failed: {}",
+            attempt.run_id, attempt.attempt_id, outcome.result
         ));
     }
     record_finish(journal, attempt, outcome)
@@ -211,9 +211,9 @@ pub(crate) async fn write_session_branch(
             .renew_attempt(lifecycle_request(attempt.inspect(), token)?)
             .await?
             .into_inner();
-        let task = authority.task.context("Attempt authority names no Task")?;
+        let run = authority.run.context("Attempt authority names no Run")?;
         workspaces
-            .write_session_branch(pending, &task.tag_id, &shutdown.child_token())
+            .write_session_branch(pending, &run.tag_id, &shutdown.child_token())
             .await
     }
     .await;

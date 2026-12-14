@@ -22,7 +22,7 @@ import { missingApp } from "./src/rust-provider/session.ts";
 const owner = {
   hostId: "host-modal",
   hostGeneration: 9_007_199_254_740_993n,
-  taskId: "task-modal",
+  runId: "run-modal",
   attemptId: "attempt-modal",
   allocationId: "allocation-modal",
 };
@@ -483,8 +483,8 @@ it("snapshots a preparation sandbox into an image, starts from it, and deletes i
   await expect(preparation.session.snapshot()).rejects.toThrow(/staged preparation/u);
   await preparation.session.stop({ owner });
 
-  const task = await fixture();
-  await task.session.allocate({
+  const run = await fixture();
+  await run.session.allocate({
     owner,
     timeoutMs: 60_000,
     allowedActions: ["files:read"],
@@ -496,16 +496,16 @@ it("snapshots a preparation sandbox into an image, starts from it, and deletes i
     },
   });
   // A prepared image already holds the layers: none is built again.
-  expect(task.create).toHaveBeenCalledExactlyOnceWith({
+  expect(run.create).toHaveBeenCalledExactlyOnceWith({
     name: sandboxOwnershipName(owner),
     tags: sandboxOwnershipMetadata(owner),
     timeoutMs: 60_000,
     blockNetwork: true,
     artifact: "im-prepared0000000000000000",
   });
-  await task.session.stop({ owner });
-  await task.session.removeArtifact("im-prepared0000000000000000");
-  expect(task.deleteImage).toHaveBeenCalledWith("im-prepared0000000000000000");
+  await run.session.stop({ owner });
+  await run.session.removeArtifact("im-prepared0000000000000000");
+  expect(run.deleteImage).toHaveBeenCalledWith("im-prepared0000000000000000");
 });
 
 it("reports its sandbox lost only once Modal reports that sandbox finished", async () => {
@@ -569,7 +569,7 @@ it("names a missing Modal app instead of an unverified allocation", async () => 
   ).rejects.toThrow(/^Modal app live was not found in environment main/);
   await f.session.close();
 }, 15_000);
-it("keeps blockNetwork and carries a network-scoped Task's connections over the relay's exec", async () => {
+it("keeps blockNetwork and carries a network-scoped Run's connections over the relay's exec", async () => {
   // The Attempt's egress proxy, on this host's loopback.
   const seen: string[] = [];
   const proxy = createServer((socket) => {
@@ -610,7 +610,7 @@ it("keeps blockNetwork and carries a network-scoped Task's connections over the 
   expect(f.create.mock.calls[0]?.[0].blockNetwork).toBe(true);
   // The relay started first, before the process record, so sealing spares it.
   expect(privileged.mock.calls[0]?.[0].join(" ")).toContain("3128");
-  // A Task client connects to the relay, which sends its bytes as lines.
+  // A Run client connects to the relay, which sends its bytes as lines.
   relayOutput.send?.("O 1");
   relayOutput.send?.(
     `D 1 ${Buffer.from("CONNECT pypi.org:443 HTTP/1.1\r\n\r\n").toString("base64")}`,

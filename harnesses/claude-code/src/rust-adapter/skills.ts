@@ -13,7 +13,7 @@ export { selectSkills } from "@supertag/worker-sdk/internal/rust-harness";
 const PLUGIN = "supertag-context";
 
 /**
- * Frontmatter that makes Claude Code run a command or start another agent for a Skill. A Task
+ * Frontmatter that makes Claude Code run a command or start another agent for a Skill. A Run
  * loads no Skill that sets one.
  */
 const REFUSED = ["hooks", "context", "agent"];
@@ -22,7 +22,7 @@ const REFUSED = ["hooks", "context", "agent"];
  * The frontmatter a staged Skill keeps: what describes it. Claude Code acts on other keys, such
  * as `allowed-tools`, which approves tools, `model` and `effort`, which change how the turn runs,
  * and `user-invocable`, which hides the Skill from the listing the adapter verifies. The staged
- * copy drops those and every key not listed here, so a Skill adds nothing to a Task but
+ * copy drops those and every key not listed here, so a Skill adds nothing to a Run but
  * instructions it can read.
  */
 const KEPT = new Set([
@@ -39,8 +39,8 @@ const KEPT = new Set([
 
 /**
  * Copies the selected Skills into an isolated plugin, each with only its descriptive frontmatter.
- * A Skill only a `*` item loaded is left out when Claude Code cannot load it within the Task
- * policy, so one such Skill cannot fail the Task; a named one fails it.
+ * A Skill only a `*` item loaded is left out when Claude Code cannot load it within the Run
+ * policy, so one such Skill cannot fail the Run; a named one fails it.
  */
 export async function stageSkills(
   selected: readonly SelectedSkill[],
@@ -90,13 +90,13 @@ export async function stageSkills(
  * The name Claude Code loads a staged Skill as. Refuses frontmatter that runs code or another
  * agent, and rewrites the staged file without the settings Claude Code would otherwise act on.
  * `disable-model-invocation: true` marks a Skill for a person to start, and no person starts one
- * in a Task: a `*` item leaves such a Skill out, and an item that names it loads it, since its
+ * in a Run: a `*` item leaves such a Skill out, and an item that names it loads it, since its
  * operator chose it.
  */
 async function skillName(file: string, directory: string, named: boolean) {
   const metadata = await skillFrontmatter(file);
   if (REFUSED.some((key) => Object.hasOwn(metadata, key)))
-    throw new Error("Skill requests execution settings outside the Task policy");
+    throw new Error("Skill requests execution settings outside the Run policy");
   const manual = metadata["disable-model-invocation"];
   if (!named && (manual === true || manual === "true"))
     throw new Error("Skill sets disable-model-invocation, so only a person may start it");

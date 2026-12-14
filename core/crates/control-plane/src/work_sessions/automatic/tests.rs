@@ -15,20 +15,20 @@ fn limits(tokens: u64, cost: u64) -> ExecutionLimits {
 }
 async fn run(s: &Store, h: &HostAuthority, id: &str) -> InspectAttemptRequest {
     let claim = s
-        .claim_task(h, &Uuid::new_v4().to_string())
+        .claim_run(h, &Uuid::new_v4().to_string())
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(claim.task.unwrap().task_id, id);
+    assert_eq!(claim.run.unwrap().run_id, id);
     let a = InspectAttemptRequest {
-        task_id: id.into(),
+        run_id: id.into(),
         attempt_id: claim.attempt_id,
         lease_token: claim.lease_token,
     };
-    s.start_task(
+    s.start_run(
         h,
-        &StartTaskRequest {
-            task_id: id.into(),
+        &StartRunRequest {
+            run_id: id.into(),
             attempt_id: a.attempt_id.clone(),
             lease_token: a.lease_token.clone(),
         },
@@ -38,10 +38,10 @@ async fn run(s: &Store, h: &HostAuthority, id: &str) -> InspectAttemptRequest {
     a
 }
 async fn finish(s: &Store, h: &HostAuthority, a: &InspectAttemptRequest, wait: Vec<String>) {
-    s.finish_task(
+    s.finish_run(
         h,
-        &FinishTaskRequest {
-            task_id: a.task_id.clone(),
+        &FinishRunRequest {
+            run_id: a.run_id.clone(),
             attempt_id: a.attempt_id.clone(),
             lease_token: a.lease_token.clone(),
             succeeded: true,
@@ -74,9 +74,9 @@ async fn contract(url: &str) {
         .await
         .unwrap();
         let parent = s
-            .submit_task(
+            .submit_run(
                 OP,
-                &SubmitTaskRequest {
+                &SubmitRunRequest {
                     output_policy: None,
                     tag_id: "lead".into(),
                     session_id: scenario.into(),
@@ -88,7 +88,7 @@ async fn contract(url: &str) {
             )
             .await
             .unwrap();
-        let pa = run(&s, &h, &parent.task_id).await;
+        let pa = run(&s, &h, &parent.run_id).await;
         s.report_attempt_usage(
             &crate::AttemptAccess::new(&h, &pa.clone()),
             &ReportAttemptUsageRequest {
@@ -119,7 +119,7 @@ async fn contract(url: &str) {
             .await
             .unwrap();
         finish(&s, &h, &pa, vec![]).await;
-        let ca = run(&s, &h, &work.latest_task_id).await;
+        let ca = run(&s, &h, &work.latest_run_id).await;
         let spent = if scenario == "budget" { 7501 } else { 3000 };
         s.report_attempt_usage(
             &crate::AttemptAccess::new(&h, &ca.clone()),
@@ -184,54 +184,60 @@ async fn contract(url: &str) {
         let latest = s.get_work_session(OP, &work.work_session_id).await.unwrap();
         let previous_report = {
             let mut tx = s.pool.begin().await.unwrap();
-            let id:String=sqlx::query_scalar("SELECT report_task_id FROM supertag_v2_work_session_reports WHERE child_task_id=$1").bind(&ca.task_id).fetch_one(&mut *tx).await.unwrap();
+            let id: String = sqlx::query_scalar(
+                "SELECT report_run_id FROM supertag_v2_work_session_reports WHERE child_run_id=$1",
+            )
+            .bind(&ca.run_id)
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
             tx.commit().await.unwrap();
             id
         };
         let r = run(&s, &h, &previous_report).await;
         finish(&s, &h, &r, vec![]).await;
         if scenario == "allowed" {
-            assert_ne!(latest.latest_task_id, ca.task_id);
-            let next = s.get_task(&latest.latest_task_id).await.unwrap();
+            assert_ne!(latest.latest_run_id, ca.run_id);
+            let next = s.get_run(&latest.latest_run_id).await.unwrap();
             assert_eq!(next.execution_limits, Some(limits(5000, 250)));
             assert_eq!(next.allowed_actions, parent.allowed_actions);
             assert_eq!(next.approval_rules, parent.approval_rules);
             let mut tx = s.pool.begin().await.unwrap();
             let starter: String = sqlx::query_scalar(
-                "SELECT starter_task_id FROM supertag_v2_work_session_tasks WHERE task_id=$1",
+                "SELECT starter_run_id FROM supertag_v2_work_session_runs WHERE run_id=$1",
             )
-            .bind(&next.task_id)
+            .bind(&next.run_id)
             .fetch_one(&mut *tx)
             .await
             .unwrap();
-            assert_eq!(starter, parent.task_id);
+            assert_eq!(starter, parent.run_id);
             assert_eq!(
-                task_scope_in(&mut tx, &next.task_id)
+                run_scope_in(&mut tx, &next.run_id)
                     .await
                     .unwrap()
                     .unwrap()
-                    .task_id,
-                next.task_id
+                    .run_id,
+                next.run_id
             );
             tx.commit().await.unwrap();
-            let a = run(&s, &h, &next.task_id).await;
+            let a = run(&s, &h, &next.run_id).await;
             finish(&s, &h, &a, vec![]).await;
             let report = s
                 .get_work_session(OP, &work.work_session_id)
                 .await
                 .unwrap()
-                .report_task_id
+                .report_run_id
                 .unwrap();
             let a = run(&s, &h, &report).await;
             finish(&s, &h, &a, vec![]).await;
         } else {
-            assert_eq!(latest.latest_task_id, ca.task_id);
+            assert_eq!(latest.latest_run_id, ca.run_id);
             let mut tx = s.pool.begin().await.unwrap();
-            let stop=sqlx::query("SELECT reason,notice_task_id FROM supertag_v2_approval_continuation_stops WHERE task_id=$1").bind(&ca.task_id).fetch_one(&mut *tx).await.unwrap();
+            let stop=sqlx::query("SELECT reason,notice_run_id FROM supertag_v2_approval_continuation_stops WHERE run_id=$1").bind(&ca.run_id).fetch_one(&mut *tx).await.unwrap();
             assert_eq!(stop.get::<String, _>("reason"), scenario);
-            let notice: String = stop.get("notice_task_id");
+            let notice: String = stop.get("notice_run_id");
             assert!(
-                !crate::approvals::task_waits_in(&mut tx, &ca.task_id)
+                !crate::approvals::run_waits_in(&mut tx, &ca.run_id)
                     .await
                     .unwrap()
             );
@@ -244,7 +250,7 @@ async fn contract(url: &str) {
             finish(&s, &h, &a, vec![]).await;
         }
         assert!(
-            s.claim_task(&h, &Uuid::new_v4().to_string())
+            s.claim_run(&h, &Uuid::new_v4().to_string())
                 .await
                 .unwrap()
                 .is_none()

@@ -59,13 +59,13 @@ import {
   ProjectSignal,
   type ResolvedSkill,
   ResolvedSkillSchema,
+  RunEventKind,
+  type RunPolicySnapshot,
+  RunPolicySnapshotSchema,
+  RunSchema,
+  RunState,
   type SessionCheckpoint,
   TagMessageOrigin,
-  TaskEventKind,
-  type TaskPolicySnapshot,
-  TaskPolicySnapshotSchema,
-  TaskSchema,
-  TaskState,
 } from "@supertag/worker-sdk/internal/rust-harness";
 import { afterEach, expect, it } from "vitest";
 import {
@@ -144,7 +144,7 @@ async function invoke({
         | "mayReadTagSessions"
       >
     >;
-  policySnapshot?: TaskPolicySnapshot;
+  policySnapshot?: RunPolicySnapshot;
   executionLimits?: ExecutionLimits;
   model?: string;
   skill?: { markdown: string; tamper?: boolean };
@@ -167,12 +167,12 @@ async function invoke({
   await mkdir(state, { mode: 0o700 });
   await mkdir(join(state, "tmp"), { mode: 0o700 });
   const memory = join(directory, "memory");
-  // Where the adapter leaves the Task Attempt's trace for the Worker.
+  // Where the adapter leaves the Attempt's trace for the Worker.
   const trace = join(directory, "trace");
   if (nativeMemory) await mkdir(memory, { mode: 0o700 });
   const completions: HarnessCompleteRequest[] = [];
   const events: string[] = [];
-  const kinds: TaskEventKind[] = [];
+  const kinds: RunEventKind[] = [];
   const usage: HarnessUsageRequest[] = [];
   const appliedLimits: AppliedExecutionLimits[] = [];
   const settlements: LiveInputReceipt[] = [];
@@ -210,14 +210,14 @@ async function invoke({
   let question: HarnessAskQuestionRequest | undefined;
   let taken = false;
   const sessions = new Set<ServerHttp2Session>();
-  const task = create(TaskSchema, {
-    taskId: "task",
+  const run = create(RunSchema, {
+    runId: "run",
     tagId: "actor",
     sessionId,
     attemptId: "attempt",
-    state: TaskState.RUNNING,
+    state: RunState.RUNNING,
     prompt,
-    instructions: "Work on the accepted Task.",
+    instructions: "Work on the accepted Run.",
     allowedActions: actions,
     ...(policySnapshot ? { policySnapshot } : {}),
     ...(executionLimits ? { executionLimits } : {}),
@@ -237,7 +237,7 @@ async function invoke({
           attach(_request, context) {
             expect(context.requestHeader.get("authorization")).toBe(`Bearer ${token}`);
             return {
-              task,
+              run,
               attemptId: "attempt",
               mayAskProjectQuestion,
               resolvedSkills,
@@ -306,7 +306,7 @@ async function invoke({
             if (lostQuestion && questions.length === 1)
               throw new ConnectError("reply lost", Code.Unavailable);
             return {
-              taskId: "task",
+              runId: "run",
               attemptId: "attempt",
               projectId: "project",
               text: question.text,
@@ -348,7 +348,7 @@ async function invoke({
                   teamId: "engineering",
                   authorTagId: "actor",
                   sequence: 7n,
-                  sourceTaskId: "task",
+                  sourceRunId: "run",
                   body: request.body,
                   toTagIds: request.toTagIds,
                 },
@@ -362,7 +362,7 @@ async function invoke({
                     "Confirmed post": "approval-confirmed",
                     "Wrong receipt": "wrong",
                   }[request.body] ?? "approval-1",
-                taskId: "task",
+                runId: "run",
                 attemptId: request.body === "Wrong receipt" ? "other-attempt" : "attempt",
                 tagId: "actor",
                 action: "workstream:post",
@@ -382,10 +382,10 @@ async function invoke({
               workSessionId: request.workSessionId,
               parentTagId: "actor",
               parentSessionId: sessionId,
-              starterTaskId: "task",
+              starterRunId: "run",
               tagId: "other-team-tag",
-              latestTaskId: "next-child-task",
-              latestTaskState: TaskState.QUEUED,
+              latestRunId: "next-child-run",
+              latestRunState: RunState.QUEUED,
               createdOrder: 2n,
             };
           },
@@ -396,7 +396,7 @@ async function invoke({
               throw new ConnectError("reply lost", Code.Unavailable);
             return {
               workSessionId: sessionId,
-              taskId: "task",
+              runId: "run",
               attemptId: "attempt",
               text: request.text,
               askedAtMs: 1n,
@@ -417,10 +417,10 @@ async function invoke({
               title: request.title,
               parentTagId: "actor",
               parentSessionId: request.title === "Wrong parent" ? "other-session" : "session",
-              starterTaskId: request.title === "Wrong starter" ? "other-task" : "task",
+              starterRunId: request.title === "Wrong starter" ? "other-run" : "run",
               tagId: request.title === "Wrong target" ? "other-tag" : "actor",
-              latestTaskId: request.title === "Wrong child" ? "task" : "child-task",
-              latestTaskState: TaskState.QUEUED,
+              latestRunId: request.title === "Wrong child" ? "run" : "child-run",
+              latestRunState: RunState.QUEUED,
               createdOrder: 1n,
             };
           },
@@ -436,7 +436,7 @@ async function invoke({
               projectId: "project",
               commit: reviewCommit,
               workspaceId: "repo",
-              sourceTaskId: "child-task",
+              sourceRunId: "child-run",
               requestedAtMs: 100n,
               requesterTagId: kind?.case === "response" ? "lead" : "actor",
               reviewerTagId: kind?.case === "response" ? "actor" : "lead",
@@ -449,7 +449,7 @@ async function invoke({
                   verdict: {
                     decision: kind.value.verdict,
                     summary: request.text,
-                    taskId: "task",
+                    runId: "run",
                     recordedAtMs: 101n,
                   },
                 },
@@ -459,7 +459,7 @@ async function invoke({
               duplicate: true,
               message: {
                 messageId: kind?.case === "commit" ? review.requestId : "direct-receipt",
-                sourceTaskId: "task",
+                sourceRunId: "run",
                 senderTagId: "actor",
                 recipientTagId: request.recipientTagId,
                 text: request.text,
@@ -732,7 +732,7 @@ it("runs the real Node SDK, denies unadmitted tools, mirrors a bounded checkpoin
   expect(atif.extra.supertag).toEqual({
     tag_id: "actor",
     session_id: "session",
-    task_id: "task",
+    run_id: "run",
     attempt_id: "attempt",
   });
   expect(atif.steps.map((step: { step_id: number }) => step.step_id)).toEqual(
@@ -825,7 +825,7 @@ it("starts a fresh native Session when a conversation's turn gains tools", async
 it("starts a fresh native Session from the recap, with no auto memory when none is granted", async () => {
   const history = [
     create(AttemptHistoryEntrySchema, {
-      taskId: "earlier-task",
+      runId: "earlier-run",
       prompt: "Plan the release",
       result: `Planned it ${providerSecret}`,
       messages: ["Looking at the calendar."],
@@ -840,7 +840,7 @@ it("starts a fresh native Session from the recap, with no auto memory when none 
   const seen = JSON.parse(fresh.completions[0]?.result ?? "{}");
   expect(JSON.parse(seen.recap)).toEqual([
     {
-      taskId: "earlier-task",
+      runId: "earlier-run",
       request: "Plan the release",
       messages: ["Looking at the calendar."],
       result: "Planned it [REDACTED]",
@@ -863,7 +863,7 @@ it("starts a fresh native Session from the recap, with no auto memory when none 
     history,
   });
   expect(resumed.completions[0]?.succeeded).toBe(true);
-  expect(resumed.completions[0]?.result).not.toContain("earlier-task");
+  expect(resumed.completions[0]?.result).not.toContain("earlier-run");
 }, 60000);
 
 it("keeps Claude's auto memory in the Tag's native memory directory, writable even read-only", async () => {
@@ -879,7 +879,7 @@ it("keeps Claude's auto memory in the Tag's native memory directory, writable ev
   // It hears where Claude Code's memory lives and that other harnesses don't share it.
   expect(seen.systemPrompt).toContain(memoryContext({}, "claude-code"));
 
-  // A read-only Task still writes its memories, and only there.
+  // A read-only Run still writes its memories, and only there.
   const readOnly = await invoke({
     prompt: "remember-native",
     actions: ["files:read"],
@@ -925,7 +925,7 @@ it("refuses before starting when commands could read paths the scope hides", asy
     prompt: "run-command",
     actions: ["files:read", "commands:execute"],
     allowUnsandboxedCommands: true,
-    policySnapshot: create(TaskPolicySnapshotSchema, {
+    policySnapshot: create(RunPolicySnapshotSchema, {
       version: 1,
       runtimeAuthority: {
         actions: ["files:read", "commands:execute"],
@@ -946,7 +946,7 @@ it("runs commands in Claude Code's own sandbox, with hidden paths and a private 
     prompt: "sandbox-settings",
     actions,
     sandboxCommands: true,
-    policySnapshot: create(TaskPolicySnapshotSchema, {
+    policySnapshot: create(RunPolicySnapshotSchema, {
       version: 1,
       runtimeAuthority: { actions, files: { hidden: ["**/.env"] } },
     }),
@@ -1051,7 +1051,7 @@ it("keeps a remote Workspace's commands from reading hidden paths", async () => 
     prompt: "remote-command",
     actions: ["files:read", "files:write", "commands:execute"],
     remoteWorkspace: true,
-    policySnapshot: create(TaskPolicySnapshotSchema, {
+    policySnapshot: create(RunPolicySnapshotSchema, {
       version: 1,
       runtimeAuthority: {
         actions: ["files:read", "files:write", "commands:execute"],
@@ -1284,11 +1284,11 @@ it("applies a path scope to every file tool, after symlinks resolve", async () =
     });
   }
   expect(await call("Read", { file_path: join(workspace, ".env") })).toMatchObject({
-    hookSpecificOutput: { permissionDecisionReason: "The path is hidden by the Task's path scope" },
+    hookSpecificOutput: { permissionDecisionReason: "The path is hidden by the Run's path scope" },
   });
 });
 
-it("keeps the Task output directory writable under narrowed write paths", async () => {
+it("keeps the Run output directory writable under narrowed write paths", async () => {
   const directory = await realpath(await mkdtemp(join(tmpdir(), "supertag-claude-output-")));
   cleanups.push(() => rm(directory, { recursive: true, force: true }));
   const workspace = join(directory, "workspace");
@@ -1441,7 +1441,7 @@ it("runs scoped Workstream and Mailbox tools in the real SDK and stages only the
   expect(run.completions[0]?.waitingApprovalIds).toEqual(["approval-1"]);
 }, 30000);
 
-it("does not allow Workstream tools from a Task action alone", async () => {
+it("does not allow Workstream tools from a Run action alone", async () => {
   const run = await invoke({
     prompt: "coordination-mailbox-only",
     actions: ["workstream:post"],
@@ -1543,7 +1543,7 @@ it("starts a Work Session through the real Claude SDK with a scoped replay recei
     instruction: "Inspect the pinned checkout [REDACTED]",
     harness: "claude-code",
   });
-  // A Work Session works on its parent Task's Tag and in its Workspace; the tool takes neither.
+  // A Work Session works on its parent Run's Tag and in its Workspace; the tool takes neither.
   expect(first?.workspaceId).toBeUndefined();
   expect(retry).toEqual(first);
   // Calling again with the same request replays its operation; another request is another one.
@@ -1617,7 +1617,7 @@ it.each(["ask-first", "post-first"])(
 );
 
 it("fails before native launch when a required Context Item has no resolver", async () => {
-  const policySnapshot = create(TaskPolicySnapshotSchema, {
+  const policySnapshot = create(RunPolicySnapshotSchema, {
     version: 1,
     contextSets: [
       {
@@ -1684,7 +1684,7 @@ it("stages a Skill with only its descriptive frontmatter", async () => {
   expect(plain.staged).toBe(plain.source);
   const settings = await stage("settings");
   expect(settings.names).toEqual(["supertag-context:release-runbook"]);
-  // The Worker Host's copy, which the Task's digest names, is untouched.
+  // The Worker Host's copy, which the Run's digest names, is untouched.
   expect(settings.source).toBe(skillMarkdown("settings"));
   expect(settings.staged).toBe(
     "---\nname: release-runbook\ndescription: Verify the release.\n" +
@@ -1700,7 +1700,7 @@ it("stages a Skill with only its descriptive frontmatter", async () => {
     readdir(join(directory, "manual-false/scratch/supertag-context/skills")),
   ).resolves.toEqual([]);
   for (const kind of ["hooks", "context", "agent"] as const) {
-    await expect(stage(kind)).rejects.toThrow("outside the Task policy");
+    await expect(stage(kind)).rejects.toThrow("outside the Run policy");
     expect((await stage(kind, false)).names).toEqual([]);
   }
 });
@@ -1708,7 +1708,7 @@ it("stages a Skill with only its descriptive frontmatter", async () => {
 it.each(["valid", "settings", "manual", "tampered", "hooks", "context"] as const)(
   "stages only admitted static Skills before the Claude SDK launches (%s)",
   async (kind) => {
-    const policySnapshot = create(TaskPolicySnapshotSchema, {
+    const policySnapshot = create(RunPolicySnapshotSchema, {
       version: 1,
       contextSets: [
         {
@@ -1750,7 +1750,7 @@ it.each(["valid", "settings", "manual", "tampered", "hooks", "context"] as const
 );
 
 it("says what failed, without the error's own words, when it cannot complete", async () => {
-  // No bootstrap: the adapter stops before it has a Task to complete.
+  // No bootstrap: the adapter stops before it has a Run to complete.
   const child = spawn(process.execPath, [entry], { stdio: ["pipe", "pipe", "pipe"] });
   let stderr = "";
   child.stderr.on("data", (data) => {
@@ -1767,7 +1767,7 @@ it("says what failed, without the error's own words, when it cannot complete", a
 it.each(["valid", "settings", "manual", "hooks", "agent"] as const)(
   "loads the Skills a * Context Item delivers, leaving out one it cannot load (%s)",
   async (kind) => {
-    const policySnapshot = create(TaskPolicySnapshotSchema, {
+    const policySnapshot = create(RunPolicySnapshotSchema, {
       version: 1,
       contextSets: [
         {
@@ -1792,7 +1792,7 @@ it.each(["valid", "settings", "manual", "hooks", "agent"] as const)(
         markdown: skillMarkdown(kind),
       },
     });
-    // A Skill only a * item loaded does not fail the Task when Claude Code cannot load it.
+    // A Skill only a * item loaded does not fail the Run when Claude Code cannot load it.
     expect(run.completions[0]?.succeeded, run.completions[0]?.result).toBe(true);
     expect(run.completions[0]?.result).toBe(
       kind === "valid" || kind === "settings"
@@ -1804,7 +1804,7 @@ it.each(["valid", "settings", "manual", "hooks", "agent"] as const)(
 );
 
 it("uses the first accepted model and falls back to the host model without one", async () => {
-  const policySnapshot = create(TaskPolicySnapshotSchema, {
+  const policySnapshot = create(RunPolicySnapshotSchema, {
     version: 1,
     execution: { models: ["accepted-model", "another-model"] },
   });
@@ -1816,7 +1816,7 @@ it("uses the first accepted model and falls back to the host model without one",
 }, 30000);
 
 it("reports Claude Code background tasks and API retries as progress events", async () => {
-  const run = await invoke({ prompt: "task-progress" });
+  const run = await invoke({ prompt: "run-progress" });
   expect(run.completions[0]?.result).toContain("fixture first turn");
   const progress = run.events
     .filter((text) => text.startsWith('{"type":"progress.updated"'))
@@ -1852,13 +1852,13 @@ it("publishes Claude's sentence of intent as a message and its tool call as an a
   expect(run.completions[0]?.succeeded).toBe(true);
   const events = run.events.map((text, index) => [run.kinds[index], text]);
   expect(events).toEqual([
-    [TaskEventKind.MESSAGE, "I'll check the lint configuration first."],
-    [TaskEventKind.ACTIVITY, "Running pnpm lint --token [REDACTED]"],
-    [TaskEventKind.MESSAGE, "fixture first turn"],
+    [RunEventKind.MESSAGE, "I'll check the lint configuration first."],
+    [RunEventKind.ACTIVITY, "Running pnpm lint --token [REDACTED]"],
+    [RunEventKind.MESSAGE, "fixture first turn"],
   ]);
 }, 30000);
 
-it("keeps WebFetch and sandboxed commands inside the Task's network scope", async () => {
+it("keeps WebFetch and sandboxed commands inside the Run's network scope", async () => {
   const scope = {
     anyOrigin: false,
     rules: [
@@ -1924,7 +1924,7 @@ it("keeps WebFetch and sandboxed commands inside the Task's network scope", asyn
   expect(() => egressCertificateEnvironment({})).toThrow("egress proxy");
 });
 
-it("confines sandboxed commands to the Task's Workspace, scope, and network", () => {
+it("confines sandboxed commands to the Run's Workspace, scope, and network", () => {
   const input = {
     cwd: "/w",
     write: true,

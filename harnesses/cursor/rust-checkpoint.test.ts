@@ -1,15 +1,15 @@
 import { createHash } from "node:crypto";
 import { create } from "@bufbuild/protobuf";
 import {
+  RunSchema,
   SessionCheckpointSchema,
-  TaskSchema,
   WorkspaceSpecSchema,
 } from "@supertag/worker-sdk/internal/rust-harness";
 import { describe, expect, it } from "vitest";
 import type { PortableCursorSessionState } from "./src/portable-session-state.js";
 import { createCheckpoint, restoreCheckpoint } from "./src/rust-adapter/checkpoint.js";
 
-const task = create(TaskSchema, {
+const run = create(RunSchema, {
   tagId: "tag",
   sessionId: "session",
   workspace: { workspaceId: "checkout", baseCommit: "initial" },
@@ -27,41 +27,41 @@ const portable: PortableCursorSessionState = {
     { name: "checkpoints.ndjson", text: "" },
   ],
 };
-const checkpoint = create(SessionCheckpointSchema, createCheckpoint(task, portable));
+const checkpoint = create(SessionCheckpointSchema, createCheckpoint(run, portable));
 
 describe("Cursor checkpoints in the Rust runtime", () => {
   it("resumes the authorized Workspace across checkouts and uses replay when the Workspace changes", () => {
     expect(
       restoreCheckpoint(checkpoint, {
-        ...task,
+        ...run,
         workspace: create(WorkspaceSpecSchema, { workspaceId: "checkout", baseCommit: "later" }),
       }),
     ).toEqual(portable);
     expect(
       restoreCheckpoint(checkpoint, {
-        ...task,
+        ...run,
         workspace: create(WorkspaceSpecSchema, { workspaceId: "another" }),
       }),
     ).toBeUndefined();
-    expect(restoreCheckpoint({ ...checkpoint, harness: "claude-code" }, task)).toBeUndefined();
+    expect(restoreCheckpoint({ ...checkpoint, harness: "claude-code" }, run)).toBeUndefined();
   });
 
   it("refuses corruption, a foreign Tag or Session, and mismatched execution mode", () => {
-    expect(() => restoreCheckpoint({ ...checkpoint, sha256: "bad" }, task)).toThrow(
+    expect(() => restoreCheckpoint({ ...checkpoint, sha256: "bad" }, run)).toThrow(
       "Incompatible or damaged Cursor checkpoint",
     );
     for (const scope of [{ tagId: "another" }, { sessionId: "another" }])
-      expect(() => restoreCheckpoint(checkpoint, { ...task, ...scope })).toThrow(
+      expect(() => restoreCheckpoint(checkpoint, { ...run, ...scope })).toThrow(
         "Cursor checkpoint belongs to another",
       );
     const payload = Buffer.from(
-      JSON.stringify({ tagId: task.tagId, sessionId: task.sessionId, mode: "remote", portable }),
+      JSON.stringify({ tagId: run.tagId, sessionId: run.sessionId, mode: "remote", portable }),
     );
     const forged = {
       ...checkpoint,
       payload,
       sha256: createHash("sha256").update(payload).digest("hex"),
     };
-    expect(() => restoreCheckpoint(forged, task)).toThrow("Cursor checkpoint belongs to another");
+    expect(() => restoreCheckpoint(forged, run)).toThrow("Cursor checkpoint belongs to another");
   });
 });

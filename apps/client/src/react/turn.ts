@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import type { Gateway, TaskEvent } from "../model/gateway";
+import type { Gateway, RunEvent } from "../model/gateway";
 import { mergeEvents } from "../model/turn";
 
 /**
@@ -8,15 +8,15 @@ import { mergeEvents } from "../model/turn";
  */
 export function useTurnEvents(
   events: Gateway["events"] | undefined,
-  turn: { taskId?: string; events?: readonly TaskEvent[]; eventsTruncated?: boolean },
-): readonly TaskEvent[] {
-  const { taskId, eventsTruncated } = turn;
+  turn: { runId?: string; events?: readonly RunEvent[]; eventsTruncated?: boolean },
+): readonly RunEvent[] {
+  const { runId, eventsTruncated } = turn;
   const carried = turn.events ?? noEvents;
-  const [read, setRead] = useState<readonly TaskEvent[]>(noEvents);
+  const [read, setRead] = useState<readonly RunEvent[]>(noEvents);
   useEffect(() => {
-    if (!events || !taskId || !eventsTruncated) return;
+    if (!events || !runId || !eventsTruncated) return;
     let stopped = false;
-    void events(taskId, 0)
+    void events(runId, 0)
       .then((page) => {
         if (!stopped) setRead((prior) => mergeEvents(prior, page));
       })
@@ -26,8 +26,8 @@ export function useTurnEvents(
     return () => {
       stopped = true;
     };
-  }, [events, taskId, eventsTruncated]);
+  }, [events, runId, eventsTruncated]);
   return useMemo(() => mergeEvents(carried, read), [carried, read]);
 }
 
-const noEvents: readonly TaskEvent[] = [];
+const noEvents: readonly RunEvent[] = [];

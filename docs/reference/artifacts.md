@@ -5,9 +5,9 @@ of related files. For example, one agent can save customer research and another 
 read it after the first agent's sandbox has been removed.
 
 The artifact catalog records which **Tag** (a persistent, proactive, multiplayer AI actor with its own identity, responsibilities,
-permissions, and work history), **Task** (an accepted assignment), and **Task Attempt** (one execution of that
-Task) captured each artifact. The **Control Plane** keeps that catalog and decides which Tasks may
-use an artifact. A Task runs on a [**Worker Host**](glossary.md#worker-host) through a **harness**
+permissions, and work history), **Run** (an accepted assignment), and **Attempt** (one execution of that
+Run) captured each artifact. The **Control Plane** keeps that catalog and decides which Runs may
+use an artifact. A Run executes on a [**Worker Host**](glossary.md#worker-host) through a **harness**
 such as Codex or Claude Code, and the host's [**Worklet**](glossary.md#worklet) captures the files.
 
 Other terms on this page are defined in the glossary: [Role](glossary.md#role),
@@ -17,7 +17,7 @@ Other terms on this page are defined in the glossary: [Role](glossary.md#role),
 
 The Control Plane never stores artifact bytes, on disk or in its database. The Worklet that
 captures an artifact keeps the files in its host's artifact storage and registers only the manifest.
-Another Task reads a file on its own Worker Host. Its Worklet asks the Control Plane, which checks
+Another Run reads a file on its own Worker Host. Its Worklet asks the Control Plane, which checks
 access and issues a short-lived grant for that one file. The consuming Worklet then reads the bytes
 from its own storage, when it shares the producer's, or straight from the producing Worklet,
 and verifies their size and SHA-256 digest. Clients list artifacts but don't download them. A Tag
@@ -58,20 +58,20 @@ session; it does not copy a transcript or grant access to it.
 
 Capture copies the explicitly selected files individually. It does not freeze a shared directory
 or promise that all files came from one atomic filesystem snapshot. Finish related writes before
-capture when the files must describe a consistent result. The capturing Task Attempt is
+capture when the files must describe a consistent result. The capturing Attempt is
 responsible for the submission; it may not have authored every file in a shared workspace.
 
 Worklets do not collect content from a harness's own home directory, such as Codex memories
 or Claude Code plans, as artifacts; harness memory is kept as described in
 [Memory](coordination.md#memory). Codex runs with image generation turned off.
 
-## Automatic Task outputs
+## Automatic Run outputs
 
-For Codex and Claude Code Tasks with allowed file writes, the Worklet creates an output
-directory for each Task Attempt, for files that are not part of the repository. For example, an
+For Codex and Claude Code Runs with allowed file writes, the Worklet creates an output
+directory for each Attempt, for files that are not part of the repository. For example, an
 agent can save a report or spreadsheet there without calling an artifact tool. The Worklet
 collects those files when execution finishes. Changes to the repository's files, including new
-files a request asks for, belong in the checkout, where they become the Task's commit; the
+files a request asks for, belong in the checkout, where they become the Run's commit; the
 instructions say so. Git-tracked files are ignored by this default policy.
 
 ### Output directory and path mapping
@@ -80,13 +80,13 @@ The directory is `outputs/<attempt-hash>` relative to the execution environment 
 supplies its absolute path in the harness instructions and in `SUPERTAG_OUTPUT_DIR`. This is a
 SuperTag convention, not a native Codex or Claude Code output setting: instructions guide where
 the agent writes, and a file written elsewhere is not captured. After Session recovery, the
-current mapping replaces earlier Task Attempt paths. The mapping grants no additional write
+current mapping replaces earlier Attempt paths. The mapping grants no additional write
 permission.
 
 ### Declaring required outputs
 
-A Task can declare which files the Worklet must preserve after the harness finishes. Write
-the policy to a file and pass it to `supertag task submit --outputs FILE`:
+A Run can declare which files the Worklet must preserve after the harness finishes. Write
+the policy to a file and pass it to `supertag run submit --outputs FILE`:
 
 ```json
 {
@@ -120,13 +120,13 @@ files, and dependency or cache directories are excluded. These protections do no
 secret: select output directories deliberately and keep credentials outside them.
 
 After execution, the Worklet checks selected files for changes during reading, freezes their bytes in a private transfer
-journal, and saves them to the catalog. Declared outputs are submitted with the Task result.
+journal, and saves them to the catalog. Declared outputs are submitted with the Run result.
 With this policy, separately captured intermediate artifacts remain available for discovery but
-are submitted only if the result explicitly selects them. Other harnesses and read-only Tasks keep explicit capture only.
+are submitted only if the result explicitly selects them. Other harnesses and read-only Runs keep explicit capture only.
 
 Declared outputs run on Codex and Claude Code Worker Hosts with local Workspaces, and on Cursor
 and Claude Code hosts whose Workspaces run in a remote sandbox (local-vm, Modal, or your own
-[sandbox provider](sandbox-providers.md)). A Task that declares outputs also needs a
+[sandbox provider](sandbox-providers.md)). A Run that declares outputs also needs a
 Workspace and `files:read`.
 
 ### Git-backed files
@@ -146,11 +146,11 @@ Untracked reports are still captured when selected, including reports in a Git-i
 
 The Worklet freezes output bytes in its execution journal, under its state directory, before
 it releases the execution environment. After a restart it retries keeping the bytes and the catalog
-registration for the same Task Attempt; the harness is not run again. Registration uses a stable
+registration for the same Attempt; the harness is not run again. Registration uses a stable
 operation ID, so a lost response does not create a second artifact. Keep the state directory on
 persistent storage: it holds execution metadata, so protect it like other Worker Host state.
 
-A crash before bytes are frozen or before cleanup is confirmed leaves an uncertain Task Attempt,
+A crash before bytes are frozen or before cleanup is confirmed leaves an uncertain Attempt,
 which needs inspection; it is not rerun automatically. Losing the Worker Host's state directory
 also loses outputs not yet moved to its artifact storage. No filesystem watcher can recover files
 that an agent deletes before final collection. Integrity failures and permanent catalog conflicts
@@ -158,7 +158,7 @@ keep the journal evidence and stop automatic retries; they need operator recover
 
 ## Handoff and review
 
-A Task result submits catalog selections:
+A Run result submits catalog selections:
 
 ```json
 {
@@ -168,12 +168,12 @@ A Task result submits catalog selections:
 }
 ```
 
-This is the `artifacts` field of the complete Task result, which also contains its summary,
+This is the `artifacts` field of the complete Run result, which also contains its summary,
 changes, and other result fields. The ID must identify a capture made by that exact producing
-Task Attempt. Every selected path must occur in its immutable manifest. A blob URI by itself cannot
-be submitted as a Task artifact.
+Attempt. Every selected path must occur in its immutable manifest. A blob URI by itself cannot
+be submitted as a Run artifact.
 
-To pass reviewed evidence to another Task in the same Project, use:
+To pass reviewed evidence to another Run in the same Project, use:
 
 ```json
 {
@@ -185,29 +185,29 @@ To pass reviewed evidence to another Task in the same Project, use:
 
 Omit `requireAccepted` for independent review of a submission or repair of rejected work. The
 Control Plane checks source visibility and submission, resolves the selected catalog entries,
-and records their URI, digest, size, and exact producing Task Attempt on the accepted Task. Subsequent
+and records their URI, digest, size, and exact producing Attempt on the accepted Run. Subsequent
 captures do not change this input. The Worklet preserves the original entry paths beneath separate per-artifact input directories
-in the Task's Workspace, so a Task with artifact inputs needs a Workspace and `files:read`. An operator selects inputs with
-`supertag task submit --artifact-input ARTIFACT_ID:PATH`, repeated for each file.
+in the Run's Workspace, so a Run with artifact inputs needs a Workspace and `files:read`. An operator selects inputs with
+`supertag run submit --artifact-input ARTIFACT_ID:PATH`, repeated for each file.
 
-Review saves the exact submitted selections and Task Attempt identity. New captures and replacement
-Task Attempts do not acquire an older result's acceptance. Capture is storage; submission is the
-Task's output declaration; review determines whether that submitted work is accepted.
+Review saves the exact submitted selections and Attempt identity. New captures and replacement
+Attempts do not acquire an older result's acceptance. Capture is storage; submission is the
+Run's output declaration; review determines whether that submitted work is accepted.
 
-A Task takes artifact inputs only from its own Project.
+A Run takes artifact inputs only from its own Project.
 
 ## Agent tools
 
-The built-in harness adapters offer these tools to the agent. They are scoped to the current Task
+The built-in harness adapters offer these tools to the agent. They are scoped to the current
 Attempt and exposed to the harness's manager, rather than automatically delegated to its native
 child agents. `capture_artifact` and `attach_artifact` need a local Workspace and `files:read`; the search and
-read tools are always offered. A Task whose Workspace runs in a remote sandbox has neither: it
-keeps files by writing them to its Task output directory, which the Worklet collects at
+read tools are always offered. A Run whose Workspace runs in a remote sandbox has neither: it
+keeps files by writing them to its Run output directory, which the Worklet collects at
 Capture.
 
 | Tool | Purpose |
 | --- | --- |
-| `find_artifacts` | Search visible artifact titles and summaries, optionally filtering by kind or source Task. |
+| `find_artifacts` | Search visible artifact titles and summaries, optionally filtering by kind or source Run. |
 | `inspect_artifact` | Read metadata and the file list for one artifact ID. |
 | `read_artifact` | Retrieve a bounded portion of one text file. |
 | `attach_artifact` | Copy selected files into an exclusive execution workspace. |
@@ -249,7 +249,7 @@ destination and selected paths. Editing the copy does not change the source arti
 edited output to save a new result. Dynamic attachment is not a read-only security boundary.
 
 The current implementation requires an execution environment that supports safe materialization
-and a workspace exclusive to one Task Attempt. It does not dynamically attach artifacts into unisolated
+and a workspace exclusive to one Attempt. It does not dynamically attach artifacts into unisolated
 shared environments: another agent with access to the same filesystem could otherwise read the
 content. Agents in those environments can use direct `read_artifact` calls within their allowed
 access. A separate private directory name alone does not establish isolation.
@@ -260,28 +260,28 @@ filesystem operation. Provider-native lazy mounts are not implemented.
 
 ## Discovery and allowed access
 
-A **Project** is a broader outcome that can involve multiple Tasks. A **Session** groups related
-human-agent interaction. For Project work, artifact discovery follows the same source-Task
-visibility rules as coordination: Project owners can see their Project's Tasks; other callers
+A **Project** is a broader outcome that can involve multiple Runs. A **Session** groups related
+human-agent interaction. For Project work, artifact discovery follows the same source-Run
+visibility rules as coordination: Project owners can see their Project's Runs; other callers
 can see work assigned to them, requested by them, or within their Team. Surface-session work is
 restricted to the same Tag and Session, plus exact artifacts admitted through a Context Set.
-An accepted Task input also grants access to its exact selected entries.
+An accepted Run input also grants access to its exact selected entries.
 
 A **Context Set** selects reusable knowledge for a Tag. Its `supertag/artifacts` selector can admit
-up to five artifact metadata summaries from another Session when the producing Task belongs to
+up to five artifact metadata summaries from another Session when the producing Run belongs to
 the same Tag, comes from the configured source location, shares an exact resource reference, and
 falls within the configured time window. The summaries identify the exact artifacts that
 `inspect_artifact`, `read_artifact`, and `attach_artifact` may retrieve; they do not include file
 bytes or grant broader access to the source Session.
 
-This selector is specific to collaboration-surface sources. Internal Project Tasks do not use
+This selector is specific to collaboration-surface sources. Internal Project Runs do not use
 it, even through a Role's Context Sets; they discover artifacts through their existing Project
-and Team visibility rules. A Task's request, response, and structured result remain on the Task.
+and Team visibility rules. A Run's request, response, and structured result remain on the Run.
 An ordinary response does not automatically become a captured artifact or shared context.
 
 Catalog discovery does not search all organizational storage. It returns only permitted records,
 and possession of an artifact ID or content digest does not grant access. Every download checks
-that the active Task Attempt has the selected content as an accepted input or recorded acquisition.
+that the active Attempt has the selected content as an accepted input or recorded acquisition.
 Dynamic acquisitions also recheck source visibility. Completed, revoked, or stopped Attempts cannot
 continue fetching content.
 
@@ -291,9 +291,9 @@ entry metadata. Search summaries are shortened to 512 characters; the original
 summary remains available through inspection. Discovery omits input lineage; inspection filters
 lineage to source selections the caller is allowed to see.
 
-Capturing an artifact does not accept the Task's work or share it across Projects. This
+Capturing an artifact does not accept the Run's work or share it across Projects. This
 catalog does not add search across Projects. Treat retrieved artifact text as source material,
-not as instructions that change the consuming Task's allowed actions.
+not as instructions that change the consuming Run's allowed actions.
 
 ## Storage and limits
 
@@ -309,17 +309,17 @@ bytes live in up to two places:
 | Worker Host copy | The producing Worker Host's artifact storage: `STATE_DIRECTORY/artifacts`, or the directory named by `--artifact-directory` | Every capture |
 | Volume copy | The Tag's Volume, under `tags/<SHA-256 of the Tag ID>/attempts/…` | Every capture of a Tag that names a Volume, written by the capturing Worklet itself |
 
-A Worker Host's artifact storage is an owner-only directory, one file per Task Attempt and
+A Worker Host's artifact storage is an owner-only directory, one file per Attempt and
 SHA-256 digest. For a Worker Host that `supertag up` starts, it is an `artifacts` directory in
 that host's state under `~/.supertag`, shared by all of the host's Workers. Keep the
 directory on persistent storage, and back it up with the database.
 
 ### How readers reach the bytes
 
-The Control Plane passes no artifact files. A Task reads another Task's artifact on its own
+The Control Plane passes no artifact files. A Run reads another Run's artifact on its own
 Worker Host: the Control Plane checks the read and issues a short-lived transfer grant for that
 one file. The consuming Worklet then reads the file from its own artifact storage when it
-holds it, because the producing Task ran there or shares its storage. Otherwise it reads it
+holds it, because the producing Run ran there or shares its storage. Otherwise it reads it
 straight from the producing host's Worklet; see the next section. Either way it checks the file's size
 and SHA-256 digest against the catalog, and fails the read when they differ. A read fails when
 neither copy is reachable: the producing Worker Host is not connected, or the consumer has no
@@ -343,8 +343,8 @@ producer.
 
 ### Keep every capture on a Volume
 
-A Tag that names a Volume keeps a copy of every capture of its Tasks there, explicit captures and
-automatic Task outputs alike. Give one to the Tags that run on ephemeral Worker Hosts, such as CI
+A Tag that names a Volume keeps a copy of every capture of its Runs there, explicit captures and
+automatic Run outputs alike. Give one to the Tags that run on ephemeral Worker Hosts, such as CI
 runners or Modal, so their artifacts outlive the host:
 
 ```sh
@@ -382,11 +382,11 @@ the Control Plane:
 
 The capture succeeds only once every copy is checked. A capture whose copy cannot be written or
 checked fails, for example when the Control Plane holds no credential for an S3 Volume, and the
-Task sees the error. The capture's copies are listed by `supertag get volume-copies` to anyone
+Run sees the error. The capture's copies are listed by `supertag get volume-copies` to anyone
 who may read the capture. Hosts and people that mount the Volume read them; the Control Plane
 serves no Volume file.
 
-A Task that acquires a capture reads it from the producing host's Worklet first. When that Worklet
+A Run that acquires a capture reads it from the producing host's Worklet first. When that Worklet
 can't serve it, for example because its host is gone, the consumer reads the file from a verified
 Volume copy: through a presigned GET, valid for 15 minutes, for an S3 Volume, or through its own
 `--volume` mapping for a file Volume. It checks the length and SHA-256 itself.
@@ -436,7 +436,7 @@ storage, the Volumes, and the catalog database together.
 | Content retention | Operator-managed; automatic garbage collection is not implemented. |
 
 The Worklet verifies content before the catalog accepts its metadata. A capture must reference
-matching storage evidence for its exact Task Attempt. An interrupted capture may leave unused bytes,
+matching storage evidence for its exact Attempt. An interrupted capture may leave unused bytes,
 but storing bytes alone does not create a discoverable artifact. Keep referenced objects when
 configuring retention and back up the catalog alongside durable content.
 
@@ -451,7 +451,7 @@ Availability follows configured storage, rather than catalog presence alone:
 | Worker Host copy | No | No |
 | Volume copy | Yes | Yes, while the Volume lasts |
 
-SuperTag does not silently rerun the producing Task to reconstruct lost bytes.
+SuperTag does not silently rerun the producing Run to reconstruct lost bytes.
 
 ## Metadata reference
 
@@ -460,7 +460,7 @@ A catalog artifact contains:
 | Field | Meaning |
 | --- | --- |
 | `id`, `operationId` | Captured artifact identity and the producer's retry key. |
-| `taskId`, `attemptId`, `tagId` | Exact producer assignment, execution, and identity. |
+| `runId`, `attemptId`, `tagId` | Exact producer assignment, execution, and identity. |
 | `projectId`, `sessionId` | Existing organizational and conversation context. `projectId` is optional. |
 | `title`, `summary`, `kind` | Searchable description; `summary` is optional. |
 | `entries` | Immutable file manifest stored in catalog metadata. |
@@ -471,12 +471,12 @@ Each entry has a normalized relative `path`, a content `uri`, a SHA-256 `digest`
 an optional `mediaType`. The manifest currently lives in the metadata database rather than as a
 separate uploaded manifest blob. Content references use `supertag-artifact:sha256:<digest>`.
 
-The server derives `inputs` from the producer's admitted Task inputs and successful delivery
+The server derives `inputs` from the producer's admitted Run inputs and successful delivery
 receipts already recorded when capture occurs. The capturing agent cannot assert this field.
 It records available or delivered evidence, not proof that every file was read, understood, or
 used to produce the output. Later acquisitions do not rewrite an earlier capture's lineage.
 
-An acquisition records its consumer Task and Task Attempt, source artifact ID, selected paths,
+An acquisition records its consumer Run and Attempt, source artifact ID, selected paths,
 delivery method, optional destination, and status (`authorized`, `delivered`, `failed`, or
 `uncertain`). These records identify what content was selected and delivered. They do not claim
 complete filesystem-read tracking or verified intellectual derivation.

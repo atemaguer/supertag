@@ -3,7 +3,7 @@ import { userInfo } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 
 /**
- * A Task's path scope, as the Control Plane composed it from its Permission Sets. Workspace
+ * A Run's path scope, as the Control Plane composed it from its Permission Sets. Workspace
  * entries are relative to the Workspace root. The semantics match `supertag_protocol::file_scope`
  * exactly; both run `core/crates/protocol/testdata/file_scope_vectors.json`.
  */
@@ -20,11 +20,11 @@ export type FileScopeDenial = "hidden" | "read-only" | "outside-write";
 export function describeDenial(denial: FileScopeDenial): string {
   switch (denial) {
     case "hidden":
-      return "hidden by the Task's path scope";
+      return "hidden by the Run's path scope";
     case "read-only":
-      return "read-only in the Task's path scope";
+      return "read-only in the Run's path scope";
     case "outside-write":
-      return "outside the paths the Task may write";
+      return "outside the paths the Run may write";
   }
 }
 
@@ -161,7 +161,7 @@ export function fileScopeEmpty(scope: FileScopeLike | undefined): boolean {
   );
 }
 
-interface TaskLike {
+interface RunLike {
   readonly allowedActions: readonly string[];
   readonly workspace?: unknown;
   readonly policySnapshot?:
@@ -169,9 +169,9 @@ interface TaskLike {
     | undefined;
 }
 
-/** The accepted Task's scope, or `undefined` when it has none. */
-export function fileScopeOf(task: TaskLike): FileScopeLike | undefined {
-  const scope = task.policySnapshot?.runtimeAuthority?.files;
+/** The accepted Run's scope, or `undefined` when it has none. */
+export function fileScopeOf(run: RunLike): FileScopeLike | undefined {
+  const scope = run.policySnapshot?.runtimeAuthority?.files;
   return fileScopeEmpty(scope) ? undefined : scope;
 }
 
@@ -202,14 +202,14 @@ function listed(values: readonly string[]): string {
 }
 
 /**
- * Why this harness cannot apply the Task's scope, or `undefined`. Mirrors
- * `supertag_protocol::file_scope::reason`, which also keeps such Tasks from being claimed.
+ * Why this harness cannot apply the Run's scope, or `undefined`. Mirrors
+ * `supertag_protocol::file_scope::reason`, which also keeps such Runs from being claimed.
  */
-export function fileScopeRefusal(task: TaskLike, harness: ScopedHarness): string | undefined {
-  const scope = fileScopeOf(task);
+export function fileScopeRefusal(run: RunLike, harness: ScopedHarness): string | undefined {
+  const scope = fileScopeOf(run);
   if (!scope) return undefined;
   const name = HARNESS_NAMES[harness];
-  const commands = task.allowedActions.includes("commands:execute");
+  const commands = run.allowedActions.includes("commands:execute");
   const restrictedWrite = scope.write.length > 0 || scope.readOnly.length > 0;
   if (harness.endsWith("-remote")) {
     // Every tool runs in the sandbox, which holds the whole checkout and nothing outside it.
@@ -229,15 +229,15 @@ export function fileScopeRefusal(task: TaskLike, harness: ScopedHarness): string
   // Claude Code's own sandbox keeps commands from hidden paths.
   if (commands && scope.hidden.length && harness !== "claude-code-sandboxed")
     return `${name} cannot keep commands from reading hidden paths (${listed(scope.hidden)}); run the Tag on Codex, or remove commands:execute from its Permission Sets`;
-  if (commands && restrictedWrite && task.workspace === undefined)
-    return `${name} cannot keep commands inside the write paths without a Workspace whose changes it checks at delivery; run the Tag on Codex, give the Task a Workspace, or remove commands:execute`;
+  if (commands && restrictedWrite && run.workspace === undefined)
+    return `${name} cannot keep commands inside the write paths without a Workspace whose changes it checks at delivery; run the Tag on Codex, give the Run a Workspace, or remove commands:execute`;
   return undefined;
 }
 
 export interface OutsideDirectories {
-  /** Canonical directories the Task may write. */
+  /** Canonical directories the Run may write. */
   readonly write: readonly string[];
-  /** Canonical directories the Task may only read. */
+  /** Canonical directories the Run may only read. */
   readonly read: readonly string[];
 }
 

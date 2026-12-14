@@ -1,5 +1,5 @@
 //! Separate Control Plane and Worklet processes stage a read-only
-//! Workspace Volume copy for a real Codex Task, then remove it at cleanup, and
+//! Workspace Volume copy for a real Codex Run, then remove it at cleanup, and
 //! write a read-write copy's changes back to its Volume.
 #[path = "support/children.rs"]
 mod children;
@@ -249,16 +249,16 @@ async fn exercise(database: &str, directory: &Path) -> Result<()> {
     json_output(put_tag_with("unwritable", &["files:read"], editable)).await?;
     for tag in ["runner", "unwritable"] {
         let refused = output(credentials.operator(
-            &["task", "submit", "--tag", tag, "--session", "w", "Write"],
+            &["run", "submit", "--tag", tag, "--session", "w", "Write"],
             &public,
         ))
         .await?;
         ensure!(!refused.status.success(), "{tag} admitted mounts");
     }
 
-    let task = json_output(credentials.operator(
+    let run = json_output(credentials.operator(
         &[
-            "task",
+            "run",
             "submit",
             "--tag",
             "reader",
@@ -269,8 +269,8 @@ async fn exercise(database: &str, directory: &Path) -> Result<()> {
         &public,
     ))
     .await?;
-    let task_id = task["task_id"].as_str().context("missing Task ID")?;
-    assert_eq!(task["workspace"]["mounts"][0]["volume"]["revision"], 1);
+    let run_id = run["run_id"].as_str().context("missing Run ID")?;
+    assert_eq!(run["workspace"]["mounts"][0]["volume"]["revision"], 1);
 
     let worker = || {
         let mut command = credentials.command(&[
@@ -298,9 +298,9 @@ async fn exercise(database: &str, directory: &Path) -> Result<()> {
     let ran = output(worker()).await?;
     let stderr = String::from_utf8_lossy(&ran.stderr);
     ensure!(ran.status.success(), "Worker Host failed: {stderr}");
-    let settled = json_output(credentials.operator(&["get", "task", task_id], &public)).await?;
+    let settled = json_output(credentials.operator(&["get", "run", run_id], &public)).await?;
     assert_eq!(
-        settled["state"], "TASK_STATE_SUCCEEDED",
+        settled["state"], "RUN_STATE_SUCCEEDED",
         "{settled} {stderr}"
     );
     assert_eq!(
@@ -320,7 +320,7 @@ async fn exercise(database: &str, directory: &Path) -> Result<()> {
     assert!(!source.join("new.txt").exists());
 
     // A read-write copy's changes are written back to the Volume directly,
-    // and the Task records only the summary.
+    // and the Run records only the summary.
     json_output(put_tag_with(
         "editor",
         &["files:read", "files:write"],
@@ -329,7 +329,7 @@ async fn exercise(database: &str, directory: &Path) -> Result<()> {
     .await?;
     let edit = json_output(credentials.operator(
         &[
-            "task",
+            "run",
             "submit",
             "--tag",
             "editor",
@@ -340,13 +340,13 @@ async fn exercise(database: &str, directory: &Path) -> Result<()> {
         &public,
     ))
     .await?;
-    let edit_id = edit["task_id"].as_str().context("missing Task ID")?;
+    let edit_id = edit["run_id"].as_str().context("missing Run ID")?;
     assert_eq!(edit["workspace"]["mounts"][0]["access"], "read-write");
     let ran = output(worker()).await?;
     let stderr = String::from_utf8_lossy(&ran.stderr);
     ensure!(ran.status.success(), "Worker Host failed: {stderr}");
-    let edited = json_output(credentials.operator(&["get", "task", edit_id], &public)).await?;
-    assert_eq!(edited["state"], "TASK_STATE_SUCCEEDED", "{edited} {stderr}");
+    let edited = json_output(credentials.operator(&["get", "run", edit_id], &public)).await?;
+    assert_eq!(edited["state"], "RUN_STATE_SUCCEEDED", "{edited} {stderr}");
     assert_eq!(edited["result"], "edited data");
     assert_eq!(
         std::fs::read_to_string(source.join("rows.csv"))?,
@@ -374,7 +374,7 @@ async fn exercise(database: &str, directory: &Path) -> Result<()> {
     keys.sort();
     assert_eq!(keys, ["reports/new.txt", "rows.csv"]);
     let described = json_output(
-        credentials.operator(&["describe", "task", edit_id, "--output", "json"], &public),
+        credentials.operator(&["describe", "run", edit_id, "--output", "json"], &public),
     )
     .await?;
     assert_eq!(described["workspace_mount_writes"], *writes);
@@ -383,11 +383,11 @@ async fn exercise(database: &str, directory: &Path) -> Result<()> {
     std::fs::write(source.join("rows.csv"), "id,value\n1,42\n")?;
     std::fs::remove_dir_all(source.join("reports"))?;
 
-    // A refused write-back writes nothing and fails the Task, which still
+    // A refused write-back writes nothing and fails the Run, which still
     // records the summary.
     let refused = json_output(credentials.operator(
         &[
-            "task",
+            "run",
             "submit",
             "--tag",
             "editor",
@@ -398,12 +398,12 @@ async fn exercise(database: &str, directory: &Path) -> Result<()> {
         &public,
     ))
     .await?;
-    let refused_id = refused["task_id"].as_str().context("missing Task ID")?;
+    let refused_id = refused["run_id"].as_str().context("missing Run ID")?;
     let ran = output(worker()).await?;
     let stderr = String::from_utf8_lossy(&ran.stderr);
     ensure!(ran.status.success(), "Worker Host failed: {stderr}");
-    let refused = json_output(credentials.operator(&["get", "task", refused_id], &public)).await?;
-    assert_eq!(refused["state"], "TASK_STATE_FAILED", "{refused} {stderr}");
+    let refused = json_output(credentials.operator(&["get", "run", refused_id], &public)).await?;
+    assert_eq!(refused["state"], "RUN_STATE_FAILED", "{refused} {stderr}");
     assert_eq!(
         refused["result"],
         "Workspace Volume write-back was partial or refused"
@@ -422,7 +422,7 @@ async fn exercise(database: &str, directory: &Path) -> Result<()> {
     for case in ["cancel", "crash"] {
         let held = json_output(credentials.operator(
             &[
-                "task",
+                "run",
                 "submit",
                 "--tag",
                 "reader",
@@ -433,7 +433,7 @@ async fn exercise(database: &str, directory: &Path) -> Result<()> {
             &public,
         ))
         .await?;
-        let held_id = held["task_id"].as_str().context("missing Task ID")?;
+        let held_id = held["run_id"].as_str().context("missing Run ID")?;
         let mut running = worker();
         running.stdout(Stdio::null()).stderr(Stdio::null());
         let mut running = running.spawn()?;
@@ -446,8 +446,8 @@ async fn exercise(database: &str, directory: &Path) -> Result<()> {
         assert_eq!(mode, 0o500, "{case}");
         if case == "cancel" {
             let cancelled =
-                json_output(credentials.operator(&["task", "cancel", held_id], &public)).await?;
-            assert_eq!(cancelled["state"], "TASK_STATE_CANCELLED");
+                json_output(credentials.operator(&["run", "cancel", held_id], &public)).await?;
+            assert_eq!(cancelled["state"], "RUN_STATE_CANCELLED");
             ensure!(
                 timeout(WAIT, running.wait()).await??.success(),
                 "cancelled Host did not settle cleanup"
@@ -464,7 +464,7 @@ async fn exercise(database: &str, directory: &Path) -> Result<()> {
             running.kill().await?;
             running.wait().await?;
             assert!(destination.exists(), "the crashed Host already cleaned up");
-            let attempt = json_output(credentials.operator(&["get", "task", held_id], &public))
+            let attempt = json_output(credentials.operator(&["get", "run", held_id], &public))
                 .await?["attempt_id"]
                 .as_str()
                 .context("missing Attempt")?
@@ -474,7 +474,7 @@ async fn exercise(database: &str, directory: &Path) -> Result<()> {
             loop {
                 let resolved = output(credentials.operator(
                     &[
-                        "task",
+                        "run",
                         "resolve-attempt",
                         held_id,
                         &attempt,
@@ -502,8 +502,8 @@ async fn exercise(database: &str, directory: &Path) -> Result<()> {
             // The restarted Host settles the journaled Attempt and cleans up.
             success(worker()).await?;
             let failed =
-                json_output(credentials.operator(&["get", "task", held_id], &public)).await?;
-            assert_eq!(failed["state"], "TASK_STATE_FAILED");
+                json_output(credentials.operator(&["get", "run", held_id], &public)).await?;
+            assert_eq!(failed["state"], "RUN_STATE_FAILED");
         }
         assert_eq!(std::fs::read_dir(&root)?.count(), 0, "{case}");
         assert!(
@@ -514,10 +514,10 @@ async fn exercise(database: &str, directory: &Path) -> Result<()> {
         );
     }
 
-    // Retargeting the Volume leaves a queued Task unplaceable on this Host.
+    // Retargeting the Volume leaves a queued Run unplaceable on this Host.
     let queued = json_output(credentials.operator(
         &[
-            "task",
+            "run",
             "submit",
             "--tag",
             "reader",
@@ -528,7 +528,7 @@ async fn exercise(database: &str, directory: &Path) -> Result<()> {
         &public,
     ))
     .await?;
-    let queued_id = queued["task_id"].as_str().context("missing Task ID")?;
+    let queued_id = queued["run_id"].as_str().context("missing Run ID")?;
     let other = directory.join("other-data");
     std::fs::create_dir(&other)?;
     json_output(credentials.command(&[
@@ -544,8 +544,8 @@ async fn exercise(database: &str, directory: &Path) -> Result<()> {
     ]))
     .await?;
     success(worker()).await?;
-    let still = json_output(credentials.operator(&["get", "task", queued_id], &public)).await?;
-    assert_eq!(still["state"], "TASK_STATE_QUEUED", "{still}");
+    let still = json_output(credentials.operator(&["get", "run", queued_id], &public)).await?;
+    assert_eq!(still["state"], "RUN_STATE_QUEUED", "{still}");
     assert_eq!(std::fs::read_dir(&root)?.count(), 0);
 
     plane.kill().await?;

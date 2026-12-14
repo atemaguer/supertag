@@ -65,16 +65,16 @@ async fn report_workspaces(store: &Store, host: &HostAuthority, sequence: u64, i
         .unwrap();
 }
 
-/// Claims the next Task a host that maps `local` may run, and starts it.
+/// Claims the next Run a host that maps `local` may run, and starts it.
 async fn run(
     store: &Store,
     host: &HostAuthority,
     local: &[&str],
-) -> Option<(Task, InspectAttemptRequest)> {
+) -> Option<(Run, InspectAttemptRequest)> {
     let assignment = store
-        .claim_task_waiting(
+        .claim_run_waiting(
             host,
-            &ClaimTaskRequest {
+            &ClaimRunRequest {
                 operation_id: Uuid::new_v4().to_string(),
                 workspace_ids: local.iter().map(|id| id.to_string()).collect(),
                 workspace_references: true,
@@ -84,29 +84,29 @@ async fn run(
         )
         .await
         .unwrap()?;
-    let task = assignment.task.unwrap();
+    let run = assignment.run.unwrap();
     let attempt = InspectAttemptRequest {
-        task_id: task.task_id.clone(),
+        run_id: run.run_id.clone(),
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     };
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
         )
         .await
         .unwrap();
-    Some((task, attempt))
+    Some((run, attempt))
 }
 
-/// Finishes a turn that changed nothing, delivering to the Workspace the Task was handed.
-async fn finish(store: &Store, host: &HostAuthority, task: &Task, attempt: &InspectAttemptRequest) {
-    let spec = task.workspace.as_ref().unwrap();
+/// Finishes a turn that changed nothing, delivering to the Workspace the Run was handed.
+async fn finish(store: &Store, host: &HostAuthority, run: &Run, attempt: &InspectAttemptRequest) {
+    let spec = run.workspace.as_ref().unwrap();
     let blob = |bytes: &[u8]| BlobReference {
         sha256: format!("{:x}", Sha256::digest(bytes)),
         byte_length: bytes.len() as u64,
@@ -118,7 +118,7 @@ async fn finish(store: &Store, host: &HostAuthority, task: &Task, attempt: &Insp
             delivery_id: format!(
                 "{:x}",
                 Sha256::digest(
-                    serde_json::to_vec(&(&attempt.task_id, &attempt.attempt_id)).unwrap()
+                    serde_json::to_vec(&(&attempt.run_id, &attempt.attempt_id)).unwrap()
                 )
             ),
             base_commit: spec.base_commit.clone(),
@@ -139,10 +139,10 @@ async fn finish(store: &Store, host: &HostAuthority, task: &Task, attempt: &Insp
         .await
         .unwrap();
     store
-        .finish_task(
+        .finish_run(
             host,
-            &FinishTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &FinishRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
                 succeeded: true,
@@ -238,7 +238,7 @@ async fn contract(url: String) {
         "another Workspace",
     )
     .await;
-    // Naming a Workspace widens what the Tag's Tasks touch: a client cannot.
+    // Naming a Workspace widens what the Tag's Runs touch: a client cannot.
     assert!(matches!(
         store
             .create_project("client:bob-laptop", &create("theirs", "", Some(docs())))
@@ -271,10 +271,10 @@ async fn contract(url: String) {
         .unwrap();
     assert_eq!(plain.instructions, "Use British spelling.");
     assert_eq!(plain.workspace, None);
-    let stored = store.get_task(&plain.starting_task_id).await.unwrap();
+    let stored = store.get_run(&plain.starting_run_id).await.unwrap();
     assert_eq!(stored.instructions, "Lead the documentation work");
     let (starting, starting_attempt) = run(&store, &host, &["site"]).await.unwrap();
-    assert_eq!(starting.task_id, plain.starting_task_id);
+    assert_eq!(starting.run_id, plain.starting_run_id);
     assert_eq!(starting.workspace.as_ref().unwrap().workspace_id, "site");
     assert!(
         starting
@@ -308,7 +308,7 @@ async fn contract(url: String) {
         .unwrap();
     finish(&store, &host, &starting, &starting_attempt).await;
     let (first, first_attempt) = run(&store, &host, &["site"]).await.unwrap();
-    assert_eq!(first.task_id, session.latest_task_id);
+    assert_eq!(first.run_id, session.latest_run_id);
     assert_eq!(first.workspace.as_ref().unwrap().workspace_id, "site");
     assert!(
         first.prompt.starts_with("Work Session: Draft the index")
@@ -321,7 +321,7 @@ async fn contract(url: String) {
     );
     assert_eq!(first.instructions, "Lead the documentation work");
     // The stored prompt is the Work Session's own.
-    let stored = store.get_task(&first.task_id).await.unwrap();
+    let stored = store.get_run(&first.run_id).await.unwrap();
     assert!(!stored.prompt.contains("British"), "{}", stored.prompt);
 
     // Only an operator changes them, at the revision they read, once per operation.
@@ -387,10 +387,10 @@ async fn contract(url: String) {
         .get_work_session(OP, &session.work_session_id)
         .await
         .unwrap()
-        .report_task_id
+        .report_run_id
         .unwrap();
     let (report, report_attempt) = run(&store, &host, &["site"]).await.unwrap();
-    assert_eq!(report.task_id, report_id);
+    assert_eq!(report.run_id, report_id);
     assert!(
         report.instructions.ends_with("Use American spelling.")
             && !report.instructions.contains("British"),
@@ -411,7 +411,7 @@ async fn contract(url: String) {
         .unwrap();
     finish(&store, &host, &report, &report_attempt).await;
     let (second, second_attempt) = run(&store, &host, &["site"]).await.unwrap();
-    assert_eq!(second.task_id, continued.latest_task_id);
+    assert_eq!(second.run_id, continued.latest_run_id);
     assert!(
         !second.prompt.contains("Project instructions")
             && !second.instructions.contains("Project instructions"),
@@ -467,7 +467,7 @@ async fn contract(url: String) {
                 && project.workspace == Some(docs())
                 && project.instructions == "Cite the API")
     );
-    let queued = store.get_task(&handbook.starting_task_id).await.unwrap();
+    let queued = store.get_run(&handbook.starting_run_id).await.unwrap();
     let spec = queued.workspace.unwrap();
     assert_eq!(spec.workspace_id, "docs");
     assert_eq!(spec.base_commit, DOCS);
@@ -477,7 +477,7 @@ async fn contract(url: String) {
     assert!(run(&store, &host, &["site"]).await.is_none());
     assert!(run(&store, &host, &["docs", "site"]).await.is_none());
     let diagnosis = store
-        .diagnose_task_placement(&handbook.starting_task_id)
+        .diagnose_run_placement(&handbook.starting_run_id)
         .await
         .unwrap();
     assert!(
@@ -491,7 +491,7 @@ async fn contract(url: String) {
         diagnosis.required_labels
     );
     let (turn, turn_attempt) = run(&store, &host, &["api", "docs"]).await.unwrap();
-    assert_eq!(turn.task_id, handbook.starting_task_id);
+    assert_eq!(turn.run_id, handbook.starting_run_id);
     assert_eq!(turn.workspace.as_ref().unwrap().workspace_id, "docs");
     assert_eq!(turn.workspace.as_ref().unwrap().base_commit, DOCS);
     assert!(turn.instructions.ends_with("Cite the API"));
@@ -514,7 +514,7 @@ async fn contract(url: String) {
     finish(&store, &host, &turn, &turn_attempt).await;
     assert!(run(&store, &host, &["site"]).await.is_none());
     let (chapter, chapter_attempt) = run(&store, &host, &["api", "docs"]).await.unwrap();
-    assert_eq!(chapter.task_id, work.latest_task_id);
+    assert_eq!(chapter.run_id, work.latest_run_id);
     let spec = chapter.workspace.as_ref().unwrap();
     assert_eq!(spec.workspace_id, "docs");
     assert_eq!(spec.references[0].workspace_id, "api");
@@ -527,9 +527,9 @@ async fn contract(url: String) {
 
     // Another Session of the Tag keeps the Tag's Workspace.
     let chat = store
-        .submit_task(
+        .submit_run(
             OP,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 tag_id: "lead".into(),
                 session_id: "chat".into(),
                 operation_id: Uuid::new_v4().to_string(),
@@ -561,11 +561,11 @@ async fn contract(url: String) {
         .get_work_session(OP, &work.work_session_id)
         .await
         .unwrap()
-        .report_task_id
+        .report_run_id
         .unwrap();
     assert_eq!(
         store
-            .get_task(&review)
+            .get_run(&review)
             .await
             .unwrap()
             .workspace

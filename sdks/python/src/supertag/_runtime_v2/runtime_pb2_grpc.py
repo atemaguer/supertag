@@ -77,20 +77,20 @@ class OperatorStub:
                 request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListTagsRequest.SerializeToString,
                 response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListTagsResponse.FromString,
                 _registered_method=True)
-        self.SubmitTask = channel.unary_unary(
-                '/supertag.runtime.v2.Operator/SubmitTask',
-                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.SubmitTaskRequest.SerializeToString,
-                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Task.FromString,
+        self.SubmitRun = channel.unary_unary(
+                '/supertag.runtime.v2.Operator/SubmitRun',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.SubmitRunRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Run.FromString,
                 _registered_method=True)
-        self.GetTask = channel.unary_unary(
-                '/supertag.runtime.v2.Operator/GetTask',
-                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.GetTaskRequest.SerializeToString,
-                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Task.FromString,
+        self.GetRun = channel.unary_unary(
+                '/supertag.runtime.v2.Operator/GetRun',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.GetRunRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Run.FromString,
                 _registered_method=True)
-        self.ListTasks = channel.unary_unary(
-                '/supertag.runtime.v2.Operator/ListTasks',
-                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListTasksRequest.SerializeToString,
-                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListTasksResponse.FromString,
+        self.ListRuns = channel.unary_unary(
+                '/supertag.runtime.v2.Operator/ListRuns',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListRunsRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListRunsResponse.FromString,
                 _registered_method=True)
         self.GetSessionDelivery = channel.unary_unary(
                 '/supertag.runtime.v2.Operator/GetSessionDelivery',
@@ -107,10 +107,10 @@ class OperatorStub:
                 request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListEventsRequest.SerializeToString,
                 response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListEventsResponse.FromString,
                 _registered_method=True)
-        self.CancelTask = channel.unary_unary(
-                '/supertag.runtime.v2.Operator/CancelTask',
-                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.CancelTaskRequest.SerializeToString,
-                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Task.FromString,
+        self.CancelRun = channel.unary_unary(
+                '/supertag.runtime.v2.Operator/CancelRun',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.CancelRunRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Run.FromString,
                 _registered_method=True)
         self.ResolveAttempt = channel.unary_unary(
                 '/supertag.runtime.v2.Operator/ResolveAttempt',
@@ -193,7 +193,7 @@ class OperatorServicer:
         raise NotImplementedError('Method not implemented!')
 
     def UnbindHostTags(self, request, context):
-        """Removes Tags from a Worker Host's bindings. It claims no new Task of them; Task Attempts it
+        """Removes Tags from a Worker Host's bindings. It claims no new Run of them; Attempts it
         already holds run to the end.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
@@ -212,22 +212,22 @@ class OperatorServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
-    def SubmitTask(self, request, context):
+    def SubmitRun(self, request, context):
         """An operator, or a User's device for its User: then only on a Tag the User may talk to, in a
-        new Session or one the User started, and the Task is the User's.
+        new Session or one the User started, and the Run is the User's.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
-    def GetTask(self, request, context):
+    def GetRun(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
-    def ListTasks(self, request, context):
-        """The Tasks the caller may see, newest first, optionally of one Tag or Session.
+    def ListRuns(self, request, context):
+        """The Runs the caller may see, newest first, optionally of one Tag or Session.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -251,14 +251,14 @@ class OperatorServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
-    def CancelTask(self, request, context):
+    def CancelRun(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def ResolveAttempt(self, request, context):
-        """Records a decision for an uncertain Task Attempt. An operator decides for any Task it sees;
+        """Records a decision for an uncertain Attempt. An operator decides for any Run it sees;
         a client only for its own conversation's turn once the host confirmed execution stopped.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
@@ -357,20 +357,20 @@ def add_OperatorServicer_to_server(servicer, server):
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListTagsRequest.FromString,
                     response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListTagsResponse.SerializeToString,
             ),
-            'SubmitTask': grpc.unary_unary_rpc_method_handler(
-                    servicer.SubmitTask,
-                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.SubmitTaskRequest.FromString,
-                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Task.SerializeToString,
+            'SubmitRun': grpc.unary_unary_rpc_method_handler(
+                    servicer.SubmitRun,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.SubmitRunRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Run.SerializeToString,
             ),
-            'GetTask': grpc.unary_unary_rpc_method_handler(
-                    servicer.GetTask,
-                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.GetTaskRequest.FromString,
-                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Task.SerializeToString,
+            'GetRun': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetRun,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.GetRunRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Run.SerializeToString,
             ),
-            'ListTasks': grpc.unary_unary_rpc_method_handler(
-                    servicer.ListTasks,
-                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListTasksRequest.FromString,
-                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListTasksResponse.SerializeToString,
+            'ListRuns': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListRuns,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListRunsRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListRunsResponse.SerializeToString,
             ),
             'GetSessionDelivery': grpc.unary_unary_rpc_method_handler(
                     servicer.GetSessionDelivery,
@@ -387,10 +387,10 @@ def add_OperatorServicer_to_server(servicer, server):
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListEventsRequest.FromString,
                     response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListEventsResponse.SerializeToString,
             ),
-            'CancelTask': grpc.unary_unary_rpc_method_handler(
-                    servicer.CancelTask,
-                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.CancelTaskRequest.FromString,
-                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Task.SerializeToString,
+            'CancelRun': grpc.unary_unary_rpc_method_handler(
+                    servicer.CancelRun,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.CancelRunRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Run.SerializeToString,
             ),
             'ResolveAttempt': grpc.unary_unary_rpc_method_handler(
                     servicer.ResolveAttempt,
@@ -663,7 +663,7 @@ class Operator:
             _registered_method=True)
 
     @staticmethod
-    def SubmitTask(request,
+    def SubmitRun(request,
             target,
             options=(),
             channel_credentials=None,
@@ -676,9 +676,9 @@ class Operator:
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/supertag.runtime.v2.Operator/SubmitTask',
-            supertag_dot_runtime_dot_v2_dot_runtime__pb2.SubmitTaskRequest.SerializeToString,
-            supertag_dot_runtime_dot_v2_dot_runtime__pb2.Task.FromString,
+            '/supertag.runtime.v2.Operator/SubmitRun',
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.SubmitRunRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.Run.FromString,
             options,
             channel_credentials,
             insecure,
@@ -690,7 +690,7 @@ class Operator:
             _registered_method=True)
 
     @staticmethod
-    def GetTask(request,
+    def GetRun(request,
             target,
             options=(),
             channel_credentials=None,
@@ -703,9 +703,9 @@ class Operator:
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/supertag.runtime.v2.Operator/GetTask',
-            supertag_dot_runtime_dot_v2_dot_runtime__pb2.GetTaskRequest.SerializeToString,
-            supertag_dot_runtime_dot_v2_dot_runtime__pb2.Task.FromString,
+            '/supertag.runtime.v2.Operator/GetRun',
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.GetRunRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.Run.FromString,
             options,
             channel_credentials,
             insecure,
@@ -717,7 +717,7 @@ class Operator:
             _registered_method=True)
 
     @staticmethod
-    def ListTasks(request,
+    def ListRuns(request,
             target,
             options=(),
             channel_credentials=None,
@@ -730,9 +730,9 @@ class Operator:
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/supertag.runtime.v2.Operator/ListTasks',
-            supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListTasksRequest.SerializeToString,
-            supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListTasksResponse.FromString,
+            '/supertag.runtime.v2.Operator/ListRuns',
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListRunsRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListRunsResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -825,7 +825,7 @@ class Operator:
             _registered_method=True)
 
     @staticmethod
-    def CancelTask(request,
+    def CancelRun(request,
             target,
             options=(),
             channel_credentials=None,
@@ -838,9 +838,9 @@ class Operator:
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/supertag.runtime.v2.Operator/CancelTask',
-            supertag_dot_runtime_dot_v2_dot_runtime__pb2.CancelTaskRequest.SerializeToString,
-            supertag_dot_runtime_dot_v2_dot_runtime__pb2.Task.FromString,
+            '/supertag.runtime.v2.Operator/CancelRun',
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.CancelRunRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.Run.FromString,
             options,
             channel_credentials,
             insecure,
@@ -1369,7 +1369,7 @@ class Conversations:
 
 
 class OperatorEventsStub:
-    """Operator-visible invalidation notices. Task event replay has its own cursor.
+    """Operator-visible invalidation notices. Run event replay has its own cursor.
     """
 
     def __init__(self, channel):
@@ -1386,7 +1386,7 @@ class OperatorEventsStub:
 
 
 class OperatorEventsServicer:
-    """Operator-visible invalidation notices. Task event replay has its own cursor.
+    """Operator-visible invalidation notices. Run event replay has its own cursor.
     """
 
     def Watch(self, request, context):
@@ -1412,7 +1412,7 @@ def add_OperatorEventsServicer_to_server(servicer, server):
 
  # This class is part of an EXPERIMENTAL API.
 class OperatorEvents:
-    """Operator-visible invalidation notices. Task event replay has its own cursor.
+    """Operator-visible invalidation notices. Run event replay has its own cursor.
     """
 
     @staticmethod
@@ -2220,7 +2220,7 @@ class InboxStub:
         self.AnswerQuestion = channel.unary_unary(
                 '/supertag.runtime.v2.Inbox/AnswerQuestion',
                 request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.AnswerQuestionRequest.SerializeToString,
-                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Task.FromString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Run.FromString,
                 _registered_method=True)
         self.GetApproval = channel.unary_unary(
                 '/supertag.runtime.v2.Inbox/GetApproval',
@@ -2294,7 +2294,7 @@ def add_InboxServicer_to_server(servicer, server):
             'AnswerQuestion': grpc.unary_unary_rpc_method_handler(
                     servicer.AnswerQuestion,
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.AnswerQuestionRequest.FromString,
-                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Task.SerializeToString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Run.SerializeToString,
             ),
             'GetApproval': grpc.unary_unary_rpc_method_handler(
                     servicer.GetApproval,
@@ -2392,7 +2392,7 @@ class Inbox:
             target,
             '/supertag.runtime.v2.Inbox/AnswerQuestion',
             supertag_dot_runtime_dot_v2_dot_runtime__pb2.AnswerQuestionRequest.SerializeToString,
-            supertag_dot_runtime_dot_v2_dot_runtime__pb2.Task.FromString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.Run.FromString,
             options,
             channel_credentials,
             insecure,
@@ -3726,20 +3726,20 @@ class WorkerHostStub:
                 request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ReportHostRequest.SerializeToString,
                 response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.WorkerHostStatus.FromString,
                 _registered_method=True)
-        self.ClaimTask = channel.unary_unary(
-                '/supertag.runtime.v2.WorkerHost/ClaimTask',
-                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ClaimTaskRequest.SerializeToString,
-                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ClaimTaskResponse.FromString,
+        self.ClaimRun = channel.unary_unary(
+                '/supertag.runtime.v2.WorkerHost/ClaimRun',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ClaimRunRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ClaimRunResponse.FromString,
                 _registered_method=True)
-        self.StartTask = channel.unary_unary(
-                '/supertag.runtime.v2.WorkerHost/StartTask',
-                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.StartTaskRequest.SerializeToString,
-                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.StartTaskResponse.FromString,
+        self.StartRun = channel.unary_unary(
+                '/supertag.runtime.v2.WorkerHost/StartRun',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.StartRunRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.StartRunResponse.FromString,
                 _registered_method=True)
         self.InspectAttempt = channel.unary_unary(
                 '/supertag.runtime.v2.WorkerHost/InspectAttempt',
                 request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.InspectAttemptRequest.SerializeToString,
-                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Task.FromString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Run.FromString,
                 _registered_method=True)
         self.GetAttemptCapabilities = channel.unary_unary(
                 '/supertag.runtime.v2.WorkerHost/GetAttemptCapabilities',
@@ -3779,22 +3779,22 @@ class WorkerHostStub:
         self.AppendEvent = channel.unary_unary(
                 '/supertag.runtime.v2.WorkerHost/AppendEvent',
                 request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.AppendEventRequest.SerializeToString,
-                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.TaskEvent.FromString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.RunEvent.FromString,
                 _registered_method=True)
         self.PublishText = channel.unary_unary(
                 '/supertag.runtime.v2.WorkerHost/PublishText',
-                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.PublishTaskTextRequest.SerializeToString,
-                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.PublishTaskTextResponse.FromString,
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.PublishRunTextRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.PublishRunTextResponse.FromString,
                 _registered_method=True)
         self.AskQuestion = channel.unary_unary(
                 '/supertag.runtime.v2.WorkerHost/AskQuestion',
                 request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.AskQuestionRequest.SerializeToString,
                 response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ProjectQuestion.FromString,
                 _registered_method=True)
-        self.FinishTask = channel.unary_unary(
-                '/supertag.runtime.v2.WorkerHost/FinishTask',
-                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.FinishTaskRequest.SerializeToString,
-                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Task.FromString,
+        self.FinishRun = channel.unary_unary(
+                '/supertag.runtime.v2.WorkerHost/FinishRun',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.FinishRunRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Run.FromString,
                 _registered_method=True)
         self.PutTraceObject = channel.unary_unary(
                 '/supertag.runtime.v2.WorkerHost/PutTraceObject',
@@ -3834,12 +3834,12 @@ class WorkerHostStub:
         self.ResolveWorkspaceRef = channel.unary_unary(
                 '/supertag.runtime.v2.WorkerHost/ResolveWorkspaceRef',
                 request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ResolveWorkspaceRefRequest.SerializeToString,
-                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Task.FromString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Run.FromString,
                 _registered_method=True)
         self.ReportWaitingForHolder = channel.unary_unary(
                 '/supertag.runtime.v2.WorkerHost/ReportWaitingForHolder',
                 request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ReportWaitingForHolderRequest.SerializeToString,
-                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Task.FromString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Run.FromString,
                 _registered_method=True)
         self.GetCheckpoint = channel.unary_unary(
                 '/supertag.runtime.v2.WorkerHost/GetCheckpoint',
@@ -3886,13 +3886,13 @@ class WorkerHostServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
-    def ClaimTask(self, request, context):
+    def ClaimRun(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
-    def StartTask(self, request, context):
+    def StartRun(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -3967,7 +3967,7 @@ class WorkerHostServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
-    def FinishTask(self, request, context):
+    def FinishRun(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -4011,14 +4011,14 @@ class WorkerHostServicer:
         raise NotImplementedError('Method not implemented!')
 
     def ReportAppliedLimits(self, request, context):
-        """Limits the Attempt's adapter confirmed it applies, for the Task execution report.
+        """Limits the Attempt's adapter confirmed it applies, for the Run execution report.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def ReportCleanupFailure(self, request, context):
-        """Why the host could not confirm the Attempt's cleanup, redacted by the host, for the Task
+        """Why the host could not confirm the Attempt's cleanup, redacted by the host, for the Run
         execution report. The Attempt stays uncertain until the host or an operator resolves it.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
@@ -4026,16 +4026,16 @@ class WorkerHostServicer:
         raise NotImplementedError('Method not implemented!')
 
     def ReportNetworkLog(self, request, context):
-        """The Attempt's egress proxy log, for the Task's network log. Each report replaces the last.
+        """The Attempt's egress proxy log, for the Run's network log. Each report replaces the last.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def ResolveWorkspaceRef(self, request, context):
-        """The commit the running Attempt's host resolved for its Task's Workspace `base_ref`. The first
-        resolution in a Session wins and is recorded on every unresolved Task of the Session; the
-        returned Task carries the recorded commit.
+        """The commit the running Attempt's host resolved for its Run's Workspace `base_ref`. The first
+        resolution in a Session wins and is recorded on every unresolved Run of the Session; the
+        returned Run carries the recorded commit.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -4100,20 +4100,20 @@ def add_WorkerHostServicer_to_server(servicer, server):
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ReportHostRequest.FromString,
                     response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.WorkerHostStatus.SerializeToString,
             ),
-            'ClaimTask': grpc.unary_unary_rpc_method_handler(
-                    servicer.ClaimTask,
-                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ClaimTaskRequest.FromString,
-                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ClaimTaskResponse.SerializeToString,
+            'ClaimRun': grpc.unary_unary_rpc_method_handler(
+                    servicer.ClaimRun,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ClaimRunRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ClaimRunResponse.SerializeToString,
             ),
-            'StartTask': grpc.unary_unary_rpc_method_handler(
-                    servicer.StartTask,
-                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.StartTaskRequest.FromString,
-                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.StartTaskResponse.SerializeToString,
+            'StartRun': grpc.unary_unary_rpc_method_handler(
+                    servicer.StartRun,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.StartRunRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.StartRunResponse.SerializeToString,
             ),
             'InspectAttempt': grpc.unary_unary_rpc_method_handler(
                     servicer.InspectAttempt,
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.InspectAttemptRequest.FromString,
-                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Task.SerializeToString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Run.SerializeToString,
             ),
             'GetAttemptCapabilities': grpc.unary_unary_rpc_method_handler(
                     servicer.GetAttemptCapabilities,
@@ -4153,22 +4153,22 @@ def add_WorkerHostServicer_to_server(servicer, server):
             'AppendEvent': grpc.unary_unary_rpc_method_handler(
                     servicer.AppendEvent,
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.AppendEventRequest.FromString,
-                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.TaskEvent.SerializeToString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.RunEvent.SerializeToString,
             ),
             'PublishText': grpc.unary_unary_rpc_method_handler(
                     servicer.PublishText,
-                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.PublishTaskTextRequest.FromString,
-                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.PublishTaskTextResponse.SerializeToString,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.PublishRunTextRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.PublishRunTextResponse.SerializeToString,
             ),
             'AskQuestion': grpc.unary_unary_rpc_method_handler(
                     servicer.AskQuestion,
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.AskQuestionRequest.FromString,
                     response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ProjectQuestion.SerializeToString,
             ),
-            'FinishTask': grpc.unary_unary_rpc_method_handler(
-                    servicer.FinishTask,
-                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.FinishTaskRequest.FromString,
-                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Task.SerializeToString,
+            'FinishRun': grpc.unary_unary_rpc_method_handler(
+                    servicer.FinishRun,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.FinishRunRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Run.SerializeToString,
             ),
             'PutTraceObject': grpc.unary_unary_rpc_method_handler(
                     servicer.PutTraceObject,
@@ -4208,12 +4208,12 @@ def add_WorkerHostServicer_to_server(servicer, server):
             'ResolveWorkspaceRef': grpc.unary_unary_rpc_method_handler(
                     servicer.ResolveWorkspaceRef,
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ResolveWorkspaceRefRequest.FromString,
-                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Task.SerializeToString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Run.SerializeToString,
             ),
             'ReportWaitingForHolder': grpc.unary_unary_rpc_method_handler(
                     servicer.ReportWaitingForHolder,
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ReportWaitingForHolderRequest.FromString,
-                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Task.SerializeToString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Run.SerializeToString,
             ),
             'GetCheckpoint': grpc.unary_unary_rpc_method_handler(
                     servicer.GetCheckpoint,
@@ -4309,7 +4309,7 @@ class WorkerHost:
             _registered_method=True)
 
     @staticmethod
-    def ClaimTask(request,
+    def ClaimRun(request,
             target,
             options=(),
             channel_credentials=None,
@@ -4322,9 +4322,9 @@ class WorkerHost:
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/supertag.runtime.v2.WorkerHost/ClaimTask',
-            supertag_dot_runtime_dot_v2_dot_runtime__pb2.ClaimTaskRequest.SerializeToString,
-            supertag_dot_runtime_dot_v2_dot_runtime__pb2.ClaimTaskResponse.FromString,
+            '/supertag.runtime.v2.WorkerHost/ClaimRun',
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.ClaimRunRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.ClaimRunResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -4336,7 +4336,7 @@ class WorkerHost:
             _registered_method=True)
 
     @staticmethod
-    def StartTask(request,
+    def StartRun(request,
             target,
             options=(),
             channel_credentials=None,
@@ -4349,9 +4349,9 @@ class WorkerHost:
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/supertag.runtime.v2.WorkerHost/StartTask',
-            supertag_dot_runtime_dot_v2_dot_runtime__pb2.StartTaskRequest.SerializeToString,
-            supertag_dot_runtime_dot_v2_dot_runtime__pb2.StartTaskResponse.FromString,
+            '/supertag.runtime.v2.WorkerHost/StartRun',
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.StartRunRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.StartRunResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -4378,7 +4378,7 @@ class WorkerHost:
             target,
             '/supertag.runtime.v2.WorkerHost/InspectAttempt',
             supertag_dot_runtime_dot_v2_dot_runtime__pb2.InspectAttemptRequest.SerializeToString,
-            supertag_dot_runtime_dot_v2_dot_runtime__pb2.Task.FromString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.Run.FromString,
             options,
             channel_credentials,
             insecure,
@@ -4594,7 +4594,7 @@ class WorkerHost:
             target,
             '/supertag.runtime.v2.WorkerHost/AppendEvent',
             supertag_dot_runtime_dot_v2_dot_runtime__pb2.AppendEventRequest.SerializeToString,
-            supertag_dot_runtime_dot_v2_dot_runtime__pb2.TaskEvent.FromString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.RunEvent.FromString,
             options,
             channel_credentials,
             insecure,
@@ -4620,8 +4620,8 @@ class WorkerHost:
             request,
             target,
             '/supertag.runtime.v2.WorkerHost/PublishText',
-            supertag_dot_runtime_dot_v2_dot_runtime__pb2.PublishTaskTextRequest.SerializeToString,
-            supertag_dot_runtime_dot_v2_dot_runtime__pb2.PublishTaskTextResponse.FromString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.PublishRunTextRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.PublishRunTextResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -4660,7 +4660,7 @@ class WorkerHost:
             _registered_method=True)
 
     @staticmethod
-    def FinishTask(request,
+    def FinishRun(request,
             target,
             options=(),
             channel_credentials=None,
@@ -4673,9 +4673,9 @@ class WorkerHost:
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/supertag.runtime.v2.WorkerHost/FinishTask',
-            supertag_dot_runtime_dot_v2_dot_runtime__pb2.FinishTaskRequest.SerializeToString,
-            supertag_dot_runtime_dot_v2_dot_runtime__pb2.Task.FromString,
+            '/supertag.runtime.v2.WorkerHost/FinishRun',
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.FinishRunRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.Run.FromString,
             options,
             channel_credentials,
             insecure,
@@ -4891,7 +4891,7 @@ class WorkerHost:
             target,
             '/supertag.runtime.v2.WorkerHost/ResolveWorkspaceRef',
             supertag_dot_runtime_dot_v2_dot_runtime__pb2.ResolveWorkspaceRefRequest.SerializeToString,
-            supertag_dot_runtime_dot_v2_dot_runtime__pb2.Task.FromString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.Run.FromString,
             options,
             channel_credentials,
             insecure,
@@ -4918,7 +4918,7 @@ class WorkerHost:
             target,
             '/supertag.runtime.v2.WorkerHost/ReportWaitingForHolder',
             supertag_dot_runtime_dot_v2_dot_runtime__pb2.ReportWaitingForHolderRequest.SerializeToString,
-            supertag_dot_runtime_dot_v2_dot_runtime__pb2.Task.FromString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.Run.FromString,
             options,
             channel_credentials,
             insecure,
@@ -5066,7 +5066,7 @@ class WorkerHost:
 
 
 class LiveInputsStub:
-    """Operator commands and durable history for input directed into a running Task.
+    """Operator commands and durable history for input directed into a running Run.
     """
 
     def __init__(self, channel):
@@ -5093,7 +5093,7 @@ class LiveInputsStub:
 
 
 class LiveInputsServicer:
-    """Operator commands and durable history for input directed into a running Task.
+    """Operator commands and durable history for input directed into a running Run.
     """
 
     def QueueInput(self, request, context):
@@ -5141,7 +5141,7 @@ def add_LiveInputsServicer_to_server(servicer, server):
 
  # This class is part of an EXPERIMENTAL API.
 class LiveInputs:
-    """Operator commands and durable history for input directed into a running Task.
+    """Operator commands and durable history for input directed into a running Run.
     """
 
     @staticmethod
@@ -5361,7 +5361,7 @@ class ConnectorStub:
         self.AcceptEvent = channel.unary_unary(
                 '/supertag.runtime.v2.Connector/AcceptEvent',
                 request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.AcceptEventRequest.SerializeToString,
-                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Task.FromString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Run.FromString,
                 _registered_method=True)
         self.AcceptSlackEvent = channel.unary_unary(
                 '/supertag.runtime.v2.Connector/AcceptSlackEvent',
@@ -5519,7 +5519,7 @@ def add_ConnectorServicer_to_server(servicer, server):
             'AcceptEvent': grpc.unary_unary_rpc_method_handler(
                     servicer.AcceptEvent,
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.AcceptEventRequest.FromString,
-                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Task.SerializeToString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Run.SerializeToString,
             ),
             'AcceptSlackEvent': grpc.unary_unary_rpc_method_handler(
                     servicer.AcceptSlackEvent,
@@ -5613,7 +5613,7 @@ class Connector:
             target,
             '/supertag.runtime.v2.Connector/AcceptEvent',
             supertag_dot_runtime_dot_v2_dot_runtime__pb2.AcceptEventRequest.SerializeToString,
-            supertag_dot_runtime_dot_v2_dot_runtime__pb2.Task.FromString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.Run.FromString,
             options,
             channel_credentials,
             insecure,
@@ -6500,7 +6500,7 @@ class HarnessStub:
         self.Attach = channel.unary_unary(
                 '/supertag.runtime.v2.Harness/Attach',
                 request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.HarnessAttachRequest.SerializeToString,
-                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.HarnessRun.FromString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.HarnessAttempt.FromString,
                 _registered_method=True)
         self.ConfirmExecutionLimits = channel.unary_unary(
                 '/supertag.runtime.v2.Harness/ConfirmExecutionLimits',
@@ -6520,7 +6520,7 @@ class HarnessStub:
         self.Publish = channel.unary_unary(
                 '/supertag.runtime.v2.Harness/Publish',
                 request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.HarnessPublishRequest.SerializeToString,
-                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.TaskEvent.FromString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.RunEvent.FromString,
                 _registered_method=True)
         self.PublishText = channel.unary_unary(
                 '/supertag.runtime.v2.Harness/PublishText',
@@ -6600,7 +6600,7 @@ def add_HarnessServicer_to_server(servicer, server):
             'Attach': grpc.unary_unary_rpc_method_handler(
                     servicer.Attach,
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.HarnessAttachRequest.FromString,
-                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.HarnessRun.SerializeToString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.HarnessAttempt.SerializeToString,
             ),
             'ConfirmExecutionLimits': grpc.unary_unary_rpc_method_handler(
                     servicer.ConfirmExecutionLimits,
@@ -6620,7 +6620,7 @@ def add_HarnessServicer_to_server(servicer, server):
             'Publish': grpc.unary_unary_rpc_method_handler(
                     servicer.Publish,
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.HarnessPublishRequest.FromString,
-                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.TaskEvent.SerializeToString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.RunEvent.SerializeToString,
             ),
             'PublishText': grpc.unary_unary_rpc_method_handler(
                     servicer.PublishText,
@@ -6666,7 +6666,7 @@ class Harness:
             target,
             '/supertag.runtime.v2.Harness/Attach',
             supertag_dot_runtime_dot_v2_dot_runtime__pb2.HarnessAttachRequest.SerializeToString,
-            supertag_dot_runtime_dot_v2_dot_runtime__pb2.HarnessRun.FromString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.HarnessAttempt.FromString,
             options,
             channel_credentials,
             insecure,
@@ -6774,7 +6774,7 @@ class Harness:
             target,
             '/supertag.runtime.v2.Harness/Publish',
             supertag_dot_runtime_dot_v2_dot_runtime__pb2.HarnessPublishRequest.SerializeToString,
-            supertag_dot_runtime_dot_v2_dot_runtime__pb2.TaskEvent.FromString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.RunEvent.FromString,
             options,
             channel_credentials,
             insecure,
@@ -7062,7 +7062,7 @@ class RemoteWorkspaceProviderServicer:
 
     def Snapshot(self, request, context):
         """Records the staged preparation sandbox as a prepared artifact, which later allocations start
-        from. Only a sandbox allocated with `prepare` is snapshotted, never a Task sandbox.
+        from. Only a sandbox allocated with `prepare` is snapshotted, never a Run sandbox.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -8066,8 +8066,8 @@ class HarnessWorkSessions:
             _registered_method=True)
 
 
-class TaskFilesStub:
-    """Where a client can read a Task's files itself. The Control Plane returns locations only, never
+class RunFilesStub:
+    """Where a client can read a Run's files itself. The Control Plane returns locations only, never
     file content: today a running Attempt's local checkout, when the caller is on the Worker Host's
     own machine (contributing/client-file-access-design.md, slice 1).
     """
@@ -8079,14 +8079,14 @@ class TaskFilesStub:
             channel: A grpc.Channel.
         """
         self.Locate = channel.unary_unary(
-                '/supertag.runtime.v2.TaskFiles/Locate',
-                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.LocateTaskFilesRequest.SerializeToString,
-                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.TaskFileLocations.FromString,
+                '/supertag.runtime.v2.RunFiles/Locate',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.LocateRunFilesRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.RunFileLocations.FromString,
                 _registered_method=True)
 
 
-class TaskFilesServicer:
-    """Where a client can read a Task's files itself. The Control Plane returns locations only, never
+class RunFilesServicer:
+    """Where a client can read a Run's files itself. The Control Plane returns locations only, never
     file content: today a running Attempt's local checkout, when the caller is on the Worker Host's
     own machine (contributing/client-file-access-design.md, slice 1).
     """
@@ -8098,23 +8098,23 @@ class TaskFilesServicer:
         raise NotImplementedError('Method not implemented!')
 
 
-def add_TaskFilesServicer_to_server(servicer, server):
+def add_RunFilesServicer_to_server(servicer, server):
     rpc_method_handlers = {
             'Locate': grpc.unary_unary_rpc_method_handler(
                     servicer.Locate,
-                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.LocateTaskFilesRequest.FromString,
-                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.TaskFileLocations.SerializeToString,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.LocateRunFilesRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.RunFileLocations.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
-            'supertag.runtime.v2.TaskFiles', rpc_method_handlers)
+            'supertag.runtime.v2.RunFiles', rpc_method_handlers)
     server.add_generic_rpc_handlers((generic_handler,))
-    server.add_registered_method_handlers('supertag.runtime.v2.TaskFiles', rpc_method_handlers)
+    server.add_registered_method_handlers('supertag.runtime.v2.RunFiles', rpc_method_handlers)
 
 
  # This class is part of an EXPERIMENTAL API.
-class TaskFiles:
-    """Where a client can read a Task's files itself. The Control Plane returns locations only, never
+class RunFiles:
+    """Where a client can read a Run's files itself. The Control Plane returns locations only, never
     file content: today a running Attempt's local checkout, when the caller is on the Worker Host's
     own machine (contributing/client-file-access-design.md, slice 1).
     """
@@ -8133,9 +8133,9 @@ class TaskFiles:
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/supertag.runtime.v2.TaskFiles/Locate',
-            supertag_dot_runtime_dot_v2_dot_runtime__pb2.LocateTaskFilesRequest.SerializeToString,
-            supertag_dot_runtime_dot_v2_dot_runtime__pb2.TaskFileLocations.FromString,
+            '/supertag.runtime.v2.RunFiles/Locate',
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.LocateRunFilesRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.RunFileLocations.FromString,
             options,
             channel_credentials,
             insecure,
@@ -8147,7 +8147,7 @@ class TaskFiles:
             _registered_method=True)
 
 
-class AttemptTaskFilesStub:
+class AttemptRunFilesStub:
     """A Worker Host says where a running Attempt's local checkout is, once it is prepared.
     """
 
@@ -8158,13 +8158,13 @@ class AttemptTaskFilesStub:
             channel: A grpc.Channel.
         """
         self.ReportLocation = channel.unary_unary(
-                '/supertag.runtime.v2.AttemptTaskFiles/ReportLocation',
-                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ReportTaskFilesLocationRequest.SerializeToString,
-                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ReportTaskFilesLocationResponse.FromString,
+                '/supertag.runtime.v2.AttemptRunFiles/ReportLocation',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ReportRunFilesLocationRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ReportRunFilesLocationResponse.FromString,
                 _registered_method=True)
 
 
-class AttemptTaskFilesServicer:
+class AttemptRunFilesServicer:
     """A Worker Host says where a running Attempt's local checkout is, once it is prepared.
     """
 
@@ -8175,22 +8175,22 @@ class AttemptTaskFilesServicer:
         raise NotImplementedError('Method not implemented!')
 
 
-def add_AttemptTaskFilesServicer_to_server(servicer, server):
+def add_AttemptRunFilesServicer_to_server(servicer, server):
     rpc_method_handlers = {
             'ReportLocation': grpc.unary_unary_rpc_method_handler(
                     servicer.ReportLocation,
-                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ReportTaskFilesLocationRequest.FromString,
-                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ReportTaskFilesLocationResponse.SerializeToString,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ReportRunFilesLocationRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ReportRunFilesLocationResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
-            'supertag.runtime.v2.AttemptTaskFiles', rpc_method_handlers)
+            'supertag.runtime.v2.AttemptRunFiles', rpc_method_handlers)
     server.add_generic_rpc_handlers((generic_handler,))
-    server.add_registered_method_handlers('supertag.runtime.v2.AttemptTaskFiles', rpc_method_handlers)
+    server.add_registered_method_handlers('supertag.runtime.v2.AttemptRunFiles', rpc_method_handlers)
 
 
  # This class is part of an EXPERIMENTAL API.
-class AttemptTaskFiles:
+class AttemptRunFiles:
     """A Worker Host says where a running Attempt's local checkout is, once it is prepared.
     """
 
@@ -8208,9 +8208,9 @@ class AttemptTaskFiles:
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/supertag.runtime.v2.AttemptTaskFiles/ReportLocation',
-            supertag_dot_runtime_dot_v2_dot_runtime__pb2.ReportTaskFilesLocationRequest.SerializeToString,
-            supertag_dot_runtime_dot_v2_dot_runtime__pb2.ReportTaskFilesLocationResponse.FromString,
+            '/supertag.runtime.v2.AttemptRunFiles/ReportLocation',
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.ReportRunFilesLocationRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.ReportRunFilesLocationResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -8244,8 +8244,8 @@ class NetworkLogsServicer:
     """
 
     def List(self, request, context):
-        """The Tag's newest Task Attempts with a network log, newest first. Operators only: a log names
-        the origins and paths of other people's Tasks.
+        """The Tag's newest Attempts with a network log, newest first. Operators only: a log names
+        the origins and paths of other people's Runs.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -8347,7 +8347,7 @@ class AttemptMcpEffectsServicer:
 
     def RecordWorkspaceMcp(self, request, context):
         """Records the Workspace MCP servers an Attempt resolved, before any of them starts. The first
-        recorded digest of a Task binds every later Attempt of that Task.
+        recorded digest of a Run binds every later Attempt of that Run.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')

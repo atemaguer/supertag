@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use supertag_protocol::{
     MAX_MESSAGE_BYTES, mcp,
-    v2::{HarnessMcpTool, McpResourceRule, PolicyPermission, Task},
+    v2::{HarnessMcpTool, McpResourceRule, PolicyPermission, Run},
 };
 use tokio::time::{self, Instant};
 use tokio::{sync::Mutex, task::JoinSet};
@@ -55,7 +55,7 @@ impl From<Failure> for Status {
     fn from(failure: Failure) -> Self {
         match failure {
             Failure::Denied => {
-                Self::permission_denied("MCP tool or resource is outside accepted Task permissions")
+                Self::permission_denied("MCP tool or resource is outside accepted Run permissions")
             }
             Failure::InvalidArguments => Self::invalid_argument("invalid MCP tool arguments"),
             Failure::InvalidResponse => {
@@ -222,7 +222,7 @@ impl AttemptMcp {
     pub(crate) async fn prepare(
         catalog: &McpCatalog,
         sources: Sources<'_>,
-        task: &Task,
+        run: &Run,
         processes: &Processes,
         cancel: &CancellationToken,
     ) -> Result<Option<Self>, Status> {
@@ -231,14 +231,14 @@ impl AttemptMcp {
             sandbox,
             host,
         } = sources;
-        let names = mcp::grants(task)
+        let names = mcp::grants(run)
             .map(|(_, permission)| mcp::parse_action(&permission.action).map(|(server, _)| server))
             .collect::<Option<BTreeSet<_>>>()
             .ok_or(Failure::Denied)?;
         if names.is_empty() {
             return Ok(None);
         }
-        let workspace_names = mcp::workspace_servers(task);
+        let workspace_names = mcp::workspace_servers(run);
         let mut attempt = Self {
             servers: BTreeMap::new(),
             secrets: catalog
@@ -265,7 +265,7 @@ impl AttemptMcp {
                     })
             } else {
                 catalog.servers.get(name).filter(|config| {
-                    task.attempt_execution
+                    run.attempt_execution
                         .as_ref()
                         .is_some_and(|execution| execution.mcp_servers.contains(&config.capability))
                 })
@@ -304,7 +304,7 @@ impl AttemptMcp {
                 let discovery = async {
                     session.initialize().await?;
                     let pages = Pages::Live(&session);
-                    discover(pages, &credentials, task, (name, config), &attempt.secrets).await
+                    discover(pages, &credentials, run, (name, config), &attempt.secrets).await
                 };
                 let tools = tokio::select! {
                     biased;
@@ -327,7 +327,7 @@ impl AttemptMcp {
                     result = time::timeout_at(discovery_deadline, opening) => result.unwrap_or(Err(Failure::Unavailable)),
                 };
                 let (host, opened) = match opened {
-                    // The Worklet runs the server this Task's execution was accepted for.
+                    // The Worklet runs the server this Run's execution was accepted for.
                     Ok((_, opened)) if opened.provider_binding != provider_binding => {
                         attempt.close().await;
                         return Err(Failure::Denied.into());
@@ -341,7 +341,7 @@ impl AttemptMcp {
                 let tools = {
                     let credentials = || opened.credentials.clone();
                     let pages = Pages::Held(opened.pages.iter());
-                    discover(pages, &credentials, task, (name, config), &attempt.secrets).await
+                    discover(pages, &credentials, run, (name, config), &attempt.secrets).await
                 };
                 (Connection::Host(host.clone()), opened.credentials, tools)
             };
@@ -401,7 +401,7 @@ impl AttemptMcp {
 
     pub(crate) fn authorize(
         &self,
-        task: &Task,
+        run: &Run,
         server: &str,
         tool: &str,
         arguments: &str,
@@ -423,7 +423,7 @@ impl AttemptMcp {
             .map(Vec::as_slice)
             .unwrap_or_default();
         let authority =
-            mcp::authorize(task, server, tool, mapping, &parsed).map_err(|_| Failure::Denied)?;
+            mcp::authorize(run, server, tool, mapping, &parsed).map_err(|_| Failure::Denied)?;
         Ok(AdmittedCall {
             provider_binding: server_config.provider_binding.clone(),
             tool_schema_sha256: format!(
@@ -485,7 +485,7 @@ impl AttemptMcp {
     }
 }
 
-/// What a `tools/call` result may carry to a Task: its content, error flag, and structured
+/// What a `tools/call` result may carry to a Run: its content, error flag, and structured
 /// content. An upstream server can reflect a header or session ID, so decoded strings are
 /// checked as well as raw JSON, and the whole result is withheld rather than altered when it
 /// carries one of `secrets`.
@@ -520,11 +520,11 @@ fn sanitized(result: &Value, secrets: &[&[String]]) -> Result<Value, Failure> {
 }
 
 fn matches<'a>(
-    task: &'a Task,
+    run: &'a Run,
     server: &str,
     tool: &str,
 ) -> impl Iterator<Item = &'a PolicyPermission> {
-    mcp::grants(task).filter_map(move |(_, grant)| {
+    mcp::grants(run).filter_map(move |(_, grant)| {
         let (name, pattern) = mcp::parse_action(&grant.action)?;
         (name == server && mcp::tool_matches(pattern, tool)).then_some(grant)
     })
@@ -587,12 +587,12 @@ fn next_cursor(page: &Value, seen: &mut BTreeSet<String>) -> Result<Option<Strin
     Ok(Some(next.to_owned()))
 }
 
-/// The tools of server `name` that `task`'s grants cover, from `pages`. `credentials` are the
+/// The tools of server `name` that `run`'s grants cover, from `pages`. `credentials` are the
 /// connection's own, which no definition may carry.
 async fn discover(
     mut pages: Pages<'_>,
     credentials: &dyn Fn() -> Vec<String>,
-    task: &Task,
+    run: &Run,
     (name, config): (&str, &catalog::Server),
     secrets: &[String],
 ) -> Result<BTreeMap<String, HarnessMcpTool>, Failure> {
@@ -615,7 +615,7 @@ async fn discover(
             if !names.insert(name_of_tool.to_owned()) || names.len() > 1024 {
                 return Err(Failure::InvalidResponse);
             }
-            if !matches(task, name, name_of_tool).any(|grant| {
+            if !matches(run, name, name_of_tool).any(|grant| {
                 grant.resource.is_empty() || config.resources.contains_key(name_of_tool)
             }) {
                 continue;

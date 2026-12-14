@@ -16,7 +16,7 @@ import {
   HarnessKind,
   InboxItemKind,
   ProjectStatus,
-  TaskState,
+  RunState,
 } from "../../../harnesses/sdk/src/rust-harness/gen/supertag/runtime/v2/runtime_pb";
 import { ScheduleState } from "../../../harnesses/sdk/src/rust-harness/gen/supertag/runtime/v2/schedules_pb";
 import type { TuiGateway } from "../src/connection";
@@ -41,14 +41,14 @@ function coordinated() {
       budgetLimitMinor: 30_000n,
       budgetCurrency: "USD",
       reportedSpendMinor: 1_250n,
-      startingTaskId: "task-start",
+      startingRunId: "run-start",
     },
     {
       projectId: "fix-ci",
       ownerTagId: "engineer",
       outcome: "Fix the flaky CI job",
       status: ProjectStatus.BLOCKED,
-      startingTaskId: "task-ci",
+      startingRunId: "run-ci",
     },
     {
       projectId: "old",
@@ -59,16 +59,16 @@ function coordinated() {
   ];
   fake.inbox = [
     {
-      key: "question/task-q",
+      key: "question/run-q",
       kind: InboxItemKind.QUESTION,
-      taskId: "task-q",
+      runId: "run-q",
       projectId: "ship-sso",
       question: "Which branch should I release?",
     },
     {
       key: "approval/ap-1",
       kind: InboxItemKind.APPROVAL,
-      taskId: "task-a",
+      runId: "run-a",
       projectId: "ship-sso",
       approval: {
         approvalId: "ap-1",
@@ -251,7 +251,7 @@ test("an inbox question is answered in place", async () => {
   await screen.type("Release from main");
   await screen.press("RETURN");
   await screen.waitFor("Answered.");
-  expect(fake.answers).toEqual([{ taskId: "task-q", text: "Release from main" }]);
+  expect(fake.answers).toEqual([{ runId: "run-q", text: "Release from main" }]);
   await screen.waitFor("Waiting on you (1)");
   await screen.close();
 });
@@ -318,7 +318,7 @@ test("an approval request is approved once with a then Enter, or denied with a r
   fake.inbox.push({
     key: "approval/ap-2",
     kind: InboxItemKind.APPROVAL,
-    taskId: "task-b",
+    runId: "run-b",
     approval: {
       approvalId: "ap-2",
       tagId: "engineer",
@@ -358,15 +358,15 @@ test("an interrupted turn in the inbox runs again with r", async () => {
   const fake = new FakeGateway(TAGS);
   fake.inbox = [
     {
-      key: "task_attention:task-u",
-      kind: InboxItemKind.TASK_ATTENTION,
-      taskId: "task-u",
+      key: "run_attention:run-u",
+      kind: InboxItemKind.RUN_ATTENTION,
+      runId: "run-u",
       attemptId: "attempt-u",
-      reason: "Execution of Task task-u of Tag lead is uncertain.",
+      reason: "Execution of Run run-u of Tag lead is uncertain.",
       uncertainAttempt: {
         tagId: "lead",
         sessionId: "conversation/lead",
-        blockedTasks: 2,
+        blockedRuns: 2,
         executionReport: { cleanup: AttemptCleanup.CONFIRMED, complete: true },
         heldReason: "SuperTag cannot settle it on its own because it already said something.",
       },
@@ -384,7 +384,7 @@ test("an interrupted turn in the inbox runs again with r", async () => {
   await screen.waitFor("It runs again; the later turns follow.");
   expect(fake.resolutions).toEqual([
     {
-      taskId: "task-u",
+      runId: "run-u",
       attemptId: "attempt-u",
       decision: AttemptDecision.RETRY,
       evidence:
@@ -398,7 +398,7 @@ test("an interrupted turn in the inbox runs again with r", async () => {
 test("an interrupted conversation turn is marked failed with Ctrl-X", async () => {
   const fake = new FakeGateway(TAGS);
   const turn = fake.addTurn("lead", "Check CI", "");
-  turn.state = TaskState.UNCERTAIN;
+  turn.state = RunState.UNCERTAIN;
   delete turn.result;
   turn.attemptId = "attempt-1";
   current = setup(fake);
@@ -408,7 +408,7 @@ test("an interrupted conversation turn is marked failed with Ctrl-X", async () =
   await screen.press("x", { ctrl: true });
   await screen.waitFor("Failed");
   expect(fake.resolutions).toMatchObject([
-    { taskId: turn.taskId, attemptId: "attempt-1", decision: AttemptDecision.FAILED },
+    { runId: turn.runId, attemptId: "attempt-1", decision: AttemptDecision.FAILED },
   ]);
   expect(await screen.frame()).not.toContain("Ctrl-X mark failed");
   await screen.close();
@@ -418,7 +418,7 @@ test("an interrupted turn its host did not confirm stopped says who can decide",
   const fake = new FakeGateway(TAGS);
   fake.uncertainCleanup = AttemptCleanup.UNKNOWN;
   const turn = fake.addTurn("lead", "Check CI", "");
-  turn.state = TaskState.UNCERTAIN;
+  turn.state = RunState.UNCERTAIN;
   delete turn.result;
   turn.attemptId = "attempt-1";
   current = setup(fake);
@@ -476,15 +476,15 @@ test("↑ on an empty message opens Work Sessions; Enter expands, d diffs, o ope
       title: "Bounded investigation",
       tagId: "lead",
       parentSessionId: "conversation/lead",
-      latestTaskId: "task-child",
-      latestTaskState: TaskState.SUCCEEDED,
-      reportTaskId: "task-report",
+      latestRunId: "run-child",
+      latestRunState: RunState.SUCCEEDED,
+      reportRunId: "run-report",
       baseCommit: repo.base,
       headCommit: repo.head,
       pullRequest: "https://github.com/acme/app/pull/7",
     },
   ];
-  fake.activity.set("task-child", ["ran cargo test"]);
+  fake.activity.set("run-child", ["ran cargo test"]);
   current = setup(fake);
   const opened: string[] = [];
   const gateway = gatewayOf(current);
@@ -496,7 +496,7 @@ test("↑ on an empty message opens Work Sessions; Enter expands, d diffs, o ope
   await screen.waitFor("Bounded investigation");
   await screen.press("RETURN");
   const expanded = await screen.waitFor("› ran cargo test");
-  expect(expanded).toContain("Report: The report of task-report");
+  expect(expanded).toContain("Report: The report of run-report");
   await screen.waitFor("o open");
   await screen.press("d");
   const diff = await screen.waitFor("+added by the Work Session");
@@ -519,8 +519,8 @@ test("a diff outside a checkout says why", async () => {
       title: "Bounded investigation",
       tagId: "lead",
       parentSessionId: "conversation/lead",
-      latestTaskId: "task-child",
-      latestTaskState: TaskState.SUCCEEDED,
+      latestRunId: "run-child",
+      latestRunState: RunState.SUCCEEDED,
       baseCommit: "a".repeat(40),
       headCommit: "b".repeat(40),
     },
@@ -713,12 +713,12 @@ test("Schedules pauses and resumes with p and deletes with x", async () => {
   await screen.close();
 });
 
-test("Network shows a Task Attempt's allowed and refused requests; Activity how messages landed", async () => {
+test("Network shows an Attempt's allowed and refused requests; Activity how messages landed", async () => {
   const fake = new FakeGateway(TAGS);
   fake.networkLogs = [
     {
       tagId: "lead",
-      taskId: "task-9",
+      runId: "run-9",
       allowed: 1,
       denied: 1,
       requests: [

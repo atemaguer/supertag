@@ -45,8 +45,8 @@ impl OperatorEvents for EndlessWatch {
             Ok(WatchEvent {
                 resume_token: format!("v1.{:032x}.{position}", 0),
                 update: Some(Update::Change(WatchChange {
-                    kind: WatchKind::Task as i32,
-                    id: format!("task-{position}"),
+                    kind: WatchKind::Run as i32,
+                    id: format!("run-{position}"),
                     session_id: payload.clone(),
                     ..Default::default()
                 })),
@@ -104,7 +104,7 @@ async fn a_stalled_watch_consumer_holds_back_upstream_reads() {
             supertag_protocol::authenticated_request(
                 WatchRequest {
                     resume_token: String::new(),
-                    kinds: vec![WatchKind::Task as i32],
+                    kinds: vec![WatchKind::Run as i32],
                 },
                 "operator-test-token",
                 None,
@@ -138,7 +138,7 @@ async fn a_stalled_watch_consumer_holds_back_upstream_reads() {
         let Some(Update::Change(change)) = watch.message().await.unwrap().unwrap().update else {
             panic!("unexpected Watch update");
         };
-        let position: u64 = change.id.trim_start_matches("task-").parse().unwrap();
+        let position: u64 = change.id.trim_start_matches("run-").parse().unwrap();
         assert_eq!(position, last + 1);
         last = position;
     }

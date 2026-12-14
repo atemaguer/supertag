@@ -4,8 +4,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
 import { ConversationEntry } from "./conversation-entry";
 
-const task: Message["task"] = {
-  taskId: "report-task",
+const run: Message["run"] = {
+  runId: "report-run",
   tagId: "engineer",
   sessionId: "conversation/planning",
   prompt: "Private report prompt",
@@ -18,41 +18,41 @@ it("renders a Work Session report as Tag output with activity and no operator bu
     createElement(ConversationEntry, {
       message: {
         order: 1,
-        task,
+        run,
         workSessionReportId: "work/dependency",
-        liveInput: { taskId: "unexpected", state: "accepted" },
+        liveInput: { runId: "unexpected", state: "accepted" },
       },
-      activeTask: "report-task",
+      activeRun: "report-run",
       onActivity: () => {},
     }),
   );
   expect(html).toContain("Work Session report");
-  expect(html).toContain(task.result);
-  expect(html).toContain("View Task activity");
+  expect(html).toContain(run.result);
+  expect(html).toContain("View Run activity");
   expect(html).toContain('aria-expanded="true"');
   expect(html).not.toContain("user-turn");
-  expect(html).not.toContain(task.prompt);
-  expect(html).not.toContain("Joined the running Task");
+  expect(html).not.toContain(run.prompt);
+  expect(html).not.toContain("Joined the running Run");
 });
 
-it("keeps the operator prompt and joined Task activity on ordinary messages", () => {
+it("keeps the operator prompt and joined Run activity on ordinary messages", () => {
   const html = renderToStaticMarkup(
     createElement(ConversationEntry, {
       message: {
         order: 1,
-        task: { ...task, prompt: "Check the update." },
-        liveInput: { taskId: "running-task", state: "accepted" },
+        run: { ...run, prompt: "Check the update." },
+        liveInput: { runId: "running-run", state: "accepted" },
       },
-      activeTask: "running-task",
+      activeRun: "running-run",
       onActivity: () => {},
     }),
   );
   expect(html).toContain("user-turn");
   expect(html).toContain("Check the update.");
-  expect(html).toContain("Joined the running Task");
+  expect(html).toContain("Joined the running Run");
   expect(html).toContain('aria-expanded="true"');
   expect(html).not.toContain("Work Session report");
-  expect(html).not.toContain(task.result);
+  expect(html).not.toContain(run.result);
 });
 
 /** What a reader sees: the text, without markup or attributes such as accessible labels. */
@@ -61,7 +61,7 @@ const visible = (html: string) => html.replace(/<[^>]*>/g, "");
 it("shows each message the Tag wrote, and then its reply once, but never its activity", () => {
   const running = renderToStaticMarkup(
     createElement(ConversationEntry, {
-      message: { order: 1, task: { ...task, state: "running", result: undefined } },
+      message: { order: 1, run: { ...run, state: "running", result: undefined } },
       events: [
         { sequence: 1, kind: "message", text: "I'll check the lockfile first." },
         { sequence: 2, kind: "activity", text: "Running pnpm install" },
@@ -73,18 +73,18 @@ it("shows each message the Tag wrote, and then its reply once, but never its act
   expect(visible(running)).not.toContain("Running pnpm install");
   const done = renderToStaticMarkup(
     createElement(ConversationEntry, {
-      message: { order: 1, task },
+      message: { order: 1, run },
       events: [
         { sequence: 1, kind: "message", text: "I'll check the lockfile first." },
         { sequence: 2, kind: "activity", text: "Running pnpm install" },
-        { sequence: 3, kind: "message", text: task.result ?? "" },
+        { sequence: 3, kind: "message", text: run.result ?? "" },
       ],
       onActivity: () => {},
     }),
   );
   expect(done).toContain("I&#x27;ll check the lockfile first.");
   expect(done).not.toContain("Running pnpm install");
-  expect(done.split(task.result ?? "").length - 1).toBe(1);
+  expect(done.split(run.result ?? "").length - 1).toBe(1);
 });
 
 it("renders the operator's prompt as written and the Tag's messages and result as markdown", () => {
@@ -92,8 +92,8 @@ it("renders the operator's prompt as written and the Tag's messages and result a
     createElement(ConversationEntry, {
       message: {
         order: 1,
-        task: {
-          ...task,
+        run: {
+          ...run,
           prompt: "Ship **v2**",
           result: "Updated `pnpm-lock.yaml`.\n\n- tests pass",
         },
@@ -114,7 +114,7 @@ it("keeps activity and progress out of the transcript, running or ended without 
   const render = (state: string) =>
     renderToStaticMarkup(
       createElement(ConversationEntry, {
-        message: { order: 1, task: { ...task, state, result: undefined } },
+        message: { order: 1, run: { ...run, state, result: undefined } },
         events: [
           { sequence: 1, kind: "activity", text: "Running pnpm test" },
           {
@@ -129,7 +129,7 @@ it("keeps activity and progress out of the transcript, running or ended without 
   const running = render("running");
   expect(visible(running)).not.toMatch(/Running pnpm test|Fix the race/);
   // Only the dots' accessible label names the current step.
-  expect(running).toContain('aria-label="engineer is working: Fix the race · View Task activity"');
+  expect(running).toContain('aria-label="engineer is working: Fix the race · View Run activity"');
   const failed = render("failed");
   expect(visible(failed)).not.toMatch(/Running pnpm test|Fix the race/);
   expect(visible(failed)).toContain("Failed");
@@ -138,7 +138,7 @@ it("keeps activity and progress out of the transcript, running or ended without 
 it("gives each message its own bubble with a copy action, and no avatar or name header", () => {
   const html = renderToStaticMarkup(
     createElement(ConversationEntry, {
-      message: { order: 1, task: { ...task, prompt: "Check the update." } },
+      message: { order: 1, run: { ...run, prompt: "Check the update." } },
       events: [
         { sequence: 1, kind: "message", text: "Looking at the lockfile now." },
         { sequence: 2, kind: "message", text: "The lockfile is current." },
@@ -152,15 +152,15 @@ it("gives each message its own bubble with a copy action, and no avatar or name 
   expect(html.match(/aria-label="Copy message"/g)).toHaveLength(4);
   expect(html).not.toContain('class="avatar');
   // A turn that succeeded says nothing under its reply; its last bubble's actions open the activity.
-  expect(html).not.toContain("task-status");
+  expect(html).not.toContain("run-status");
   expect(html).not.toContain("Completed");
-  expect(html.match(/aria-label="View Task activity"/g)).toHaveLength(1);
+  expect(html.match(/aria-label="View Run activity"/g)).toHaveLength(1);
 });
 
 it("gives only the last bubble of each group a tail, and shows the operator's delivery", () => {
   const html = renderToStaticMarkup(
     createElement(ConversationEntry, {
-      message: { order: 1, task: { ...task, prompt: "Check the update." } },
+      message: { order: 1, run: { ...run, prompt: "Check the update." } },
       events: [{ sequence: 1, kind: "message", text: "Looking at the lockfile now." }],
       delivery: "Seen",
       divider: Date.now(),
@@ -175,11 +175,11 @@ it("gives only the last bubble of each group a tail, and shows the operator's de
 });
 
 it("shows the Tag typing for the whole running turn, last, as dots alone", () => {
-  const running = { ...task, state: "running", result: undefined };
+  const running = { ...run, state: "running", result: undefined };
   const render = (props: Partial<Parameters<typeof ConversationEntry>[0]>) =>
     renderToStaticMarkup(
       createElement(ConversationEntry, {
-        message: { order: 1, task: running },
+        message: { order: 1, run: running },
         onActivity: () => {},
         ...props,
       }),
@@ -187,8 +187,8 @@ it("shows the Tag typing for the whole running turn, last, as dots alone", () =>
   // Before the first line: the dots alone, and no "Working" status.
   const waiting = render({});
   expect(waiting).toContain("typing-bubble");
-  expect(waiting).toContain('aria-label="engineer is working · View Task activity"');
-  expect(waiting).not.toContain("task-status");
+  expect(waiting).toContain('aria-label="engineer is working · View Run activity"');
+  expect(waiting).not.toContain("run-status");
 
   // After an intermediate message: the message, then the dots alone, last.
   const working = render({
@@ -202,32 +202,32 @@ it("shows the Tag typing for the whole running turn, last, as dots alone", () =>
   expect(working).toContain("typing-bubble tail");
   expect(visible(working)).not.toContain("Running pnpm test");
   expect(working).toContain(
-    'aria-label="engineer is working: Running pnpm test · View Task activity"',
+    'aria-label="engineer is working: Running pnpm test · View Run activity"',
   );
-  expect(working).not.toContain("task-status");
+  expect(working).not.toContain("run-status");
 
   // Finished: no dots, and the status returns as the way into the activity.
-  const done = render({ message: { order: 1, task } });
+  const done = render({ message: { order: 1, run } });
   expect(done).not.toContain("typing-bubble");
-  expect(done).not.toContain("task-status");
-  expect(done).toContain('aria-label="View Task activity"');
+  expect(done).not.toContain("run-status");
+  expect(done).toContain('aria-label="View Run activity"');
 });
 
 it("says how a turn ended only when it did not simply succeed", () => {
-  const render = (state: string, liveInput?: { taskId: string; state: string }) =>
+  const render = (state: string, liveInput?: { runId: string; state: string }) =>
     renderToStaticMarkup(
       createElement(ConversationEntry, {
-        message: { order: 1, task: { ...task, state, result: undefined }, liveInput },
+        message: { order: 1, run: { ...run, state, result: undefined }, liveInput },
         onActivity: () => {},
       }),
     );
   expect(render("failed")).toMatch(/data-tone="error"[^>]*>.*Failed/);
   expect(render("cancelled")).toMatch(/data-tone="warning"[^>]*>.*Cancelled/);
   expect(render("uncertain")).toContain("Interrupted: needs attention");
-  expect(render("cancelled", { taskId: "x", state: "withdrawn" })).toContain(
-    "Not delivered to the running Task",
+  expect(render("cancelled", { runId: "x", state: "withdrawn" })).toContain(
+    "Not delivered to the running Run",
   );
-  expect(render("succeeded", { taskId: "x", state: "unknown" })).toMatch(
+  expect(render("succeeded", { runId: "x", state: "unknown" })).toMatch(
     /data-tone="warning"[^>]*>.*Delivery uncertain/,
   );
   expect(turnNotice("succeeded")).toBeUndefined();
@@ -240,7 +240,7 @@ it("renders a Schedule's turn as the Tag's reply under a muted caption, with no 
     createElement(ConversationEntry, {
       message: {
         order: 2,
-        task: { ...task, taskId: "woken", prompt: "", result: "CI is green." },
+        run: { ...run, runId: "woken", prompt: "", result: "CI is green." },
         scheduleId: "sch_1",
       },
       delivery: "Seen",
@@ -259,7 +259,7 @@ it("says why a report's work Session closed", () => {
     createElement(ConversationEntry, {
       message: {
         order: 3,
-        task,
+        run,
         workSessionReportId: "work/dependency",
         workSessionClosed: "idle",
       },
@@ -278,7 +278,7 @@ it("shows a reply when the harness finishes, with no activity line, and keeps it
     createElement(ConversationEntry, {
       message: {
         order: 1,
-        task: { ...task, prompt: "Fix it", state: "running", result: "Fixed the flaky test." },
+        run: { ...run, prompt: "Fix it", state: "running", result: "Fixed the flaky test." },
       },
       events,
       onActivity: () => {},
@@ -292,8 +292,8 @@ it("shows a reply when the harness finishes, with no activity line, and keeps it
     createElement(ConversationEntry, {
       message: {
         order: 1,
-        task: {
-          ...task,
+        run: {
+          ...run,
           prompt: "Fix it",
           state: "failed",
           result: "Workspace delivery could not be committed",
@@ -312,8 +312,8 @@ it("shows a link to a repository file as its text, never as a blocked link", () 
     createElement(ConversationEntry, {
       message: {
         order: 1,
-        task: {
-          ...task,
+        run: {
+          ...run,
           prompt: "What files are here?",
           result: "It holds [README.md](README.md) and [the docs](https://example.com/docs).",
         },

@@ -121,7 +121,7 @@ sh "$here/stack.sh" tag planner coord --allow files:read --allow schedule:create
 cli team create release --name Release --member releaser --member planner || true
 cli project create "release-q-$$" --owner asker "Ask which branch to release"
 # Only a conversation reaches the Workstream; a Project's Session asks its Tag instead.
-cli task submit --tag releaser --session "rollout-$$" "Verify the rollout" >/dev/null
+cli run submit --tag releaser --session "rollout-$$" "Verify the rollout" >/dev/null
 wait_for "Waiting on you ("
 echo "inbox listed ok"
 # Open inbox shows the first item; answer the question and approve the post, in either order.
@@ -189,7 +189,7 @@ sleep 1
 t send-keys -t e2e Up
 wait_for "Bounded investigation"
 t send-keys -t e2e Enter
-wait_for "Latest Task"
+wait_for "Latest Run"
 esc
 echo "Work Sessions ok"
 # The same turn scheduled a wake-up.

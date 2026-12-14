@@ -173,8 +173,8 @@ mod tests {
             assignment: Assignment {
                 trace_store: None,
                 native_memory: None,
-                task: Some(Task {
-                    task_id: "review-task".into(),
+                run: Some(Run {
+                    run_id: "review-run".into(),
                     ..Default::default()
                 }),
                 attempt_id: "review-attempt".into(),
@@ -215,7 +215,7 @@ mod tests {
                     channel.clone(),
                     headers.clone(),
                 ),
-                task_files: supertag_protocol::v2::attempt_task_files_client::AttemptTaskFilesClient::with_interceptor(
+                run_files: supertag_protocol::v2::attempt_run_files_client::AttemptRunFilesClient::with_interceptor(
                     channel.clone(),
                     headers.clone(),
                 ),

@@ -1,4 +1,4 @@
-//! Renewing, starting and finishing a Task Attempt reconciles only that Task's Project, and a
+//! Renewing, starting and finishing an Attempt reconciles only that Run's Project, and a
 //! reconcile that observes nothing new writes nothing. Before, every lease renewal rewrote every
 //! open Project's row (a new `limit_state` timestamp), took the write order for it, and
 //! published a watch notice: on the dogfood, 285,000 Project updates in a day for 19 rows.
@@ -27,7 +27,7 @@ fn create(id: &str) -> CreateProjectRequest {
         budget_limit_minor: Some(10_000),
         budget_currency: Some("USD".into()),
         runtime_actions: None,
-        notification_task_id: None,
+        notification_run_id: None,
         ..Default::default()
     }
 }
@@ -84,24 +84,24 @@ async fn contract(url: String) {
     // Run the first Project's starting turn; the second's waits, queued.
     let claim = loop {
         let claim = store
-            .claim_task(&host, &Uuid::new_v4().to_string())
+            .claim_run(&host, &Uuid::new_v4().to_string())
             .await
             .unwrap()
             .unwrap();
-        if claim.task.as_ref().unwrap().task_id == first.starting_task_id {
+        if claim.run.as_ref().unwrap().run_id == first.starting_run_id {
             break claim;
         }
     };
     let identity = InspectAttemptRequest {
-        task_id: first.starting_task_id.clone(),
+        run_id: first.starting_run_id.clone(),
         attempt_id: claim.attempt_id,
         lease_token: claim.lease_token,
     };
     store
-        .start_task(
+        .start_run(
             &host,
-            &StartTaskRequest {
-                task_id: identity.task_id.clone(),
+            &StartRunRequest {
+                run_id: identity.run_id.clone(),
                 attempt_id: identity.attempt_id.clone(),
                 lease_token: identity.lease_token.clone(),
             },

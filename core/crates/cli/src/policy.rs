@@ -80,7 +80,7 @@ pub async fn run_resource(connection: Connection, command: ResourceCommand) -> R
     })).collect::<Vec<_>>();
     let entries = report.entries.into_iter().map(|e| json!({
         "revision":e.revision, "rule":e.rule.map(limit_json), "tag_id":e.tag_id,
-        "task_id":e.task_id, "attempt_id":e.attempt_id, "recorded_at_ms":e.recorded_at_ms,
+        "run_id":e.run_id, "attempt_id":e.attempt_id, "recorded_at_ms":e.recorded_at_ms,
         "blocked_by":e.blocked_by.map(|b| json!({"used":b.used,"held":b.held,"resets_at_ms":b.resets_at_ms})),
         "active":e.active, "used":e.used, "held":e.held, "observed":e.observed, "estimated":e.estimated,
     })).collect::<Vec<_>>();

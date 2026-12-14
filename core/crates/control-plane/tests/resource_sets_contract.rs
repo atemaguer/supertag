@@ -51,11 +51,11 @@ fn tag(id: &str, resource_sets: Option<PolicySetReferences>) -> PutTagRequest {
     }
 }
 
-async fn queue(store: &Store, tag_id: &str, session: &str) -> Task {
+async fn queue(store: &Store, tag_id: &str, session: &str) -> Run {
     store
-        .submit_task(
+        .submit_run(
             OP,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 tag_id: tag_id.into(),
                 session_id: session.into(),
                 operation_id: session.into(),
@@ -82,18 +82,18 @@ async fn report(store: &Store, id: &str) -> ResourceUsage {
 
 async fn claim(store: &Store, host: &HostAuthority) -> Option<Assignment> {
     store
-        .claim_task(host, &Uuid::new_v4().to_string())
+        .claim_run(host, &Uuid::new_v4().to_string())
         .await
         .unwrap()
 }
 
 async fn start(store: &Store, host: &HostAuthority, claim: &Assignment) -> AttemptAccess {
-    let task_id = claim.task.as_ref().unwrap().task_id.clone();
+    let run_id = claim.run.as_ref().unwrap().run_id.clone();
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: task_id.clone(),
+            &StartRunRequest {
+                run_id: run_id.clone(),
                 attempt_id: claim.attempt_id.clone(),
                 lease_token: claim.lease_token.clone(),
             },
@@ -103,7 +103,7 @@ async fn start(store: &Store, host: &HostAuthority, claim: &Assignment) -> Attem
     AttemptAccess::new(
         host,
         &InspectAttemptRequest {
-            task_id,
+            run_id,
             attempt_id: claim.attempt_id.clone(),
             lease_token: claim.lease_token.clone(),
         },
@@ -112,10 +112,10 @@ async fn start(store: &Store, host: &HostAuthority, claim: &Assignment) -> Attem
 
 async fn finish(store: &Store, host: &HostAuthority, claim: &Assignment) {
     store
-        .finish_task(
+        .finish_run(
             host,
-            &FinishTaskRequest {
-                task_id: claim.task.as_ref().unwrap().task_id.clone(),
+            &FinishRunRequest {
+                run_id: claim.run.as_ref().unwrap().run_id.clone(),
                 attempt_id: claim.attempt_id.clone(),
                 lease_token: claim.lease_token.clone(),
                 succeeded: true,
@@ -277,10 +277,10 @@ async fn occupancy(
     queue(store, "alpha", "one").await;
     let waiting = queue(store, "beta", "two").await;
     // Separate connections race for the last slot. The direct, Role and ancestor paths
-    // consume one unit together. A human-initiated Task has no exemption.
+    // consume one unit together. A human-initiated Run has no exemption.
     let (left, right, view) = tokio::join!(
-        store.claim_task(a, "left"),
-        peer.claim_task(b, "right"),
+        store.claim_run(a, "left"),
+        peer.claim_run(b, "right"),
         report(peer, "workers")
     );
     assert_eq!(
@@ -294,7 +294,7 @@ async fn occupancy(
     };
     assert_eq!(
         store
-            .claim_task(winner, operation)
+            .claim_run(winner, operation)
             .await
             .unwrap()
             .unwrap()
@@ -303,14 +303,14 @@ async fn occupancy(
     );
     let usage = report(peer, "workers").await;
     assert_eq!(usage.entries.len(), 2);
-    assert_eq!(usage.entries[0].task_id, waiting.task_id);
+    assert_eq!(usage.entries[0].run_id, waiting.run_id);
     assert!(usage.entries[0].attempt_id.is_empty());
     assert_eq!(usage.entries[0].blocked_by.as_ref().unwrap().held, 1);
     assert_eq!(usage.entries[1].attempt_id, first.attempt_id);
     assert_eq!(usage.balances[0].held, 1);
     assert_eq!(
         store
-            .diagnose_task_placement(&waiting.task_id)
+            .diagnose_run_placement(&waiting.run_id)
             .await
             .unwrap()
             .requirement,
@@ -320,7 +320,7 @@ async fn occupancy(
     store.put_tag_spec(tag("free", None)).await.unwrap();
     queue(store, "free", "free-run").await;
     let free = claim(peer, b).await.unwrap();
-    assert_eq!(free.task.as_ref().unwrap().tag_id, "free");
+    assert_eq!(free.run.as_ref().unwrap().tag_id, "free");
     start(peer, b, &free).await;
     finish(peer, b, &free).await;
     // The unstarted lease expires. A replacement holds its own reservation.
@@ -340,7 +340,7 @@ async fn occupancy(
             OP,
             &ResolveAttemptRequest {
                 operation_id: "resolve".into(),
-                task_id: replacement.task.unwrap().task_id,
+                run_id: replacement.run.unwrap().run_id,
                 attempt_id: replacement.attempt_id,
                 decision: AttemptDecision::Failed.into(),
                 confirmed_stopped: true,
@@ -350,9 +350,9 @@ async fn occupancy(
         .await
         .unwrap();
     let last = claim(peer, b).await.unwrap();
-    assert_eq!(last.task.as_ref().unwrap().task_id, waiting.task_id);
+    assert_eq!(last.run.as_ref().unwrap().run_id, waiting.run_id);
     start(peer, b, &last).await;
-    store.cancel_task(&waiting.task_id).await.unwrap();
+    store.cancel_run(&waiting.run_id).await.unwrap();
     assert_eq!(report(store, "workers").await.balances[0].held, 1);
     finish(peer, b, &last).await;
     let usage = report(store, "workers").await;
@@ -400,7 +400,7 @@ async fn role_changes(store: &Store, a: &HostAuthority, b: &HostAuthority) {
         .await
         .unwrap();
     let next = claim(store, b).await.unwrap();
-    assert_eq!(next.task.as_ref().unwrap().task_id, second.task_id);
+    assert_eq!(next.run.as_ref().unwrap().run_id, second.run_id);
     let usage = report(store, "workers").await;
     assert_eq!(usage.balances[0].held, 1);
     assert_eq!(usage.entries[1].attempt_id, first.attempt_id);
@@ -597,10 +597,7 @@ async fn metering(store: &Store, clock: &AtomicI64, host: &HostAuthority) {
         (0, 0)
     );
     assert!(claim(store, host).await.is_none());
-    let diagnosis = store
-        .diagnose_task_placement(&queued.task_id)
-        .await
-        .unwrap();
+    let diagnosis = store.diagnose_run_placement(&queued.run_id).await.unwrap();
     assert_eq!(diagnosis.requirement, "resource-set");
     assert!(
         diagnosis
@@ -689,7 +686,7 @@ async fn metering(store: &Store, clock: &AtomicI64, host: &HostAuthority) {
             OP,
             &ResolveAttemptRequest {
                 operation_id: "resolve-metered".into(),
-                task_id: retry.task.unwrap().task_id,
+                run_id: retry.run.unwrap().run_id,
                 attempt_id: retry.attempt_id.clone(),
                 decision: AttemptDecision::Failed.into(),
                 confirmed_stopped: true,

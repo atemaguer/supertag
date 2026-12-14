@@ -55,7 +55,7 @@ class _OldGateway(negotiation_pb2_grpc.ProtocolNegotiationServicer):
     def Negotiate(self, request, context):  # noqa: N802
         self.calls.append(dict(context.invocation_metadata()).get("authorization", ""))
         assert request.role == negotiation_pb2.SERVICE_ROLE_CLIENT
-        assert list(request.protocol_versions) == [9]
+        assert list(request.protocol_versions) == [10]
         context.abort(
             grpc.StatusCode.FAILED_PRECONDITION,
             "incompatible SuperTag protocol: this Gateway (SuperTag 0.3.0) speaks protocol "
@@ -119,8 +119,8 @@ class _ReplacedGateway(
         # A Gateway that answers the legacy fields alone: the legacy major and no protocol_minor.
         return negotiation_pb2.NegotiateProtocolResponse(
             role=negotiation_pb2.SERVICE_ROLE_GATEWAY,
-            protocol_version=9,
-            protocol_versions=[9],
+            protocol_version=10,
+            protocol_versions=[10],
             build_version="fixture",
         )
 
@@ -193,9 +193,9 @@ def test_a_gateway_without_a_minor_connects_at_minor_0_and_a_newer_call_names_th
         agreed = client.negotiation()
         assert handler.minors == [8]
         assert agreed == Negotiation(
-            major=9, minor=0, gateway_minor=0, gateway_build="fixture", endpoint=url
+            major=10, minor=0, gateway_minor=0, gateway_build="fixture", endpoint=url
         )
-        assert agreed.version == "legacy 9.0"
+        assert agreed.version == "legacy 10.0"
         assert agreed.protocol is None
         assert agreed.status == "current"
         agreed.require_minor(0)
@@ -203,8 +203,8 @@ def test_a_gateway_without_a_minor_connects_at_minor_0_and_a_newer_call_names_th
             agreed.require_minor(1, "this command")
         assert str(refused.value) == (
             f"This client (supertag-python) speaks SuperTag protocol {_PROTOCOL}, but the "
-            f"Gateway at {url} runs SuperTag fixture (legacy protocol 9.0), and this command "
-            "needs legacy protocol 9.1. Upgrade the Gateway."
+            f"Gateway at {url} runs SuperTag fixture (legacy protocol 10.0), and this command "
+            "needs legacy protocol 10.1. Upgrade the Gateway."
         )
         assert isinstance(refused.value, GatewayProtocolError)
 
@@ -212,7 +212,7 @@ def test_a_gateway_without_a_minor_connects_at_minor_0_and_a_newer_call_names_th
 async def test_async_client_reports_the_negotiated_version():
     with replaced_gateway() as (url, _):
         async with GatewayClient(url, TOKEN) as client:
-            assert (await client.negotiation()).version == "legacy 9.0"
+            assert (await client.negotiation()).version == "legacy 10.0"
 
 
 @pytest.mark.parametrize(
@@ -224,7 +224,7 @@ async def test_async_client_reports_the_negotiated_version():
 )
 def test_a_call_that_needs_a_newer_minor_names_which_side_to_upgrade(gateway_minor, required, fix):
     agreed = Negotiation(
-        major=9,
+        major=10,
         minor=min(8, gateway_minor),
         gateway_minor=gateway_minor,
         gateway_build="0.4.0",
@@ -234,8 +234,8 @@ def test_a_call_that_needs_a_newer_minor_names_which_side_to_upgrade(gateway_min
         agreed.require_minor(required)
     assert str(refused.value) == (
         f"This client (supertag-python) speaks SuperTag protocol {_PROTOCOL}, but the Gateway "
-        f"at https://gateway.test runs SuperTag 0.4.0 (legacy protocol 9.{gateway_minor}), and "
-        f"this call needs legacy protocol 9.{required}. {fix}"
+        f"at https://gateway.test runs SuperTag 0.4.0 (legacy protocol 10.{gateway_minor}), and "
+        f"this call needs legacy protocol 10.{required}. {fix}"
     )
 
 
@@ -243,8 +243,8 @@ def _answer(**fields) -> negotiation_pb2.NegotiateProtocolResponse:
     return negotiation_pb2.NegotiateProtocolResponse(
         **{
             "role": negotiation_pb2.SERVICE_ROLE_GATEWAY,
-            "protocol_version": 9,
-            "protocol_versions": [9],
+            "protocol_version": 10,
+            "protocol_versions": [10],
             "protocol_minor": 8,
             "build_version": "0.5.0",
             **fields,
@@ -269,7 +269,7 @@ def test_a_gateway_that_deprecates_this_version_says_when_and_what_to_install():
         "https://gateway.test/",
     )
     assert agreed == Negotiation(
-        major=9,
+        major=10,
         minor=8,
         gateway_minor=8,
         gateway_build="0.5.0",
@@ -390,7 +390,7 @@ def deployment(tmp_path: Path):
         yield Deployment(control_plane=control_plane, gateway=gateway)
 
 
-async def test_gateway_clients_replay_task_and_stream_events(deployment):
+async def test_gateway_clients_replay_run_and_stream_events(deployment):
     gateway_url = deployment.gateway
     with GatewayClientSync(gateway_url, "invalid-fixture-token") as wrong:
         with pytest.raises(grpc.RpcError) as rejected:
@@ -423,18 +423,18 @@ async def test_gateway_clients_replay_task_and_stream_events(deployment):
         finally:
             stream.cancel()
 
-        submission = runtime.SubmitTaskRequest(
+        submission = runtime.SubmitRunRequest(
             tag_id=tag.tag_id,
             session_id="fixture",
             operation_id=str(uuid4()),
             prompt="Verify the installed Gateway client.",
         )
-        accepted = await client.operator.SubmitTask(submission, timeout=3)
-        replay = await client.operator.SubmitTask(submission, timeout=3)
-        assert accepted.task_id and replay.task_id == accepted.task_id
+        accepted = await client.operator.SubmitRun(submission, timeout=3)
+        replay = await client.operator.SubmitRun(submission, timeout=3)
+        assert accepted.run_id and replay.run_id == accepted.run_id
 
 
-def test_installed_harness_runs_one_task_and_replays_event(deployment, tmp_path):
+def test_installed_harness_runs_one_run_and_replays_event(deployment, tmp_path):
     gateway_url = deployment.gateway
     adapter = tmp_path / "adapter.py"
     adapter.write_text(
@@ -464,9 +464,9 @@ async def run():
         await harness.effects.Begin(unsettled, timeout=5)
         doubt = await harness.effects.Begin(unsettled, timeout=5)
         assert doubt.state == effects.EFFECT_RECEIPT_STATE_IN_DOUBT
-        result = "Installed Python harness for " + attached.task.tag_id
+        result = "Installed Python harness for " + attached.run.tag_id
         event = runtime.HarnessPublishRequest(
-            sequence=1, text=result, kind=runtime.TASK_EVENT_KIND_MESSAGE
+            sequence=1, text=result, kind=runtime.RUN_EVENT_KIND_MESSAGE
         )
         await harness.client.Publish(event, timeout=5)
         await harness.client.Publish(event, timeout=5)
@@ -483,12 +483,12 @@ asyncio.run(run())
             runtime.PutTagRequest(tag_id="python-harness", instructions="Verify SDK."),
             timeout=3,
         )
-        task = client.operator.SubmitTask(
-            runtime.SubmitTaskRequest(
+        run = client.operator.SubmitRun(
+            runtime.SubmitRunRequest(
                 tag_id=tag.tag_id,
                 session_id="fixture",
                 operation_id="sdk-harness-test",
-                prompt="Run one Task.",
+                prompt="Run one Run.",
             ),
             timeout=3,
         )
@@ -513,11 +513,11 @@ asyncio.run(run())
             timeout=30,
         )
         assert output.returncode == 0, output.stderr
-        final = client.operator.GetTask(runtime.GetTaskRequest(task_id=task.task_id), timeout=3)
-        assert final.state == runtime.TASK_STATE_SUCCEEDED, (final.result, output.stderr)
+        final = client.operator.GetRun(runtime.GetRunRequest(run_id=run.run_id), timeout=3)
+        assert final.state == runtime.RUN_STATE_SUCCEEDED, (final.result, output.stderr)
         assert final.result == "Installed Python harness for python-harness"
         events = client.operator.ListEvents(
-            runtime.ListEventsRequest(task_id=task.task_id), timeout=3
+            runtime.ListEventsRequest(run_id=run.run_id), timeout=3
         )
         assert sum(event.text == final.result for event in events.events) == 1
 

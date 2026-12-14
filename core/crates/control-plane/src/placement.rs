@@ -1,6 +1,6 @@
 //! Worker Host labels and Tag `runsOn` placement.
 //!
-//! A Tag's bound hosts decide who may run its Tasks. Labels only narrow that
+//! A Tag's bound hosts decide who may run its Runs. Labels only narrow that
 //! pool: a host is eligible when it carries every label in the Tag's `runsOn`.
 //! Labels are self-reported placement hints and never grant access.
 
@@ -100,7 +100,7 @@ pub(crate) fn harness_label(harness: HarnessKind) -> Option<&'static str> {
 pub(crate) use supertag_protocol::harness::display_name as harness_name;
 
 /// Why `harness` cannot enforce these execution limits, or `None` when it can. Each built-in
-/// harness enforces only some limits, and a lane never claims a Task whose limits it would
+/// harness enforces only some limits, and a lane never claims a Run whose limits it would
 /// weaken. Custom harnesses confirm the applied limits on the local bridge before running.
 pub(crate) fn unsupported_execution_limits(
     harness: HarnessKind,
@@ -188,7 +188,7 @@ const SCOPED_ACTIONS: &[&str] = &[
     "schedule:create",
 ];
 
-/// Why `harness` cannot run a Task with these accepted actions, or `None` when it can. Cursor's
+/// Why `harness` cannot run a Run with these accepted actions, or `None` when it can. Cursor's
 /// local SDK bridge exposes only scoped tools; work needing another native capability stays
 /// queued instead of being claimed with weakened policy.
 pub(crate) fn unsupported_runtime_actions(
@@ -234,15 +234,15 @@ pub(crate) fn unsupported_runtime_actions(
         .then(|| format!("{name} commands:execute also requires files:write"))
 }
 
-/// What keeps the Task's own harness from claiming it, as `(requirement, summary)`.
-/// Why no eligible Worker Host takes a queued Task now, when none of them has a free slot for
+/// What keeps the Run's own harness from claiming it, as `(requirement, summary)`.
+/// Why no eligible Worker Host takes a queued Run now, when none of them has a free slot for
 /// its harness: `harness` when none runs it, else `capacity`, naming each host's state and every
 /// uncertain Attempt that keeps a slot with the command that frees it.
 fn waiting_for_capacity(
     harness: HarnessKind,
     hosts: &[WorkerHostStatus],
 ) -> Option<(String, String)> {
-    // A Task without a harness runs on any; its hosts' whole capacity counts.
+    // A Run without a harness runs on any; its hosts' whole capacity counts.
     let any = harness == HarnessKind::Unspecified;
     let kind = if any {
         String::new()
@@ -321,8 +321,8 @@ fn waiting_for_capacity(
                     " --confirmed-stopped"
                 };
                 return format!(
-                    "{slots} held by an uncertain Task Attempt that may have executed. Once you confirm its execution stopped: supertag task resolve-attempt {} {} --decision {decision} --evidence TEXT{confirm}",
-                    first.task_id, first.attempt_id
+                    "{slots} held by an uncertain Attempt that may have executed. Once you confirm its execution stopped: supertag run resolve-attempt {} {} --decision {decision} --evidence TEXT{confirm}",
+                    first.run_id, first.attempt_id
                 );
             }
             match host.phase() {
@@ -360,27 +360,27 @@ fn waiting_for_capacity(
     ))
 }
 
-pub(crate) fn unsupported_by_harness(task: &Task) -> Option<(String, String)> {
-    unsupported_by(task, task.harness_kind())
+pub(crate) fn unsupported_by_harness(run: &Run) -> Option<(String, String)> {
+    unsupported_by(run, run.harness_kind())
 }
 
-/// What keeps a lane of `harness` from running `task`, a Task that names no harness, as
-/// `(requirement, summary)`. Such a Task runs on any lane whose harness can run it, so a lane whose
-/// adapter would refuse it leaves it to another. A Task that names its harness meets that
+/// What keeps a lane of `harness` from running `run`, a Run that names no harness, as
+/// `(requirement, summary)`. Such a Run executes on any lane whose harness can run it, so a lane whose
+/// adapter would refuse it leaves it to another. A Run that names its harness meets that
 /// harness's own refusal when it runs.
-pub(crate) fn unsupported_by_lane(task: &Task, lane: HarnessKind) -> Option<(String, String)> {
-    if task.harness_kind() != HarnessKind::Unspecified {
+pub(crate) fn unsupported_by_lane(run: &Run, lane: HarnessKind) -> Option<(String, String)> {
+    if run.harness_kind() != HarnessKind::Unspecified {
         return None;
     }
-    unsupported_by(task, lane).or_else(|| {
-        supertag_protocol::native_tools::file_access_refusal(lane, &task.allowed_actions)
+    unsupported_by(run, lane).or_else(|| {
+        supertag_protocol::native_tools::file_access_refusal(lane, &run.allowed_actions)
             .map(|reason| ("runtime-actions".into(), reason))
     })
 }
 
-/// What keeps `harness` from running `task` on any host, as `(requirement, summary)`.
-fn unsupported_by(task: &Task, harness: HarnessKind) -> Option<(String, String)> {
-    if let Some(reason) = task
+/// What keeps `harness` from running `run` on any host, as `(requirement, summary)`.
+fn unsupported_by(run: &Run, harness: HarnessKind) -> Option<(String, String)> {
+    if let Some(reason) = run
         .execution_limits
         .as_ref()
         .and_then(|limits| unsupported_execution_limits(harness, limits))
@@ -388,14 +388,14 @@ fn unsupported_by(task: &Task, harness: HarnessKind) -> Option<(String, String)>
         return Some(("execution-limits".into(), reason));
     }
     if let Some(reason) =
-        unsupported_runtime_actions(harness, &task.allowed_actions, &task.approval_rules)
+        unsupported_runtime_actions(harness, &run.allowed_actions, &run.approval_rules)
     {
         return Some(("runtime-actions".into(), reason));
     }
-    if let Some(reason) = supertag_protocol::file_scope::harness_reason(task, harness) {
+    if let Some(reason) = supertag_protocol::file_scope::harness_reason(run, harness) {
         return Some(("file-scope".into(), reason));
     }
-    if let Some(reason) = supertag_protocol::network_scope::harness_reason(task, harness) {
+    if let Some(reason) = supertag_protocol::network_scope::harness_reason(run, harness) {
         return Some(("network-scope".into(), reason));
     }
     // A harness without `skills.required` claims with no context contracts.
@@ -404,12 +404,12 @@ fn unsupported_by(task: &Task, harness: HarnessKind) -> Option<(String, String)>
             harness,
             supertag_protocol::harness::SKILLS_REQUIRED,
         )
-        && !crate::context::task_supported(task, &[]))
+        && !crate::context::run_supported(run, &[]))
     .then(|| {
         (
             "context".into(),
             format!(
-                "{} loads no Skills, and the Task requires one",
+                "{} loads no Skills, and the Run requires one",
                 harness_name(harness)
             ),
         )
@@ -492,7 +492,7 @@ pub(crate) async fn claim_labels_in(
     Ok(labels)
 }
 
-/// The labels a host must carry to run a Tag's Tasks: its `runsOn`, and `volume:ID` when
+/// The labels a host must carry to run a Tag's Runs: its `runsOn`, and `volume:ID` when
 /// the Tag keeps its captures on a file artifact Volume, which only a host mapping that directory
 /// can write.
 pub(crate) async fn required_labels_in(
@@ -662,13 +662,13 @@ impl Store {
         Ok(tag)
     }
 
-    pub async fn diagnose_task_placement(&self, task_id: &str) -> Result<TaskPlacementDiagnosis> {
-        name("Task ID", task_id)?;
+    pub async fn diagnose_run_placement(&self, run_id: &str) -> Result<RunPlacementDiagnosis> {
+        name("Run ID", run_id)?;
         let mut transaction = self.pool.begin().await?;
-        let task = crate::store::task_in(&mut transaction, task_id).await?;
-        let mut required = required_labels_in(&mut transaction, &task.tag_id).await?;
+        let run = crate::store::run_in(&mut transaction, run_id).await?;
+        let mut required = required_labels_in(&mut transaction, &run.tag_id).await?;
         // Its Workspace and each Workspace it references: a host maps or reads every one.
-        for id in task.workspace.iter().flat_map(|workspace| {
+        for id in run.workspace.iter().flat_map(|workspace| {
             std::iter::once(&workspace.workspace_id).chain(
                 workspace
                     .references
@@ -685,16 +685,16 @@ impl Store {
         let ids: Vec<String> = sqlx::query_scalar(
             "SELECT host_id FROM supertag_v2_hosts h WHERE revoked_at_ms IS NULL AND ((all_tags=1 AND NOT EXISTS (SELECT 1 FROM supertag_v2_tags owned WHERE owned.tag_id=$1 AND owned.owner_user IS NOT NULL)) OR EXISTS (SELECT 1 FROM supertag_v2_host_tags scope WHERE scope.host_id=h.host_id AND scope.tag_id=$1 AND (scope.work_sessions_only=0 OR $2 LIKE 'work/%'))) ORDER BY host_id",
         )
-        .bind(&task.tag_id)
-        .bind(&task.session_id)
+        .bind(&run.tag_id)
+        .bind(&run.session_id)
         .fetch_all(&mut *transaction)
         .await?;
         let now = self.execution_now_ms();
-        let unsupported = unsupported_by_harness(&task);
+        let unsupported = unsupported_by_harness(&run);
         let mut hosts = Vec::with_capacity(ids.len());
         let mut carried = Vec::with_capacity(ids.len());
         let mut eligible = Vec::new();
-        // Lanes for the Task's harness, and what keeps each from running it.
+        // Lanes for the Run's harness, and what keeps each from running it.
         let mut lanes: Vec<Option<(String, String)>> = vec![];
         for id in ids {
             let status = crate::store::host_status_in(&mut transaction, &id, now).await?;
@@ -707,14 +707,14 @@ impl Store {
                 profiles.push((status.harness_kind(), status.execution_profile.as_ref()));
             }
             let default = HarnessExecutionProfile::default();
-            // A Task without a harness runs on any lane whose harness can run it.
-            let any = task.harness_kind() == HarnessKind::Unspecified;
+            // A Run without a harness runs on any lane whose harness can run it.
+            let any = run.harness_kind() == HarnessKind::Unspecified;
             let host_lanes: Vec<Option<(String, String)>> = profiles
                 .into_iter()
-                .filter(|(harness, _)| any || *harness == task.harness_kind())
+                .filter(|(harness, _)| any || *harness == run.harness_kind())
                 .map(|(harness, profile)| {
-                    unsupported_by_lane(&task, harness).or_else(|| {
-                        crate::store::lane_requirement(&task, harness, profile.unwrap_or(&default))
+                    unsupported_by_lane(&run, harness).or_else(|| {
+                        crate::store::lane_requirement(&run, harness, profile.unwrap_or(&default))
                     })
                 })
                 .collect();
@@ -724,7 +724,7 @@ impl Store {
                     "harness".to_owned(),
                     format!(
                         "Worker Host {id} does not run {}",
-                        harness_name(task.harness_kind())
+                        harness_name(run.harness_kind())
                     ),
                 )
             } else if host_lanes.iter().all(Option::is_some) {
@@ -753,32 +753,32 @@ impl Store {
             });
             carried.push(labels);
         }
-        let resources = if task.state() == TaskState::Queued {
+        let resources = if run.state() == RunState::Queued {
             Some(
                 crate::resources::ClaimCheck::default()
-                    .allocation_in(&mut transaction, &task.tag_id, now)
+                    .allocation_in(&mut transaction, &run.tag_id, now)
                     .await?,
             )
         } else {
             None
         };
-        let held = if task.state() == TaskState::Queued {
-            crate::start_rates::held_until_in(&mut transaction, &task, now).await?
+        let held = if run.state() == RunState::Queued {
+            crate::start_rates::held_until_in(&mut transaction, &run, now).await?
         } else {
             None
         };
-        let holder = if task.state() == TaskState::Queued {
-            crate::checkpoints::holder_wait_in(&mut transaction, &task, None, now).await?
+        let holder = if run.state() == RunState::Queued {
+            crate::checkpoints::holder_wait_in(&mut transaction, &run, None, now).await?
         } else {
             None
         };
-        let local_holder = if task.state() == TaskState::Queued {
-            crate::workspaces::local_holder_wait_in(&mut transaction, &task, None).await?
+        let local_holder = if run.state() == RunState::Queued {
+            crate::workspaces::local_holder_wait_in(&mut transaction, &run, None).await?
         } else {
             None
         };
-        let halted = if task.state() == TaskState::Queued {
-            crate::teams::halted_team_in(&mut transaction, &task.tag_id).await?
+        let halted = if run.state() == RunState::Queued {
+            crate::teams::halted_team_in(&mut transaction, &run.tag_id).await?
         } else {
             None
         };
@@ -788,11 +788,11 @@ impl Store {
             (
                 "team-halted".to_owned(),
                 format!(
-                    "Waiting: Team {team} is halted, so Tag {} starts no Task Attempt until an operator resumes it",
-                    task.tag_id
+                    "Waiting: Team {team} is halted, so Tag {} starts no Attempt until an operator resumes it",
+                    run.tag_id
                 ),
             )
-        } else if let Some(holder) = task.waiting_for_holder.as_ref().or(local_holder.as_ref()) {
+        } else if let Some(holder) = run.waiting_for_holder.as_ref().or(local_holder.as_ref()) {
             (
                 "workspace-holder".to_owned(),
                 supertag_protocol::waiting_for_holder(holder),
@@ -800,7 +800,7 @@ impl Store {
         } else if hosts.is_empty() {
             (
                 "worker-host".to_owned(),
-                format!("No Worker Host is bound to Tag {}", task.tag_id),
+                format!("No Worker Host is bound to Tag {}", run.tag_id),
             )
         } else if let Some(unsupported) = unsupported {
             unsupported
@@ -809,13 +809,13 @@ impl Store {
             .all(Option::is_some)
             .then(|| lanes.first().cloned().flatten())
         {
-            // A Task without a harness waits for a lane whose harness can run it.
-            if task.harness_kind() == HarnessKind::Unspecified {
+            // A Run without a harness waits for a lane whose harness can run it.
+            if run.harness_kind() == HarnessKind::Unspecified {
                 let (requirement, reason) = requirement;
                 (
                     requirement,
                     format!(
-                        "Waiting: no eligible Worker Host runs a harness that can run this Task. {reason}"
+                        "Waiting: no eligible Worker Host runs a harness that can run this Run. {reason}"
                     ),
                 )
             } else {
@@ -827,8 +827,8 @@ impl Store {
             (
                 "start-rate".to_owned(),
                 format!(
-                    "Tag {} started {} Task Attempts in the last {}, its start rate; the next can start at {}",
-                    task.tag_id,
+                    "Tag {} started {} Attempts in the last {}, its start rate; the next can start at {}",
+                    run.tag_id,
                     rate.starts,
                     crate::start_rates::describe(&rate)
                         .split_once('/')
@@ -845,17 +845,17 @@ impl Store {
                 ),
             )
         } else if missing.is_empty() {
-            (task.state() == TaskState::Queued)
-                .then(|| waiting_for_capacity(task.harness_kind(), &eligible))
+            (run.state() == RunState::Queued)
+                .then(|| waiting_for_capacity(run.harness_kind(), &eligible))
                 .flatten()
                 .unwrap_or_default()
         } else {
             (format!("labels:{}", missing.join(",")), summary(&missing))
         };
-        Ok(TaskPlacementDiagnosis {
-            task_id: task.task_id,
-            tag_id: task.tag_id,
-            state: task.state,
+        Ok(RunPlacementDiagnosis {
+            run_id: run.run_id,
+            tag_id: run.tag_id,
+            state: run.state,
             required_labels: required,
             missing_labels: missing,
             requirement,
@@ -865,31 +865,31 @@ impl Store {
     }
 }
 
-/// Whether `host_id` could take `task` now by its recorded status: ready (connected, with a free
-/// slot, not draining), bound to the Task's Tag, and running its harness.
+/// Whether `host_id` could take `run` now by its recorded status: ready (connected, with a free
+/// slot, not draining), bound to the Run's Tag, and running its harness.
 pub(crate) async fn ready_for_in(
     tx: &mut Transaction<'_, Any>,
     host_id: &str,
-    task: &Task,
+    run: &Run,
     now: i64,
 ) -> Result<bool> {
     let bound: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM supertag_v2_hosts h WHERE h.host_id=$1 AND h.revoked_at_ms IS NULL AND ((h.all_tags=1 AND NOT EXISTS (SELECT 1 FROM supertag_v2_tags owned WHERE owned.tag_id=$2 AND owned.owner_user IS NOT NULL)) OR EXISTS (SELECT 1 FROM supertag_v2_host_tags scope WHERE scope.host_id=h.host_id AND scope.tag_id=$2 AND (scope.work_sessions_only=0 OR $3 LIKE 'work/%')))",
     )
     .bind(host_id)
-    .bind(&task.tag_id)
-    .bind(&task.session_id)
+    .bind(&run.tag_id)
+    .bind(&run.session_id)
     .fetch_one(&mut **tx)
     .await?;
     if bound == 0 {
         return Ok(false);
     }
     let status = crate::store::host_status_in(tx, host_id, now).await?;
-    let harness = task.harness_kind();
-    // A Task without a harness runs on a lane whose harness can run it.
+    let harness = run.harness_kind();
+    // A Run without a harness runs on a lane whose harness can run it.
     let runs = |lane: HarnessKind| {
         if harness == HarnessKind::Unspecified {
-            unsupported_by_lane(task, lane).is_none()
+            unsupported_by_lane(run, lane).is_none()
         } else {
             lane == harness
         }
@@ -914,14 +914,14 @@ impl placement_server::Placement for ControlPlane {
         ))
     }
 
-    async fn diagnose_task(
+    async fn diagnose_run(
         &self,
-        request: Request<DiagnoseTaskPlacementRequest>,
-    ) -> std::result::Result<Response<TaskPlacementDiagnosis>, Status> {
+        request: Request<DiagnoseRunPlacementRequest>,
+    ) -> std::result::Result<Response<RunPlacementDiagnosis>, Status> {
         self.principal(&request, "operator:")?;
         Ok(Response::new(
             self.store
-                .diagnose_task_placement(&request.get_ref().task_id)
+                .diagnose_run_placement(&request.get_ref().run_id)
                 .await?,
         ))
     }
@@ -1030,7 +1030,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_waiting_task_names_the_full_pool_or_its_harness_limit() {
+    fn a_waiting_run_names_the_full_pool_or_its_harness_limit() {
         let host = |available: u32, codex: (u32, u32)| WorkerHostStatus {
             host_id: "laptop".into(),
             phase: if available > 0 {

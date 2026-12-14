@@ -30,12 +30,12 @@ import type {
   MessagePage,
   NetworkLog,
   ReadMessages,
+  RunEvent,
+  RunFilesPlace,
   Schedule,
   ScheduleAction,
   Tag,
   TagActivity,
-  TaskEvent,
-  TaskFilesPlace,
   WatchUpdate,
 } from "../model/gateway";
 import type { NewTag, TagOptions } from "../model/tag-admin";
@@ -49,10 +49,10 @@ import { Cursor, runFollow } from "./follow";
 import { type DiscoverLocal, discover, LOCAL, status } from "./local";
 import { branchToFollow, optionsOf, putTagRequest, workspaceRequest } from "./new-tag";
 import { loadProfiles, type Profiles, saveProfiles, storeDirectory } from "./profiles";
+import { place } from "./run-files";
 import { Code } from "./sdk";
 import { CALL, isAuthKey, MAX_PAGES, Session, type SessionOptions, type Tls } from "./session";
 import type { Updates } from "./streams";
-import { place } from "./task-files";
 import { runWatch } from "./watch";
 
 /** The most events one `ListEvents` call returns. */
@@ -409,7 +409,7 @@ export class GatewayState {
               cursor: read.cursor ?? "",
               after: BigInt(read.after ?? 0),
               conversationId: read.conversationId ?? "",
-              refreshTaskIds: read.refreshTaskIds ?? [],
+              refreshRunIds: read.refreshRunIds ?? [],
             },
             CALL,
           ),
@@ -428,22 +428,22 @@ export class GatewayState {
     );
   }
 
-  message(connectionId: string, tagId: string, taskId: string): Promise<Message> {
+  message(connectionId: string, tagId: string, runId: string): Promise<Message> {
     return this.call(connectionId, async (session) =>
-      message(await rpc(() => session.client.conversations.getMessage({ tagId, taskId }, CALL))),
+      message(await rpc(() => session.client.conversations.getMessage({ tagId, runId }, CALL))),
     );
   }
 
-  /** A Task's events after `afterSequence`, oldest first, read page by page. */
-  events(connectionId: string, taskId: string, afterSequence: number): Promise<TaskEvent[]> {
+  /** A Run's events after `afterSequence`, oldest first, read page by page. */
+  events(connectionId: string, runId: string, afterSequence: number): Promise<RunEvent[]> {
     return this.call(connectionId, async (session) => {
-      const events: TaskEvent[] = [];
+      const events: RunEvent[] = [];
       let after = afterSequence;
       for (let page = 0; page < MAX_PAGES; page++) {
         const listed = (
           await rpc(() =>
             session.client.operator.listEvents(
-              { taskId, afterSequence: BigInt(after), limit: EVENT_PAGE },
+              { runId, afterSequence: BigInt(after), limit: EVENT_PAGE },
               CALL,
             ),
           )
@@ -572,7 +572,7 @@ export class GatewayState {
 
   // Network log, Schedules
 
-  /** The Tag's newest Task Attempts with a network log, newest first. */
+  /** The Tag's newest Attempts with a network log, newest first. */
   networkLogs(connectionId: string, tagId: string): Promise<NetworkLog[]> {
     return this.call(connectionId, async (session) =>
       (await rpc(() => session.client.networkLogs.list({ tagId, limit: 20 }, CALL))).logs.map(
@@ -629,12 +629,12 @@ export class GatewayState {
     );
   }
 
-  /** Sends a follow-up to the Project's owner in its Session; returns the Task it queued. */
+  /** Sends a follow-up to the Project's owner in its Session; returns the Run it queued. */
   messageProject(
     connectionId: string,
     projectId: string,
     text: string,
-  ): Promise<{ taskId: string; tagId: string }> {
+  ): Promise<{ runId: string; tagId: string }> {
     return this.call(connectionId, (session) =>
       coordination.messageProject(session.client, projectId, text),
     );
@@ -651,15 +651,13 @@ export class GatewayState {
     );
   }
 
-  /** A Task's state and result, as a follow-up's reply is read. */
-  taskResult(connectionId: string, taskId: string): Promise<{ state: string; result: string }> {
-    return this.call(connectionId, (session) => coordination.taskResult(session.client, taskId));
+  /** A Run's state and result, as a follow-up's reply is read. */
+  runResult(connectionId: string, runId: string): Promise<{ state: string; result: string }> {
+    return this.call(connectionId, (session) => coordination.runResult(session.client, runId));
   }
 
-  steerTask(connectionId: string, taskId: string, text: string) {
-    return this.call(connectionId, (session) =>
-      coordination.steerTask(session.client, taskId, text),
-    );
+  steerRun(connectionId: string, runId: string, text: string) {
+    return this.call(connectionId, (session) => coordination.steerRun(session.client, runId, text));
   }
 
   /** The inbox items an operator decides. */
@@ -673,16 +671,16 @@ export class GatewayState {
     );
   }
 
-  answerQuestion(connectionId: string, taskId: string, text: string): Promise<{ taskId: string }> {
+  answerQuestion(connectionId: string, runId: string, text: string): Promise<{ runId: string }> {
     return this.call(connectionId, (session) =>
-      coordination.answerQuestion(session.client, taskId, text),
+      coordination.answerQuestion(session.client, runId, text),
     );
   }
 
   /** Decides about an uncertain turn from `app`, such as `desktop app`; see `resolveAttempt`. */
   resolveAttempt(
     connectionId: string,
-    taskId: string,
+    runId: string,
     attemptId: string,
     decision: AttemptDecisionName,
     app: string,
@@ -690,7 +688,7 @@ export class GatewayState {
     return this.call(connectionId, async (session) =>
       coordination.resolveAttempt(
         session.client,
-        taskId,
+        runId,
         attemptId,
         decision,
         app,
@@ -732,25 +730,25 @@ export class GatewayState {
     return this.call(connectionId, (session) => coordination.workBranch(session.client, work));
   }
 
-  /** The commands and tools a Task ran. */
-  taskActivity(connectionId: string, taskId: string): Promise<string[]> {
-    return this.call(connectionId, (session) => coordination.taskActivity(session.client, taskId));
+  /** The commands and tools a Run ran. */
+  runActivity(connectionId: string, runId: string): Promise<string[]> {
+    return this.call(connectionId, (session) => coordination.runActivity(session.client, runId));
   }
 
-  // Task files
+  // Run files
 
   /**
-   * Asks the Control Plane where the Task's files are, presenting this machine's identifier,
+   * Asks the Control Plane where the Run's files are, presenting this machine's identifier,
    * and remembers a local root for listing and reading.
    */
-  locateTaskFiles(connectionId: string, taskId: string): Promise<TaskFilesPlace> {
+  locateRunFiles(connectionId: string, runId: string): Promise<RunFilesPlace> {
     return this.call(connectionId, async (session) => {
       const machineId = await this.options
         .discoverLocal()
         .then((local) => local.machineId ?? "")
         .catch(() => "");
-      const located = await rpc(() => session.client.taskFiles.locate({ taskId, machineId }, CALL));
-      return place(connectionId, taskId, located.locations[0]);
+      const located = await rpc(() => session.client.runFiles.locate({ runId, machineId }, CALL));
+      return place(connectionId, runId, located.locations[0]);
     });
   }
 

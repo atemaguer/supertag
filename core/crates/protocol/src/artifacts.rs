@@ -70,12 +70,12 @@ pub fn validate_capture_manifest(
         ));
     }
     validate_paths(input.files.iter().map(|file| file.path.as_str()))?;
-    if input.managed_task_output && input.declared_task_output {
+    if input.managed_run_output && input.declared_run_output {
         return Err(Status::invalid_argument(
             "artifact output modes are mutually exclusive",
         ));
     }
-    if let Some(attempt_id) = attempt_id.filter(|_| input.managed_task_output) {
+    if let Some(attempt_id) = attempt_id.filter(|_| input.managed_run_output) {
         let prefix = format!("{}/", managed_output_directory(attempt_id));
         if input
             .files
@@ -89,7 +89,7 @@ pub fn validate_capture_manifest(
     }
     let mut total = 0;
     for file in &input.files {
-        crate::git_outputs::validate_file(file, &input.files, input.declared_task_output)?;
+        crate::git_outputs::validate_file(file, &input.files, input.declared_run_output)?;
         let blob = file
             .blob
             .as_ref()
@@ -249,8 +249,8 @@ mod tests {
                 })
                 .collect(),
             native_session_id: Some("native-session".into()),
-            managed_task_output: false,
-            declared_task_output: false,
+            managed_run_output: false,
+            declared_run_output: false,
             source_storage_id: None,
         }
     }

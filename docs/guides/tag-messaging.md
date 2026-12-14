@@ -173,17 +173,17 @@ never count.
 
 | Limit | Default | Team manifest field |
 | --- | --- | --- |
-| Wakes between two Tags for one originating Task, both directions | 3 | `spec.wakeLimits.mutualPerTask` |
+| Wakes between two Tags for one originating Run, both directions | 3 | `spec.wakeLimits.mutualPerRun` |
 | Wakes of one Tag by other Tags per hour | 20 | `spec.wakeLimits.perTagPerHour` |
 | Wakes by one Project's Tags per hour | 60 | `spec.wakeLimits.perProjectPerHour` |
 
-The originating Task is the turn that started the chain: an inbox turn continues the chain of the
+The originating Run is the turn that started the chain: an inbox turn continues the chain of the
 messages it was given. Hours are fixed clock hours.
 
 Over a limit, SuperTag stores the message and drops nothing:
 
 - The message is delivered late: when the hour ends. For the limit between two Tags, it comes
-  when the originating Task ends, or an hour later at most. The turn says why it waited.
+  when the originating Run ends, or an hour later at most. The turn says why it waited.
 - The sender's `send_message` result says why in `wake_deferred`, for example `Tag reviewer was
   already woken 20 times this hour by other Tags; Tag reviewer gets this message when the limit
   resets, within the hour.`
@@ -201,7 +201,7 @@ supertag get message --mailbox backend
 ```
 
 Each message shows its sender, its text, and its `state`: `TAG_MESSAGE_STATE_PENDING` until the
-inbox takes it, then `TAG_MESSAGE_STATE_HANDLED` with the `task_id` of the turn that took it, or
+inbox takes it, then `TAG_MESSAGE_STATE_HANDLED` with the `run_id` of the turn that took it, or
 `TAG_MESSAGE_STATE_FAILED`. A page holds at most 16 messages, newest first; pass the returned
 `next_cursor` as `--cursor` for older ones. The same command with `--mailbox support` shows the
 reply.

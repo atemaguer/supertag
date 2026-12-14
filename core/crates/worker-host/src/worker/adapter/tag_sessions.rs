@@ -27,7 +27,7 @@ use crate::traces::{Catalog, Place, read};
 /// Control Plane, under the reading Attempt's lease.
 struct ReaderCatalog {
     bridge: Bridge,
-    task_id: String,
+    run_id: String,
     attempt_id: String,
     /// What the Control Plane already returned for the first part.
     first: StoredTraceObject,
@@ -57,7 +57,7 @@ impl Catalog for ReaderCatalog {
             return Ok(self.first.clone());
         }
         self.bridge
-            .find_trace(&self.task_id, &self.attempt_id, part)
+            .find_trace(&self.run_id, &self.attempt_id, part)
             .await?
             .normalized
             .ok_or_else(|| Status::not_found("the trace has no such object to read"))
@@ -89,12 +89,12 @@ impl Bridge {
 
     async fn find_trace(
         &self,
-        task_id: &str,
+        run_id: &str,
         attempt_id: &str,
         part: u32,
     ) -> Result<supertag_protocol::v2::FindTagTraceResponse, Status> {
         let input = FindTagTraceRequest {
-            task_id: task_id.to_owned(),
+            run_id: run_id.to_owned(),
             attempt_id: attempt_id.to_owned(),
             part,
         };
@@ -108,7 +108,7 @@ impl Bridge {
 }
 
 // Reads are repeated freely across a Control Plane partition within authority. A creation is
-// one per Task and the Control Plane replays it, so it is repeated the same way.
+// one per Run and the Control Plane replays it, so it is repeated the same way.
 #[tonic::async_trait]
 impl HarnessTagSessions for Bridge {
     async fn list_sessions(
@@ -248,9 +248,7 @@ impl HarnessTagSessions for Bridge {
                 )));
             }
         };
-        let found = self
-            .find_trace(&input.task_id, &input.attempt_id, 0)
-            .await?;
+        let found = self.find_trace(&input.run_id, &input.attempt_id, 0).await?;
         let trace = found.trace.unwrap_or_default();
         let mut response = ReadTagTraceResponse {
             session_id: found.session_id,
@@ -276,7 +274,7 @@ impl HarnessTagSessions for Bridge {
         let store = crate::traces::open(
             Box::new(ReaderCatalog {
                 bridge: self.clone(),
-                task_id: input.task_id.clone(),
+                run_id: input.run_id.clone(),
                 attempt_id: trace.attempt_id.clone(),
                 first,
             }),

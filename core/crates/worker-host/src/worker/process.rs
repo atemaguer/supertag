@@ -1,5 +1,5 @@
 //! The Worker process: it reads its `Assign` from the channel its Worklet passed it, runs that one
-//! Task Attempt, hands the outcome over, and exits. It holds the Attempt credential and the
+//! Attempt, hands the outcome over, and exits. It holds the Attempt credential and the
 //! secrets its Attempt may use, never the host credential.
 
 use std::{

@@ -25,13 +25,13 @@ async fn invite(store: &Store, name: &str) {
         .unwrap();
 }
 
-/// Runs a Task of Alice's Tag that asks to post to its Workstream, and returns the pending
+/// Runs a Run of Alice's Tag that asks to post to its Workstream, and returns the pending
 /// approval.
 async fn request(store: &Store, host: &HostAuthority, session: &str) -> Approval {
-    let task = store
-        .submit_task(
+    let run = store
+        .submit_run(
             OPERATOR,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 tag_id: "alice".into(),
                 session_id: session.into(),
                 operation_id: session.into(),
@@ -42,21 +42,21 @@ async fn request(store: &Store, host: &HostAuthority, session: &str) -> Approval
         .await
         .unwrap();
     let claimed = store
-        .claim_task(host, &Uuid::new_v4().to_string())
+        .claim_run(host, &Uuid::new_v4().to_string())
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(claimed.task.unwrap().task_id, task.task_id);
+    assert_eq!(claimed.run.unwrap().run_id, run.run_id);
     let attempt = InspectAttemptRequest {
-        task_id: task.task_id.clone(),
+        run_id: run.run_id.clone(),
         attempt_id: claimed.attempt_id,
         lease_token: claimed.lease_token,
     };
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },

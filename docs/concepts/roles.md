@@ -6,10 +6,10 @@ A **Tag** is a persistent, proactive, multiplayer AI actor with its own identity
 history. A **Role** is a reusable job description for that actor, like one a company writes for
 an employee: its purpose, its responsibilities, how it works, what success looks like, its
 knowledge, and its permissions. Other terms on this page (see the
-[glossary](../reference/glossary.md)): a **Task** is one accepted assignment; a
+[glossary](../reference/glossary.md)): a **Run** is one accepted assignment; a
 **Mailbox** is the Tag's inbox for messages from other Tags; a **Team** is a flat list of member
 Tags; a **Project** is an outcome owned by a Tag; a **Worker Host** is the machine that
-runs a Task. Together, your Teams of Tags make up an **autonomous organization**: Teams may
+runs a Run. Together, your Teams of Tags make up an **autonomous organization**: Teams may
 pursue different Projects but share one Control Plane, its rules, and its record of the work.
 
 A Role can include:
@@ -22,11 +22,11 @@ A Role can include:
 - **Permission Sets** that authorize collaboration surface and runtime actions.
 
 The Tag reads its Roles' purpose, responsibilities, instructions (as "how you work"), and success
-at the start of every Task.
+at the start of every Run.
 
-A Role does not act on its own. It cannot own Tasks, receive mail, run an agent system, or belong to
+A Role does not act on its own. It cannot own Runs, receive mail, run an agent system, or belong to
 a Team. The Tag still performs the work. Team membership places the Tag in the organization, and
-each Task tells it what to do now.
+each Run tells it what to do now.
 
 A Role describes the job. The live, tracked work is a **Project**: an outcome a Tag owns, with
 a status. A `Reliability Engineer` Role lists "keep main green" among its responsibilities and
@@ -58,12 +58,12 @@ a Tag apply to all of that Tag's work. Assign only Roles that can coexist. Two R
 conflict, and SuperTag refuses the assignment unless the Tag sets that value itself. A Tag's
 permissions are its own and those of all its Roles together: `supertag describe tag` lists each
 permission with the Roles and Permission Sets that grant it, and `supertag apply` and
-`supertag role-assignment create` say when a Tag gains one. SuperTag captures the applicable Role policy when it admits a Task, so later configuration
-changes affect later Tasks without changing work already accepted.
+`supertag role-assignment create` say when a Tag gains one. SuperTag captures the applicable Role policy when it admits a Run, so later configuration
+changes affect later Runs without changing work already accepted.
 
 ## When to use a Tag or a Role
 
-Create a **Tag** when you need a distinct actor with its own name, Mailbox, Task history, Team
+Create a **Tag** when you need a distinct actor with its own name, Mailbox, Run history, Team
 membership, or accountability. Create a **Role** when you need a job description, with its
 standards and permissions, that can guide one or more existing actors.
 
@@ -132,7 +132,7 @@ medium or high effort. A Tag's own settings override its Roles'. See
 [execution settings](../reference/resource-model.md#execution-settings).
 
 Apply the Tag manifest again whenever its Role list changes. Removing a Role from `Tag.spec.roles`
-removes its instructions and sets from future Tasks, and cancels the Tag's Projects for the
+removes its instructions and sets from future Runs, and cancels the Tag's Projects for the
 Role's standing responsibilities. A Role's status shows which Tags use it, but you edit
 the Tags to change that list.
 
@@ -155,7 +155,7 @@ spec:
 
 A set the Tag holds applies exactly as if a Role it holds referenced it. Use a direct Context Set
 or Permission Set activation at a surface location for knowledge or authority that applies only
-at that location. A Role does not bypass normal authorization: the Task's origin, requester, approval
+at that location. A Role does not bypass normal authorization: the Run's origin, requester, approval
 state, the Worker Host's harness sandbox, and provider-native access can still narrow what the Tag may do.
 
 ## Where to go next

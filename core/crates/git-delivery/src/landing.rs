@@ -5,7 +5,7 @@
 //! `merge` also merges the Session into the Workspace's target with a merge commit and pushes
 //! the target. `review` pushes the branch; the Control Plane's git delivery then opens or
 //! updates its draft pull request through the review adapter. A conflict is
-//! never resolved here: it is recorded, and the Control Plane gives the Session a follow-up Task.
+//! never resolved here: it is recorded, and the Control Plane gives the Session a follow-up Run.
 use std::{path::Path, sync::Arc, time::Duration};
 
 use anyhow::{Context, Result, ensure};
@@ -111,8 +111,8 @@ async fn is_ancestor(
 
 fn merge_message(landing: &WorkspaceLanding) -> String {
     let mut message = format!(
-        "Merge {} into {}\n\nSuperTag-Session: {}\nSuperTag-Task: {}\n",
-        landing.branch, landing.target, landing.session_id, landing.task_id
+        "Merge {} into {}\n\nSuperTag-Session: {}\nSuperTag-Run: {}\n",
+        landing.branch, landing.target, landing.session_id, landing.run_id
     );
     if !landing.co_author.is_empty() {
         message.push_str(&format!("Co-authored-by: {}\n", landing.co_author));

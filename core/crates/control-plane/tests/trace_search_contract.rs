@@ -26,7 +26,7 @@ async fn turn(
     tag: &str,
     harness: HarnessKind,
 ) -> InspectAttemptRequest {
-    let task = store
+    let run = store
         .send_message(
             OP,
             &SendMessageRequest {
@@ -38,12 +38,12 @@ async fn turn(
         )
         .await
         .unwrap()
-        .task
+        .run
         .unwrap();
     let assignment = store
-        .claim_task_waiting(
+        .claim_run_waiting(
             host,
-            &ClaimTaskRequest {
+            &ClaimRunRequest {
                 operation_id: Uuid::new_v4().to_string(),
                 harness_kind: harness.into(),
                 ..Default::default()
@@ -53,19 +53,19 @@ async fn turn(
         .await
         .unwrap()
         .expect("the host takes the turn at once");
-    assert_eq!(assignment.task.as_ref().unwrap().task_id, task.task_id);
+    assert_eq!(assignment.run.as_ref().unwrap().run_id, run.run_id);
     // The Control Plane says it keeps a search index, so the Worker sends entries.
     assert!(assignment.trace_store.unwrap().search_index);
     let attempt = InspectAttemptRequest {
-        task_id: task.task_id,
+        run_id: run.run_id,
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     };
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -95,10 +95,10 @@ async fn turn(
 
 async fn finish(store: &Store, host: &HostAuthority, attempt: &InspectAttemptRequest) {
     store
-        .finish_task(
+        .finish_run(
             host,
-            &FinishTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &FinishRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
                 result: "Done".into(),
@@ -146,9 +146,9 @@ async fn found(store: &Store, request: &SearchTracesRequest) -> Vec<(String, u32
         .collect()
 }
 
-async fn trace(store: &Store, attempt: &InspectAttemptRequest) -> TaskTrace {
+async fn trace(store: &Store, attempt: &InspectAttemptRequest) -> RunTrace {
     store
-        .get_task(&attempt.task_id)
+        .get_run(&attempt.run_id)
         .await
         .unwrap()
         .traces
@@ -231,13 +231,13 @@ async fn exercise(url: &str) {
     let [hit] = hits.as_slice() else {
         panic!("one hit: {hits:?}")
     };
-    let task = store.get_task(&first.task_id).await.unwrap();
+    let run = store.get_run(&first.run_id).await.unwrap();
     assert_eq!(
         *hit,
         TraceSearchHit {
             tag_id: "local".into(),
-            session_id: task.session_id.clone(),
-            task_id: first.task_id.clone(),
+            session_id: run.session_id.clone(),
+            run_id: first.run_id.clone(),
             attempt_id: first.attempt_id.clone(),
             trajectory_id: String::new(),
             step: 2,
@@ -557,7 +557,7 @@ async fn exercise(url: &str) {
         ),
         (
             SearchTracesRequest {
-                session_id: task.session_id.clone(),
+                session_id: run.session_id.clone(),
                 ..query("lease")
             },
             2,
@@ -684,7 +684,7 @@ async fn exercise(url: &str) {
     let deleted =
         sqlx::query("DELETE FROM supertag_v2_trace_steps WHERE tag_id=$1 AND session_id=$2")
             .bind("local")
-            .bind(&task.session_id)
+            .bind(&run.session_id)
             .execute(&pool)
             .await
             .unwrap();

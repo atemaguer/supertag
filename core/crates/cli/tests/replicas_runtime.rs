@@ -2,11 +2,11 @@
 //!
 //! Three shipped `supertag control-plane` processes start together on one empty PostgreSQL
 //! database, which is all they share, each with its own Gateway delivering operator
-//! notifications. Operators submit Tasks and create Projects through every replica, a Worker
+//! notifications. Operators submit Runs and create Projects through every replica, a Worker
 //! Host executes through one of them, every Gateway delivers operator notifications from the
 //! shared outbox, and a Watch stream follows each replica. Replicas are
 //! killed mid-operation and restarted. The lane asserts that no work is lost or repeated: each
-//! Task runs exactly once, each operator notification is delivered once, and every Watch stream
+//! Run executes exactly once, each operator notification is delivered once, and every Watch stream
 //! sees the same gap-free positions, resuming on another replica after its own is killed. With
 //! two replicas killed, the survivor runs the periodic maintenance pass that expires a stranded
 //! Attempt.
@@ -45,7 +45,7 @@ use supertag_protocol::{
     authenticated_request,
     negotiation::ProtocolChannel,
     v2::{
-        ListEventsRequest, PutTagRequest, SubmitTaskRequest, Task, TaskState, WatchEvent,
+        ListEventsRequest, PutTagRequest, Run, RunState, SubmitRunRequest, WatchEvent,
         WatchRequest, operator_client::OperatorClient,
         operator_events_client::OperatorEventsClient, watch_event::Update,
     },
@@ -450,8 +450,8 @@ async fn follow(
     }
 }
 
-fn submission(session: &str) -> SubmitTaskRequest {
-    SubmitTaskRequest {
+fn submission(session: &str) -> SubmitRunRequest {
+    SubmitRunRequest {
         output_policy: None,
         execution_limits: None,
         tag_id: TAG.into(),
@@ -463,26 +463,26 @@ fn submission(session: &str) -> SubmitTaskRequest {
 }
 
 /// Submits through `first`, then retries the same operation through `retry`: the retry
-/// must resolve to the Task the first replica accepted.
+/// must resolve to the Run the first replica accepted.
 async fn submit(
     endpoints: &[String],
     credentials: &Credentials,
     first: usize,
     retry: usize,
     session: String,
-) -> Result<Task> {
+) -> Result<Run> {
     let accepted = operator(&endpoints[first])
         .await?
-        .submit_task(credentials.request(submission(&session))?)
+        .submit_run(credentials.request(submission(&session))?)
         .await?
         .into_inner();
     let retried = operator(&endpoints[retry])
         .await?
-        .submit_task(credentials.request(submission(&session))?)
+        .submit_run(credentials.request(submission(&session))?)
         .await?
         .into_inner();
     ensure!(
-        retried.task_id == accepted.task_id,
+        retried.run_id == accepted.run_id,
         "replicas accepted one operation twice"
     );
     Ok(accepted)
@@ -492,7 +492,7 @@ async fn submit_all(
     endpoints: &[String],
     credentials: &Credentials,
     sessions: impl Iterator<Item = (usize, usize, String)>,
-) -> Result<Vec<Task>> {
+) -> Result<Vec<Run>> {
     let mut accepted = Vec::new();
     let mut pending = tokio::task::JoinSet::new();
     for (first, retry, session) in sessions {
@@ -504,8 +504,8 @@ async fn submit_all(
         };
         pending.spawn(async move { submit(&endpoints, &credentials, first, retry, session).await });
     }
-    while let Some(task) = pending.join_next().await {
-        accepted.push(task??);
+    while let Some(run) = pending.join_next().await {
+        accepted.push(run??);
     }
     Ok(accepted)
 }
@@ -516,8 +516,8 @@ async fn first_running(database: &str) -> Result<()> {
     let deadline = Instant::now() + WAIT;
     loop {
         let running: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_tasks WHERE state=$1")
-                .bind(TaskState::Running as i64)
+            sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_runs WHERE state=$1")
+                .bind(RunState::Running as i64)
                 .fetch_one(&mut connection)
                 .await?;
         if running > 0 {
@@ -528,10 +528,10 @@ async fn first_running(database: &str) -> Result<()> {
     }
 }
 
-async fn task_state(connection: &mut sqlx::AnyConnection, task_id: &str) -> Result<i64> {
+async fn run_state(connection: &mut sqlx::AnyConnection, run_id: &str) -> Result<i64> {
     Ok(
-        sqlx::query_scalar("SELECT state FROM supertag_v2_tasks WHERE task_id=$1")
-            .bind(task_id)
+        sqlx::query_scalar("SELECT state FROM supertag_v2_runs WHERE run_id=$1")
+            .bind(run_id)
             .fetch_one(connection)
             .await?,
     )
@@ -625,7 +625,7 @@ async fn exercise_replicas(database: &str, directory: &Path) -> Result<()> {
             .args(["create", project, "--owner", TAG, QUESTION]);
         cli(command, directory).await?;
     }
-    let mut tasks = submit_all(
+    let mut runs = submit_all(
         &endpoints,
         &credentials,
         (0..9).map(|n| (n % REPLICAS, (n + 1) % REPLICAS, format!("first-{n}"))),
@@ -651,7 +651,7 @@ async fn exercise_replicas(database: &str, directory: &Path) -> Result<()> {
     // Kill replica 1 while its Worker Host holds a running Attempt. Work continues through
     // the other replicas, then replica 1 restarts and its host carries on.
     replicas[1].control_plane.kill()?;
-    tasks.extend(
+    runs.extend(
         submit_all(
             &endpoints,
             &credentials,
@@ -672,7 +672,7 @@ async fn exercise_replicas(database: &str, directory: &Path) -> Result<()> {
     // Kill replica 2 while Attempts finish and notifications are claimed, then restart it.
     sleep(Duration::from_millis(300)).await;
     replicas[2].control_plane.kill()?;
-    tasks.extend(
+    runs.extend(
         submit_all(
             &endpoints,
             &credentials,
@@ -683,22 +683,22 @@ async fn exercise_replicas(database: &str, directory: &Path) -> Result<()> {
     sleep(Duration::from_millis(1_000)).await;
     restart(&mut replicas[2], &credentials, database, directory).await?;
 
-    // Every Task succeeds, through whichever replica observes it.
+    // Every Run succeeds, through whichever replica observes it.
     let mut connection = database::connect(database).await?;
     let deadline = Instant::now() + Duration::from_secs(120);
     let all = loop {
-        let rows = sqlx::query("SELECT task_id, state FROM supertag_v2_tasks")
+        let rows = sqlx::query("SELECT run_id, state FROM supertag_v2_runs")
             .fetch_all(&mut connection)
             .await?;
         let states: BTreeMap<String, i64> = rows
             .iter()
-            .map(|row| Ok((row.try_get("task_id")?, row.try_get("state")?)))
+            .map(|row| Ok((row.try_get("run_id")?, row.try_get("state")?)))
             .collect::<Result<_>>()?;
         let succeeded = states
             .values()
-            .all(|state| *state == TaskState::Succeeded as i64);
+            .all(|state| *state == RunState::Succeeded as i64);
         let delivered = webhook.bodies.lock().await.len() >= 2;
-        if succeeded && delivered && states.len() == tasks.len() + 2 {
+        if succeeded && delivered && states.len() == runs.len() + 2 {
             break states;
         }
         if let Some(status) = host.child.try_wait()? {
@@ -712,22 +712,22 @@ async fn exercise_replicas(database: &str, directory: &Path) -> Result<()> {
         );
         sleep(Duration::from_millis(100)).await;
     };
-    for task in &tasks {
-        ensure!(all.contains_key(&task.task_id), "a submitted Task was lost");
+    for run in &runs {
+        ensure!(all.contains_key(&run.run_id), "a submitted Run was lost");
     }
 
-    // No Attempt ran twice: one adapter launch per Task, and each Task recorded its events once.
+    // No Attempt ran twice: one adapter launch per Run, and each Run recorded its events once.
     let launched = std::fs::read_to_string(&launches)?.lines().count();
     ensure!(
         launched == all.len(),
-        "{launched} adapter launches for {} Tasks",
+        "{launched} adapter launches for {} Runs",
         all.len()
     );
-    for (index, task_id) in all.keys().enumerate() {
+    for (index, run_id) in all.keys().enumerate() {
         let mut client = operator(&endpoints[index % REPLICAS]).await?;
         let events = client
             .list_events(credentials.request(ListEventsRequest {
-                task_id: task_id.clone(),
+                run_id: run_id.clone(),
                 after_sequence: 0,
                 limit: 100,
             })?)
@@ -738,7 +738,7 @@ async fn exercise_replicas(database: &str, directory: &Path) -> Result<()> {
         let expected: Vec<u64> = (1..=sequences.len() as u64).collect();
         ensure!(
             !sequences.is_empty() && sequences == expected,
-            "{task_id} events {sequences:?}"
+            "{run_id} events {sequences:?}"
         );
     }
 
@@ -816,12 +816,12 @@ async fn exercise_replicas(database: &str, directory: &Path) -> Result<()> {
     let stranded = submit(&endpoints, &credentials, 0, 2, "stranded".into()).await?;
     let deadline = Instant::now() + WAIT;
     // The Attempt runs once its adapter launched.
-    while task_state(&mut connection, &stranded.task_id).await? != TaskState::Running as i64
+    while run_state(&mut connection, &stranded.run_id).await? != RunState::Running as i64
         || std::fs::read_to_string(&launches)?.lines().count() <= all.len()
     {
         ensure!(
             Instant::now() < deadline,
-            "the stranded Task never ran: {}",
+            "the stranded Run never ran: {}",
             stranding.logs()
         );
         sleep(Duration::from_millis(50)).await;
@@ -830,7 +830,7 @@ async fn exercise_replicas(database: &str, directory: &Path) -> Result<()> {
     replicas[0].control_plane.kill()?;
     replicas[1].control_plane.kill()?;
     let deadline = Instant::now() + Duration::from_secs(90);
-    while task_state(&mut connection, &stranded.task_id).await? != TaskState::Uncertain as i64 {
+    while run_state(&mut connection, &stranded.run_id).await? != RunState::Uncertain as i64 {
         ensure!(
             Instant::now() < deadline,
             "no surviving replica expired the stranded Attempt: {}",
@@ -841,7 +841,7 @@ async fn exercise_replicas(database: &str, directory: &Path) -> Result<()> {
     let launched = std::fs::read_to_string(&launches)?.lines().count();
     ensure!(
         launched == all.len() + 1,
-        "{launched} adapter launches for {} Tasks",
+        "{launched} adapter launches for {} Runs",
         all.len() + 1
     );
     // Release the killed host's orphaned adapter.

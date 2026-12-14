@@ -1,4 +1,4 @@
-//! Laptop power facts that can stop Task Attempts, for the `supertag ps` warning.
+//! Laptop power facts that can stop Attempts, for the `supertag ps` warning.
 use std::{path::Path, time::Duration};
 
 /// Power facts about a laptop. `None` wherever this is used means the machine is not a laptop
@@ -68,7 +68,7 @@ pub fn parse_linux(supplies: &[LinuxSupply], logind: &str) -> Option<LaptopPower
     })
 }
 
-/// The `supertag ps` warning for a laptop running Task Attempts, or `None` when none applies.
+/// The `supertag ps` warning for a laptop running Attempts, or `None` when none applies.
 pub fn warning(power: Option<LaptopPower>) -> Option<String> {
     let power = power?;
     let risks: Vec<&str> = [
@@ -80,7 +80,7 @@ pub fn warning(power: Option<LaptopPower>) -> Option<String> {
     .collect();
     (!risks.is_empty()).then(|| {
         format!(
-            "warning: Task Attempts are running, but {}. A long sleep can fail them; plug in and keep the lid open.",
+            "warning: Attempts are running, but {}. A long sleep can fail them; plug in and keep the lid open.",
             risks.join(" and ")
         )
     })
@@ -204,7 +204,7 @@ mod tests {
             }))
             .as_deref(),
             Some(
-                "warning: Task Attempts are running, but the laptop is on battery power and closing the lid will sleep it. A long sleep can fail them; plug in and keep the lid open."
+                "warning: Attempts are running, but the laptop is on battery power and closing the lid will sleep it. A long sleep can fail them; plug in and keep the lid open."
             )
         );
         assert!(

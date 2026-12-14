@@ -1,10 +1,10 @@
-//! The Task execution report's classifications, the host's cleanup failure reasons, and its
+//! The Run execution report's classifications, the host's cleanup failure reasons, and its
 //! operator-only failure detail.
 //!
-//! TypeScript parity: `taskExecutionLimitReport` and the `cleanup` and `cleanupFailure` fields of
-//! `taskExecutionPlacementReport` (`packages/control-plane/src/task-execution-report.ts`), computed
-//! only from durable records of the Task's current Attempt. The requested limits, the applied
-//! limits, placement, and usage are reported by their own `Task` fields and `supertag task usage`.
+//! TypeScript parity: `runExecutionLimitReport` and the `cleanup` and `cleanupFailure` fields of
+//! `runExecutionPlacementReport` (`packages/control-plane/src/run-execution-report.ts`), computed
+//! only from durable records of the Run's current Attempt. The requested limits, the applied
+//! limits, placement, and usage are reported by their own `Run` fields and `supertag run usage`.
 //!
 //! Differences: Rust hosts record no native subagent observations, so a positive native agent
 //! limit stays undetermined (a zero limit is the Codex guard that disables subagents, so it is
@@ -16,7 +16,7 @@ use supertag_protocol::{
     redaction::redact_text,
     v2::{
         AttemptCleanup, ExecutionLimitOutcome, ExecutionLimits, ExecutionThreshold,
-        ReportCleanupFailureRequest, Task, TaskExecutionReport, TaskState,
+        ReportCleanupFailureRequest, Run, RunExecutionReport, RunState,
     },
 };
 
@@ -31,33 +31,33 @@ pub(crate) const MAX_REASONS: usize = 8;
 pub(crate) const MAX_REASON_CHARS: usize = 160;
 
 impl Store {
-    /// The Task execution report of a Task's current Attempt, which `GetTask` adds to the Task,
+    /// The Run execution report of a Run's current Attempt, which `GetRun` adds to the Run,
     /// as `principal` may read it. The host's failure detail can name
     /// paths and native output, so only an operator reads it; a client, like a surface reply or
-    /// a conversation, gets the Task's fixed result alone. Its reads run together on the pool.
-    pub async fn task_execution_report(
+    /// a conversation, gets the Run's fixed result alone. Its reads run together on the pool.
+    pub async fn run_execution_report(
         &self,
-        task: &Task,
+        run: &Run,
         principal: &str,
-    ) -> Result<TaskExecutionReport> {
-        name("Task ID", &task.task_id)?;
-        let row = sqlx::query("SELECT * FROM supertag_v2_tasks WHERE task_id = $1")
-            .bind(&task.task_id)
+    ) -> Result<RunExecutionReport> {
+        name("Run ID", &run.run_id)?;
+        let row = sqlx::query("SELECT * FROM supertag_v2_runs WHERE run_id = $1")
+            .bind(&run.run_id)
             .fetch_optional(&self.pool)
             .await?
-            .ok_or_else(|| StoreError::NotFound("Task was not found".into()))?;
-        self.task_row_execution_report(&row, task, principal).await
+            .ok_or_else(|| StoreError::NotFound("Run was not found".into()))?;
+        self.run_row_execution_report(&row, run, principal).await
     }
 
-    /// [`Self::task_execution_report`] from the Task's row already read.
-    pub(crate) async fn task_row_execution_report(
+    /// [`Self::run_execution_report`] from the Run's row already read.
+    pub(crate) async fn run_row_execution_report(
         &self,
         row: &AnyRow,
-        task: &Task,
+        run: &Run,
         principal: &str,
-    ) -> Result<TaskExecutionReport> {
+    ) -> Result<RunExecutionReport> {
         let mut report =
-            report_for(Reader::Pool(&self.pool), row, task, self.execution_now_ms()).await?;
+            report_for(Reader::Pool(&self.pool), row, run, self.execution_now_ms()).await?;
         if !principal.starts_with("operator:") {
             report.failure_detail.clear();
         }
@@ -75,21 +75,21 @@ impl Store {
         let attempt = input
             .attempt
             .as_ref()
-            .ok_or_else(|| invalid("Task Attempt is required"))?;
+            .ok_or_else(|| invalid("Attempt is required"))?;
         if input.reasons.is_empty() || input.reasons.len() > MAX_REASONS {
             return Err(invalid("one to eight cleanup failure reasons are required"));
         }
         let reasons = checked_reasons(&input.reasons, "a cleanup failure reason")?;
-        name("Task ID", &attempt.task_id)?;
-        name("Task Attempt ID", &attempt.attempt_id)?;
+        name("Run ID", &attempt.run_id)?;
+        name("Attempt ID", &attempt.attempt_id)?;
         name("lease token", &attempt.lease_token)?;
         let (mut transaction, _) = self.write().await?;
         current_scope_in(&mut transaction, host).await?;
-        let row = sqlx::query("SELECT * FROM supertag_v2_tasks WHERE task_id = $1")
-            .bind(&attempt.task_id)
+        let row = sqlx::query("SELECT * FROM supertag_v2_runs WHERE run_id = $1")
+            .bind(&attempt.run_id)
             .fetch_optional(&mut *transaction)
             .await?
-            .ok_or_else(|| StoreError::NotFound("Task was not found".into()))?;
+            .ok_or_else(|| StoreError::NotFound("Run was not found".into()))?;
         // The claiming host, also a later incarnation of it that restarted on the same journal,
         // holding the Attempt's lease token.
         if row.try_get::<Option<String>, _>("attempt_id")?.as_deref()
@@ -109,17 +109,17 @@ impl Store {
         let state = row.try_get::<i64, _>("state")?;
         let pending = row.try_get::<i64, _>("cleanup_pending")? == 1;
         let unproven = row.try_get::<i64, _>("cleanup_observed")? == 0;
-        let open = state == TaskState::Running as i64
-            || state == TaskState::Uncertain as i64
-            || (state == TaskState::Cancelled as i64 && pending);
+        let open = state == RunState::Running as i64
+            || state == RunState::Uncertain as i64
+            || (state == RunState::Cancelled as i64 && pending);
         if !open || !unproven {
             return Err(StoreError::FailedPrecondition(
-                "Task Attempt cleanup is already settled".into(),
+                "Attempt cleanup is already settled".into(),
             ));
         }
-        sqlx::query("UPDATE supertag_v2_tasks SET cleanup_failure = $1 WHERE task_id = $2")
+        sqlx::query("UPDATE supertag_v2_runs SET cleanup_failure = $1 WHERE run_id = $2")
             .bind(serde_json::to_string(&reasons)?)
-            .bind(&attempt.task_id)
+            .bind(&attempt.run_id)
             .execute(&mut *transaction)
             .await?;
         transaction.commit().await?;
@@ -157,16 +157,16 @@ struct Observed {
     host_finished: bool,
 }
 
-/// The report for a Task row as `principal` may read it: the host's failure detail can name
+/// The report for a Run row as `principal` may read it: the host's failure detail can name
 /// paths and native output, so only an operator reads it.
 pub(crate) async fn report_in(
     connection: &mut AnyConnection,
     row: &AnyRow,
-    task: &Task,
+    run: &Run,
     now: i64,
     principal: &str,
-) -> Result<TaskExecutionReport> {
-    let mut report = report_for(Reader::Connection(connection), row, task, now).await?;
+) -> Result<RunExecutionReport> {
+    let mut report = report_for(Reader::Connection(connection), row, run, now).await?;
     if !principal.starts_with("operator:") {
         report.failure_detail.clear();
     }
@@ -187,14 +187,14 @@ const LATEST_TOKENS: &str =
 const COST: &str =
     "SELECT amount_minor, currency FROM supertag_v2_attempt_usage WHERE attempt_id=$1";
 
-/// The report for a Task row read by `GetTask`.
+/// The report for a Run row read by `GetRun`.
 async fn report_for(
     reader: Reader<'_>,
     row: &AnyRow,
-    task: &Task,
+    run: &Run,
     now: i64,
-) -> Result<TaskExecutionReport> {
-    let state = task.state();
+) -> Result<RunExecutionReport> {
+    let state = run.state();
     let pending = row.try_get::<i64, _>("cleanup_pending")? == 1;
     let observed_cleanup = row.try_get::<i64, _>("cleanup_observed")? == 1;
     let failure: Vec<String> = row
@@ -208,28 +208,28 @@ async fn report_for(
         .transpose()?
         .unwrap_or_default();
     let live = lease_is_live(row, now)?;
-    let Some(attempt_id) = task.attempt_id.as_deref() else {
-        return Ok(TaskExecutionReport {
-            limit_outcome: if limited(task) {
+    let Some(attempt_id) = run.attempt_id.as_deref() else {
+        return Ok(RunExecutionReport {
+            limit_outcome: if limited(run) {
                 ExecutionLimitOutcome::Pending
             } else {
                 ExecutionLimitOutcome::NotRequested
             } as i32,
             cleanup: AttemptCleanup::NotStarted as i32,
-            limits_applied: task.execution_limits.as_ref().is_none_or(empty),
-            complete: !limited(task),
+            limits_applied: run.execution_limits.as_ref().is_none_or(empty),
+            complete: !limited(run),
             ..Default::default()
         });
     };
-    let running = matches!(state, TaskState::Claimed | TaskState::Running);
+    let running = matches!(state, RunState::Claimed | RunState::Running);
     let cleanup = if !failure.is_empty() {
         AttemptCleanup::Unknown
     } else if observed_cleanup {
         AttemptCleanup::Confirmed
-    } else if running || (state == TaskState::Cancelled && pending && live) {
+    } else if running || (state == RunState::Cancelled && pending && live) {
         AttemptCleanup::Pending
-    } else if !pending && state != TaskState::Uncertain {
-        // StartTask was never accepted, so no native execution was authorized.
+    } else if !pending && state != RunState::Uncertain {
+        // StartRun was never accepted, so no native execution was authorized.
         AttemptCleanup::NotStarted
     } else {
         AttemptCleanup::Unknown
@@ -276,14 +276,14 @@ async fn report_for(
             && failure.is_empty()
             && matches!(
                 state,
-                TaskState::Succeeded | TaskState::Failed | TaskState::Cancelled
+                RunState::Succeeded | RunState::Failed | RunState::Cancelled
             )
             && resolved_by_operator
                 .as_deref()
                 .is_none_or(|principal| principal.starts_with("host:")),
     };
-    let terminal = !(running || (state == TaskState::Cancelled && pending && live));
-    let mut report = classify(task, &observed, terminal);
+    let terminal = !(running || (state == RunState::Cancelled && pending && live));
+    let mut report = classify(run, &observed, terminal);
     report.cleanup = cleanup as i32;
     report.cleanup_failure = failure;
     report.failure_detail = detail;
@@ -296,21 +296,21 @@ fn empty(limits: &ExecutionLimits) -> bool {
         && limits.max_native_agents.is_none()
 }
 
-fn limited(task: &Task) -> bool {
-    task.execution_limits
+fn limited(run: &Run) -> bool {
+    run.execution_limits
         .as_ref()
         .is_some_and(|limits| !empty(limits))
-        || task
+        || run
             .applied_execution_limits
             .as_ref()
             .and_then(|applied| applied.limits.as_ref())
             .is_some_and(|limits| !empty(limits))
 }
 
-/// TypeScript's `taskExecutionLimitReport` outcome, thresholds, and completeness.
-fn classify(task: &Task, observed: &Observed, terminal: bool) -> TaskExecutionReport {
-    let requested = task.execution_limits.clone().unwrap_or_default();
-    let applied = task
+/// TypeScript's `runExecutionLimitReport` outcome, thresholds, and completeness.
+fn classify(run: &Run, observed: &Observed, terminal: bool) -> RunExecutionReport {
+    let requested = run.execution_limits.clone().unwrap_or_default();
+    let applied = run
         .applied_execution_limits
         .as_ref()
         .and_then(|applied| applied.limits.clone());
@@ -389,7 +389,7 @@ fn classify(task: &Task, observed: &Observed, terminal: bool) -> TaskExecutionRe
         };
         threshold as i32
     };
-    TaskExecutionReport {
+    RunExecutionReport {
         limit_outcome: outcome as i32,
         max_reported_tokens: threshold(tokens),
         max_reported_cost: threshold(cost),
@@ -409,8 +409,8 @@ mod tests {
 
     use super::*;
 
-    fn task(requested: ExecutionLimits, applied: Option<ExecutionLimits>) -> Task {
-        Task {
+    fn run(requested: ExecutionLimits, applied: Option<ExecutionLimits>) -> Run {
+        Run {
             execution_limits: Some(requested),
             applied_execution_limits: applied.map(|limits| AppliedExecutionLimits {
                 limits: Some(limits),
@@ -435,19 +435,19 @@ mod tests {
         }
     }
 
-    fn outcome(report: &TaskExecutionReport) -> ExecutionLimitOutcome {
+    fn outcome(report: &RunExecutionReport) -> ExecutionLimitOutcome {
         report.limit_outcome()
     }
 
     #[test]
     fn classifies_thresholds_as_typescript_does() {
         // No limits: nothing to classify, and the report is complete.
-        let report = classify(&Task::default(), &observed(None, false), true);
+        let report = classify(&Run::default(), &observed(None, false), true);
         assert_eq!(outcome(&report), ExecutionLimitOutcome::NotRequested);
         assert!(report.complete && report.limits_applied && report.usage_complete.is_none());
 
         // Requested but not applied yet, while running: pending and undetermined.
-        let running = classify(&task(tokens(100), None), &observed(Some(10), false), false);
+        let running = classify(&run(tokens(100), None), &observed(Some(10), false), false);
         assert_eq!(outcome(&running), ExecutionLimitOutcome::Pending);
         assert_eq!(
             running.max_reported_tokens(),
@@ -457,7 +457,7 @@ mod tests {
 
         // Reaching the applied limit is decided at once, even while running.
         let reached = classify(
-            &task(tokens(100), Some(tokens(100))),
+            &run(tokens(100), Some(tokens(100))),
             &observed(Some(100), false),
             false,
         );
@@ -466,7 +466,7 @@ mod tests {
 
         // Ended below the limit with final usage: within limits and complete.
         let within = classify(
-            &task(tokens(100), Some(tokens(80))),
+            &run(tokens(100), Some(tokens(80))),
             &observed(Some(50), true),
             true,
         );
@@ -476,7 +476,7 @@ mod tests {
 
         // Ended without final usage (an uncertain or resolved Attempt): unknown.
         let unknown = classify(
-            &task(tokens(100), Some(tokens(100))),
+            &run(tokens(100), Some(tokens(100))),
             &observed(Some(50), false),
             true,
         );
@@ -485,7 +485,7 @@ mod tests {
 
         // An applied limit above the request is not applied completeness.
         let loose = classify(
-            &task(tokens(100), Some(tokens(200))),
+            &run(tokens(100), Some(tokens(200))),
             &observed(Some(50), true),
             true,
         );
@@ -504,10 +504,10 @@ mod tests {
         };
         let mut seen = observed(None, true);
         seen.cost = Some(("EUR".into(), 500));
-        let other = classify(&task(cost("USD", 100), Some(cost("USD", 100))), &seen, true);
+        let other = classify(&run(cost("USD", 100), Some(cost("USD", 100))), &seen, true);
         assert_eq!(other.max_reported_cost(), ExecutionThreshold::Undetermined);
         seen.cost = Some(("USD".into(), 100));
-        let reached = classify(&task(cost("USD", 100), Some(cost("USD", 100))), &seen, true);
+        let reached = classify(&run(cost("USD", 100), Some(cost("USD", 100))), &seen, true);
         assert_eq!(reached.max_reported_cost(), ExecutionThreshold::Reached);
 
         let agents = |limit: u64| ExecutionLimits {
@@ -515,14 +515,14 @@ mod tests {
             ..Default::default()
         };
         let disabled = classify(
-            &task(agents(0), Some(agents(0))),
+            &run(agents(0), Some(agents(0))),
             &observed(None, true),
             true,
         );
         assert_eq!(disabled.max_native_agents(), ExecutionThreshold::NotReached);
         assert_eq!(outcome(&disabled), ExecutionLimitOutcome::WithinLimits);
         let positive = classify(
-            &task(agents(2), Some(agents(2))),
+            &run(agents(2), Some(agents(2))),
             &observed(None, true),
             true,
         );

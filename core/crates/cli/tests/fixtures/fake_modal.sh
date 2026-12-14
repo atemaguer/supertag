@@ -35,8 +35,8 @@ app)
   if [ -e "$root/deployed" ]; then
     name=$(cat "$root/deployed")
     printf '[\n'
-    printf '  {"app_id": "ap-0", "description": "%s", "state": "stopped", "tasks": "0", "created_at": "2026-11-21 10:00 UTC", "stopped_at": "2026-11-21 11:00 UTC"},\n' "$name"
-    printf '  {"app_id": "ap-1", "description": "%s", "state": "deployed", "tasks": "1", "created_at": "2026-11-22 10:00 UTC", "stopped_at": null}\n' "$name"
+    printf '  {"app_id": "ap-0", "description": "%s", "state": "stopped", "runs": "0", "created_at": "2026-11-21 10:00 UTC", "stopped_at": "2026-11-21 11:00 UTC"},\n' "$name"
+    printf '  {"app_id": "ap-1", "description": "%s", "state": "deployed", "runs": "1", "created_at": "2026-11-22 10:00 UTC", "stopped_at": null}\n' "$name"
     printf ']\n'
   else
     printf '[]\n'

@@ -125,7 +125,7 @@ pub async fn metrics(connection: Connection, args: MetricsArgs) -> Result<()> {
 
 fn metrics_json(snapshot: &MetricSnapshot) -> Value {
     let resources = snapshot.resources.unwrap_or_default();
-    let tasks = snapshot.tasks.unwrap_or_default();
+    let runs = snapshot.runs.unwrap_or_default();
     let usage = snapshot.usage.clone().unwrap_or_default();
     let scheduling = snapshot.scheduling.clone().unwrap_or_default();
     let mailbox = snapshot.mailbox.unwrap_or_default();
@@ -140,15 +140,15 @@ fn metrics_json(snapshot: &MetricSnapshot) -> Value {
         "permission_sets": resources.permission_sets,
         "context_sets": resources.context_sets,
         "sessions": resources.sessions,
-        "tasks": {
-            "total": tasks.total,
-            "queued": tasks.queued,
-            "claimed": tasks.claimed,
-            "running": tasks.running,
-            "uncertain": tasks.uncertain,
-            "succeeded": tasks.succeeded,
-            "failed": tasks.failed,
-            "cancelled": tasks.cancelled,
+        "runs": {
+            "total": runs.total,
+            "queued": runs.queued,
+            "claimed": runs.claimed,
+            "running": runs.running,
+            "uncertain": runs.uncertain,
+            "succeeded": runs.succeeded,
+            "failed": runs.failed,
+            "cancelled": runs.cancelled,
         },
         "usage": {
             "attempts": usage.attempts,
@@ -178,7 +178,7 @@ fn metrics_json(snapshot: &MetricSnapshot) -> Value {
             "oldest_queued_age_seconds": scheduling
                 .oldest_queued_at_ms
                 .map(|at| age_seconds(snapshot.captured_at_ms, at)),
-            "placed_tasks": scheduling.placed_tasks,
+            "placed_runs": scheduling.placed_runs,
             "average_queue_wait_ms": scheduling.average_queue_wait_ms,
             "maximum_queue_wait_ms": scheduling.maximum_queue_wait_ms,
             "started_attempts": scheduling.started_attempts,
@@ -307,7 +307,7 @@ fn phase_text(name: &str, phase: Option<&MetricPhase>) -> Option<String> {
 
 fn metrics_text(snapshot: &MetricSnapshot) -> String {
     let resources = snapshot.resources.unwrap_or_default();
-    let tasks = snapshot.tasks.unwrap_or_default();
+    let runs = snapshot.runs.unwrap_or_default();
     let usage = snapshot.usage.clone().unwrap_or_default();
     let scheduling = snapshot.scheduling.clone().unwrap_or_default();
     let mailbox = snapshot.mailbox.unwrap_or_default();
@@ -320,12 +320,12 @@ fn metrics_text(snapshot: &MetricSnapshot) -> String {
         .collect::<Vec<_>>();
     format!(
         "Tags {}, Sessions {}, Roles {}, Role assignments {}, Surface Accounts {}, Permission Sets {}, Context Sets {}\n\
-         Tasks {}: {} queued, {} claimed, {} running, {} uncertain, {} succeeded, {} failed, {} cancelled\n\
+         Runs {}: {} queued, {} claimed, {} running, {} uncertain, {} succeeded, {} failed, {} cancelled\n\
          Attempts {}: tokens {}, cost {}\n\
          Worker Hosts {}: {} active of {} slots\n\
          Queue: {} placed, waited {} on average and {} at most before a claim; started {} on average and {} at most after it{}\n\
          {}\
-         Recovery: {} Attempts await a decision, {} cancelled Attempts await cleanup; {} resolved as failed, {} retried; {} Sessions wait behind an unfinished Task; {} live inputs have an unknown delivery\n\
+         Recovery: {} Attempts await a decision, {} cancelled Attempts await cleanup; {} resolved as failed, {} retried; {} Sessions wait behind an unfinished Run; {} live inputs have an unknown delivery\n\
          Mailbox backlog {}, reply backlog {}, failed replies {}\n",
         resources.tags,
         resources.sessions,
@@ -334,14 +334,14 @@ fn metrics_text(snapshot: &MetricSnapshot) -> String {
         resources.surface_accounts,
         resources.permission_sets,
         resources.context_sets,
-        tasks.total,
-        tasks.queued,
-        tasks.claimed,
-        tasks.running,
-        tasks.uncertain,
-        tasks.succeeded,
-        tasks.failed,
-        tasks.cancelled,
+        runs.total,
+        runs.queued,
+        runs.claimed,
+        runs.running,
+        runs.uncertain,
+        runs.succeeded,
+        runs.failed,
+        runs.cancelled,
         usage.attempts,
         usage
             .reported_tokens
@@ -362,7 +362,7 @@ fn metrics_text(snapshot: &MetricSnapshot) -> String {
             .iter()
             .map(|host| u64::from(host.capacity))
             .sum::<u64>(),
-        scheduling.placed_tasks,
+        scheduling.placed_runs,
         wait(scheduling.average_queue_wait_ms),
         wait(scheduling.maximum_queue_wait_ms),
         wait(scheduling.average_start_wait_ms),
@@ -371,7 +371,7 @@ fn metrics_text(snapshot: &MetricSnapshot) -> String {
             .oldest_queued_at_ms
             .and_then(|at| Some((Timestamp::from_millis(at)?, at)))
             .map_or_else(String::new, |(at, ms)| format!(
-                "; oldest queued Task accepted {at}, {} ago",
+                "; oldest queued Run accepted {at}, {} ago",
                 wait(age_seconds(snapshot.captured_at_ms, ms) * 1_000)
             )),
         {
@@ -461,7 +461,7 @@ fn spend_totals_json(group: &SpendGroup) -> Value {
 /// and then, when a Team under it has any, the totals of both together.
 fn spend_text(report: &SpendReport) -> String {
     if report.groups.is_empty() {
-        return "No Task Attempts.\n".into();
+        return "No Attempts.\n".into();
     }
     let project = report.by() == SpendGrouping::Project;
     // In the Team grouping a Team follows the one it is under, so its depth is known by then.
@@ -715,8 +715,8 @@ fn scalar(value: &Value) -> String {
 pub enum WatchKindArg {
     #[value(alias = "tags")]
     Tag,
-    #[value(alias = "tasks")]
-    Task,
+    #[value(alias = "runs")]
+    Run,
     #[value(alias = "conversation-messages")]
     ConversationMessage,
     #[value(alias = "projects")]
@@ -745,7 +745,7 @@ impl WatchKindArg {
     fn notices(self) -> Option<WatchKind> {
         Some(match self {
             WatchKindArg::Tag => WatchKind::Tag,
-            WatchKindArg::Task => WatchKind::Task,
+            WatchKindArg::Run => WatchKind::Run,
             WatchKindArg::ConversationMessage => WatchKind::ConversationMessage,
             WatchKindArg::Project => WatchKind::Project,
             WatchKindArg::Team => WatchKind::Team,
@@ -978,7 +978,7 @@ pub async fn watch(connection: Connection, args: WatchArgs) -> Result<()> {
 fn kind_name(kind: WatchKind) -> &'static str {
     match kind {
         WatchKind::Tag => "tag",
-        WatchKind::Task => "task",
+        WatchKind::Run => "run",
         WatchKind::ConversationMessage => "conversation-message",
         WatchKind::Project => "project",
         WatchKind::Team => "team",
@@ -1115,7 +1115,7 @@ mod tests {
             "launch | 3 Attempt(s) | cost $1,234.56; 1 estimated-cost Attempt(s); 2 unknown-cost Attempt(s): unpriced: no reported or estimated cost for mystery in 1; tokens recorded; no cost reported in 1 | tokens 40; 1 unknown-token Attempt(s) | budget $50.00\n\
              unassigned | 1 Attempt(s) | cost unknown; 1 unknown-cost Attempt(s): no cost reported in 1 | tokens unknown; 1 unknown-token Attempt(s) | budget none\n"
         );
-        assert_eq!(spend_text(&SpendReport::default()), "No Task Attempts.\n");
+        assert_eq!(spend_text(&SpendReport::default()), "No Attempts.\n");
     }
 
     #[test]

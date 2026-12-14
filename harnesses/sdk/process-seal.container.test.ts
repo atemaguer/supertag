@@ -65,7 +65,7 @@ function processes(id: string): string[] {
 }
 
 it.skipIf(!available)(
-  "stops every process a Task left, then runs Capture in the same process",
+  "stops every process a Run left, then runs Capture in the same process",
   () => {
     const id = start();
     const recorded = record(id);
@@ -122,11 +122,11 @@ it.skipIf(!available)(
 );
 
 it.skipIf(!available)(
-  "is a reliability property, not a boundary, where the Task is root: it can replace the interpreter",
+  "is a reliability property, not a boundary, where the Run is root: it can replace the interpreter",
   () => {
     const id = start();
     const recorded = record(id);
-    // A root Task swaps the recorded interpreter for one that only claims to seal.
+    // A root Run swaps the recorded interpreter for one that only claims to seal.
     exec(id, [
       "sh",
       "-c",

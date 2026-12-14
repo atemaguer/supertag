@@ -124,7 +124,7 @@ message TriggerDelivery {
   // The event's dedupe ID, when the Trigger names one and the event carries it.
   optional string dedupe_id = 5;
   // The turn it queued.
-  optional string task_id = 6;
+  optional string run_id = 6;
   uint32 body_bytes = 7;
   // TRIGGER_DELIVERY_OUTCOME_REFUSED: why, such as `Project launch is completed`.
   string reason = 8;

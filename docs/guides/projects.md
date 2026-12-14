@@ -2,8 +2,8 @@
 
 A **Tag** is a persistent, proactive, multiplayer AI actor with its own identity, responsibilities, permissions, and work history. A
 **Project** is an outcome owned by a Tag, with a budget, a deadline, and a status. A **Session**
-is one Tag's thread of **Tasks**, and a Task is one turn of a Session; a **Task Attempt** is one
-execution of a Task. The **Control Plane** is the
+is one Tag's thread of **Runs**, and a Run is one turn of a Session; an **Attempt** is one
+execution of a Run. The **Control Plane** is the
 SuperTag service that stores and runs this work. See the [glossary](../reference/glossary.md) for
 other terms.
 
@@ -81,7 +81,7 @@ supertag project create usage-billing \
 ```
 
 The command prints the Project as JSON, including its `session_id` and the
-`starting_task_id` of the owner's first turn.
+`starting_run_id` of the owner's first turn.
 
 Creating the Project starts it: the owner takes its first turn at once, in the Project's own
 conversation. Running the same command again is refused, because the ID already exists. To retry
@@ -164,7 +164,7 @@ already under way keeps the instructions it started with.
 
 ### A Workspace of its own
 
-A **Workspace** is a named repository that Tasks work in. A Project works in its owner Tag's
+A **Workspace** is a named repository that Runs work in. A Project works in its owner Tag's
 Workspace. To do the work in another repository without moving the Tag, name a Workspace when you
 create the Project:
 
@@ -210,9 +210,9 @@ not on its machine. See [Project context](../reference/coordination.md#project-c
 
 Creation refuses an unknown owner Tag and an ID that already exists. Unless the Project names a
 Workspace, it does not check whether a Worker Host can run the owner's turns: the first turn is
-accepted and waits until one can. If nothing starts, find the waiting Task under **Work** in
-`supertag describe project ID`, then run `supertag describe task TASK_ID` or
-`supertag placement explain TASK_ID` to see why each bound Worker Host cannot take it. See the
+accepted and waits until one can. If nothing starts, find the waiting Run under **Work** in
+`supertag describe project ID`, then run `supertag describe run RUN_ID` or
+`supertag placement explain RUN_ID` to see why each bound Worker Host cannot take it. See the
 [creation rules](../reference/coordination.md#creating-a-project).
 
 ## 2. Create it from a collaboration thread instead
@@ -261,11 +261,11 @@ beneath it, grouped by where each stands, with the first line of its summary:
 ```text
 Work: 3 Sessions
   Waiting on a person:
-    Project conversation (lead): waits on an operator to answer "Which plans should the first invoice run cover?" (2 Tasks, latest Task 3a7d1f92-5c08-4b21-ae6f-1d94c2b70e35)
+    Project conversation (lead): waits on an operator to answer "Which plans should the first invoice run cover?" (2 Runs, latest Run 3a7d1f92-5c08-4b21-ae6f-1d94c2b70e35)
   Working:
-    Add the usage tables (lead): running (1 Task, latest Task 9ab3…)
+    Add the usage tables (lead): running (1 Run, latest Run 9ab3…)
   Landed:
-    Meter API calls per customer (lead): merged into main (1 Task, latest Task 2f1c…)
+    Meter API calls per customer (lead): merged into main (1 Run, latest Run 2f1c…)
       Counts calls per customer per hour, with a backfill.
 ```
 
@@ -299,7 +299,7 @@ in the Project's conversation. See [Request a commit review](tag-messaging.md#re
 ## 4. Answer a question
 
 When the owner needs a decision, it asks and ends its turn. Answer it with
-`supertag question answer TASK_ID TEXT`; `supertag get inbox-item` lists the questions. The answer is the owner's
+`supertag question answer RUN_ID TEXT`; `supertag get inbox-item` lists the questions. The answer is the owner's
 next turn. You can also answer in the Project's home thread. See
 [Respond to a Project](project-decisions.md).
 
@@ -387,7 +387,7 @@ supertag project pause usage-billing
 While a Project is paused:
 
 - no turn starts in the Project's conversation or in any Session beneath it;
-- Task Attempts that are already running finish and record their results;
+- Attempts that are already running finish and record their results;
 - messages, reports, and notices wait, so nothing is lost;
 - `supertag describe project` lists the pause under **Needs you** with the resume command.
 
@@ -411,7 +411,7 @@ Cancel a Project when the outcome no longer matters. Only an operator can cancel
 supertag project cancel usage-billing --reason "Billing moved to next quarter"
 ```
 
-Cancellation is final. SuperTag cancels every open Task of the Project, so running Task Attempts
+Cancellation is final. SuperTag cancels every open Run of the Project, so running Attempts
 stop, and records your reason on the Project.
 
 Cancel takes no revision. Repeating it is harmless. A completed Project cannot be cancelled,
@@ -427,8 +427,8 @@ reason.
 - **A status update reports a conflict.** Someone changed the same field while you were updating
   it. Reload the Project before deciding whether to retry.
 - **The first turn stays queued.** No Worker Host can take it yet. Run
-  `supertag placement explain TASK_ID` with the Task that `supertag describe project ID` lists
-  under **Work**; it names each bound host and why it cannot take the Task.
+  `supertag placement explain RUN_ID` with the Run that `supertag describe project ID` lists
+  under **Work**; it names each bound host and why it cannot take the Run.
 - **The Project is `blocked`.** Its turns ended twice with nothing running and nothing asked.
   Review its last turn with `supertag describe project ID`, then send its owner a direction as a
   turn in the Project's Session.
@@ -440,8 +440,8 @@ reason.
   not come. Read the Tag's inbox Session with `supertag get session inbox:TAG`; the inbox may be
   waiting on another Tag.
 - **Work stopped before the deadline or budget should have been reached.** Reported spend counts
-  only what each **harness** (the coding agent that runs a Task, such as Claude Code or Codex)
-  reports; unpriced Task Attempts are listed on the budget line.
+  only what each **harness** (the coding agent that runs a Run, such as Claude Code or Codex)
+  reports; unpriced Attempts are listed on the budget line.
 
 ## Next
 

@@ -10,7 +10,7 @@ const LOCAL_PROTOCOL: &str = "local-gateway.v2";
 /// the state directory now, so a token `supertag up` replaced is never stale. Only a pipe
 /// receives it: the token is never shown in a terminal. It also says whether SuperTag is set up
 /// in the state directory, so the desktop app knows to start stopped services, and this
-/// machine's identifier, which tells a client that a Task's files are on its own disk (null when
+/// machine's identifier, which tells a client that a Run's files are on its own disk (null when
 /// it can't be read or created). While nothing runs, `services` names what `supertag up` would
 /// start from the state directory's supertag.yaml (empty when it can't be read), so a front end
 /// says so before it runs `up`.

@@ -1,4 +1,4 @@
-//! Spend by Team: each Task Attempt counts toward the home Team of its Tag as membership stands
+//! Spend by Team: each Attempt counts toward the home Team of its Tag as membership stands
 //! when the report is read, a Team's totals roll up to the Teams above it, and the Tags with no
 //! home Team share one group, so the top of the tree adds up to all recorded spend.
 mod support;
@@ -10,13 +10,13 @@ use uuid::Uuid;
 
 const OPERATOR: &str = "operator:local";
 
-/// One Task Attempt of `tag` that reports `cost` US cents and 10 tokens.
+/// One Attempt of `tag` that reports `cost` US cents and 10 tokens.
 async fn attempt(store: &Store, tag: &str, cost: u64) {
     let host = support::register_host(store, &format!("host-{}", Uuid::new_v4())).await;
-    let task = store
-        .submit_task(
+    let run = store
+        .submit_run(
             OPERATOR,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 tag_id: tag.into(),
                 session_id: Uuid::new_v4().to_string(),
                 operation_id: Uuid::new_v4().to_string(),
@@ -27,21 +27,21 @@ async fn attempt(store: &Store, tag: &str, cost: u64) {
         .await
         .unwrap();
     let claim = store
-        .claim_task(&host, &Uuid::new_v4().to_string())
+        .claim_run(&host, &Uuid::new_v4().to_string())
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(claim.task.unwrap().task_id, task.task_id);
+    assert_eq!(claim.run.unwrap().run_id, run.run_id);
     let attempt = InspectAttemptRequest {
-        task_id: task.task_id,
+        run_id: run.run_id,
         attempt_id: claim.attempt_id,
         lease_token: claim.lease_token,
     };
     store
-        .start_task(
+        .start_run(
             &host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },

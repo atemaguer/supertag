@@ -2,7 +2,7 @@
 //! with its time and actor, until the Project closes (`tests/project-watch.test.ts`).
 //!
 //! Each event is the difference between two reads of the Control Plane's Project overview,
-//! with every Task of the Project not yet settled, each read a page at a time. Change notices wake the next read; a periodic read
+//! with every Run of the Project not yet settled, each read a page at a time. Change notices wake the next read; a periodic read
 //! covers a dropped notice stream, and a failed read is retried. Times are the recorded time
 //! where there is one, else the time the change was read; each read's events print in time
 //! order.
@@ -20,7 +20,7 @@ use supertag_protocol::{
     negotiation::ProtocolChannel,
     v2::{
         GetProjectOverviewRequest, ProjectOverview, ProjectSessionFailure, ProjectSessionStatus,
-        ProjectStatus, TaskState, WatchKind, WatchRequest,
+        ProjectStatus, RunState, WatchKind, WatchRequest,
         operator_events_client::OperatorEventsClient,
         project_overviews_client::ProjectOverviewsClient, watch_event::Update,
     },
@@ -36,8 +36,8 @@ use crate::{
 
 /// Rereads the overview at least this often when no change notice arrives.
 const POLL: Duration = Duration::from_secs(2);
-/// Tasks per overview read; the largest page the overview returns.
-const TASK_PAGE: u32 = 50;
+/// Runs per overview read; the largest page the overview returns.
+const RUN_PAGE: u32 = 50;
 const ACTOR_WIDTH: usize = 12;
 
 /// One timeline entry.
@@ -56,9 +56,9 @@ pub(crate) struct Event {
 #[derive(Default, Clone, PartialEq)]
 struct SeenSession {
     status: i32,
-    latest_task_id: String,
+    latest_run_id: String,
     question: String,
-    delivered_task_id: String,
+    delivered_run_id: String,
 }
 
 /// What earlier reads already reported.
@@ -69,9 +69,9 @@ pub(crate) struct Timeline {
     sessions: BTreeMap<String, SeenSession>,
     pending_approvals: u32,
     notices: BTreeSet<String>,
-    /// Leading Tasks, in acceptance order, that are settled and reported; reads start after.
-    task_offset: u32,
-    /// What was last reported for each Task.
+    /// Leading Runs, in acceptance order, that are settled and reported; reads start after.
+    run_offset: u32,
+    /// What was last reported for each Run.
     reported: BTreeMap<String, &'static str>,
 }
 
@@ -97,12 +97,12 @@ fn session_words(status: ProjectSessionStatus) -> &'static str {
 }
 
 /// How a turn that is no longer a Session's latest ended; `None` while it may still change.
-fn turn_words(state: TaskState) -> Option<&'static str> {
+fn turn_words(state: RunState) -> Option<&'static str> {
     match state {
-        TaskState::Succeeded => Some("finished"),
-        TaskState::Failed => Some("failed"),
-        TaskState::Cancelled => Some("was cancelled"),
-        TaskState::Uncertain => Some("is uncertain"),
+        RunState::Succeeded => Some("finished"),
+        RunState::Failed => Some("failed"),
+        RunState::Cancelled => Some("was cancelled"),
+        RunState::Uncertain => Some("is uncertain"),
         _ => None,
     }
 }
@@ -146,13 +146,13 @@ pub(crate) fn closed(view: &ProjectOverview) -> bool {
 }
 
 impl Timeline {
-    /// The Task offset the next overview read starts at.
-    pub(crate) fn task_offset(&self) -> u32 {
-        self.task_offset
+    /// The Run offset the next overview read starts at.
+    pub(crate) fn run_offset(&self) -> u32 {
+        self.run_offset
     }
 
-    /// The events between the previous read and this one, oldest first. `view.tasks` starts at
-    /// [`Timeline::task_offset`].
+    /// The events between the previous read and this one, oldest first. `view.runs` starts at
+    /// [`Timeline::run_offset`].
     pub(crate) fn events(&mut self, view: &ProjectOverview) -> Vec<Event> {
         let mut events = self.changes(view);
         // Closing comes last: the turns it cancels are recorded just after it.
@@ -202,26 +202,24 @@ impl Timeline {
             }
             let seen = seen.unwrap_or_default();
             let changed = session.status != seen.status
-                || session.latest_task_id != seen.latest_task_id
+                || session.latest_run_id != seen.latest_run_id
                 || session.question != seen.question;
-            if changed && !session.latest_task_id.is_empty() {
+            if changed && !session.latest_run_id.is_empty() {
                 let status = session.status();
                 let at = match status {
                     ProjectSessionStatus::Queued | ProjectSessionStatus::Running => now,
                     _ => session.latest_completed_at_ms.unwrap_or(now),
                 };
                 let mut message = format!(
-                    "{label}: Task {} {}",
-                    session.latest_task_id,
+                    "{label}: Run {} {}",
+                    session.latest_run_id,
                     session_words(status)
                 );
                 if !session.question.is_empty() {
                     message += &format!(": {}", first_line(&session.question));
                 }
-                let mut entry = event("task.status", at, &session.tag_id, message);
-                entry
-                    .fields
-                    .insert("task_id", json!(session.latest_task_id));
+                let mut entry = event("run.status", at, &session.tag_id, message);
+                entry.fields.insert("run_id", json!(session.latest_run_id));
                 entry.fields.insert("session_id", json!(session.session_id));
                 entry.fields.insert(
                     "status",
@@ -235,33 +233,33 @@ impl Timeline {
                 if let Some(failure) = session
                     .failure
                     .as_ref()
-                    .filter(|failure| failure.task_id == session.latest_task_id)
+                    .filter(|failure| failure.run_id == session.latest_run_id)
                 {
                     explain(&mut entry, failure);
                 }
                 events.push(entry);
                 self.reported
-                    .insert(session.latest_task_id.clone(), session_words(status));
+                    .insert(session.latest_run_id.clone(), session_words(status));
             }
             let delivered = session
                 .delivery
                 .as_ref()
-                .map(|delivery| delivery.task_id.clone())
+                .map(|delivery| delivery.run_id.clone())
                 .unwrap_or_default();
             if let Some(delivery) = &session.delivery
-                && delivered != seen.delivered_task_id
+                && delivered != seen.delivered_run_id
             {
                 let mut entry = event(
-                    "task.delivered",
+                    "run.delivered",
                     session.latest_completed_at_ms.unwrap_or(now),
                     &session.tag_id,
                     format!(
-                        "{label}: Task {} delivered {}",
-                        delivery.task_id,
+                        "{label}: Run {} delivered {}",
+                        delivery.run_id,
                         delivery_summary(delivery)
                     ),
                 );
-                entry.fields.insert("task_id", json!(delivery.task_id));
+                entry.fields.insert("run_id", json!(delivery.run_id));
                 entry
                     .fields
                     .insert("workspace_id", json!(delivery.workspace_id));
@@ -277,9 +275,9 @@ impl Timeline {
                 session.session_id.clone(),
                 SeenSession {
                     status: session.status,
-                    latest_task_id: session.latest_task_id.clone(),
+                    latest_run_id: session.latest_run_id.clone(),
                     question: session.question.clone(),
-                    delivered_task_id: delivered,
+                    delivered_run_id: delivered,
                 },
             );
         }
@@ -287,15 +285,15 @@ impl Timeline {
         let latest: BTreeSet<&str> = view
             .sessions
             .iter()
-            .map(|session| session.latest_task_id.as_str())
+            .map(|session| session.latest_run_id.as_str())
             .collect();
-        for turn in &view.tasks {
+        for turn in &view.runs {
             let state = turn.state();
             let Some(words) = turn_words(state) else {
                 continue;
             };
-            if latest.contains(turn.task_id.as_str())
-                || self.reported.get(&turn.task_id) == Some(&words)
+            if latest.contains(turn.run_id.as_str())
+                || self.reported.get(&turn.run_id) == Some(&words)
             {
                 continue;
             }
@@ -307,19 +305,19 @@ impl Timeline {
                 })
                 .map_or_else(|| format!("Session {}", turn.session_id), session_label);
             let mut entry = event(
-                "task.status",
+                "run.status",
                 turn.completed_at_ms.unwrap_or(now),
                 &turn.tag_id,
-                format!("{label}: Task {} {words}", turn.task_id),
+                format!("{label}: Run {} {words}", turn.run_id),
             );
-            entry.fields.insert("task_id", json!(turn.task_id));
+            entry.fields.insert("run_id", json!(turn.run_id));
             entry.fields.insert("session_id", json!(turn.session_id));
             entry.fields.insert(
                 "status",
                 json!(match state {
-                    TaskState::Succeeded => "succeeded",
-                    TaskState::Failed => "failed",
-                    TaskState::Cancelled => "cancelled",
+                    RunState::Succeeded => "succeeded",
+                    RunState::Failed => "failed",
+                    RunState::Cancelled => "cancelled",
                     _ => "uncertain",
                 }),
             );
@@ -327,19 +325,18 @@ impl Timeline {
                 explain(&mut entry, failure);
             }
             events.push(entry);
-            self.reported.insert(turn.task_id.clone(), words);
+            self.reported.insert(turn.run_id.clone(), words);
         }
-        // Reads start after the leading Tasks that ended and were reported as they ended.
-        for turn in &view.tasks {
+        // Reads start after the leading Runs that ended and were reported as they ended.
+        for turn in &view.runs {
             let settled = matches!(
                 turn.state(),
-                TaskState::Succeeded | TaskState::Failed | TaskState::Cancelled
-            ) && self.reported.get(&turn.task_id).copied()
-                == turn_words(turn.state());
+                RunState::Succeeded | RunState::Failed | RunState::Cancelled
+            ) && self.reported.get(&turn.run_id).copied() == turn_words(turn.state());
             if !settled {
                 break;
             }
-            self.task_offset += 1;
+            self.run_offset += 1;
         }
         if view.pending_approvals != self.pending_approvals {
             if view.pending_approvals > 0 {
@@ -526,19 +523,19 @@ async fn reread<T>(
     }
 }
 
-/// Read the overview with every Task from `task_offset` on, a page at a time.
+/// Read the overview with every Run from `run_offset` on, a page at a time.
 async fn read(
     overviews: &mut ProjectOverviewsClient<ProtocolChannel>,
     token: &str,
     project_id: &str,
-    task_offset: u32,
+    run_offset: u32,
 ) -> Result<ProjectOverview> {
     let mut page = async |offset: u32| -> Result<ProjectOverview> {
         Ok(overviews
             .get_project_overview(authenticated_request(
                 GetProjectOverviewRequest {
                     project_id: project_id.to_owned(),
-                    limit: TASK_PAGE,
+                    limit: RUN_PAGE,
                     offset,
                 },
                 token,
@@ -547,11 +544,11 @@ async fn read(
             .await?
             .into_inner())
     };
-    let mut view = page(task_offset).await?;
+    let mut view = page(run_offset).await?;
     let mut next = view.next_offset;
     while let Some(offset) = next {
         let more = page(offset).await?;
-        view.tasks.extend(more.tasks);
+        view.runs.extend(more.runs);
         next = more.next_offset.filter(|next| *next > offset);
     }
     Ok(view)
@@ -599,7 +596,7 @@ pub(crate) async fn watch(
             }
             // A failed read is read again after the next notice or tick, so a Control Plane
             // restart or a network outage does not end the watch.
-            let task_offset = timeline.task_offset();
+            let run_offset = timeline.run_offset();
             view = reread(
                 async || {
                     tokio::select! {
@@ -607,7 +604,7 @@ pub(crate) async fn watch(
                         () = tokio::time::sleep(POLL) => {}
                     }
                 },
-                async || read(&mut overviews, &target.token, &project_id, task_offset).await,
+                async || read(&mut overviews, &target.token, &project_id, run_offset).await,
                 |error| errln!("Could not read Project {project_id}; retrying: {error:#}"),
             )
             .await;
@@ -625,7 +622,7 @@ async fn follow_changes(
     project_id: String,
     changed: Arc<tokio::sync::Notify>,
 ) {
-    let kinds = [WatchKind::Project, WatchKind::Task]
+    let kinds = [WatchKind::Project, WatchKind::Run]
         .map(|kind| kind as i32)
         .to_vec();
     let mut resume = String::new();
@@ -685,8 +682,8 @@ mod tests {
             tag_id: "planner".into(),
             owner: true,
             status: status as i32,
-            task_count: 1,
-            latest_task_id: "task-start".into(),
+            run_count: 1,
+            latest_run_id: "run-start".into(),
             latest_completed_at_ms: Some(AT + 10_000),
             ..Default::default()
         }
@@ -699,8 +696,8 @@ mod tests {
             title: "Build the exporter".into(),
             parent_session_id: "session-owner".into(),
             status: status as i32,
-            task_count: 1,
-            latest_task_id: "task-build".into(),
+            run_count: 1,
+            latest_run_id: "run-build".into(),
             ..Default::default()
         }
     }
@@ -740,7 +737,7 @@ mod tests {
             first,
             [
                 "2026-11-07 00:00:00Z  operator      Project ship-sso created for planner: Ship SSO for the admin console",
-                "2026-11-07 00:00:10Z  planner       Project conversation: Task task-start finished",
+                "2026-11-07 00:00:10Z  planner       Project conversation: Run run-start finished",
             ]
         );
         let started = lines(
@@ -757,13 +754,13 @@ mod tests {
             started,
             [
                 "2026-11-07 00:00:20Z  builder       Started Build the exporter",
-                "2026-11-07 00:00:20Z  builder       Build the exporter: Task task-build is running",
+                "2026-11-07 00:00:20Z  builder       Build the exporter: Run run-build is running",
             ]
         );
         let mut built = build(ProjectSessionStatus::Succeeded);
         built.latest_completed_at_ms = Some(AT + 40_000);
         built.delivery = Some(ProjectSessionDelivery {
-            task_id: "task-build".into(),
+            run_id: "run-build".into(),
             workspace_id: "product".into(),
             base_commit: "fedcba9876543210".into(),
             head_commit: "0123456789abcdef0123".into(),
@@ -782,8 +779,8 @@ mod tests {
         assert_eq!(
             last,
             [
-                "2026-11-07 00:00:40Z  builder       Build the exporter: Task task-build finished",
-                "2026-11-07 00:00:40Z  builder       Build the exporter: Task task-build delivered Commit 0123456789ab in Workspace product, 3 changed files since fedcba987654",
+                "2026-11-07 00:00:40Z  builder       Build the exporter: Run run-build finished",
+                "2026-11-07 00:00:40Z  builder       Build the exporter: Run run-build delivered Commit 0123456789ab in Workspace product, 3 changed files since fedcba987654",
                 "2026-11-07 00:00:50Z  operator      Project completed",
             ]
         );
@@ -818,11 +815,11 @@ mod tests {
         let mut failed = owner(ProjectSessionStatus::Failed);
         failed.latest_completed_at_ms = None;
         failed.failure = Some(ProjectSessionFailure {
-            task_id: "task-start".into(),
-            state: TaskState::Failed as i32,
+            run_id: "run-start".into(),
+            state: RunState::Failed as i32,
             harness_kind: HarnessKind::Codex as i32,
             message: "The harness is not signed in.\nRun codex login.".into(),
-            next_actions: vec!["supertag task events task-start".into()],
+            next_actions: vec!["supertag run events run-start".into()],
         });
         let mut timeline = Timeline::default();
         let events = timeline.events(&view(ProjectStatus::Working, vec![failed]));
@@ -830,9 +827,7 @@ mod tests {
         let mut parts = text.lines();
         assert_eq!(
             parts.next(),
-            Some(
-                "2026-11-07 00:00:20Z  planner       Project conversation: Task task-start failed"
-            )
+            Some("2026-11-07 00:00:20Z  planner       Project conversation: Run run-start failed")
         );
         assert_eq!(
             parts.next().map(str::trim),
@@ -840,7 +835,7 @@ mod tests {
         );
         assert_eq!(parts.next().map(str::trim), Some("Run codex login."));
         let json = json_line("ship-sso", &events[1]);
-        assert_eq!(json["kind"], "task.status");
+        assert_eq!(json["kind"], "run.status");
         assert_eq!(json["status"], "failed");
         assert_eq!(
             json["failure"],
@@ -849,7 +844,7 @@ mod tests {
         assert_eq!(json["harness_kind"], "HARNESS_KIND_CODEX");
         assert_eq!(
             json["message"],
-            "Project conversation: Task task-start failed: The harness is not signed in."
+            "Project conversation: Run run-start failed: The harness is not signed in."
         );
         assert_eq!(json["project_id"], "ship-sso");
     }
@@ -863,7 +858,7 @@ mod tests {
         let mut timeline = Timeline::default();
         let text = lines(&mut timeline, &first).join("\n");
         assert!(text.contains(
-            "planner       Project conversation: Task task-start is waiting: Which region first?"
+            "planner       Project conversation: Run run-start is waiting: Which region first?"
         ));
         assert!(text.contains(
             "supertag      2 approval requests wait for a decision: supertag get approval --project ship-sso --pending"
@@ -901,46 +896,46 @@ mod tests {
         );
         // Between two reads the build turn failed and the next turn started.
         let mut next = started;
-        next.latest_task_id = "task-build-2".into();
+        next.latest_run_id = "run-build-2".into();
         let mut later = view(
             ProjectStatus::Working,
             vec![owner(ProjectSessionStatus::Succeeded), next],
         );
         later.as_of_ms = AT + 30_000;
-        let turn = |task_id: &str, state: TaskState, at: i64| ProjectTurn {
-            task_id: task_id.into(),
+        let turn = |run_id: &str, state: RunState, at: i64| ProjectTurn {
+            run_id: run_id.into(),
             tag_id: "builder".into(),
             session_id: "session-build".into(),
             state: state as i32,
             completed_at_ms: Some(at),
             ..Default::default()
         };
-        let mut failed = turn("task-build", TaskState::Failed, AT + 25_000);
+        let mut failed = turn("run-build", RunState::Failed, AT + 25_000);
         failed.failure = Some(ProjectSessionFailure {
-            task_id: "task-build".into(),
-            state: TaskState::Failed as i32,
+            run_id: "run-build".into(),
+            state: RunState::Failed as i32,
             message: "Tests failed.".into(),
-            next_actions: vec!["supertag task events task-build".into()],
+            next_actions: vec!["supertag run events run-build".into()],
             ..Default::default()
         });
-        later.tasks = vec![
-            turn("task-start", TaskState::Succeeded, AT + 10_000),
+        later.runs = vec![
+            turn("run-start", RunState::Succeeded, AT + 10_000),
             failed,
-            turn("task-build-2", TaskState::Running, 0),
+            turn("run-build-2", RunState::Running, 0),
         ];
         let text = lines(&mut timeline, &later).join("\n");
         assert_eq!(
             text,
             format!(
-                "2026-11-07 00:00:25Z  builder       Build the exporter: Task task-build failed\n\
+                "2026-11-07 00:00:25Z  builder       Build the exporter: Run run-build failed\n\
                  {:38}Tests failed.\n\
-                 2026-11-07 00:00:30Z  builder       Build the exporter: Task task-build-2 is running",
+                 2026-11-07 00:00:30Z  builder       Build the exporter: Run run-build-2 is running",
                 ""
             )
         );
         // Settled turns are not read again, and nothing repeats.
-        assert_eq!(timeline.task_offset(), 2);
-        later.tasks.drain(..2);
+        assert_eq!(timeline.run_offset(), 2);
+        later.runs.drain(..2);
         assert!(timeline.events(&later).is_empty());
     }
 
@@ -959,7 +954,7 @@ mod tests {
             text[1],
             "2026-11-07 00:00:05Z  builder       Started Build the exporter"
         );
-        assert!(text[2].contains("Project conversation: Task task-start finished"));
+        assert!(text[2].contains("Project conversation: Run run-start finished"));
     }
 
     #[tokio::test]

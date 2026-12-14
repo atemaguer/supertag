@@ -20,22 +20,22 @@ const OPERATOR: &str = "operator:alice";
 
 async fn claim(store: &Store, host: &HostAuthority, tag: &str) -> InspectAttemptRequest {
     let assignment = store
-        .claim_task(host, &Uuid::new_v4().to_string())
+        .claim_run(host, &Uuid::new_v4().to_string())
         .await
         .unwrap()
-        .expect("queued Task");
-    let task = assignment.task.unwrap();
-    assert_eq!(task.tag_id, tag);
+        .expect("queued Run");
+    let run = assignment.run.unwrap();
+    assert_eq!(run.tag_id, tag);
     let attempt = InspectAttemptRequest {
-        task_id: task.task_id,
+        run_id: run.run_id,
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     };
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -47,10 +47,10 @@ async fn claim(store: &Store, host: &HostAuthority, tag: &str) -> InspectAttempt
 
 async fn finish(store: &Store, host: &HostAuthority, attempt: &InspectAttemptRequest) {
     store
-        .finish_task(
+        .finish_run(
             host,
-            &FinishTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &FinishRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
                 succeeded: true,
@@ -62,19 +62,19 @@ async fn finish(store: &Store, host: &HostAuthority, attempt: &InspectAttemptReq
         .unwrap();
 }
 
-/// Holds a claim for `host` while `send` runs once the claim is held; returns the Task the
+/// Holds a claim for `host` while `send` runs once the claim is held; returns the Run the
 /// claim took and how long after the send it took it.
 async fn held_while(
     store: &Store,
     host: &HostAuthority,
     send: impl AsyncFnOnce(),
 ) -> (Option<Assignment>, Duration) {
-    let request = ClaimTaskRequest {
+    let request = ClaimRunRequest {
         operation_id: Uuid::new_v4().to_string(),
         wait_ms: 6_000,
         ..Default::default()
     };
-    let held = store.claim_task_waiting(host, &request, Duration::from_secs(6));
+    let held = store.claim_run_waiting(host, &request, Duration::from_secs(6));
     let sending = async {
         let deadline = Instant::now() + Duration::from_secs(10);
         while store.waiting_claims(host).await.unwrap() < 1 {
@@ -114,9 +114,9 @@ async fn contract(url: &str) {
         .unwrap();
     let host = support::register_host(&store, "push").await;
     store
-        .submit_task(
+        .submit_run(
             OPERATOR,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 tag_id: "builder".into(),
                 session_id: "build".into(),
                 operation_id: "build".into(),
@@ -148,22 +148,22 @@ async fn contract(url: &str) {
     })
     .await;
     let assignment = assignment.expect("the held claim took the inbox turn");
-    let task = assignment.task.clone().unwrap();
+    let run = assignment.run.clone().unwrap();
     assert_eq!(
-        (task.tag_id.as_str(), task.session_id.as_str()),
+        (run.tag_id.as_str(), run.session_id.as_str()),
         ("reviewer", "inbox:reviewer")
     );
     assert!(after < Duration::from_millis(900), "{after:?}");
     let inbox = InspectAttemptRequest {
-        task_id: task.task_id,
+        run_id: run.run_id,
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     };
     store
-        .start_task(
+        .start_run(
             &host,
-            &StartTaskRequest {
-                task_id: inbox.task_id.clone(),
+            &StartRunRequest {
+                run_id: inbox.run_id.clone(),
                 attempt_id: inbox.attempt_id.clone(),
                 lease_token: inbox.lease_token.clone(),
             },
@@ -172,7 +172,7 @@ async fn contract(url: &str) {
         .unwrap();
     assert!(
         store
-            .get_task(&inbox.task_id)
+            .get_run(&inbox.run_id)
             .await
             .unwrap()
             .prompt
@@ -195,7 +195,7 @@ async fn contract(url: &str) {
     store.sweep_mailbox().await.unwrap();
     assert!(
         store
-            .claim_task(&host, &Uuid::new_v4().to_string())
+            .claim_run(&host, &Uuid::new_v4().to_string())
             .await
             .unwrap()
             .is_none(),

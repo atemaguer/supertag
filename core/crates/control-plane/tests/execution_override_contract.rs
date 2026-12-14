@@ -58,7 +58,7 @@ async fn accept(
     cp: &ControlPlane,
     principal: &str,
     input: &AcceptEventRequest,
-) -> Result<Task, Status> {
+) -> Result<Run, Status> {
     // The Gateway names the connector account it acts for; the first Gateway trusted with every
     // Tag to act for an unmanaged account keeps it.
     let mut request = authenticated_request(input.clone(), KEY, Some("gateway:fixture")).unwrap();
@@ -77,7 +77,7 @@ async fn accept(
 
 async fn claim(store: &Store, host: &HostAuthority, model: &str) -> Option<Assignment> {
     store
-        .claim_task_with_profile(
+        .claim_run_with_profile(
             host,
             &Uuid::new_v4().to_string(),
             &[],
@@ -96,40 +96,40 @@ async fn claim(store: &Store, host: &HostAuthority, model: &str) -> Option<Assig
 async fn start(
     store: &Store,
     host: &HostAuthority,
-    task: &Task,
+    run: &Run,
     model: &str,
 ) -> InspectAttemptRequest {
     let assignment = claim(store, host, model).await.unwrap();
-    let assigned = assignment.task.unwrap();
-    assert_eq!(assigned.task_id, task.task_id);
+    let assigned = assignment.run.unwrap();
+    assert_eq!(assigned.run_id, run.run_id);
     let execution = assigned.attempt_execution.unwrap();
-    assert_eq!(execution.model_source(), ModelSource::Task);
-    assert_eq!(execution.selection, task.execution_selection);
+    assert_eq!(execution.model_source(), ModelSource::Run);
+    assert_eq!(execution.selection, run.execution_selection);
     let running = store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: task.task_id.clone(),
+            &StartRunRequest {
+                run_id: run.run_id.clone(),
                 attempt_id: assignment.attempt_id.clone(),
                 lease_token: assignment.lease_token.clone(),
             },
         )
         .await
         .unwrap();
-    let running = running.task.unwrap();
-    assert_eq!(running.state(), TaskState::Running);
+    let running = running.run.unwrap();
+    assert_eq!(running.state(), RunState::Running);
     assert_eq!(running.attempt_execution, Some(execution));
     InspectAttemptRequest {
-        task_id: task.task_id.clone(),
+        run_id: run.run_id.clone(),
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     }
 }
 
-fn input(task: &Task) -> QueueInputRequest {
+fn input(run: &Run) -> QueueInputRequest {
     QueueInputRequest {
-        task_id: task.task_id.clone(),
-        operation_id: format!("input-{}", task.session_id),
+        run_id: run.run_id.clone(),
+        operation_id: format!("input-{}", run.session_id),
         text: "Also check the tests".into(),
     }
 }
@@ -169,7 +169,7 @@ async fn contract(url: &str) {
             Code::InvalidArgument
         );
     }
-    for table in ["tasks", "inbound_events"] {
+    for table in ["runs", "inbound_events"] {
         let count: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM supertag_v2_{table}"))
             .fetch_one(&mut read)
             .await
@@ -189,7 +189,7 @@ async fn contract(url: &str) {
     );
     let wrong = support::register_host(&store, "first-model-host").await;
     assert!(claim(&store, &wrong, "first").await.is_none());
-    assert_eq!(store.get_task(&chosen.task_id).await.unwrap(), chosen);
+    assert_eq!(store.get_run(&chosen.run_id).await.unwrap(), chosen);
     let matching = support::register_host(&store, "chosen-model-host").await;
     let attempt = start(&store, &matching, &chosen, "chosen").await;
 
@@ -208,14 +208,14 @@ async fn contract(url: &str) {
             .is_none()
     );
     let count: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM supertag_v2_tasks WHERE tag_id=$1 AND session_id=$2",
+        "SELECT COUNT(*) FROM supertag_v2_runs WHERE tag_id=$1 AND session_id=$2",
     )
     .bind(TAG)
     .bind(&chosen.session_id)
     .fetch_one(&mut read)
     .await
     .unwrap();
-    assert_eq!(count, 1, "mismatched live input left a follower Task");
+    assert_eq!(count, 1, "mismatched live input left a follower Run");
 
     // An explicit default and the implicit default resolve to the same execution.
     let default = accept(
@@ -238,7 +238,7 @@ async fn contract(url: &str) {
             .input_id,
         queued.input_id
     );
-    let follower = store.get_task(&queued.follower_task_id).await.unwrap();
+    let follower = store.get_run(&queued.follower_run_id).await.unwrap();
     assert_eq!(follower.execution_selection, default.execution_selection);
 
     let effort_only = accept(
@@ -253,7 +253,7 @@ async fn contract(url: &str) {
         Some(selection(Some("first"), Some("high")))
     );
 
-    let admitted_before_edit = store.get_task(&chosen.task_id).await.unwrap();
+    let admitted_before_edit = store.get_run(&chosen.run_id).await.unwrap();
     put_tag(&store, &["replacement"], &["low"]).await;
     drop(cp);
     let cp = ControlPlane::open(url, KEY.into(), "operator:local".into())
@@ -270,7 +270,7 @@ async fn contract(url: &str) {
         Code::AlreadyExists
     );
     assert_eq!(
-        store.get_task(&chosen.task_id).await.unwrap(),
+        store.get_run(&chosen.run_id).await.unwrap(),
         admitted_before_edit
     );
     read.close().await.unwrap();

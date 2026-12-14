@@ -17,7 +17,7 @@
 #     harnesses: [claude-code]
 #     models: { claude-code: [claude-sonnet-5-5] }
 #     workspaces: { app: ~/code/app }
-# with `sentry-token` and `github-token` under `secrets:`. The Tasks see only placeholders; the
+# with `sentry-token` and `github-token` under `secrets:`. The Runs see only placeholders; the
 # host's egress proxy adds the real tokens to requests the `reliability-tools` grants allow.
 #
 # Before applying, replace `app` with your Workspace name, `main` with the branch new Sessions

@@ -26,45 +26,41 @@ async fn open(url: &str, clock: &Arc<AtomicI64>) -> Store {
         .with_execution_clock(move || clock.load(Ordering::SeqCst))
 }
 
-/// Claims and starts the next Task, which must be in `session`.
-async fn start(
-    store: &Store,
-    host: &HostAuthority,
-    session: &str,
-) -> (Task, InspectAttemptRequest) {
+/// Claims and starts the next Run, which must be in `session`.
+async fn start(store: &Store, host: &HostAuthority, session: &str) -> (Run, InspectAttemptRequest) {
     let assignment = store
-        .claim_task(host, &Uuid::new_v4().to_string())
+        .claim_run(host, &Uuid::new_v4().to_string())
         .await
         .unwrap()
-        .expect("a Task waits");
-    let task = assignment.task.unwrap();
-    assert_eq!(task.session_id, session, "{}", task.prompt);
+        .expect("a Run waits");
+    let run = assignment.run.unwrap();
+    assert_eq!(run.session_id, session, "{}", run.prompt);
     let attempt = InspectAttemptRequest {
-        task_id: task.task_id.clone(),
+        run_id: run.run_id.clone(),
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     };
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
         )
         .await
         .unwrap();
-    let task = store.get_task(&task.task_id).await.unwrap();
-    (task, attempt)
+    let run = store.get_run(&run.run_id).await.unwrap();
+    (run, attempt)
 }
 
 async fn finish(store: &Store, host: &HostAuthority, attempt: &InspectAttemptRequest) {
     store
-        .finish_task(
+        .finish_run(
             host,
-            &FinishTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &FinishRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
                 result: "Done for now".into(),
@@ -264,7 +260,7 @@ async fn contract(url: &str) {
     assert_eq!(answer_message.recipient_tag_id, "");
     assert_eq!(answer_message.project_id.as_deref(), Some("goal"));
     assert_eq!(answer_message.sender_tag_id, "lead");
-    assert!(answer_message.task_id.is_some());
+    assert!(answer_message.run_id.is_some());
     let replayed = store
         .send_attempt_tag_message(
             &inbox_access,
@@ -296,7 +292,7 @@ async fn contract(url: &str) {
         "{}",
         next.prompt
     );
-    assert_eq!(Some(next.task_id.clone()), answer_message.task_id);
+    assert_eq!(Some(next.run_id.clone()), answer_message.run_id);
     // It never reads the inbox Session, where the messages to other Tags are.
     let next_access = AttemptAccess::new(&host, &next_attempt);
     assert!(
@@ -341,9 +337,9 @@ async fn contract(url: &str) {
 
     // A person's turn outside any Project keeps reaching other Tags.
     let person = store
-        .submit_task(
+        .submit_run(
             OPERATOR,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 operation_id: "person".into(),
                 tag_id: "lead".into(),
                 session_id: "ops".into(),
@@ -407,10 +403,10 @@ async fn failed_owner_turn_contract(url: &str) {
         let host = &host;
         async move {
             store
-                .finish_task(
+                .finish_run(
                     host,
-                    &FinishTaskRequest {
-                        task_id: attempt.task_id.clone(),
+                    &FinishRunRequest {
+                        run_id: attempt.run_id.clone(),
                         attempt_id: attempt.attempt_id.clone(),
                         lease_token: attempt.lease_token.clone(),
                         result: "the workspace could not be prepared".into(),
@@ -440,7 +436,7 @@ async fn failed_owner_turn_contract(url: &str) {
     );
     assert!(
         store
-            .claim_task(&host, &uuid::Uuid::new_v4().to_string())
+            .claim_run(&host, &uuid::Uuid::new_v4().to_string())
             .await
             .unwrap()
             .is_none(),

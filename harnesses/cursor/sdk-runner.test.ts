@@ -117,7 +117,7 @@ function request(resumeAgentId?: string): Parameters<typeof executeCursorSdk>[0]
     type: "start",
     apiKey: "cursor-test-key",
     request: {
-      prompt: "Do the Task",
+      prompt: "Do the Run",
       workspace: tmpdir(),
       storeDirectory: "/tmp/private/store",
       agentId: "agent-fixture",
@@ -142,7 +142,7 @@ it("uses the SDK with sandbox, inline MCP, private JSONL state and per-run token
   const fake = {
     agentId: "agent-fixture",
     async send(prompt: string) {
-      expect(prompt).toBe("Do the Task");
+      expect(prompt).toBe("Do the Run");
       // A fake SDK shell tool sees the runner's inherited environment.
       const shell = spawnSync(
         process.execPath,

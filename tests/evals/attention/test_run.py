@@ -17,14 +17,14 @@ class AttentionEvalTest(unittest.TestCase):
         self.assertIn(scenarios[0].current, note)
 
     def test_scores_recall_precision_and_failures_per_harness(self):
-        outcome = lambda scenario, changed, quiet, state="TASK_STATE_SUCCEEDED": run.Outcome(
-            "codex", scenario, changed, f"tag-{scenario}", "task", state, quiet)
+        outcome = lambda scenario, changed, quiet, state="RUN_STATE_SUCCEEDED": run.Outcome(
+            "codex", scenario, changed, f"tag-{scenario}", "run", state, quiet)
         scores = run.score([
             outcome("red", True, False),
             outcome("missed", True, True),
             outcome("green", False, True),
             outcome("noisy", False, False),
-            outcome("broken", False, False, "TASK_STATE_FAILED"),
+            outcome("broken", False, False, "RUN_STATE_FAILED"),
         ])["codex"]
         self.assertEqual(scores["recall"], 0.5)
         self.assertEqual(scores["precision"], 0.333)

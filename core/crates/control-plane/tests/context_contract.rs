@@ -16,22 +16,22 @@ fn contracts() -> Vec<ContextContract> {
 }
 async fn claim(store: &Store, host: &HostAuthority, operation: &str) -> InspectAttemptRequest {
     let assignment = store
-        .claim_task_with_context(host, operation, &[], HarnessKind::Unspecified, &contracts())
+        .claim_run_with_context(host, operation, &[], HarnessKind::Unspecified, &contracts())
         .await
         .unwrap()
         .unwrap();
     InspectAttemptRequest {
-        task_id: assignment.task.unwrap().task_id,
+        run_id: assignment.run.unwrap().run_id,
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     }
 }
 async fn start(store: &Store, host: &HostAuthority, attempt: &InspectAttemptRequest) {
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -117,10 +117,10 @@ async fn contract(url: String) {
         )
         .await
         .unwrap();
-    let task = store
-        .submit_task(
+    let run = store
+        .submit_run(
             "operator:alice",
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 output_policy: None,
                 execution_limits: None,
                 operation_id: "required".into(),
@@ -133,9 +133,9 @@ async fn contract(url: String) {
         .await
         .unwrap();
     let plain = store
-        .submit_task(
+        .submit_run(
             "operator:alice",
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 output_policy: None,
                 execution_limits: None,
                 operation_id: "plain".into(),
@@ -148,15 +148,15 @@ async fn contract(url: String) {
         .await
         .unwrap();
     let plain_claim = store
-        .claim_task(&other, "no-context-support")
+        .claim_run(&other, "no-context-support")
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(plain_claim.task.unwrap().task_id, plain.task_id);
+    assert_eq!(plain_claim.run.unwrap().run_id, plain.run_id);
     let attempt = claim(&store, &host, "with-context").await;
-    assert_eq!(attempt.task_id, task.task_id);
+    assert_eq!(attempt.run_id, run.run_id);
     assert!(matches!(
-        store.claim_task(&host, "with-context").await,
+        store.claim_run(&host, "with-context").await,
         Err(StoreError::Conflict(_))
     ));
     let skill = context
@@ -282,7 +282,7 @@ async fn contract(url: String) {
         .resolve_attempt(
             "operator:alice",
             &ResolveAttemptRequest {
-                task_id: task.task_id.clone(),
+                run_id: run.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 operation_id: "audited-retry".into(),
                 decision: AttemptDecision::Retry as i32,
@@ -299,7 +299,7 @@ async fn contract(url: String) {
         .unwrap()
         .with_execution_clock(move || observed.load(Ordering::SeqCst));
     let retry = claim(&store, &other, "retry-context").await;
-    assert_eq!(retry.task_id, task.task_id);
+    assert_eq!(retry.run_id, run.run_id);
     start(&store, &other, &retry).await;
     assert_eq!(
         store
@@ -332,7 +332,7 @@ async fn contract(url: String) {
             .unwrap(),
         manifest
     );
-    store.cancel_task(&retry.task_id).await.unwrap();
+    store.cancel_run(&retry.run_id).await.unwrap();
     assert_eq!(
         store
             .commit_context_resolution(
@@ -442,12 +442,12 @@ async fn sqlite_wildcard_skill_items_resolve_to_any_number_of_pins() {
         .await
         .unwrap();
     store
-        .submit_task(
+        .submit_run(
             "operator:alice",
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 output_policy: None,
                 execution_limits: None,
-                operation_id: "task".into(),
+                operation_id: "run".into(),
                 tag_id: "reader".into(),
                 session_id: "one".into(),
                 prompt: "Review".into(),
@@ -528,7 +528,7 @@ async fn sqlite_wildcard_skill_items_resolve_to_any_number_of_pins() {
         item_key: key.into(),
         r#type: "supertag/skill".into(),
         version: 1,
-        reason: "No Skills are available to this Task".into(),
+        reason: "No Skills are available to this Run".into(),
     };
     let mut bad = manifest.clone();
     bad.omissions.push(omitted("all"));
@@ -596,12 +596,12 @@ async fn sqlite_wildcard_skill_items_resolve_to_any_number_of_pins() {
         .await
         .unwrap();
     store
-        .submit_task(
+        .submit_run(
             "operator:alice",
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 output_policy: None,
                 execution_limits: None,
-                operation_id: "task".into(),
+                operation_id: "run".into(),
                 tag_id: "reader".into(),
                 session_id: "one".into(),
                 prompt: "Review".into(),
@@ -619,7 +619,7 @@ async fn sqlite_wildcard_skill_items_resolve_to_any_number_of_pins() {
             item_key: "all".into(),
             r#type: "supertag/skill".into(),
             version: 1,
-            reason: "No Skills are available to this Task".into(),
+            reason: "No Skills are available to this Run".into(),
         }],
         ..Default::default()
     };

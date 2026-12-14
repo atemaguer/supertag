@@ -7,7 +7,7 @@ message events.
 
 A **collaboration surface** links SuperTag to an
 external work tool. The **Gateway** is the SuperTag service that
-receives and sends collaboration surface traffic, as a client of the **Control Plane**. Each request becomes a **Task**, one request
+receives and sends collaboration surface traffic, as a client of the **Control Plane**. Each request becomes a **Run**, one request
 accepted for a Tag. See the [glossary](../reference/glossary.md) for other terms.
 
 ## Before you start
@@ -77,7 +77,7 @@ connected.
 
 In a group chat, mention `@SuperTag` and ask a question. In a direct bot chat, send the question
 normally. SuperTag replies in the originating thread. Once a thread has invoked the Tag, later human
-replies in that thread continue the same **Session**, the group of Tasks from one conversation,
+replies in that thread continue the same **Session**, the group of Runs from one conversation,
 without another mention.
 
 ## Rules
@@ -85,17 +85,17 @@ without another mention.
 - The App ID and App Secret authorize only Gateway ingress and replies. They never reach a
   Worker Host or the Tag's agent. See [credential storage](../reference/credential-storage.md).
 - Adding a Tag to a chat does not give the harness Lark tools. The **Worklet** on the **Worker Host**, the
-  machine or sandbox that runs the Task, provides them with the `lark` MCP preset, and the Tag's
+  machine or sandbox that executes the Run, provides them with the `lark` MCP preset, and the Tag's
   **Permission Sets**, its allowed actions, grant them. See
   [MCP tools](worker-tools.md#lark--feishu).
 - Several quick messages in a thread get one answer. A message sent while the Tag works goes into
   its current turn when the harness supports that; otherwise the next turn reads every message
-  waiting in the thread. See [messages while work is running](../concepts/tasks.md#messages-while-work-is-running).
+  waiting in the thread. See [messages while work is running](../concepts/runs.md#messages-while-work-is-running).
 - Mentioning another Tag in a chat that belongs to this one gets one short answer in the thread
   that says which Tag the chat belongs to. A redelivered event gets no second answer. A
   redelivered event with different content is acknowledged and never admitted.
 - The Control Plane keeps each event ID for 7 days. A message itself is remembered for good, so a
-  later redelivery still reaches the same Task.
+  later redelivery still reaches the same Run.
 
 ## If something goes wrong
 

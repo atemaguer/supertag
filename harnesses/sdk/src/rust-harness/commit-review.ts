@@ -77,14 +77,14 @@ export function verifiedReview(review: CommitReview) {
     gitCommit(review.commit) &&
     workspaceId.test(review.workspaceId) &&
     identity(review.projectId) &&
-    identity(review.sourceTaskId) &&
+    identity(review.sourceRunId) &&
     identity(review.requesterTagId) &&
     identity(review.reviewerTagId) &&
     review.requestedAtMs > 0n &&
     (!verdict ||
       ((verdict.decision === CommitReviewDecision.APPROVED ||
         verdict.decision === CommitReviewDecision.CHANGES_REQUESTED) &&
-        identity(verdict.taskId) &&
+        identity(verdict.runId) &&
         verdict.summary.length > 0 &&
         verdict.summary.length <= 8000 &&
         verdict.summary.trim().length > 0 &&

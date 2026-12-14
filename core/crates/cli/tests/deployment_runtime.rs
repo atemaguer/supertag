@@ -656,17 +656,17 @@ async fn deploys_and_verifies_split_roles(database: String) -> Result<()> {
             .stderr(std::fs::File::create(root.join(format!("{host}.log")))?);
         Ok(command.spawn()?)
     };
-    let task_state = |task: &str| {
-        let task = task.to_owned();
+    let run_state = |run: &str| {
+        let run = run.to_owned();
         async move {
-            let task: Value =
-                serde_json::from_str(&succeed(operator(&["get", "task", &task])).await?)?;
-            Ok::<_, anyhow::Error>(task)
+            let run: Value =
+                serde_json::from_str(&succeed(operator(&["get", "run", &run])).await?)?;
+            Ok::<_, anyhow::Error>(run)
         }
     };
     let submit = |tag: &str, prompt: &str| {
         let args = [
-            "task",
+            "run",
             "submit",
             "--tag",
             tag,
@@ -676,21 +676,21 @@ async fn deploys_and_verifies_split_roles(database: String) -> Result<()> {
         ];
         let command = operator(&args);
         async move {
-            let task: Value = serde_json::from_str(&succeed(command).await?)?;
-            Ok::<_, anyhow::Error>(task["task_id"].as_str().context("task_id")?.to_owned())
+            let run: Value = serde_json::from_str(&succeed(command).await?)?;
+            Ok::<_, anyhow::Error>(run["run_id"].as_str().context("run_id")?.to_owned())
         }
     };
 
-    // Only the review host is connected: the builder's Task waits for its labeled host.
+    // Only the review host is connected: the builder's Run waits for its labeled host.
     let mut review = start_host(hosts[0].0, &hosts[0].1)?;
-    let builder_task = submit("builder-manager", "Write the parser").await?;
-    let review_task = submit("review-manager", "Review the parser").await?;
+    let builder_run = submit("builder-manager", "Write the parser").await?;
+    let review_run = submit("review-manager", "Review the parser").await?;
     let deadline = Instant::now() + WAIT;
     loop {
-        let task = task_state(&review_task).await?;
-        if task["state"] == "TASK_STATE_SUCCEEDED" {
+        let run = run_state(&review_run).await?;
+        if run["state"] == "RUN_STATE_SUCCEEDED" {
             assert!(
-                task["result"]
+                run["result"]
                     .as_str()
                     .unwrap_or_default()
                     .contains("Review the parser")
@@ -699,11 +699,11 @@ async fn deploys_and_verifies_split_roles(database: String) -> Result<()> {
         }
         ensure!(
             Instant::now() < deadline,
-            "review Task did not finish: {task}"
+            "review Run did not finish: {run}"
         );
         sleep(Duration::from_millis(200)).await;
     }
-    // Once the review host is idle, the builder's Task, submitted first, is still unclaimed:
+    // Once the review host is idle, the builder's Run, submitted first, is still unclaimed:
     // no Attempt exists, so the host without the builder label never ran it.
     let grouped = |group: &str, args: &[&str]| {
         let mut all = vec![group, "--gateway", public_url.as_str()];
@@ -723,12 +723,12 @@ async fn deploys_and_verifies_split_roles(database: String) -> Result<()> {
         );
         sleep(Duration::from_millis(200)).await;
     }
-    let waiting = task_state(&builder_task).await?;
-    assert_eq!(waiting["state"], "TASK_STATE_QUEUED", "{waiting}");
+    let waiting = run_state(&builder_run).await?;
+    assert_eq!(waiting["state"], "RUN_STATE_QUEUED", "{waiting}");
     assert!(waiting["attempt_id"].is_null(), "{waiting}");
     // Only the builder host, still offline, may take it.
     let explained: Value =
-        serde_json::from_str(&succeed(grouped("placement", &["explain", &builder_task])).await?)?;
+        serde_json::from_str(&succeed(grouped("placement", &["explain", &builder_run])).await?)?;
     assert_eq!(
         explained["required_labels"],
         serde_json::json!(["builder-host"])
@@ -744,10 +744,10 @@ async fn deploys_and_verifies_split_roles(database: String) -> Result<()> {
     let mut builder = start_host(hosts[1].0, &hosts[1].1)?;
     let deadline = Instant::now() + WAIT;
     loop {
-        let task = task_state(&builder_task).await?;
-        if task["state"] == "TASK_STATE_SUCCEEDED" {
+        let run = run_state(&builder_run).await?;
+        if run["state"] == "RUN_STATE_SUCCEEDED" {
             assert!(
-                task["result"]
+                run["result"]
                     .as_str()
                     .unwrap_or_default()
                     .contains("Write the parser")
@@ -756,7 +756,7 @@ async fn deploys_and_verifies_split_roles(database: String) -> Result<()> {
         }
         ensure!(
             Instant::now() < deadline,
-            "builder Task did not finish: {task}"
+            "builder Run did not finish: {run}"
         );
         sleep(Duration::from_millis(200)).await;
     }

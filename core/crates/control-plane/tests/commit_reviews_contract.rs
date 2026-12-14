@@ -28,21 +28,21 @@ async fn open(url: &str, clock: &Arc<AtomicI64>) -> Store {
 
 async fn start(store: &Store, host: &HostAuthority, expected: &str) -> InspectAttemptRequest {
     let assignment = store
-        .claim_task_with_workspaces(host, &Uuid::new_v4().to_string(), &["repo".into()])
+        .claim_run_with_workspaces(host, &Uuid::new_v4().to_string(), &["repo".into()])
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(assignment.task.unwrap().task_id, expected);
+    assert_eq!(assignment.run.unwrap().run_id, expected);
     let attempt = InspectAttemptRequest {
-        task_id: expected.into(),
+        run_id: expected.into(),
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     };
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -68,8 +68,8 @@ async fn finish_waiting(
     head: Option<&str>,
     waiting: Vec<String>,
 ) {
-    let mut input = FinishTaskRequest {
-        task_id: attempt.task_id.clone(),
+    let mut input = FinishRunRequest {
+        run_id: attempt.run_id.clone(),
         attempt_id: attempt.attempt_id.clone(),
         lease_token: attempt.lease_token.clone(),
         result: "Completed fixture".into(),
@@ -96,7 +96,7 @@ async fn finish_waiting(
                 delivery_id: format!(
                     "{:x}",
                     Sha256::digest(
-                        serde_json::to_vec(&(&attempt.task_id, &attempt.attempt_id)).unwrap()
+                        serde_json::to_vec(&(&attempt.run_id, &attempt.attempt_id)).unwrap()
                     )
                 ),
                 base_commit: BASE.into(),
@@ -121,7 +121,7 @@ async fn finish_waiting(
             .unwrap();
         input.workspace_delivery = delivery.delivery;
     }
-    store.finish_task(host, &input).await.unwrap();
+    store.finish_run(host, &input).await.unwrap();
 }
 
 /// Only a Tag's inbox Session reaches other Tags, so it requests reviews for its Tag's
@@ -153,7 +153,7 @@ async fn inbox_turn(
         .ask_attempt_tag(
             &access,
             &AskAttemptTagRequest {
-                operation_id: format!("ask-{}", report.task_id),
+                operation_id: format!("ask-{}", report.run_id),
                 text: format!("Have another Tag review commit {HEAD}."),
             },
         )
@@ -163,22 +163,22 @@ async fn inbox_turn(
     let asked_at = clock.fetch_add(5_000, Ordering::SeqCst);
     store.sweep_mailbox().await.unwrap();
     let assignment = store
-        .claim_task_with_workspaces(host, &Uuid::new_v4().to_string(), &["repo".into()])
+        .claim_run_with_workspaces(host, &Uuid::new_v4().to_string(), &["repo".into()])
         .await
         .unwrap()
         .expect("the ask wakes the inbox Session");
-    let task = assignment.task.unwrap();
-    assert_eq!(task.session_id, format!("inbox:{tag}"));
+    let run = assignment.run.unwrap();
+    assert_eq!(run.session_id, format!("inbox:{tag}"));
     let attempt = InspectAttemptRequest {
-        task_id: task.task_id,
+        run_id: run.run_id,
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     };
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -336,7 +336,7 @@ async fn deliver_children(store: &Store, host: &HostAuthority) -> DeliveredChild
         )
         .await
         .unwrap();
-    let owner = start(store, host, &project.starting_task_id).await;
+    let owner = start(store, host, &project.starting_run_id).await;
     assert!(matches!(
         store
             .send_attempt_tag_message(
@@ -371,9 +371,9 @@ async fn deliver_children(store: &Store, host: &HostAuthority) -> DeliveredChild
         .await
         .unwrap();
     finish(store, host, &owner, Some(BASE)).await;
-    let work = start(store, host, &child.latest_task_id).await;
+    let work = start(store, host, &child.latest_run_id).await;
     finish(store, host, &work, Some(HEAD)).await;
-    let unchanged = start(store, host, &no_op_child.latest_task_id).await;
+    let unchanged = start(store, host, &no_op_child.latest_run_id).await;
     finish(store, host, &unchanged, Some(BASE)).await;
     DeliveredChildren {
         child,
@@ -404,7 +404,7 @@ async fn request_child_reviews(
         .get_work_session(OPERATOR, &child.work_session_id)
         .await
         .unwrap();
-    let report = start(store, host, child.report_task_id.as_ref().unwrap()).await;
+    let report = start(store, host, child.report_run_id.as_ref().unwrap()).await;
     let inbox = inbox_turn(store, host, clock, &report, "owner").await;
     assert!(
         store
@@ -432,7 +432,7 @@ async fn request_child_reviews(
     assert_eq!(right.unwrap().message.unwrap(), first);
     wake_reviewers(store, clock).await;
     let pinned = first.review.as_ref().unwrap();
-    assert_eq!(pinned.source_task_id, work.task_id);
+    assert_eq!(pinned.source_run_id, work.run_id);
     assert_eq!(pinned.commit, HEAD);
     assert!(pinned.verdict.is_none());
     assert!(matches!(
@@ -507,7 +507,7 @@ async fn request_child_reviews(
         .get_work_session(OPERATOR, &no_op_child.work_session_id)
         .await
         .unwrap();
-    let no_op_report = start(store, host, no_op_child.report_task_id.as_ref().unwrap()).await;
+    let no_op_report = start(store, host, no_op_child.report_run_id.as_ref().unwrap()).await;
     finish(store, host, &no_op_report, Some(BASE)).await;
     AcceptedReviews {
         first,
@@ -585,13 +585,13 @@ async fn record_paused_verdict(
     work: &InspectAttemptRequest,
 ) -> CommitReview {
     let assignment = store
-        .claim_task_with_workspaces(host, "reviewer-first", &["repo".into()])
+        .claim_run_with_workspaces(host, "reviewer-first", &["repo".into()])
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(assignment.task.as_ref().unwrap().tag_id, "reviewer");
+    assert_eq!(assignment.run.as_ref().unwrap().tag_id, "reviewer");
     let reviewer = InspectAttemptRequest {
-        task_id: assignment.task.unwrap().task_id,
+        run_id: assignment.run.unwrap().run_id,
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     };
@@ -604,10 +604,10 @@ async fn record_paused_verdict(
         Err(StoreError::FailedPrecondition(_))
     ));
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: reviewer.task_id.clone(),
+            &StartRunRequest {
+                run_id: reviewer.run_id.clone(),
                 attempt_id: reviewer.attempt_id.clone(),
                 lease_token: reviewer.lease_token.clone(),
             },
@@ -618,7 +618,7 @@ async fn record_paused_verdict(
     assert_eq!(
         frozen,
         store
-            .get_task(&work.task_id)
+            .get_run(&work.run_id)
             .await
             .unwrap()
             .workspace_delivery
@@ -628,12 +628,12 @@ async fn record_paused_verdict(
     // names no remote, so only its holder can.
     let holder = store.workspace_delivery_holder(&frozen).await.unwrap();
     assert_eq!(holder.attempt_id, work.attempt_id);
-    let work_task = store.get_task(&work.task_id).await.unwrap();
+    let work_run = store.get_run(&work.run_id).await.unwrap();
     assert_eq!(
         store.delivery_source(&holder).await.unwrap(),
         (
             None,
-            supertag_protocol::session_branch(&work_task.tag_id, &work_task.session_id)
+            supertag_protocol::session_branch(&work_run.tag_id, &work_run.session_id)
         )
     );
     let wrong_token = GetReviewArtifactRequest {
@@ -679,7 +679,7 @@ async fn record_paused_verdict(
     );
     let recorded = left.unwrap().review.unwrap();
     assert_eq!(right.unwrap().review.unwrap(), recorded);
-    assert_eq!(recorded.verdict.as_ref().unwrap().task_id, reviewer.task_id);
+    assert_eq!(recorded.verdict.as_ref().unwrap().run_id, reviewer.run_id);
     let mut conflict = verdict.clone();
     conflict.operation_id = "conflicting-verdict".into();
     conflict.text = "Changed opinion".into();
@@ -818,7 +818,7 @@ async fn close_project_with_pending_review(
         ..
     } = reviews;
     let second_id: String = sqlx::query_scalar(
-        "SELECT DISTINCT admitted_task_id FROM supertag_v2_session_inputs WHERE tag_id='second' AND kind=4 AND admitted_task_id IS NOT NULL",
+        "SELECT DISTINCT admitted_run_id FROM supertag_v2_session_inputs WHERE tag_id='second' AND kind=4 AND admitted_run_id IS NOT NULL",
     )
     .fetch_one(pool)
     .await
@@ -870,11 +870,11 @@ async fn close_project_with_pending_review(
     );
     assert_eq!(
         store
-            .get_task(&continuation.latest_task_id)
+            .get_run(&continuation.latest_run_id)
             .await
             .unwrap()
             .state(),
-        TaskState::Cancelled
+        RunState::Cancelled
     );
     finish(store, host, &second_attempt, None).await;
 }
@@ -886,7 +886,7 @@ async fn approve_no_op_verdict(
     no_op_review: &TagMessage,
 ) {
     let gated_id: String = sqlx::query_scalar(
-        "SELECT DISTINCT admitted_task_id FROM supertag_v2_session_inputs WHERE tag_id='gated' AND kind=4 AND admitted_task_id IS NOT NULL",
+        "SELECT DISTINCT admitted_run_id FROM supertag_v2_session_inputs WHERE tag_id='gated' AND kind=4 AND admitted_run_id IS NOT NULL",
     )
     .fetch_one(pool)
     .await
@@ -938,10 +938,10 @@ async fn approve_no_op_verdict(
             .is_none()
     );
     store
-        .finish_task(
+        .finish_run(
             host,
-            &FinishTaskRequest {
-                task_id: gated.task_id.clone(),
+            &FinishRunRequest {
+                run_id: gated.run_id.clone(),
                 attempt_id: gated.attempt_id.clone(),
                 lease_token: gated.lease_token.clone(),
                 result: "Waiting for verdict approval".into(),
@@ -966,7 +966,7 @@ async fn approve_no_op_verdict(
         )
         .await
         .unwrap();
-    let continued = start(store, host, decided.continuation_task_id.as_ref().unwrap()).await;
+    let continued = start(store, host, decided.continuation_run_id.as_ref().unwrap()).await;
     assert_eq!(
         store
             .get_review_artifact(
@@ -990,10 +990,7 @@ async fn approve_no_op_verdict(
         .unwrap()
         .review
         .unwrap();
-    assert_eq!(
-        approved.verdict.as_ref().unwrap().task_id,
-        continued.task_id
-    );
+    assert_eq!(approved.verdict.as_ref().unwrap().run_id, continued.run_id);
     let duplicate = store
         .send_attempt_tag_message(
             &supertag_control_plane::AttemptAccess::new(host, &continued),
@@ -1016,9 +1013,9 @@ async fn unrelated_reviewer_authority(
     recorded: &CommitReview,
 ) {
     let unrelated = store
-        .submit_task(
+        .submit_run(
             OPERATOR,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 output_policy: None,
                 execution_limits: None,
                 tag_id: "reviewer".into(),
@@ -1030,7 +1027,7 @@ async fn unrelated_reviewer_authority(
         )
         .await
         .unwrap();
-    let unrelated = start(store, host, &unrelated.task_id).await;
+    let unrelated = start(store, host, &unrelated.run_id).await;
     assert!(matches!(
         store
             .get_review_artifact(
@@ -1056,7 +1053,7 @@ async fn unrelated_reviewer_authority(
         recorded,
         "another authorized reviewer root may repeat the correlated verdict without changing its original attribution"
     );
-    store.cancel_task(&unrelated.task_id).await.unwrap();
+    store.cancel_run(&unrelated.run_id).await.unwrap();
     assert!(matches!(
         store
             .get_review_artifact(
@@ -1080,9 +1077,9 @@ async fn bounded_review_history(store: &Store, pool: &sqlx::AnyPool, first: &Tag
     for i in 0..60 {
         let id = format!("page-{i}");
         // Audit-only copies of the request message, at seqs past the conversation's own.
-        sqlx::query("INSERT INTO supertag_v2_messages (conversation_id,seq,message_id,sender_kind,sender_id,kind,text,hops,source_task_id,origin_task_id,project_id,created_at_ms) SELECT conversation_id,$2,$1,sender_kind,sender_id,kind,text,hops,source_task_id,origin_task_id,project_id,created_at_ms FROM supertag_v2_messages WHERE message_id=$3")
+        sqlx::query("INSERT INTO supertag_v2_messages (conversation_id,seq,message_id,sender_kind,sender_id,kind,text,hops,source_run_id,origin_run_id,project_id,created_at_ms) SELECT conversation_id,$2,$1,sender_kind,sender_id,kind,text,hops,source_run_id,origin_run_id,project_id,created_at_ms FROM supertag_v2_messages WHERE message_id=$3")
             .bind(&id).bind(10_000_i64+i).bind(&first.message_id).execute(&mut *tx).await.unwrap();
-        sqlx::query("INSERT INTO supertag_v2_commit_reviews (request_id,project_id,requester_tag_id,reviewer_tag_id,source_task_id,workspace_id,commit_sha,delivery,requested_at_ms,created_order,decision,summary,verdict_task_id,recorded_at_ms) SELECT $1,project_id,requester_tag_id,reviewer_tag_id,source_task_id,workspace_id,commit_sha,delivery,requested_at_ms,$2,decision,$3,verdict_task_id,recorded_at_ms FROM supertag_v2_commit_reviews WHERE request_id=$4")
+        sqlx::query("INSERT INTO supertag_v2_commit_reviews (request_id,project_id,requester_tag_id,reviewer_tag_id,source_run_id,workspace_id,commit_sha,delivery,requested_at_ms,created_order,decision,summary,verdict_run_id,recorded_at_ms) SELECT $1,project_id,requester_tag_id,reviewer_tag_id,source_run_id,workspace_id,commit_sha,delivery,requested_at_ms,$2,decision,$3,verdict_run_id,recorded_at_ms FROM supertag_v2_commit_reviews WHERE request_id=$4")
             .bind(id).bind(10_000_i64+i).bind(&summary).bind(&first.message_id).execute(&mut *tx).await.unwrap();
     }
     tx.commit().await.unwrap();
@@ -1188,7 +1185,7 @@ async fn prepare_gated_reports(
         )
         .await
         .unwrap();
-    let owner = start(store, host, &project.starting_task_id).await;
+    let owner = start(store, host, &project.starting_run_id).await;
     let mut children = vec![];
     for id in ["a", "b"] {
         children.push(
@@ -1208,8 +1205,8 @@ async fn prepare_gated_reports(
     }
     finish(store, host, &owner, Some(BASE)).await;
     let other_host = support::register_host(store, "scoped-other-host").await;
-    let child_a_attempt = start(store, host, &children[0].latest_task_id).await;
-    let child_b_attempt = start(store, &other_host, &children[1].latest_task_id).await;
+    let child_a_attempt = start(store, host, &children[0].latest_run_id).await;
+    let child_b_attempt = start(store, &other_host, &children[1].latest_run_id).await;
     finish(store, &other_host, &child_b_attempt, Some(BASE)).await;
     finish(store, host, &child_a_attempt, Some(HEAD)).await;
     let child_a = store
@@ -1220,9 +1217,9 @@ async fn prepare_gated_reports(
         .get_work_session(OPERATOR, &children[1].work_session_id)
         .await
         .unwrap();
-    let report_b = start(store, host, child_b.report_task_id.as_ref().unwrap()).await;
+    let report_b = start(store, host, child_b.report_run_id.as_ref().unwrap()).await;
     finish(store, host, &report_b, Some(BASE)).await;
-    let report = start(store, host, child_a.report_task_id.as_ref().unwrap()).await;
+    let report = start(store, host, child_a.report_run_id.as_ref().unwrap()).await;
     let inbox = inbox_turn(store, host, clock, &report, "scoped-owner").await;
     finish(store, host, &report, Some(BASE)).await;
     (child_a, inbox)
@@ -1234,7 +1231,7 @@ async fn approve_scoped_request(
     child_a: &WorkSession,
     report: &InspectAttemptRequest,
 ) -> TagMessage {
-    let original_report_task = store.get_task(&report.task_id).await.unwrap();
+    let original_report_run = store.get_run(&report.run_id).await.unwrap();
     let pending = store
         .send_attempt_tag_message(
             &supertag_control_plane::AttemptAccess::new(host, report),
@@ -1293,9 +1290,9 @@ async fn approve_scoped_request(
         )
         .await
         .unwrap();
-    let continued = start(store, host, approved.continuation_task_id.as_ref().unwrap()).await;
-    let task = store.get_task(&continued.task_id).await.unwrap();
-    assert_eq!(task.session_id, original_report_task.session_id);
+    let continued = start(store, host, approved.continuation_run_id.as_ref().unwrap()).await;
+    let run = store.get_run(&continued.run_id).await.unwrap();
+    assert_eq!(run.session_id, original_report_run.session_id);
     let sent = store
         .send_attempt_tag_message(
             &supertag_control_plane::AttemptAccess::new(host, &continued),
@@ -1306,8 +1303,8 @@ async fn approve_scoped_request(
         .message
         .unwrap();
     assert_eq!(
-        sent.review.as_ref().unwrap().source_task_id,
-        child_a.latest_task_id
+        sent.review.as_ref().unwrap().source_run_id,
+        child_a.latest_run_id
     );
     finish(store, host, &continued, Some(BASE)).await;
     sent
@@ -1321,21 +1318,21 @@ async fn record_separate_root_verdict(
 ) {
     wake_reviewers(store, clock).await;
     let claim = store
-        .claim_task_with_workspaces(host, "scoped-reviewer", &["repo".into()])
+        .claim_run_with_workspaces(host, "scoped-reviewer", &["repo".into()])
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(claim.task.as_ref().unwrap().tag_id, "scoped-reviewer");
+    assert_eq!(claim.run.as_ref().unwrap().tag_id, "scoped-reviewer");
     let reviewer = InspectAttemptRequest {
-        task_id: claim.task.unwrap().task_id,
+        run_id: claim.run.unwrap().run_id,
         attempt_id: claim.attempt_id,
         lease_token: claim.lease_token,
     };
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: reviewer.task_id.clone(),
+            &StartRunRequest {
+                run_id: reviewer.run_id.clone(),
                 attempt_id: reviewer.attempt_id.clone(),
                 lease_token: reviewer.lease_token.clone(),
             },
@@ -1375,9 +1372,9 @@ async fn record_separate_root_verdict(
         .await
         .unwrap();
     let root = store
-        .submit_task(
+        .submit_run(
             OPERATOR,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 output_policy: None,
                 execution_limits: None,
                 tag_id: "scoped-reviewer".into(),
@@ -1389,7 +1386,7 @@ async fn record_separate_root_verdict(
         )
         .await
         .unwrap();
-    let root = start(store, host, &root.task_id).await;
+    let root = start(store, host, &root.run_id).await;
     assert!(matches!(
         store
             .get_review_artifact(
@@ -1425,10 +1422,7 @@ async fn record_separate_root_verdict(
         .await
         .unwrap();
     assert!(!verdict.duplicate);
-    assert_eq!(
-        verdict.review.unwrap().verdict.unwrap().task_id,
-        root.task_id
-    );
+    assert_eq!(verdict.review.unwrap().verdict.unwrap().run_id, root.run_id);
     finish(store, host, &root, None).await;
 }
 #[tokio::test]

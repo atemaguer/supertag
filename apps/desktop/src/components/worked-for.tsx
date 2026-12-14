@@ -1,6 +1,6 @@
 /**
  * The "Worked for 2m 14s" pointer under a reply whose turn took a while. It is only a way to the
- * turn's Task activity: it never shows a tool, a command, or any other activity itself. To
+ * turn's Run activity: it never shows a tool, a command, or any other activity itself. To
  * remove it, delete this file, its use in `conversation-entry.tsx`, and `.worked-for` in
  * `style.css`.
  */
@@ -14,10 +14,10 @@ export const WORKED_FOR_MIN_MS = 30_000;
  * How long a finished turn took, from when its message was sent to when it finished, when that
  * is known and at least `WORKED_FOR_MIN_MS`. The time it waited in the queue counts.
  */
-export function workedForMs(message: Pick<Message, "completedAtMs" | "task">): number | undefined {
-  const { completedAtMs, task } = message;
-  if (completedAtMs === undefined || task.createdAtMs === undefined) return undefined;
-  const elapsed = completedAtMs - task.createdAtMs;
+export function workedForMs(message: Pick<Message, "completedAtMs" | "run">): number | undefined {
+  const { completedAtMs, run } = message;
+  if (completedAtMs === undefined || run.createdAtMs === undefined) return undefined;
+  const elapsed = completedAtMs - run.createdAtMs;
   return elapsed >= WORKED_FOR_MIN_MS ? elapsed : undefined;
 }
 
@@ -38,7 +38,7 @@ export function WorkedFor({
   onOpen,
 }: {
   ms: number;
-  /** The turn's Task activity is open. */
+  /** The turn's Run activity is open. */
   expanded: boolean;
   controls?: string;
   onOpen(trigger: HTMLButtonElement): void;
@@ -48,7 +48,7 @@ export function WorkedFor({
     <button
       type="button"
       className="worked-for"
-      aria-label={`${text} · View Task activity`}
+      aria-label={`${text} · View Run activity`}
       aria-expanded={expanded}
       aria-controls={controls}
       onClick={(event) => onOpen(event.currentTarget)}

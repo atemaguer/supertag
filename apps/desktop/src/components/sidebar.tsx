@@ -320,7 +320,7 @@ function TagRow({
 
 /**
  * A row's state, from what the Gateway lists for its conversation: an unanswered question
- * first, because it waits on the person, then a queued or running Task, then unread replies.
+ * first, because it waits on the person, then a queued or running Run, then unread replies.
  */
 export function tagStatus(summary?: TagSummary): "asking" | "working" | "unread" | undefined {
   if (summary?.asking) return "asking";

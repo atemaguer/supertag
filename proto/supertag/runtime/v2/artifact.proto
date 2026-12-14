@@ -4,7 +4,7 @@ package supertag.runtime.v2;
 
 import "supertag/runtime/v2/runtime.proto";
 
-// Operator catalog reads are scoped to the producing Task's audience.
+// Operator catalog reads are scoped to the producing Run's audience.
 service ArtifactCatalog {
   rpc Get(GetCapturedArtifactRequest) returns (CapturedArtifact);
   rpc List(ListCapturedArtifactsRequest) returns (ListCapturedArtifactsResponse);
@@ -86,7 +86,7 @@ message GitOutputSnapshot {
 }
 
 message ArtifactProducer {
-  string task_id = 1;
+  string run_id = 1;
   string attempt_id = 2;
   string tag_id = 3;
   string session_id = 4;
@@ -102,7 +102,7 @@ message ArtifactSummary {
   uint32 file_count = 4;
   uint64 byte_length = 5;
   int64 captured_at_ms = 6;
-  bool declared_task_output = 7;
+  bool declared_run_output = 7;
 }
 
 message CapturedArtifact {
@@ -130,7 +130,7 @@ enum ArtifactAcquisitionState {
 message ArtifactAcquisition {
   string acquisition_id = 1;
   string operation_id = 2;
-  string task_id = 3;
+  string run_id = 3;
   string attempt_id = 4;
   string artifact_id = 5;
   repeated ArtifactFile files = 6;
@@ -145,7 +145,7 @@ message FindAttemptArtifactsRequest {
   reserved "attempt";
   string query = 2;
   string kind = 3;
-  string task_id = 4;
+  string run_id = 4;
   uint32 limit = 5;
   uint64 before_order = 6;
 }
@@ -179,7 +179,7 @@ message GetAcquiredArtifactFileRequest {
 message HarnessFindArtifactsRequest {
   string query = 1;
   string kind = 2;
-  string task_id = 3;
+  string run_id = 3;
   uint32 limit = 4;
   uint64 before_order = 5;
 }
@@ -223,9 +223,9 @@ message CommitArtifactCaptureRequest {
   repeated ArtifactFile files = 4;
   optional string native_session_id = 5;
   // Worker Host collection from the current Attempt's managed output directory.
-  bool managed_task_output = 6;
-  // Collection under the immutable output policy accepted with the Task.
-  bool declared_task_output = 7;
+  bool managed_run_output = 6;
+  // Collection under the immutable output policy accepted with the Run.
+  bool declared_run_output = 7;
   // The calling Worker Host's registered artifact storage, which holds the bytes.
   optional string source_storage_id = 8;
 }
@@ -235,7 +235,7 @@ message GetCapturedArtifactRequest {
 }
 
 message ListCapturedArtifactsRequest {
-  string task_id = 1;
+  string run_id = 1;
   uint32 limit = 2;
   uint64 before_order = 3;
 }
@@ -267,11 +267,11 @@ service ArtifactVolumes {
   rpc Delete(DeleteArtifactVolumeRequest) returns (DeleteArtifactVolumeResponse);
   rpc GetCopy(GetArtifactVolumeCopyRequest) returns (ArtifactVolumeCopy);
   rpc ListCopies(ListArtifactVolumeCopiesRequest) returns (ListArtifactVolumeCopiesResponse);
-  // One segment of a Task Attempt's trace, from whichever store holds it: its bytes for the
+  // One segment of an Attempt's trace, from whichever store holds it: its bytes for the
   // database store, a presigned GET or the object's key for a Volume, the holder and key for
   // host storage. Operators only. Since protocol 8.7.
   rpc GetTraceObject(GetTraceObjectRequest) returns (StoredTraceObject);
-  // Deletes a Task Attempt's trace record and its stored segments. Operators only.
+  // Deletes an Attempt's trace record and its stored segments. Operators only.
   rpc DeleteTrace(DeleteTraceRequest) returns (DeleteTraceResponse);
   // Full-text search over the indexed steps of stored traces, most recently indexed first.
   // Operators only. Since protocol 0.1.2.
@@ -289,11 +289,11 @@ service ArtifactVolumeDirectory {
   rpc ForgetGarbage(ForgetVolumeGarbageRequest) returns (ForgetVolumeGarbageResponse);
   rpc GetCopy(GetArtifactVolumeCopyRequest) returns (ArtifactVolumeCopy);
   rpc ListCopies(ListArtifactVolumeCopiesRequest) returns (ListArtifactVolumeCopiesResponse);
-  // One segment of a Task Attempt's trace, from whichever store holds it: its bytes for the
+  // One segment of an Attempt's trace, from whichever store holds it: its bytes for the
   // database store, a presigned GET or the object's key for a Volume, the holder and key for
   // host storage. Operators only. Since protocol 8.7.
   rpc GetTraceObject(GetTraceObjectRequest) returns (StoredTraceObject);
-  // Deletes a Task Attempt's trace record and its stored segments. Operators only.
+  // Deletes an Attempt's trace record and its stored segments. Operators only.
   rpc DeleteTrace(DeleteTraceRequest) returns (DeleteTraceResponse);
   // Full-text search over the indexed steps of stored traces, most recently indexed first.
   // Operators only. Since protocol 0.1.2.
@@ -355,11 +355,11 @@ message SearchTracesRequest {
 }
 
 // One indexed step that matches: where it is, and a little of its text. `read_trace` or
-// `supertag task trace` reads the step itself.
+// `supertag run trace` reads the step itself.
 message TraceSearchHit {
   string tag_id = 1;
   string session_id = 2;
-  string task_id = 3;
+  string run_id = 3;
   string attempt_id = 4;
   // Empty for the turn's own steps; otherwise the embedded subagent trajectory the step is in.
   string trajectory_id = 5;

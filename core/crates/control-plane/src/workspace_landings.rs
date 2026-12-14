@@ -1,22 +1,22 @@
-//! Landing is a separate durable effect of an accepted Workspace delivery: a Task succeeds
+//! Landing is a separate durable effect of an accepted Workspace delivery: a Run succeeds
 //! whether or not its changes reached the remote. The Worker Host holding the delivery claims
 //! each landing, pushes fast-forward only from its own copy of the commit, and records what the
 //! remote now names. No delivery bytes reach the Control Plane.
 //!
-//! - Every delivered Task queues a landing of the Session's branch, whatever `land` says. A newer
+//! - Every delivered Run queues a landing of the Session's branch, whatever `land` says. A newer
 //!   delivery of the same Session supersedes one not yet claimed, since its commit contains the
 //!   older.
 //! - `review`: like `branch`; once the host pushed the branch, the Control Plane's git delivery
 //!   claims the landing and opens or updates the branch's draft pull request. The landing records
 //!   it, and its merge closes the Work Session.
 //! - `merge`: a Session lands once its work is reported done (its Work Session closes for its
-//!   Tag, an operator, or its Project), and again after a merge follow-up Task succeeds. A
+//!   Tag, an operator, or its Project), and again after a merge follow-up Run succeeds. A
 //!   conflict is never resolved here: the landing ends in Conflict and the Session receives a
-//!   follow-up Task that merges the target and resolves it.
+//!   follow-up Run that merges the target and resolves it.
 use crate::{
     ControlPlane, HostAuthority, Store, StoreError, policy,
     remote_workspaces::pins::{DELIVERY, delivery},
-    store::{Result, invalid, name, next_order, task_in},
+    store::{Result, invalid, name, next_order, run_in},
 };
 use prost::Message;
 use sqlx::{Any, Row, Transaction, any::AnyRow};
@@ -79,59 +79,59 @@ async fn save(tx: &mut Transaction<'_, Any>, value: &WorkspaceLanding) -> Result
     Ok(())
 }
 
-/// The Tag's name and no-reply address, and the requester as a co-author, for a Task's commits.
+/// The Tag's name and no-reply address, and the requester as a co-author, for a Run's commits.
 pub(crate) async fn author_in(
     tx: &mut Transaction<'_, Any>,
-    task: &Task,
+    run: &Run,
 ) -> Result<(String, String, String)> {
     let tag_name: Option<String> =
         sqlx::query_scalar("SELECT name FROM supertag_v2_tags WHERE tag_id=$1")
-            .bind(&task.tag_id)
+            .bind(&run.tag_id)
             .fetch_optional(&mut **tx)
             .await?
             .flatten();
-    // The conversation's person, else whoever submitted this Task or its Session's first one. A
+    // The conversation's person, else whoever submitted this Run or its Session's first one. A
     // Work Session was started by its Tag, so the person is the one who asked in the Session
     // that started it, followed up a bounded number of levels.
-    let (mut task_id, mut tag_id, mut session_id) = (
-        task.task_id.clone(),
-        task.tag_id.clone(),
-        task.session_id.clone(),
+    let (mut run_id, mut tag_id, mut session_id) = (
+        run.run_id.clone(),
+        run.tag_id.clone(),
+        run.session_id.clone(),
     );
     let mut owner = String::new();
     for _ in 0..8 {
-        owner = crate::conversations::task_owner_in(tx, &task_id)
+        owner = crate::conversations::run_owner_in(tx, &run_id)
             .await?
             .unwrap_or_default();
         if owner.is_empty() {
-            owner = sqlx::query_scalar("SELECT a.principal FROM supertag_v2_admissions a JOIN supertag_v2_tasks t ON t.task_id=a.task_id WHERE t.tag_id=$1 AND t.session_id=$2 ORDER BY (a.task_id=$3) DESC, t.accepted_order LIMIT 1")
-                .bind(&tag_id).bind(&session_id).bind(&task_id)
+            owner = sqlx::query_scalar("SELECT a.principal FROM supertag_v2_admissions a JOIN supertag_v2_runs t ON t.run_id=a.run_id WHERE t.tag_id=$1 AND t.session_id=$2 ORDER BY (a.run_id=$3) DESC, t.accepted_order LIMIT 1")
+                .bind(&tag_id).bind(&session_id).bind(&run_id)
                 .fetch_optional(&mut **tx).await?
                 .unwrap_or_default();
         }
         if !git_remote::requester_co_author(&owner).is_empty() {
             break;
         }
-        let starter: Option<(String, String, String)> = sqlx::query_as("SELECT t.task_id,t.tag_id,t.session_id FROM supertag_v2_work_sessions w JOIN supertag_v2_tasks t ON t.task_id=w.starter_task_id WHERE w.work_session_id=$1 AND w.tag_id=$2")
+        let starter: Option<(String, String, String)> = sqlx::query_as("SELECT t.run_id,t.tag_id,t.session_id FROM supertag_v2_work_sessions w JOIN supertag_v2_runs t ON t.run_id=w.starter_run_id WHERE w.work_session_id=$1 AND w.tag_id=$2")
             .bind(&session_id).bind(&tag_id)
             .fetch_optional(&mut **tx).await?;
         let Some(starter) = starter else { break };
-        (task_id, tag_id, session_id) = starter;
+        (run_id, tag_id, session_id) = starter;
     }
     Ok((
-        git_remote::author_name(tag_name.as_deref().unwrap_or(&task.tag_id)),
-        git_remote::tag_author_email(&task.tag_id),
+        git_remote::author_name(tag_name.as_deref().unwrap_or(&run.tag_id)),
+        git_remote::tag_author_email(&run.tag_id),
         git_remote::requester_co_author(&owner),
     ))
 }
 
-/// Fills a Task's Workspace commit authorship, which the Control Plane derives and never stores.
-pub(crate) async fn with_author_in(tx: &mut Transaction<'_, Any>, task: &mut Task) -> Result<()> {
-    if task.workspace.is_none() {
+/// Fills a Run's Workspace commit authorship, which the Control Plane derives and never stores.
+pub(crate) async fn with_author_in(tx: &mut Transaction<'_, Any>, run: &mut Run) -> Result<()> {
+    if run.workspace.is_none() {
         return Ok(());
     }
-    let (name, email, co_author) = author_in(tx, task).await?;
-    let spec = task.workspace.as_mut().expect("checked above");
+    let (name, email, co_author) = author_in(tx, run).await?;
+    let spec = run.workspace.as_mut().expect("checked above");
     spec.author_name = name;
     spec.author_email = email;
     spec.co_author = co_author;
@@ -140,27 +140,27 @@ pub(crate) async fn with_author_in(tx: &mut Transaction<'_, Any>, task: &mut Tas
 
 async fn insert_in(
     tx: &mut Transaction<'_, Any>,
-    task: &Task,
+    run: &Run,
     remote: &Workspace,
     delivery: &WorkspaceDeliveryReference,
     mode: WorkspaceLandingMode,
     target: &str,
 ) -> Result<()> {
-    let (author_name, author_email, co_author) = author_in(tx, task).await?;
+    let (author_name, author_email, co_author) = author_in(tx, run).await?;
     let (title, body) = if mode == WorkspaceLandingMode::Review {
-        review_text_in(tx, task).await?
+        review_text_in(tx, run).await?
     } else {
         Default::default()
     };
     let value = WorkspaceLanding {
         landing_id: Uuid::new_v4().to_string(),
-        task_id: task.task_id.clone(),
-        tag_id: task.tag_id.clone(),
-        session_id: task.session_id.clone(),
+        run_id: run.run_id.clone(),
+        tag_id: run.tag_id.clone(),
+        session_id: run.session_id.clone(),
         workspace_id: remote.workspace_id.clone(),
         remote: remote.remote.clone(),
         mode: mode as i32,
-        branch: supertag_protocol::session_branch(&task.tag_id, &task.session_id),
+        branch: supertag_protocol::session_branch(&run.tag_id, &run.session_id),
         target: target.to_owned(),
         delivery: Some(delivery.clone()),
         state: WorkspaceLandingState::Queued as i32,
@@ -177,27 +177,27 @@ async fn insert_in(
         .await
         .map(|holder| holder.host_id)
         .unwrap_or_default();
-    sqlx::query("INSERT INTO supertag_v2_workspace_landings(landing_id,task_id,tag_id,session_id,created_order,state,payload,holder_host_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8)")
-        .bind(&value.landing_id).bind(&value.task_id).bind(&value.tag_id).bind(&value.session_id)
+    sqlx::query("INSERT INTO supertag_v2_workspace_landings(landing_id,run_id,tag_id,session_id,created_order,state,payload,holder_host_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8)")
+        .bind(&value.landing_id).bind(&value.run_id).bind(&value.tag_id).bind(&value.session_id)
         .bind(value.created_order).bind(i64::from(value.state)).bind(value.encode_to_vec()).bind(holder)
         .execute(&mut **tx).await?;
     Ok(())
 }
 
 /// A review landing's pull request title and description: the Work Session's title, else the
-/// first line of the Task's prompt, and the Task's result.
-async fn review_text_in(tx: &mut Transaction<'_, Any>, task: &Task) -> Result<(String, String)> {
+/// first line of the Run's prompt, and the Run's result.
+async fn review_text_in(tx: &mut Transaction<'_, Any>, run: &Run) -> Result<(String, String)> {
     let session_title: Option<String> = sqlx::query_scalar(
         "SELECT title FROM supertag_v2_work_sessions WHERE work_session_id=$1 AND tag_id=$2",
     )
-    .bind(&task.session_id)
-    .bind(&task.tag_id)
+    .bind(&run.session_id)
+    .bind(&run.tag_id)
     .fetch_optional(&mut **tx)
     .await?;
     let title = session_title
         .filter(|title| !title.trim().is_empty())
         .or_else(|| {
-            task.prompt
+            run.prompt
                 .lines()
                 .map(str::trim)
                 .find(|line| !line.is_empty())
@@ -209,11 +209,11 @@ async fn review_text_in(tx: &mut Transaction<'_, Any>, task: &Task) -> Result<(S
         .take(120)
         .collect::<String>();
     let body = format!(
-        "{}\n\nSuperTag Session {} of Tag {}, Task {}.",
-        task.result.as_deref().unwrap_or("").trim(),
-        task.session_id,
-        task.tag_id,
-        task.task_id
+        "{}\n\nSuperTag Session {} of Tag {}, Run {}.",
+        run.result.as_deref().unwrap_or("").trim(),
+        run.session_id,
+        run.tag_id,
+        run.run_id
     )
     .trim()
     .chars()
@@ -223,22 +223,22 @@ async fn review_text_in(tx: &mut Transaction<'_, Any>, task: &Task) -> Result<(S
 }
 
 /// Called once inside Finish after the Workspace receipt was validated.
-pub(crate) async fn finish_in(tx: &mut Transaction<'_, Any>, task: &Task) -> Result<()> {
-    let Some(delivery) = task
+pub(crate) async fn finish_in(tx: &mut Transaction<'_, Any>, run: &Run) -> Result<()> {
+    let Some(delivery) = run
         .workspace_delivery
         .as_ref()
         .filter(|delivery| delivery.committed && delivery.head_commit != delivery.base_commit)
     else {
         return Ok(());
     };
-    let Some(spec) = &task.workspace else {
+    let Some(spec) = &run.workspace else {
         return Ok(());
     };
     let Some(remote) = &spec.remote else {
         return Ok(());
     };
     let mode = remote.land.as_ref().and_then(|land| land.mode.as_ref());
-    if discarded_in(tx, &task.session_id).await? {
+    if discarded_in(tx, &run.session_id).await? {
         return Ok(());
     }
     // A merge follow-up resolved its conflicts: the Session lands again at once.
@@ -247,7 +247,7 @@ pub(crate) async fn finish_in(tx: &mut Transaction<'_, Any>, task: &Task) -> Res
     {
         return insert_in(
             tx,
-            task,
+            run,
             remote,
             delivery,
             WorkspaceLandingMode::Merge,
@@ -265,22 +265,22 @@ pub(crate) async fn finish_in(tx: &mut Transaction<'_, Any>, task: &Task) -> Res
     };
     // A newer delivery contains the older one: an unclaimed landing of it is superseded.
     let pending = sqlx::query("SELECT * FROM supertag_v2_workspace_landings WHERE tag_id=$1 AND session_id=$2 AND state=$3 AND lease_token IS NULL")
-        .bind(&task.tag_id).bind(&task.session_id).bind(WorkspaceLandingState::Queued as i64)
+        .bind(&run.tag_id).bind(&run.session_id).bind(WorkspaceLandingState::Queued as i64)
         .fetch_all(&mut **tx).await?;
     for row in pending {
         let mut prior = decode(&row)?;
         if prior.mode() == landing_mode {
             prior.state = WorkspaceLandingState::Superseded as i32;
-            prior.reason = format!("Task {} delivered a newer commit", task.task_id);
+            prior.reason = format!("Run {} delivered a newer commit", run.run_id);
             save(tx, &prior).await?;
         }
     }
-    insert_in(tx, task, remote, delivery, landing_mode, target).await?;
+    insert_in(tx, run, remote, delivery, landing_mode, target).await?;
     // A turn that finishes after its Work Session was reported done lands it then.
     if let Some(workspace_land::Mode::Merge(_)) = mode
-        && closed_to_land_in(tx, &task.session_id).await?
+        && closed_to_land_in(tx, &run.session_id).await?
     {
-        session_done_in(tx, &task.session_id).await?;
+        session_done_in(tx, &run.session_id).await?;
     }
     Ok(())
 }
@@ -322,10 +322,10 @@ pub(crate) async fn landing_state_in(
     }
     // A landing follow-up still at work.
     let latest = sqlx::query(
-        "SELECT t.task_id,t.state,t.workspace_merge_commit,
-                CASE WHEN f.task_id IS NULL THEN 0 ELSE 1 END AS check_failure
-         FROM supertag_v2_work_session_tasks k JOIN supertag_v2_tasks t ON t.task_id=k.task_id
-         LEFT JOIN supertag_v2_landing_check_failures f ON f.task_id=t.task_id
+        "SELECT t.run_id,t.state,t.workspace_merge_commit,
+                CASE WHEN f.run_id IS NULL THEN 0 ELSE 1 END AS check_failure
+         FROM supertag_v2_work_session_runs k JOIN supertag_v2_runs t ON t.run_id=k.run_id
+         LEFT JOIN supertag_v2_landing_check_failures f ON f.run_id=t.run_id
          WHERE k.work_session_id=$1 AND k.kind=1 ORDER BY t.accepted_order DESC LIMIT 1",
     )
     .bind(work_session_id)
@@ -333,7 +333,7 @@ pub(crate) async fn landing_state_in(
     .await?;
     if let Some(latest) = &latest {
         let state =
-            TaskState::try_from(latest.try_get::<i64, _>("state")? as i32).unwrap_or_default();
+            RunState::try_from(latest.try_get::<i64, _>("state")? as i32).unwrap_or_default();
         let merging = !latest
             .try_get::<Option<String>, _>("workspace_merge_commit")?
             .unwrap_or_default()
@@ -341,10 +341,10 @@ pub(crate) async fn landing_state_in(
         if merging
             && matches!(
                 state,
-                TaskState::Queued | TaskState::Claimed | TaskState::Running | TaskState::Uncertain
+                RunState::Queued | RunState::Claimed | RunState::Running | RunState::Uncertain
             )
         {
-            let id: String = latest.try_get("task_id")?;
+            let id: String = latest.try_get("run_id")?;
             return Ok(Some(if latest.try_get::<i64, _>("check_failure")? != 0 {
                 let failures: i64 = sqlx::query_scalar(
                     "SELECT COUNT(*) FROM supertag_v2_landing_check_failures WHERE work_session_id=$1",
@@ -353,11 +353,11 @@ pub(crate) async fn landing_state_in(
                 .fetch_one(&mut **tx)
                 .await?;
                 format!(
-                    "its merge failed the Workspace's check ({failures} of {MAX_CHECK_FOLLOW_UPS} follow-ups); follow-up Task {id} fixes it, then it merges again by itself"
+                    "its merge failed the Workspace's check ({failures} of {MAX_CHECK_FOLLOW_UPS} follow-ups); follow-up Run {id} fixes it, then it merges again by itself"
                 )
             } else {
                 format!(
-                    "its merge conflicted; follow-up Task {id} resolves it, then it merges again by itself"
+                    "its merge conflicted; follow-up Run {id} resolves it, then it merges again by itself"
                 )
             }));
         }
@@ -380,9 +380,9 @@ pub(crate) async fn landing_state_in(
             WorkspaceLandingState::Landed => {
                 format!("landed: {target} names commit {}", landing.landed_commit)
             }
-            WorkspaceLandingState::Conflict if landing.follow_up_task_id.is_some() => format!(
-                "conflicted with {target}; follow-up Task {} resolved it or is resolving it",
-                landing.follow_up_task_id.as_deref().unwrap_or_default()
+            WorkspaceLandingState::Conflict if landing.follow_up_run_id.is_some() => format!(
+                "conflicted with {target}; follow-up Run {} resolved it or is resolving it",
+                landing.follow_up_run_id.as_deref().unwrap_or_default()
             ),
             _ => format!("waits for a person: {}", landing.reason),
         };
@@ -390,7 +390,7 @@ pub(crate) async fn landing_state_in(
     }
     // A local Workspace's merge, as `supertag up` recorded it.
     let local: Option<String> = sqlx::query_scalar(
-        "SELECT l.landed_commit FROM supertag_v2_local_landings l JOIN supertag_v2_tasks t ON t.task_id=l.task_id
+        "SELECT l.landed_commit FROM supertag_v2_local_landings l JOIN supertag_v2_runs t ON t.run_id=l.run_id
          WHERE t.tag_id=$1 AND t.session_id=$2 ORDER BY l.recorded_at_ms DESC, t.accepted_order DESC LIMIT 1",
     )
     .bind(tag_id)
@@ -452,17 +452,15 @@ pub(crate) async fn session_done_in(
     let Some(tag) = tag else {
         return Ok(());
     };
-    let head: Option<String> = sqlx::query_scalar("SELECT d.task_id FROM supertag_v2_workspace_heads h JOIN supertag_v2_workspace_deliveries d ON d.attempt_id=h.attempt_id WHERE h.tag_id=$1 AND h.session_id=$2 AND d.committed_at_ms IS NOT NULL")
+    let head: Option<String> = sqlx::query_scalar("SELECT d.run_id FROM supertag_v2_workspace_heads h JOIN supertag_v2_workspace_deliveries d ON d.attempt_id=h.attempt_id WHERE h.tag_id=$1 AND h.session_id=$2 AND d.committed_at_ms IS NOT NULL")
         .bind(&tag).bind(work_session_id).fetch_optional(&mut **tx).await?;
     let Some(head) = head else {
         return Ok(());
     };
-    let task = task_in(tx, &head).await?;
+    let run = run_in(tx, &head).await?;
     let (Some(delivery), Some(remote)) = (
-        task.workspace_delivery.as_ref(),
-        task.workspace
-            .as_ref()
-            .and_then(|spec| spec.remote.as_ref()),
+        run.workspace_delivery.as_ref(),
+        run.workspace.as_ref().and_then(|spec| spec.remote.as_ref()),
     ) else {
         return Ok(());
     };
@@ -471,12 +469,12 @@ pub(crate) async fn session_done_in(
     else {
         return Ok(());
     };
-    if task.state() != TaskState::Succeeded || delivery.head_commit == delivery.base_commit {
+    if run.state() != RunState::Succeeded || delivery.head_commit == delivery.base_commit {
         return Ok(());
     }
     // Closing twice, or after the same delivery already merged or is merging, changes nothing.
     let rows = sqlx::query("SELECT payload,state FROM supertag_v2_workspace_landings WHERE tag_id=$1 AND session_id=$2 AND state IN (1,2,3)")
-        .bind(&task.tag_id).bind(&task.session_id).fetch_all(&mut **tx).await?;
+        .bind(&run.tag_id).bind(&run.session_id).fetch_all(&mut **tx).await?;
     for row in rows {
         let prior = decode(&row)?;
         if prior.mode() == WorkspaceLandingMode::Merge && prior.delivery.as_ref() == Some(delivery)
@@ -486,7 +484,7 @@ pub(crate) async fn session_done_in(
     }
     insert_in(
         tx,
-        &task,
+        &run,
         remote,
         delivery,
         WorkspaceLandingMode::Merge,
@@ -549,7 +547,7 @@ pub(crate) async fn wake_held_by_in(
 /// Check follow-ups a Work Session may receive in a row before its landing waits for a person.
 const MAX_CHECK_FOLLOW_UPS: i64 = 3;
 
-/// The merge follow-up: a new Task in the Session whose Worker Host starts the merge of
+/// The merge follow-up: a new Run in the Session whose Worker Host starts the merge of
 /// `target_commit`. After a conflict it leaves conflict markers for the Tag to resolve; after a
 /// failed check, `check_failure` says why, for the Tag to fix. Returns its ID, or why none was
 /// created.
@@ -558,12 +556,12 @@ async fn follow_up_in(
     value: &WorkspaceLanding,
     check_failure: Option<&str>,
 ) -> Result<std::result::Result<String, String>> {
-    let source = task_in(tx, &value.task_id).await?;
+    let source = run_in(tx, &value.run_id).await?;
     let scope = sqlx::query(
-        "SELECT k.work_session_id,k.starter_task_id,w.project_id FROM supertag_v2_work_session_tasks k
-         JOIN supertag_v2_work_sessions w ON w.work_session_id=k.work_session_id WHERE k.task_id=$1 AND k.kind=1",
+        "SELECT k.work_session_id,k.starter_run_id,w.project_id FROM supertag_v2_work_session_runs k
+         JOIN supertag_v2_work_sessions w ON w.work_session_id=k.work_session_id WHERE k.run_id=$1 AND k.kind=1",
     )
-    .bind(&source.task_id)
+    .bind(&source.run_id)
     .fetch_optional(&mut **tx)
     .await?;
     let Some(scope) = scope else {
@@ -573,7 +571,7 @@ async fn follow_up_in(
     if discarded_in(tx, &session).await? {
         return Ok(Err("its Work Session was discarded".into()));
     }
-    // A closed Project's Tasks never run: a follow-up for one would wait forever.
+    // A closed Project's Runs never run: a follow-up for one would wait forever.
     let project_status: Option<i64> = sqlx::query_scalar(
         "SELECT o.status FROM supertag_v2_projects o JOIN supertag_v2_work_sessions w ON w.project_id=o.project_id WHERE w.work_session_id=$1",
     )
@@ -586,35 +584,35 @@ async fn follow_up_in(
         return Ok(Err("its Project closed".into()));
     }
     if check_failure.is_some() {
-        // Check follow-ups since the Session's last Task of any other kind that a person or its
+        // Check follow-ups since the Session's last Run of any other kind that a person or its
         // starter caused. A turn another Session's message started, or a conflict warning woke,
         // is neither: it does not give the check three more tries.
         let in_a_row: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM supertag_v2_landing_check_failures f
-               JOIN supertag_v2_tasks t ON t.task_id=f.task_id
+               JOIN supertag_v2_runs t ON t.run_id=f.run_id
               WHERE f.work_session_id=$1 AND t.accepted_order > COALESCE((
-                SELECT MAX(o.accepted_order) FROM supertag_v2_work_session_tasks k
-                  JOIN supertag_v2_tasks o ON o.task_id=k.task_id
-                  LEFT JOIN supertag_v2_landing_check_failures c ON c.task_id=k.task_id
-                 WHERE k.work_session_id=$1 AND k.kind=1 AND c.task_id IS NULL
+                SELECT MAX(o.accepted_order) FROM supertag_v2_work_session_runs k
+                  JOIN supertag_v2_runs o ON o.run_id=k.run_id
+                  LEFT JOIN supertag_v2_landing_check_failures c ON c.run_id=k.run_id
+                 WHERE k.work_session_id=$1 AND k.kind=1 AND c.run_id IS NULL
                    AND NOT EXISTS (SELECT 1 FROM supertag_v2_session_messages m
-                                    WHERE m.task_id=k.task_id)
+                                    WHERE m.run_id=k.run_id)
                    AND NOT EXISTS (SELECT 1 FROM supertag_v2_session_conflict_wakes w
-                                    WHERE w.task_id=k.task_id)), -1)",
+                                    WHERE w.run_id=k.run_id)), -1)",
         )
         .bind(&session)
         .fetch_one(&mut **tx)
         .await?;
         if in_a_row >= MAX_CHECK_FOLLOW_UPS {
             return Ok(Err(format!(
-                "the Workspace's check failed after {in_a_row} follow-up Tasks in a row; the landing waits for a person"
+                "the Workspace's check failed after {in_a_row} follow-up Runs in a row; the landing waits for a person"
             )));
         }
     }
-    let starter_id: Option<String> = scope.try_get("starter_task_id")?;
+    let starter_id: Option<String> = scope.try_get("starter_run_id")?;
     let project: Option<String> = scope.try_get("project_id")?;
     let starter = match &starter_id {
-        Some(id) => task_in(tx, id).await?,
+        Some(id) => run_in(tx, id).await?,
         None => source.clone(),
     };
     let limits = match crate::budget_pool::child_in(
@@ -658,54 +656,54 @@ async fn follow_up_in(
     };
     let order = next_order(tx).await?;
     let mut next =
-        crate::store::insert_task_from_snapshot(tx, order, &source, &source.session_id, &prompt)
+        crate::store::insert_run_from_snapshot(tx, order, &source, &source.session_id, &prompt)
             .await?;
     crate::budget_pool::set_in(tx, &mut next, limits).await?;
-    sqlx::query("UPDATE supertag_v2_tasks SET workspace_merge_commit=$1 WHERE task_id=$2")
+    sqlx::query("UPDATE supertag_v2_runs SET workspace_merge_commit=$1 WHERE run_id=$2")
         .bind(&value.target_commit)
-        .bind(&next.task_id)
+        .bind(&next.run_id)
         .execute(&mut **tx)
         .await?;
-    sqlx::query("INSERT INTO supertag_v2_work_session_tasks (task_id,work_session_id,kind,starter_task_id) VALUES ($1,$2,1,$3)")
-        .bind(&next.task_id).bind(&session).bind(&starter_id).execute(&mut **tx).await?;
+    sqlx::query("INSERT INTO supertag_v2_work_session_runs (run_id,work_session_id,kind,starter_run_id) VALUES ($1,$2,1,$3)")
+        .bind(&next.run_id).bind(&session).bind(&starter_id).execute(&mut **tx).await?;
     if check_failure.is_some() {
-        sqlx::query("INSERT INTO supertag_v2_landing_check_failures (task_id,work_session_id) VALUES ($1,$2)")
-            .bind(&next.task_id)
+        sqlx::query("INSERT INTO supertag_v2_landing_check_failures (run_id,work_session_id) VALUES ($1,$2)")
+            .bind(&next.run_id)
             .bind(&session)
             .execute(&mut **tx)
             .await?;
     }
     if let Some(id) = project {
         sqlx::query(
-            "INSERT INTO supertag_v2_project_tasks (task_id,project_id,kind) VALUES ($1,$2,'work')",
+            "INSERT INTO supertag_v2_project_runs (run_id,project_id,kind) VALUES ($1,$2,'work')",
         )
-        .bind(&next.task_id)
+        .bind(&next.run_id)
         .bind(id)
         .execute(&mut **tx)
         .await?;
     }
-    sqlx::query("UPDATE supertag_v2_work_sessions SET latest_task_id=$1 WHERE work_session_id=$2")
-        .bind(&next.task_id)
+    sqlx::query("UPDATE supertag_v2_work_sessions SET latest_run_id=$1 WHERE work_session_id=$2")
+        .bind(&next.run_id)
         .bind(&session)
         .execute(&mut **tx)
         .await?;
-    Ok(Ok(next.task_id))
+    Ok(Ok(next.run_id))
 }
 
-/// Tells the Project that the Work Session behind `task_id` serves, if any, that its landing
+/// Tells the Project that the Work Session behind `run_id` serves, if any, that its landing
 /// settled, once per `key`. Returns whether an owner was told.
 async fn notify_project_in(
     tx: &mut Transaction<'_, Any>,
-    task_id: &str,
+    run_id: &str,
     key: &str,
     news: impl FnOnce(&str, &str) -> String,
     now_ms: i64,
 ) -> Result<bool> {
     let row = sqlx::query(
-        "SELECT w.work_session_id,w.title,w.project_id FROM supertag_v2_work_session_tasks k
-         JOIN supertag_v2_work_sessions w ON w.work_session_id=k.work_session_id WHERE k.task_id=$1",
+        "SELECT w.work_session_id,w.title,w.project_id FROM supertag_v2_work_session_runs k
+         JOIN supertag_v2_work_sessions w ON w.work_session_id=k.work_session_id WHERE k.run_id=$1",
     )
-    .bind(task_id)
+    .bind(run_id)
     .fetch_optional(&mut **tx)
     .await?;
     let Some(row) = row else {
@@ -718,7 +716,7 @@ async fn notify_project_in(
     let title: String = row.try_get("title")?;
     let prompt = news(&session, &title);
     let before: Option<String> = sqlx::query_scalar(
-        "SELECT task_id FROM supertag_v2_project_notices WHERE project_id=$1 AND notice_key=$2",
+        "SELECT run_id FROM supertag_v2_project_notices WHERE project_id=$1 AND notice_key=$2",
     )
     .bind(&project)
     .bind(key)
@@ -726,7 +724,7 @@ async fn notify_project_in(
     .await?;
     crate::projects::landing_notice_in(tx, &project, key, &prompt, now_ms).await?;
     let after: Option<String> = sqlx::query_scalar(
-        "SELECT task_id FROM supertag_v2_project_notices WHERE project_id=$1 AND notice_key=$2",
+        "SELECT run_id FROM supertag_v2_project_notices WHERE project_id=$1 AND notice_key=$2",
     )
     .bind(&project)
     .bind(key)
@@ -735,7 +733,7 @@ async fn notify_project_in(
     let created = before.is_none() && after.is_some();
     if created && let Some(notice) = after {
         // Delivered when a turn that carries it succeeds, like a report.
-        let notice = task_in(tx, &notice).await?;
+        let notice = run_in(tx, &notice).await?;
         crate::work_sessions::reports::owe_in(tx, &notice).await?;
     }
     Ok(created)
@@ -798,7 +796,7 @@ async fn claim_response_in(
     // uses the credential by name.
     let credential = match claimer {
         LandingClaimer::Host(_) => String::new(),
-        LandingClaimer::Delivery(_) => task_in(tx, &value.task_id)
+        LandingClaimer::Delivery(_) => run_in(tx, &value.run_id)
             .await?
             .workspace
             .as_ref()
@@ -808,7 +806,7 @@ async fn claim_response_in(
             .unwrap_or_default(),
     };
     let workspace = match claimer {
-        LandingClaimer::Host(_) => task_in(tx, &value.task_id)
+        LandingClaimer::Host(_) => run_in(tx, &value.run_id)
             .await?
             .workspace
             .and_then(|spec| spec.remote),
@@ -824,10 +822,10 @@ async fn claim_response_in(
     };
     let minted_credentials_only = match claimer {
         LandingClaimer::Host(host) => {
-            let task_id = &value.task_id;
+            let run_id = &value.run_id;
             let tag_id: String =
-                sqlx::query_scalar("SELECT tag_id FROM supertag_v2_tasks WHERE task_id=$1")
-                    .bind(task_id)
+                sqlx::query_scalar("SELECT tag_id FROM supertag_v2_runs WHERE run_id=$1")
+                    .bind(run_id)
                     .fetch_one(&mut **tx)
                     .await?;
             let work_only: Option<i64> = sqlx::query_scalar("SELECT scope.work_sessions_only FROM supertag_v2_host_tags scope JOIN supertag_v2_hosts host ON host.host_id=scope.host_id WHERE scope.host_id=$1 AND scope.tag_id=$2 AND host.all_tags=0")
@@ -1054,10 +1052,10 @@ impl Store {
                     })
                     .collect();
                 match follow_up_in(&mut tx, &value, None).await? {
-                    Ok(task) => value.follow_up_task_id = Some(task),
+                    Ok(run) => value.follow_up_run_id = Some(run),
                     Err(reason) => {
                         value.reason =
-                            format!("{}; no follow-up Task was started: {reason}", value.reason);
+                            format!("{}; no follow-up Run was started: {reason}", value.reason);
                     }
                 }
             }
@@ -1087,7 +1085,7 @@ impl Store {
                 let (target, commit) = (value.target.clone(), value.landed_commit.clone());
                 notify_project_in(
                     &mut tx,
-                    &value.task_id,
+                    &value.run_id,
                     &key,
                     |session, title| landed_news(session, title, &target, &commit),
                     now,
@@ -1098,18 +1096,18 @@ impl Store {
                 let (target, reason) = (value.target.clone(), value.reason.clone());
                 notify_project_in(
                     &mut tx,
-                    &value.task_id,
+                    &value.run_id,
                     &key,
                     |session, title| waiting_news(session, title, &target, &reason),
                     now,
                 )
                 .await?;
             }
-            WorkspaceLandingState::Conflict if value.follow_up_task_id.is_none() => {
+            WorkspaceLandingState::Conflict if value.follow_up_run_id.is_none() => {
                 let (target, reason) = (value.target.clone(), value.reason.clone());
                 notify_project_in(
                     &mut tx,
-                    &value.task_id,
+                    &value.run_id,
                     &key,
                     |session, title| waiting_news(session, title, &target, &reason),
                     now,
@@ -1153,7 +1151,7 @@ impl Store {
         let mut response = ListUnverifiedLandingsResponse::default();
         for row in rows {
             let landing = decode(&row)?;
-            let workspace = task_in(&mut tx, &landing.task_id)
+            let workspace = run_in(&mut tx, &landing.run_id)
                 .await?
                 .workspace
                 .and_then(|spec| spec.remote);
@@ -1221,7 +1219,7 @@ impl Store {
         &self,
         principal: &str,
         input: &ReturnLandingConflictRequest,
-    ) -> Result<Task> {
+    ) -> Result<Run> {
         policy::operator(principal)?;
         name("operation ID", &input.operation_id)?;
         name("Tag ID", &input.tag_id)?;
@@ -1238,48 +1236,48 @@ impl Store {
         let digest = policy::digest("return-landing-conflict", input);
         let (mut tx, _) = self.write().await?;
         if let Some(prior) =
-            policy::replay::<Task>(&mut tx, principal, &input.operation_id, &digest).await?
+            policy::replay::<Run>(&mut tx, principal, &input.operation_id, &digest).await?
         {
             return Ok(prior);
         }
-        let head: Option<String> = sqlx::query_scalar("SELECT d.task_id FROM supertag_v2_workspace_heads h JOIN supertag_v2_workspace_deliveries d ON d.attempt_id=h.attempt_id WHERE h.tag_id=$1 AND h.session_id=$2 AND d.committed_at_ms IS NOT NULL")
+        let head: Option<String> = sqlx::query_scalar("SELECT d.run_id FROM supertag_v2_workspace_heads h JOIN supertag_v2_workspace_deliveries d ON d.attempt_id=h.attempt_id WHERE h.tag_id=$1 AND h.session_id=$2 AND d.committed_at_ms IS NOT NULL")
             .bind(&input.tag_id).bind(&input.session_id).fetch_optional(&mut *tx).await?;
         let head = head.ok_or_else(|| {
             StoreError::NotFound("the Session has no delivered Workspace commits".into())
         })?;
-        if !crate::conversations::task_access_in(&mut tx, principal, &head).await? {
+        if !crate::conversations::run_access_in(&mut tx, principal, &head).await? {
             return Err(StoreError::NotFound(
                 "the Session has no delivered Workspace commits".into(),
             ));
         }
         let value = WorkspaceLanding {
-            task_id: head,
+            run_id: head,
             target: input.target.clone(),
             target_commit: input.target_commit.clone(),
             conflicts: input.conflicts.clone(),
             ..Default::default()
         };
-        let task = match follow_up_in(&mut tx, &value, None).await? {
-            Ok(task) => task_in(&mut tx, &task).await?,
+        let run = match follow_up_in(&mut tx, &value, None).await? {
+            Ok(run) => run_in(&mut tx, &run).await?,
             Err(reason) => {
                 return Err(StoreError::FailedPrecondition(format!(
-                    "no follow-up Task was started: {reason}"
+                    "no follow-up Run was started: {reason}"
                 )));
             }
         };
-        policy::receipt(&mut tx, principal, &input.operation_id, &digest, &task).await?;
+        policy::receipt(&mut tx, principal, &input.operation_id, &digest, &run).await?;
         tx.commit().await?;
-        Ok(task)
+        Ok(run)
     }
 
     /// A local Workspace's check failed on the Session's merge in the operator's repository: the
-    /// Session gets a follow-up Task that merges the target and fixes the cause, unless it already
+    /// Session gets a follow-up Run that merges the target and fixes the cause, unless it already
     /// had [`MAX_CHECK_FOLLOW_UPS`] in a row.
     pub async fn return_landing_check_failure(
         &self,
         principal: &str,
         input: &ReturnLandingCheckFailureRequest,
-    ) -> Result<Task> {
+    ) -> Result<Run> {
         policy::operator(principal)?;
         name("operation ID", &input.operation_id)?;
         name("Tag ID", &input.tag_id)?;
@@ -1296,37 +1294,37 @@ impl Store {
         let digest = policy::digest("return-landing-check-failure", input);
         let (mut tx, _) = self.write().await?;
         if let Some(prior) =
-            policy::replay::<Task>(&mut tx, principal, &input.operation_id, &digest).await?
+            policy::replay::<Run>(&mut tx, principal, &input.operation_id, &digest).await?
         {
             return Ok(prior);
         }
-        let head: Option<String> = sqlx::query_scalar("SELECT d.task_id FROM supertag_v2_workspace_heads h JOIN supertag_v2_workspace_deliveries d ON d.attempt_id=h.attempt_id WHERE h.tag_id=$1 AND h.session_id=$2 AND d.committed_at_ms IS NOT NULL")
+        let head: Option<String> = sqlx::query_scalar("SELECT d.run_id FROM supertag_v2_workspace_heads h JOIN supertag_v2_workspace_deliveries d ON d.attempt_id=h.attempt_id WHERE h.tag_id=$1 AND h.session_id=$2 AND d.committed_at_ms IS NOT NULL")
             .bind(&input.tag_id).bind(&input.session_id).fetch_optional(&mut *tx).await?;
         let head = head.ok_or_else(|| {
             StoreError::NotFound("the Session has no delivered Workspace commits".into())
         })?;
-        if !crate::conversations::task_access_in(&mut tx, principal, &head).await? {
+        if !crate::conversations::run_access_in(&mut tx, principal, &head).await? {
             return Err(StoreError::NotFound(
                 "the Session has no delivered Workspace commits".into(),
             ));
         }
         let value = WorkspaceLanding {
-            task_id: head,
+            run_id: head,
             target: input.target.clone(),
             target_commit: input.target_commit.clone(),
             ..Default::default()
         };
-        let task = match follow_up_in(&mut tx, &value, Some(&input.failure)).await? {
-            Ok(task) => task_in(&mut tx, &task).await?,
+        let run = match follow_up_in(&mut tx, &value, Some(&input.failure)).await? {
+            Ok(run) => run_in(&mut tx, &run).await?,
             Err(reason) => {
                 return Err(StoreError::FailedPrecondition(format!(
-                    "no follow-up Task was started: {reason}"
+                    "no follow-up Run was started: {reason}"
                 )));
             }
         };
-        policy::receipt(&mut tx, principal, &input.operation_id, &digest, &task).await?;
+        policy::receipt(&mut tx, principal, &input.operation_id, &digest, &run).await?;
         tx.commit().await?;
-        Ok(task)
+        Ok(run)
     }
 
     /// A local Workspace's Session merged into its target, or stopped and waits for a person:
@@ -1362,18 +1360,18 @@ impl Store {
         {
             return Ok(prior);
         }
-        let head: Option<String> = sqlx::query_scalar("SELECT d.task_id FROM supertag_v2_workspace_heads h JOIN supertag_v2_workspace_deliveries d ON d.attempt_id=h.attempt_id WHERE h.tag_id=$1 AND h.session_id=$2 AND d.committed_at_ms IS NOT NULL")
+        let head: Option<String> = sqlx::query_scalar("SELECT d.run_id FROM supertag_v2_workspace_heads h JOIN supertag_v2_workspace_deliveries d ON d.attempt_id=h.attempt_id WHERE h.tag_id=$1 AND h.session_id=$2 AND d.committed_at_ms IS NOT NULL")
             .bind(&input.tag_id).bind(&input.session_id).fetch_optional(&mut *tx).await?;
         let head = head.ok_or_else(|| {
             StoreError::NotFound("the Session has no delivered Workspace commits".into())
         })?;
-        if !crate::conversations::task_access_in(&mut tx, principal, &head).await? {
+        if !crate::conversations::run_access_in(&mut tx, principal, &head).await? {
             return Err(StoreError::NotFound(
                 "the Session has no delivered Workspace commits".into(),
             ));
         }
         let now = self.execution_now_ms();
-        sqlx::query("INSERT INTO supertag_v2_local_landings (task_id, landed_commit, recorded_at_ms) VALUES ($1,$2,$3) ON CONFLICT (task_id) DO NOTHING")
+        sqlx::query("INSERT INTO supertag_v2_local_landings (run_id, landed_commit, recorded_at_ms) VALUES ($1,$2,$3) ON CONFLICT (run_id) DO NOTHING")
             .bind(&head).bind(&input.landed_commit).bind(now).execute(&mut *tx).await?;
         let reason: String = input
             .reason
@@ -1410,7 +1408,7 @@ impl Store {
         policy::operator(principal)?;
         let mut tx = self.pool.begin().await?;
         let value = decode(&row_in(&mut tx, &input.landing_id).await?)?;
-        if !crate::conversations::task_access_in(&mut tx, principal, &value.task_id).await? {
+        if !crate::conversations::run_access_in(&mut tx, principal, &value.run_id).await? {
             return Err(StoreError::NotFound("landing was not found".into()));
         }
         Ok(value)
@@ -1427,8 +1425,8 @@ impl Store {
         }
         let limit = if input.limit == 0 { 50 } else { input.limit } as usize;
         let mut tx = self.pool.begin().await?;
-        let rows = sqlx::query(&format!("SELECT l.* FROM supertag_v2_workspace_landings l WHERE ($1='' OR l.task_id=$1) AND ($5='' OR l.session_id=$5) AND ($2=0 OR l.created_order<$2) AND EXISTS(SELECT 1 FROM supertag_v2_task_audience a WHERE a.task_id=l.task_id AND {}) ORDER BY l.created_order DESC LIMIT $4", crate::store::sees_owner_sql("a.owner", "$3")))
-            .bind(&input.task_id).bind(input.before_order).bind(principal).bind((limit+1) as i64).bind(&input.session_id).fetch_all(&mut *tx).await?;
+        let rows = sqlx::query(&format!("SELECT l.* FROM supertag_v2_workspace_landings l WHERE ($1='' OR l.run_id=$1) AND ($5='' OR l.session_id=$5) AND ($2=0 OR l.created_order<$2) AND EXISTS(SELECT 1 FROM supertag_v2_run_audience a WHERE a.run_id=l.run_id AND {}) ORDER BY l.created_order DESC LIMIT $4", crate::store::sees_owner_sql("a.owner", "$3")))
+            .bind(&input.run_id).bind(input.before_order).bind(principal).bind((limit+1) as i64).bind(&input.session_id).fetch_all(&mut *tx).await?;
         let mut bytes = 0;
         let mut response = ListWorkspaceLandingsResponse::default();
         for row in rows {
@@ -1496,7 +1494,7 @@ impl workspace_landings_server::WorkspaceLandings for ControlPlane {
     async fn return_conflict(
         &self,
         request: Request<ReturnLandingConflictRequest>,
-    ) -> std::result::Result<Response<Task>, Status> {
+    ) -> std::result::Result<Response<Run>, Status> {
         let principal = self.principal(&request, "operator:")?;
         Ok(Response::new(
             self.store
@@ -1507,7 +1505,7 @@ impl workspace_landings_server::WorkspaceLandings for ControlPlane {
     async fn return_check_failure(
         &self,
         request: Request<ReturnLandingCheckFailureRequest>,
-    ) -> std::result::Result<Response<Task>, Status> {
+    ) -> std::result::Result<Response<Run>, Status> {
         let principal = self.principal(&request, "operator:")?;
         Ok(Response::new(
             self.store

@@ -1,9 +1,9 @@
 //! `list_sessions`: what each of the Tag's other Sessions is, where it stands, what this turn may
 //! do with it, and what it produced.
 //!
-//! A page costs a fixed number of queries, whatever its size: the grouped Task rows, then, for
-//! each round of [`CHUNK`] candidates, their Work Sessions, Projects, latest Tasks, approvals,
-//! and questions; then, for the page, its first Tasks, deliveries, landings, and summaries. Only
+//! A page costs a fixed number of queries, whatever its size: the grouped Run rows, then, for
+//! each round of [`CHUNK`] candidates, their Work Sessions, Projects, latest Runs, approvals,
+//! and questions; then, for the page, its first Runs, deliveries, landings, and summaries. Only
 //! each candidate's audience is read one Session at a time, as every read of these Sessions does,
 //! and only once its state and kind already match the filters.
 use std::collections::HashMap;
@@ -17,8 +17,8 @@ use super::{
 };
 use crate::{
     AttemptAccess, Store,
-    store::{ID_BATCH, Result, invalid, placeholders, task_row},
-    work_sessions::{REPORT, WorkSessionTaskScope},
+    store::{ID_BATCH, Result, invalid, placeholders, run_row},
+    work_sessions::{REPORT, WorkSessionRunScope},
 };
 
 /// Candidates whose kind and state one round of queries reads.
@@ -28,15 +28,15 @@ const BATCH: i64 = 500;
 const SUMMARY_CHARS: usize = 600;
 const WAITING_CHARS: usize = 500;
 
-/// One of the Tag's Sessions, from its grouped Task rows.
+/// One of the Tag's Sessions, from its grouped Run rows.
 pub(super) struct Candidate {
     pub(super) session_id: String,
     first_order: i64,
     last_order: i64,
     last_activity_ms: i64,
-    /// A Task is queued.
+    /// A Run is queued.
     queued: bool,
-    /// A Task is claimed or at work.
+    /// A Run is claimed or at work.
     busy: bool,
 }
 
@@ -66,11 +66,11 @@ struct Work {
     closed: Option<i64>,
     /// The Tag it runs on.
     target: String,
-    child_state: TaskState,
+    child_state: RunState,
     child_cleanup: bool,
     starter_order: Option<i64>,
-    report_task: Option<String>,
-    report_state: TaskState,
+    report_run: Option<String>,
+    report_state: RunState,
     report_cleanup: bool,
     /// Its published question its parent has not answered.
     question: Option<String>,
@@ -92,17 +92,17 @@ struct Project {
 struct Facts {
     work: HashMap<String, Work>,
     projects: HashMap<String, Project>,
-    /// Each candidate's latest Task, by accepted order: its ID and harness.
+    /// Each candidate's latest Run, by accepted order: its ID and harness.
     latest: HashMap<i64, (String, i32)>,
-    /// A pending approval's summary, by the Task that asked for it.
+    /// A pending approval's summary, by the Run that asked for it.
     approvals: HashMap<String, String>,
     /// An open question a person must answer, by Session.
     questions: HashMap<String, String>,
 }
 
-fn state_of(value: Option<i64>) -> TaskState {
+fn state_of(value: Option<i64>) -> RunState {
     value
-        .and_then(|value| TaskState::try_from(value as i32).ok())
+        .and_then(|value| RunState::try_from(value as i32).ok())
         .unwrap_or_default()
 }
 
@@ -120,15 +120,15 @@ async fn facts_in(
         let sql = format!(
             "SELECT w.work_session_id,w.title,w.parent_tag_id,w.parent_session_id,w.project_id,w.closed_at_ms,w.close_reason,w.tag_id AS target,
                     c.state AS child_state,c.cleanup_pending AS child_cleanup,starter.accepted_order AS starter_order,
-                    r.report_task_id,rt.state AS report_state,rt.cleanup_pending AS report_cleanup,q.text AS question
+                    r.report_run_id,rt.state AS report_state,rt.cleanup_pending AS report_cleanup,q.text AS question
              FROM supertag_v2_work_sessions w
-             LEFT JOIN supertag_v2_tasks c ON c.task_id=w.latest_task_id
-             LEFT JOIN supertag_v2_work_session_tasks k ON k.task_id=w.latest_task_id AND k.kind=$2
-             LEFT JOIN supertag_v2_tasks starter ON starter.task_id=k.starter_task_id
-             LEFT JOIN supertag_v2_work_session_reports r ON r.child_task_id=w.latest_task_id
-             LEFT JOIN supertag_v2_tasks rt ON rt.task_id=r.report_task_id
-             LEFT JOIN supertag_v2_work_session_questions q ON q.task_id=c.task_id AND q.attempt_id=c.attempt_id
-                  AND q.published_at_ms IS NOT NULL AND q.answer_task_id IS NULL
+             LEFT JOIN supertag_v2_runs c ON c.run_id=w.latest_run_id
+             LEFT JOIN supertag_v2_work_session_runs k ON k.run_id=w.latest_run_id AND k.kind=$2
+             LEFT JOIN supertag_v2_runs starter ON starter.run_id=k.starter_run_id
+             LEFT JOIN supertag_v2_work_session_reports r ON r.child_run_id=w.latest_run_id
+             LEFT JOIN supertag_v2_runs rt ON rt.run_id=r.report_run_id
+             LEFT JOIN supertag_v2_work_session_questions q ON q.run_id=c.run_id AND q.attempt_id=c.attempt_id
+                  AND q.published_at_ms IS NOT NULL AND q.answer_run_id IS NULL
              WHERE w.tag_id=$1 AND w.work_session_id IN ({})",
             placeholders(3, chunk.len())
         );
@@ -155,7 +155,7 @@ async fn facts_in(
                     child_cleanup: row.try_get::<Option<i64>, _>("child_cleanup")?.unwrap_or(1)
                         != 0,
                     starter_order: row.try_get("starter_order")?,
-                    report_task: row.try_get("report_task_id")?,
+                    report_run: row.try_get("report_run_id")?,
                     report_state: state_of(row.try_get("report_state")?),
                     report_cleanup: row
                         .try_get::<Option<i64>, _>("report_cleanup")?
@@ -168,7 +168,7 @@ async fn facts_in(
         let sql = format!(
             "SELECT s.session_id,o.project_id,o.status,o.outcome,o.paused_at_ms,h.session_id AS home_session
              FROM supertag_v2_project_sessions s JOIN supertag_v2_projects o ON o.project_id=s.project_id
-             LEFT JOIN supertag_v2_tasks h ON h.task_id=o.home_task_id AND h.tag_id=$1
+             LEFT JOIN supertag_v2_runs h ON h.run_id=o.home_run_id AND h.tag_id=$1
              WHERE s.tag_id=$1 AND s.session_id IN ({})",
             placeholders(2, chunk.len())
         );
@@ -195,7 +195,7 @@ async fn facts_in(
     let orders: Vec<i64> = candidates.iter().map(|c| c.last_order).collect();
     for chunk in orders.chunks(ID_BATCH) {
         let sql = format!(
-            "SELECT task_id,accepted_order,harness_kind FROM supertag_v2_tasks WHERE accepted_order IN ({})",
+            "SELECT run_id,accepted_order,harness_kind FROM supertag_v2_runs WHERE accepted_order IN ({})",
             placeholders(1, chunk.len())
         );
         let mut query = sqlx::query(&sql);
@@ -206,33 +206,33 @@ async fn facts_in(
             facts.latest.insert(
                 row.try_get("accepted_order")?,
                 (
-                    row.try_get("task_id")?,
+                    row.try_get("run_id")?,
                     row.try_get::<i64, _>("harness_kind")? as i32,
                 ),
             );
         }
     }
-    // A pending approval of a Session's latest Task: asked by its running Attempt, or by an
+    // A pending approval of a Session's latest Run: asked by its running Attempt, or by an
     // Attempt that ended to wait for it.
     let latest: Vec<&str> = facts.latest.values().map(|(id, _)| id.as_str()).collect();
     let mut approvals = HashMap::new();
     for chunk in latest.chunks(ID_BATCH) {
         let sql = format!(
-            "SELECT a.task_id,a.summary FROM supertag_v2_approvals a JOIN supertag_v2_tasks t ON t.task_id=a.task_id AND t.attempt_id=a.attempt_id
+            "SELECT a.run_id,a.summary FROM supertag_v2_approvals a JOIN supertag_v2_runs t ON t.run_id=a.run_id AND t.attempt_id=a.attempt_id
              WHERE a.state=$1 AND NOT EXISTS (SELECT 1 FROM supertag_v2_approval_coverage c WHERE c.approval_id=a.approval_id)
-               AND (t.state=$2 OR EXISTS (SELECT 1 FROM supertag_v2_approval_waits w WHERE w.task_id=t.task_id AND w.continuation_task_id IS NULL))
-               AND a.task_id IN ({}) ORDER BY a.requested_order",
+               AND (t.state=$2 OR EXISTS (SELECT 1 FROM supertag_v2_approval_waits w WHERE w.run_id=t.run_id AND w.continuation_run_id IS NULL))
+               AND a.run_id IN ({}) ORDER BY a.requested_order",
             placeholders(3, chunk.len())
         );
         let mut query = sqlx::query(&sql)
             .bind(ApprovalState::Pending as i64)
-            .bind(TaskState::Running as i64);
+            .bind(RunState::Running as i64);
         for id in chunk {
             query = query.bind(*id);
         }
         for row in query.fetch_all(&mut **tx).await? {
             approvals
-                .entry(row.try_get::<String, _>("task_id")?)
+                .entry(row.try_get::<String, _>("run_id")?)
                 .or_insert(row.try_get::<String, _>("summary")?);
         }
     }
@@ -286,7 +286,7 @@ impl Facts {
         let approval = self
             .latest
             .get(&candidate.last_order)
-            .and_then(|(task, _)| self.approvals.get(task));
+            .and_then(|(run, _)| self.approvals.get(run));
         let work = self.work.get(session);
         if let Some(summary) = approval {
             return Standing::waiting(TagSessionWaitingOn::Approval, summary);
@@ -333,9 +333,9 @@ impl Facts {
     /// `/goal` created.
     fn started_by(&self, session: &str, viewer: &Viewer) -> bool {
         self.work.get(session).is_some_and(|work| {
-            work.parent_tag == viewer.task.tag_id && work.parent_session == viewer.task.session_id
+            work.parent_tag == viewer.run.tag_id && work.parent_session == viewer.run.session_id
         }) || self.projects.get(session).is_some_and(|project| {
-            project.home_session.as_deref() == Some(viewer.task.session_id.as_str())
+            project.home_session.as_deref() == Some(viewer.run.session_id.as_str())
         })
     }
 }
@@ -345,7 +345,7 @@ impl Facts {
 struct Authority {
     may_start: bool,
     may_continue: bool,
-    scope: Option<WorkSessionTaskScope>,
+    scope: Option<WorkSessionRunScope>,
     owner_project: bool,
     /// The Work Session this turn reports, when it is a report.
     reports: Option<String>,
@@ -357,7 +357,7 @@ struct Authority {
 
 impl Authority {
     async fn of(tx: &mut Transaction<'_, Any>, viewer: &Viewer) -> Result<Self> {
-        let task = &viewer.task;
+        let run = &viewer.run;
         if viewer.turn == Turn::Work {
             return Ok(Self {
                 may_start: false,
@@ -370,25 +370,25 @@ impl Authority {
                 inbox: false,
             });
         }
-        let scope = crate::work_sessions::task_scope_in(tx, &task.task_id).await?;
-        let may_start = crate::work_sessions::may_start_in(tx, task).await?;
+        let scope = crate::work_sessions::run_scope_in(tx, &run.run_id).await?;
+        let may_start = crate::work_sessions::may_start_in(tx, run).await?;
         let may_continue =
-            crate::work_sessions::continuation::may_continue_in(tx, task, scope.as_ref()).await?;
-        let owner_project = crate::projects::owner_session_project_in(tx, task)
+            crate::work_sessions::continuation::may_continue_in(tx, run, scope.as_ref()).await?;
+        let owner_project = crate::projects::owner_session_project_in(tx, run)
             .await?
             .is_some();
         let reports: Option<String> = sqlx::query_scalar(
-            "SELECT work_session_id FROM supertag_v2_work_session_reports WHERE report_task_id=$1",
+            "SELECT work_session_id FROM supertag_v2_work_session_reports WHERE report_run_id=$1",
         )
-        .bind(&task.task_id)
+        .bind(&run.run_id)
         .fetch_optional(&mut **tx)
         .await?;
         let order: i64 =
-            sqlx::query_scalar("SELECT accepted_order FROM supertag_v2_tasks WHERE task_id=$1")
-                .bind(&task.task_id)
+            sqlx::query_scalar("SELECT accepted_order FROM supertag_v2_runs WHERE run_id=$1")
+                .bind(&run.run_id)
                 .fetch_one(&mut **tx)
                 .await?;
-        let (open, max) = crate::work_sessions::open_count_in(tx, &task.tag_id).await?;
+        let (open, max) = crate::work_sessions::open_count_in(tx, &run.tag_id).await?;
         Ok(Self {
             may_start,
             may_continue,
@@ -397,12 +397,12 @@ impl Authority {
             reports,
             order,
             at_limit: open >= max,
-            inbox: crate::mailbox::private_session(&task.session_id),
+            inbox: crate::mailbox::private_session(&run.session_id),
         })
     }
 
     fn may_close(&self, viewer: &Viewer, id: &str, work: &Work) -> bool {
-        work.parent_tag == viewer.task.tag_id
+        work.parent_tag == viewer.run.tag_id
             && work.closed.is_none()
             && (self.may_start || self.reports.as_deref() == Some(id))
     }
@@ -416,9 +416,9 @@ impl Authority {
         if confined.is_some_and(|scope| scope.work_session_id != id) || !self.may_continue {
             return false;
         }
-        if work.parent_tag != viewer.task.tag_id
-            || work.target != viewer.task.tag_id
-            || (work.parent_session != viewer.task.session_id
+        if work.parent_tag != viewer.run.tag_id
+            || work.target != viewer.run.tag_id
+            || (work.parent_session != viewer.run.session_id
                 && (self.scope.is_some() || !self.inbox))
         {
             return false;
@@ -429,11 +429,11 @@ impl Authority {
             }
             _ => {}
         }
-        let running = work.child_state == TaskState::Running;
+        let running = work.child_state == RunState::Running;
         if !running
-            && (!matches!(work.child_state, TaskState::Succeeded | TaskState::Failed)
+            && (!matches!(work.child_state, RunState::Succeeded | RunState::Failed)
                 || work.child_cleanup
-                || work.report_task.is_none())
+                || work.report_run.is_none())
         {
             return false;
         }
@@ -446,7 +446,7 @@ impl Authority {
         let project_report = !running
             && work.project.is_some()
             && self.scope.as_ref().is_some_and(|scope| {
-                scope.kind == REPORT && work.report_task.as_deref() == Some(scope.task_id.as_str())
+                scope.kind == REPORT && work.report_run.as_deref() == Some(scope.run_id.as_str())
             });
         if confined.is_some() && !project_report {
             return false;
@@ -455,7 +455,7 @@ impl Authority {
             || project_report
             || (matches!(
                 work.report_state,
-                TaskState::Succeeded | TaskState::Failed | TaskState::Cancelled
+                RunState::Succeeded | RunState::Failed | RunState::Cancelled
             ) && !work.report_cleanup)
     }
 }
@@ -523,7 +523,7 @@ async fn entries_in(
     let orders: Vec<i64> = picked.iter().map(|p| p.candidate.first_order).collect();
     for chunk in orders.chunks(ID_BATCH) {
         let sql = format!(
-            "SELECT * FROM supertag_v2_tasks WHERE accepted_order IN ({})",
+            "SELECT * FROM supertag_v2_runs WHERE accepted_order IN ({})",
             placeholders(1, chunk.len())
         );
         let mut query = sqlx::query(&sql);
@@ -531,8 +531,8 @@ async fn entries_in(
             query = query.bind(*order);
         }
         for row in query.fetch_all(&mut **tx).await? {
-            let task = task_row(&row)?;
-            firsts.insert(task.session_id.clone(), task);
+            let run = run_row(&row)?;
+            firsts.insert(run.session_id.clone(), run);
         }
     }
     let deliveries = crate::session_summaries::latest_deliveries_in(tx, &tag, &sessions).await?;
@@ -744,9 +744,9 @@ impl Store {
                 .bind(BATCH)
                 .bind(read)
                 .bind(viewer.requester.as_deref().unwrap_or_default())
-                .bind(TaskState::Queued as i64)
-                .bind(TaskState::Claimed as i64)
-                .bind(TaskState::Running as i64);
+                .bind(RunState::Queued as i64)
+                .bind(RunState::Claimed as i64)
+                .bind(RunState::Running as i64);
             if let Some(project) = project {
                 query = query.bind(project);
             }

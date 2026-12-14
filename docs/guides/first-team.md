@@ -2,7 +2,7 @@
 
 A **Tag** is a persistent, proactive, multiplayer AI actor with its own identity, responsibilities, permissions, and work history. A **Team** is
 a flat list of member Tags. A **Project** is an outcome owned by one Tag; it works in
-**Sessions**, threads of **Tasks** with one Task per turn. Use a Team when one Tag should own an
+**Sessions**, threads of **Runs** with one Run per turn. Use a Team when one Tag should own an
 outcome and another should do part of the work.
 
 This walkthrough adds a `builder` to the `lead` from the [quickstart](../../README.md#get-started).
@@ -20,7 +20,7 @@ to your checkout, with `lead` bound to it. Commands below use the local Control 
 find without a flag.
 
 The **Control Plane** coordinates work. Your **Worker Host** supplies execution capacity: its **Worklet**
-runs each Task on a signed-in harness such as Codex or Claude Code. Check that both services are running:
+runs each Run on a signed-in harness such as Codex or Claude Code. Check that both services are running:
 
 ```sh
 supertag up
@@ -76,7 +76,7 @@ The Role grants the same local file-editing and command permissions that `init` 
 Membership of a Team grants none of these. Give this builder only work you trust to run on the
 selected host. The builder does its work in its own turns, so it needs its own Workspace
 binding. `local-tools` also grants `web:fetch`, unless the
-harness is Cursor or the host runs Tasks in local-vm containers: the builder can read web pages, and its commands can reach
+harness is Cursor or the host runs Runs in local-vm containers: the builder can read web pages, and its commands can reach
 the network. Current Codex models need it to run commands; see
 [Codex commands and models](../operations/requirements.md#codex-commands-and-models).
 
@@ -121,7 +121,7 @@ supertag describe project team-greeting
 ```text
 Work: 1 Session
   Not working:
-    Project conversation (lead): succeeded (3 Tasks, latest Task 6c2b48d0-9e13-4a77-b5f2-80ad1e6c4932)
+    Project conversation (lead): succeeded (3 Runs, latest Run 6c2b48d0-9e13-4a77-b5f2-80ad1e6c4932)
 ```
 
 The builder's turns run in its own inbox Session, `inbox:builder`. Read them with
@@ -157,7 +157,7 @@ printf '%s\n' "builder wrote TEAM-HELLO.md; lead posted the summary." | \
 ```
 
 `supertag get inbox-item` lists the lead's questions; answer one with
-`supertag question answer TASK_ID TEXT`. Your answer becomes its next turn. If the builder takes no turn, check `supertag placement explain TASK_ID`, then use [first-reply troubleshooting](troubleshooting.md). A provider error needs a
+`supertag question answer RUN_ID TEXT`. Your answer becomes its next turn. If the builder takes no turn, check `supertag placement explain RUN_ID`, then use [first-reply troubleshooting](troubleshooting.md). A provider error needs a
 working harness sign-in before the Team can finish.
 
 ## Stop or continue

@@ -7,7 +7,7 @@
 //!
 //! Each entry is written in the transaction that makes the change it describes: every write
 //! transaction takes the next write order, and that step records the entries of the audited call
-//! running on the task, so an entry commits exactly when its change does. After the handler answers,
+//! running on the run, so an entry commits exactly when its change does. After the handler answers,
 //! the layer settles the call: a call that changed nothing transactionally gets its entries then, a
 //! failed call is recorded as failed, and entries an inner transaction committed for a call that
 //! ultimately failed are marked failed. A target the log refuses is recorded by kind; a storage
@@ -219,7 +219,7 @@ fn rule(path: &str) -> Option<Rule> {
                 named("Tag", &value.tag_id)
             }
         }),
-        ("Operator", "SubmitTask") => rule!("tag.message", "Tag", SubmitTaskRequest, |value| {
+        ("Operator", "SubmitRun") => rule!("tag.message", "Tag", SubmitRunRequest, |value| {
             named("Tag", &value.tag_id)
         }),
         ("Conversations", "SendMessage") => {
@@ -228,12 +228,12 @@ fn rule(path: &str) -> Option<Rule> {
                 &value.tag_id
             ))
         }
-        ("Operator", "CancelTask") => rule!("task.cancel", "Task", CancelTaskRequest, |value| {
-            named("Task", &value.task_id)
+        ("Operator", "CancelRun") => rule!("run.cancel", "Run", CancelRunRequest, |value| {
+            named("Run", &value.run_id)
         }),
         ("Operator", "ResolveAttempt") => {
-            rule!("attempt.resolve", "Task", ResolveAttemptRequest, |value| {
-                named("Task", &value.task_id)
+            rule!("attempt.resolve", "Run", ResolveAttemptRequest, |value| {
+                named("Run", &value.run_id)
             })
         }
         ("Operator", "ResolveReply") => rule!(
@@ -292,8 +292,8 @@ fn rule(path: &str) -> Option<Rule> {
             |value| named("Project", &value.project_id)
         ),
         ("Inbox", "AnswerQuestion") => {
-            rule!("question.answer", "Task", AnswerQuestionRequest, |value| {
-                named("Task", &value.task_id)
+            rule!("question.answer", "Run", AnswerQuestionRequest, |value| {
+                named("Run", &value.run_id)
             })
         }
         ("Inbox", "DecideApproval") => rule!(
@@ -502,9 +502,9 @@ fn rule(path: &str) -> Option<Rule> {
             }
         ),
         ("LiveInputs", "QueueInput") => {
-            rule!("task.input", "Task", QueueInputRequest, |value| named(
-                "Task",
-                &value.task_id
+            rule!("run.input", "Run", QueueInputRequest, |value| named(
+                "Run",
+                &value.run_id
             ))
         }
         ("LiveInputs", "ResolveInput") => {
@@ -633,7 +633,7 @@ fn internal_bearer(headers: &http::HeaderMap, token: &str) -> bool {
 }
 
 tokio::task_local! {
-    /// The audited call whose handler is running on this task.
+    /// The audited call whose handler is running on this run.
     static CALL: Arc<AuditCall>;
 }
 

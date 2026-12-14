@@ -5,7 +5,7 @@ Start here if you want to understand SuperTag before configuring it.
 SuperTag is open infrastructure for autonomous organizations, built from persistent, proactive,
 multiplayer AI actors. It runs
 engineering work out of the box, and the same infrastructure runs marketing, sales, support, or a
-product of your own. You give these actors jobs, not tasks: the responsibilities they keep up and
+product of your own. You give these actors jobs, not runs: the responsibilities they keep up and
 the outcomes they deliver. A Tag is a persistent, proactive, multiplayer AI actor with its own
 identity, responsibilities, permissions, and work history. Give it an ongoing responsibility and it acts on it without being
 asked; your teammates' Tags coordinate with it without involving you. You talk to a Tag or give it an outcome
@@ -30,7 +30,7 @@ Project: the outcome to achieve, owned by one Tag
     |
     +-- Session: one Tag's thread of work, started beneath the Project
           |
-          +-- Task: one turn of that Session
+          +-- Run: one turn of that Session
 
 Team: a flat list of member Tags that message each other
 Role: a job a Tag holds: purpose, responsibilities, how it works, success
@@ -48,7 +48,7 @@ run another.
 A [Role](roles.md) describes a job, like a job description: its purpose, its responsibilities,
 how the Tag works in it, and what success looks like, with access through Permission Sets and
 knowledge through Context Sets. Release management and security review are examples. A Tag can
-hold several Roles, and the Tag reads them on every Task. The live, tracked work is a Project.
+hold several Roles, and the Tag reads them on every Run. The live, tracked work is a Project.
 A Role's **standing** responsibilities become Projects: each Tag that holds the Role owns one
 ongoing Project per standing responsibility for as long as it holds the Role.
 
@@ -61,13 +61,13 @@ Each concept answers one question:
 | Permission Set | What may they do? |
 | Context Set | What do they know? |
 | Project | What outcome are they achieving or maintaining, and how is it going? |
-| Task | What are they doing right now? |
+| Run | What are they doing right now? |
 
 ## Give the organization direction
 
 A [Project](../guides/projects.md) states an outcome and how the organization will judge
 completion. It has a budget, a deadline, and a status. A **Session** is one Tag's thread of work,
-and a [Task](tasks.md) is one turn of a Session.
+and a [Run](runs.md) is one turn of a Session.
 
 A person directs a Project from the CLI or its home thread. Its owner Tag asks the
 person a question when it needs a decision. The work happens in work Sessions of the owner Tag
@@ -94,21 +94,21 @@ the organization.
 ## Control knowledge and authority
 
 Each Tag is a non-human identity in SuperTag's identity and access management (IAM) model.
-A **Context Set** selects reusable knowledge that may be added to a Task. A **Permission Set**
-selects actions the Task may perform. Together, [Context Sets and Permission
+A **Context Set** selects reusable knowledge that may be added to a Run. A **Permission Set**
+selects actions the Run may perform. Together, [Context Sets and Permission
 Sets](context-and-permissions.md) keep two questions separate:
 
-- What reusable knowledge may be added to this Task?
-- What actions may this Task perform?
+- What reusable knowledge may be added to this Run?
+- What actions may this Run perform?
 
-SuperTag answers both questions before work runs and records the result on the Task. The execution
+SuperTag answers both questions before work runs and records the result on the Run. The execution
 system can narrow those limits, but cannot widen them.
 
 ## See where the work runs
 
 The **Control Plane** is the service that stores the organization, applies its rules, and schedules
 work. A **Worker Host** is a machine or sandbox that provides execution capacity. Its **Worklet**
-connects it to the Control Plane and claims Tasks, and a **Worker** runs each Task Attempt: a
+connects it to the Control Plane and claims Runs, and a **Worker** runs each Attempt: a
 **harness adapter** and the **harness** it drives, an agent system such as Codex or Claude Code. A
 **Gateway** is the service clients connect to, and it connects collaboration surfaces such as
 Slack.

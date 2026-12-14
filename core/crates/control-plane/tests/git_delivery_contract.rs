@@ -2,14 +2,14 @@
 //!
 //! - Workspace Credentials hold names and non-secret identifiers only, and cannot be removed
 //!   while a Workspace names them.
-//! - A remote Workspace's Session is pinned to one commit by git delivery before its Tasks run,
-//!   and a source that cannot be read fails the Session's queued Tasks.
-//! - `branch` queues a landing per delivered Task; a newer delivery supersedes an unclaimed one.
+//! - A remote Workspace's Session is pinned to one commit by git delivery before its Runs execute,
+//!   and a source that cannot be read fails the Session's queued Runs.
+//! - `branch` queues a landing per delivered Run; a newer delivery supersedes an unclaimed one.
 //! - `merge` lands once the Session's work is reported done, and a conflict gives the Session a
-//!   follow-up Task that merges the target, which lands again when it succeeds.
+//!   follow-up Run that merges the target, which lands again when it succeeds.
 //! - Only git delivery claims landings, and the claim names the push credential and the holder.
 //! - `review` needs a GitHub forge and a credential that can call its API, lands every delivered
-//!   Task with the pull request's title and description, records the pull request it opened,
+//!   Run with the pull request's title and description, records the pull request it opened,
 //!   and that pull request's merge closes the Work Session.
 
 mod support;
@@ -129,11 +129,11 @@ async fn pin_all(store: &Store) -> usize {
     pending.pins.len()
 }
 
-async fn submit(store: &Store, session: &str, prompt: &str) -> Task {
+async fn submit(store: &Store, session: &str, prompt: &str) -> Run {
     store
-        .submit_task(
+        .submit_run(
             OP,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 tag_id: "engineer".into(),
                 session_id: session.into(),
                 operation_id: Uuid::new_v4().to_string(),
@@ -147,7 +147,7 @@ async fn submit(store: &Store, session: &str, prompt: &str) -> Task {
 
 async fn claim(store: &Store, host: &HostAuthority) -> Option<Assignment> {
     store
-        .claim_task_with_sources(
+        .claim_run_with_sources(
             host,
             &Uuid::new_v4().to_string(),
             (&[], &["project".into()]),
@@ -159,28 +159,32 @@ async fn claim(store: &Store, host: &HostAuthority) -> Option<Assignment> {
         .unwrap()
 }
 
-/// Claims and starts the next queued Task, which must be `task_id`.
-async fn run(store: &Store, host: &HostAuthority, task_id: &str) -> (InspectAttemptRequest, Task) {
+/// Claims and starts the next queued Run, which must be `run_id`.
+async fn start_attempt(
+    store: &Store,
+    host: &HostAuthority,
+    run_id: &str,
+) -> (InspectAttemptRequest, Run) {
     let assignment = claim(store, host).await.unwrap();
-    let task = assignment.task.unwrap();
-    assert_eq!(task.task_id, task_id);
+    let run = assignment.run.unwrap();
+    assert_eq!(run.run_id, run_id);
     let attempt = InspectAttemptRequest {
-        task_id: task_id.into(),
+        run_id: run_id.into(),
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     };
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
         )
         .await
         .unwrap();
-    (attempt, task)
+    (attempt, run)
 }
 
 /// Finishes `attempt` with a committed delivery from `start` to `head`.
@@ -203,7 +207,7 @@ async fn finish(
             delivery_id: format!(
                 "{:x}",
                 Sha256::digest(
-                    serde_json::to_vec(&(&attempt.task_id, &attempt.attempt_id)).unwrap()
+                    serde_json::to_vec(&(&attempt.run_id, &attempt.attempt_id)).unwrap()
                 )
             ),
             base_commit: BASE.into(),
@@ -224,10 +228,10 @@ async fn finish(
         .await
         .unwrap();
     store
-        .finish_task(
+        .finish_run(
             host,
-            &FinishTaskRequest {
-                task_id: attempt.task_id,
+            &FinishRunRequest {
+                run_id: attempt.run_id,
                 attempt_id: attempt.attempt_id,
                 lease_token: attempt.lease_token,
                 result: "Changed the handbook".into(),
@@ -480,7 +484,7 @@ async fn branch_contract(url: String) {
     let host = support::register_host(&store, "docs-host").await;
     support::hold_artifacts(&store, &host).await;
 
-    // A source that cannot be read fails the Session's queued Tasks with the reason.
+    // A source that cannot be read fails the Session's queued Runs with the reason.
     let unreadable = submit(&store, "unreadable", "Change it").await;
     let pending = store
         .list_pending_workspace_sources(
@@ -502,20 +506,20 @@ async fn branch_contract(url: String) {
         )
         .await
         .unwrap();
-    let failed = store.get_task(&unreadable.task_id).await.unwrap();
-    assert_eq!(failed.state(), TaskState::Failed);
+    let failed = store.get_run(&unreadable.run_id).await.unwrap();
+    assert_eq!(failed.state(), RunState::Failed);
     assert!(
         failed.result().contains("no branch main"),
         "{:?}",
         failed.result
     );
 
-    // A Session's Tasks wait until git delivery pins its source.
+    // A Session's Runs wait until git delivery pins its source.
     let first = submit(&store, "notes", "Write the notes").await;
     assert!(first.workspace.as_ref().unwrap().base_commit.is_empty());
     assert!(claim(&store, &host).await.is_none());
     assert_eq!(pin_all(&store).await, 1);
-    let (attempt, claimed) = run(&store, &host, &first.task_id).await;
+    let (attempt, claimed) = start_attempt(&store, &host, &first.run_id).await;
     let spec = claimed.workspace.unwrap();
     assert_eq!(spec.base_commit, BASE);
     assert_eq!(spec.remote.as_ref().unwrap().commit, BASE);
@@ -552,11 +556,11 @@ async fn branch_contract(url: String) {
     let first_head = "2".repeat(40);
     finish(&store, &host, attempt, BASE, &first_head).await;
 
-    // The Session's next Task keeps the pin, and its newer delivery supersedes the first.
+    // The Session's next Run keeps the pin, and its newer delivery supersedes the first.
     let second = submit(&store, "notes", "Polish the notes").await;
     assert_eq!(second.workspace.as_ref().unwrap().base_commit, BASE);
     assert_eq!(pin_all(&store).await, 0);
-    let (attempt, _) = run(&store, &host, &second.task_id).await;
+    let (attempt, _) = start_attempt(&store, &host, &second.run_id).await;
     let second_head = "3".repeat(40);
     finish(&store, &host, attempt, &first_head, &second_head).await;
     let landings = store
@@ -746,12 +750,12 @@ async fn branch_contract(url: String) {
     store.close().await;
 }
 
-/// Starts a Work Session from a conversation turn and runs its child Task to a delivery at
+/// Starts a Work Session from a conversation turn and runs its child Run to a delivery at
 /// `head`, and the report that follows; returns the Work Session.
 async fn work_session(store: &Store, host: &HostAuthority, head: &str) -> WorkSession {
     let parent = submit(store, "chat", "Delegate the notes").await;
     pin_all(store).await;
-    let (attempt, _) = run(store, host, &parent.task_id).await;
+    let (attempt, _) = start_attempt(store, host, &parent.run_id).await;
     let work = store
         .start_work_session(
             &supertag_control_plane::AttemptAccess::new(host, &attempt),
@@ -766,15 +770,15 @@ async fn work_session(store: &Store, host: &HostAuthority, head: &str) -> WorkSe
         .unwrap();
     finish(store, host, attempt, BASE, BASE).await;
     pin_all(store).await;
-    let (child, _) = run(store, host, &work.latest_task_id).await;
+    let (child, _) = start_attempt(store, host, &work.latest_run_id).await;
     finish(store, host, child, BASE, head).await;
     let report = store
         .get_work_session(OP, &work.work_session_id)
         .await
         .unwrap()
-        .report_task_id
+        .report_run_id
         .unwrap();
-    let (attempt, _) = run(store, host, &report).await;
+    let (attempt, _) = start_attempt(store, host, &report).await;
     finish(store, host, attempt, BASE, BASE).await;
     work
 }
@@ -835,7 +839,7 @@ async fn merge_contract(url: String) {
     assert_eq!(landing.author_name, "Docs Writer");
     // The Tag started the Work Session, so the person who asked in its parent co-authors.
     assert_eq!(landing.co_author, "ada <ada@noreply.supertag.invalid>");
-    // A conflict is never resolved here: the Session gets a follow-up Task.
+    // A conflict is never resolved here: the Session gets a follow-up Run.
     let target = "4".repeat(40);
     let conflict = record(
         &store,
@@ -851,12 +855,12 @@ async fn merge_contract(url: String) {
     )
     .await;
     assert_eq!(conflict.state(), WorkspaceLandingState::Conflict);
-    let follow_up = conflict.follow_up_task_id.clone().unwrap();
-    let task = store.get_task(&follow_up).await.unwrap();
-    assert_eq!(task.session_id, work.work_session_id);
-    assert!(task.prompt.contains("notes.md") && task.prompt.contains("drafts"));
-    assert_eq!(task.workspace.as_ref().unwrap().merge_commit, target);
-    let (attempt, _) = run(&store, &host, &follow_up).await;
+    let follow_up = conflict.follow_up_run_id.clone().unwrap();
+    let run = store.get_run(&follow_up).await.unwrap();
+    assert_eq!(run.session_id, work.work_session_id);
+    assert!(run.prompt.contains("notes.md") && run.prompt.contains("drafts"));
+    assert_eq!(run.workspace.as_ref().unwrap().merge_commit, target);
+    let (attempt, _) = start_attempt(&store, &host, &follow_up).await;
     let source = store
         .get_workspace_source(
             &host,
@@ -975,7 +979,7 @@ async fn discard_contract(url: String, claimed_first: bool) {
             )
             .await;
             assert_eq!(
-                conflict.follow_up_task_id, None,
+                conflict.follow_up_run_id, None,
                 "no follow-up for discarded work"
             );
             assert!(
@@ -1135,7 +1139,7 @@ async fn review_contract(url: String) {
     support::hold_artifacts(&store, &host).await;
     let head = "2".repeat(40);
     let work = work_session(&store, &host, &head).await;
-    // Every delivered Task lands at once, without waiting for the Session to finish.
+    // Every delivered Run lands at once, without waiting for the Session to finish.
     let pushed = claim_landing(&store, LandingClaimer::Host(&host)).await;
     // Git delivery claims nothing until the host pushed the branch.
     assert!(
@@ -1194,7 +1198,7 @@ async fn review_contract(url: String) {
     assert_eq!(landing.session_id, work.work_session_id);
     assert_eq!(landing.title, "Notes");
     assert!(
-        landing.body.starts_with("Changed the handbook") && landing.body.contains(&landing.task_id),
+        landing.body.starts_with("Changed the handbook") && landing.body.contains(&landing.run_id),
         "{}",
         landing.body
     );
@@ -1270,7 +1274,7 @@ async fn review_contract(url: String) {
             .accept_github_event("connector:github/surface", &merged(7, "merged"))
             .await
             .unwrap();
-        assert!(response.task.is_none());
+        assert!(response.run.is_none());
         let closed = store
             .get_work_session(OP, &work.work_session_id)
             .await
@@ -1308,7 +1312,7 @@ async fn project_status_contract(url: String) {
         .unwrap();
     pin_all(&store).await;
     // The conversation starts two Work Sessions and asks a person a question.
-    let (first, _) = run(&store, &host, &project.starting_task_id).await;
+    let (first, _) = start_attempt(&store, &host, &project.starting_run_id).await;
     let access = supertag_control_plane::AttemptAccess::new(&host, &first);
     let mut started = Vec::new();
     for title in ["Notes", "Glossary"] {
@@ -1342,16 +1346,16 @@ async fn project_status_contract(url: String) {
     pin_all(&store).await;
     // Notes delivers and reports; Glossary is still at work.
     let head = "2".repeat(40);
-    let (child, _) = run(&store, &host, &notes.latest_task_id).await;
+    let (child, _) = start_attempt(&store, &host, &notes.latest_run_id).await;
     finish(&store, &host, child, BASE, &head).await;
-    let (_at_work, _) = run(&store, &host, &glossary.latest_task_id).await;
+    let (_at_work, _) = start_attempt(&store, &host, &glossary.latest_run_id).await;
     let report = store
         .get_work_session(OP, &notes.work_session_id)
         .await
         .unwrap()
-        .report_task_id
+        .report_run_id
         .unwrap();
-    let (report, _) = run(&store, &host, &report).await;
+    let (report, _) = start_attempt(&store, &host, &report).await;
 
     let overview = |store: &Store| {
         let store = store.clone();

@@ -3,7 +3,7 @@
 //!
 //! One Tag holds many Sessions. A turn of a conversation, a Project, the Tag's inbox, or a
 //! Work Session report may list, search, and read the Tag's other Sessions and its Projects;
-//! a Work Session's own Task rereads only its own Session's earlier turns. What these reads
+//! a Work Session's own Run rereads only its own Session's earlier turns. What these reads
 //! return is untrusted history: it grants no authority.
 //!
 //! Visibility is the TypeScript rule: a turn of Tag T sees a Session of T that is shared, or
@@ -22,8 +22,8 @@ use tonic::{Request, Response, Status};
 
 use crate::{
     ControlPlane, HostAuthority, Store, StoreError,
-    store::{Result, invalid, lease_is_live, name, owned, task_row},
-    work_sessions::{CHILD, REPORT, task_scope_in},
+    store::{Result, invalid, lease_is_live, name, owned, run_row},
+    work_sessions::{CHILD, REPORT, run_scope_in},
 };
 
 /// Fixed bounds for reading the Tag's other Sessions and Projects (TS `SESSION_TOOL_MAX_RESULTS`,
@@ -34,7 +34,7 @@ const FIRST_REQUEST_CHARS: usize = 200;
 const EXCERPT_CHARS: usize = 240;
 const REQUEST_CHARS: usize = 2_000;
 const RESULT_CHARS: usize = 4_000;
-/// Sessions or Tasks one query reads; a read continues with the next batch until it has a full
+/// Sessions or Runs one query reads; a read continues with the next batch until it has a full
 /// page of visible ones or none are left, so visibility never drops older matches.
 const BATCH: i64 = 500;
 /// `read_turn` pages: events per page, each event's characters, and the bytes a page stops at.
@@ -80,13 +80,13 @@ pub(crate) enum Turn {
     /// A memory review: it reads only Sessions of its store's audience, the shared ones or one
     /// person's own.
     Review,
-    /// A Work Session's own Task: it reads only its own Session.
+    /// A Work Session's own Run: it reads only its own Session.
     Work,
 }
 
 /// The root turn reading its Tag's Sessions: its Tag, own Session, and requester.
 pub(crate) struct Viewer {
-    pub(crate) task: Task,
+    pub(crate) run: Run,
     pub(crate) turn: Turn,
     requester: Option<String>,
     /// The Project whose Session this turn runs in, for its own turns and its reports.
@@ -95,11 +95,11 @@ pub(crate) struct Viewer {
 
 impl Viewer {
     fn tag(&self) -> &str {
-        &self.task.tag_id
+        &self.run.tag_id
     }
 
     fn session(&self) -> &str {
-        &self.task.session_id
+        &self.run.session_id
     }
 
     pub(crate) fn sees(&self, session: &str, audience: &Audience) -> bool {
@@ -129,7 +129,7 @@ pub(crate) async fn sees_session_in(
     viewer: &Viewer,
     session: &str,
 ) -> Result<bool> {
-    let audience = audience_in(tx, &viewer.task.tag_id, session).await?;
+    let audience = audience_in(tx, &viewer.run.tag_id, session).await?;
     Ok(viewer.sees(session, &audience))
 }
 
@@ -191,7 +191,7 @@ async fn audience_at(
         return Ok(Audience::Private(None));
     }
     if let Some(project) = sqlx::query(
-        "SELECT o.created_by,o.notification_task_id,o.home_task_id FROM supertag_v2_project_sessions s JOIN supertag_v2_projects o ON o.project_id=s.project_id WHERE s.tag_id=$1 AND s.session_id=$2",
+        "SELECT o.created_by,o.notification_run_id,o.home_run_id FROM supertag_v2_project_sessions s JOIN supertag_v2_projects o ON o.project_id=s.project_id WHERE s.tag_id=$1 AND s.session_id=$2",
     )
     .bind(&tag)
     .bind(&session)
@@ -201,13 +201,13 @@ async fn audience_at(
         let created_by: String = project.try_get("created_by")?;
         // A Project a conversation created with `/goal` has that conversation's
         // audience (TS `surfaceSessionId`), and one whose notices go to an operator-chosen
-        // thread has that thread's (TS `notificationTaskId`).
-        let home: Option<String> = match project.try_get("home_task_id")? {
-            Some(task) => Some(task),
-            None => project.try_get("notification_task_id")?,
+        // thread has that thread's (TS `notificationRunId`).
+        let home: Option<String> = match project.try_get("home_run_id")? {
+            Some(run) => Some(run),
+            None => project.try_get("notification_run_id")?,
         };
         if let Some(home) = home {
-            let home = sqlx::query("SELECT tag_id,session_id FROM supertag_v2_tasks WHERE task_id=$1")
+            let home = sqlx::query("SELECT tag_id,session_id FROM supertag_v2_runs WHERE run_id=$1")
                 .bind(&home)
                 .fetch_optional(&mut **tx)
                 .await?;
@@ -234,7 +234,7 @@ async fn audience_at(
 }
 
 /// A surface thread is shared unless it is a direct chat with one person; any other Session is
-/// private to the principal that admitted its first Task.
+/// private to the principal that admitted its first Run.
 async fn surface_audience_in(
     tx: &mut Transaction<'_, Any>,
     tag: &str,
@@ -258,7 +258,7 @@ async fn surface_audience_in(
         return Ok(Audience::Shared);
     }
     let surface: Option<String> = sqlx::query_scalar(
-        "SELECT t.task_id FROM supertag_v2_inbound_events e JOIN supertag_v2_tasks t ON t.task_id=e.task_id WHERE t.session_id=$1 AND t.tag_id=$2 LIMIT 1",
+        "SELECT t.run_id FROM supertag_v2_inbound_events e JOIN supertag_v2_runs t ON t.run_id=e.run_id WHERE t.session_id=$1 AND t.tag_id=$2 LIMIT 1",
     )
     .bind(session)
     .bind(tag)
@@ -268,7 +268,7 @@ async fn surface_audience_in(
         return Ok(Audience::Shared);
     }
     let principal: Option<String> = sqlx::query_scalar(
-        "SELECT a.principal FROM supertag_v2_admissions a JOIN supertag_v2_tasks t ON t.task_id=a.task_id WHERE t.session_id=$1 AND t.tag_id=$2 ORDER BY t.accepted_order LIMIT 1",
+        "SELECT a.principal FROM supertag_v2_admissions a JOIN supertag_v2_runs t ON t.run_id=a.run_id WHERE t.session_id=$1 AND t.tag_id=$2 ORDER BY t.accepted_order LIMIT 1",
     )
     .bind(session)
     .bind(tag)
@@ -277,10 +277,10 @@ async fn surface_audience_in(
     Ok(Audience::Private(principal))
 }
 
-/// The viewer for a root turn, or `None` for a Work Session's own Task.
+/// The viewer for a root turn, or `None` for a Work Session's own Run.
 pub(crate) async fn viewer_in(
     tx: &mut Transaction<'_, Any>,
-    task: Task,
+    run: Run,
     kind: Option<i64>,
 ) -> Result<Option<Viewer>> {
     if matches!(kind, Some(kind) if kind != REPORT) {
@@ -289,30 +289,30 @@ pub(crate) async fn viewer_in(
     let project: Option<String> = sqlx::query_scalar(
         "SELECT project_id FROM supertag_v2_project_sessions WHERE tag_id=$1 AND session_id=$2",
     )
-    .bind(&task.tag_id)
-    .bind(&task.session_id)
+    .bind(&run.tag_id)
+    .bind(&run.session_id)
     .fetch_optional(&mut **tx)
     .await?;
     let turn = match (kind, &project) {
         // Every turn of a Project's Session reads as the Project's own, a report too.
         (_, Some(project)) => Turn::Project(project.clone()),
         (Some(_), None) => Turn::Report,
-        (None, _) if crate::mailbox::private_session(&task.session_id) => Turn::Inbox,
-        (None, _) if crate::memories::review_session(&task.session_id) => Turn::Review,
+        (None, _) if crate::mailbox::private_session(&run.session_id) => Turn::Inbox,
+        (None, _) if crate::memories::review_session(&run.session_id) => Turn::Review,
         (None, None)
-            if crate::work_sessions::reserved_session(&task.session_id)
-                || task.session_id.starts_with("surface-status:") =>
+            if crate::work_sessions::reserved_session(&run.session_id)
+                || run.session_id.starts_with("surface-status:") =>
         {
             return Ok(None);
         }
         (None, None) => Turn::Conversation,
     };
-    let requester = match audience_in(tx, &task.tag_id, &task.session_id).await? {
+    let requester = match audience_in(tx, &run.tag_id, &run.session_id).await? {
         Audience::Private(requester) => requester,
         Audience::Shared => None,
     };
     Ok(Some(Viewer {
-        task,
+        run,
         turn,
         requester,
         project,
@@ -374,10 +374,10 @@ fn page_limit(limit: u32) -> Result<i64> {
     }
 }
 
-/// The surface a Task came from, as TS `originLocation` names it.
-fn origin(task: &Task) -> (String, String) {
+/// The surface a Run came from, as TS `originLocation` names it.
+fn origin(run: &Run) -> (String, String) {
     use surface_location_scope::Provider;
-    let scope = task
+    let scope = run
         .policy_snapshot
         .as_ref()
         .and_then(|snapshot| snapshot.origin.as_ref())
@@ -396,12 +396,12 @@ fn origin(task: &Task) -> (String, String) {
     }
 }
 
-async fn task_by_order_in(tx: &mut Transaction<'_, Any>, order: i64) -> Result<Task> {
-    let row = sqlx::query("SELECT * FROM supertag_v2_tasks WHERE accepted_order=$1")
+async fn run_by_order_in(tx: &mut Transaction<'_, Any>, order: i64) -> Result<Run> {
+    let row = sqlx::query("SELECT * FROM supertag_v2_runs WHERE accepted_order=$1")
         .bind(order)
         .fetch_one(&mut **tx)
         .await?;
-    task_row(&row)
+    run_row(&row)
 }
 
 /// Audiences read once per call.
@@ -433,13 +433,13 @@ impl Audiences {
 /// Leaves out, in SQL, the conversations private to someone other than the viewer's requester
 /// (`$5`, empty when it has none), so a read does not derive their audience one by one. The rest
 /// of the rule is [`Viewer::sees`].
-const HIDDEN_CONVERSATIONS: &str = "NOT EXISTS (SELECT 1 FROM supertag_v2_conversation_sessions c WHERE c.session_id=supertag_v2_tasks.session_id AND c.tag_id=$1 AND (c.principal IS NULL OR c.principal<>$5))";
+const HIDDEN_CONVERSATIONS: &str = "NOT EXISTS (SELECT 1 FROM supertag_v2_conversation_sessions c WHERE c.session_id=supertag_v2_runs.session_id AND c.tag_id=$1 AND (c.principal IS NULL OR c.principal<>$5))";
 
-/// Each Session's Task rows grouped: its first and latest Task, its last activity, and whether a
-/// Task is queued, or claimed or at work. The states bind at `$first` (queued) to `$first+2`.
+/// Each Session's Run rows grouped: its first and latest Run, its last activity, and whether a
+/// Run is queued, or claimed or at work. The states bind at `$first` (queued) to `$first+2`.
 fn session_group(first: usize) -> String {
     format!(
-        "SELECT session_id,MIN(accepted_order) AS first_order,MAX(accepted_order) AS last_order,MAX(accepted_at_ms) AS accepted_ms,MAX(completed_at_ms) AS completed_ms,CAST(MAX(CASE WHEN state=${} THEN 1 ELSE 0 END) AS BIGINT) AS queued,CAST(MAX(CASE WHEN state IN (${},${}) THEN 1 ELSE 0 END) AS BIGINT) AS busy FROM supertag_v2_tasks",
+        "SELECT session_id,MIN(accepted_order) AS first_order,MAX(accepted_order) AS last_order,MAX(accepted_at_ms) AS accepted_ms,MAX(completed_at_ms) AS completed_ms,CAST(MAX(CASE WHEN state=${} THEN 1 ELSE 0 END) AS BIGINT) AS queued,CAST(MAX(CASE WHEN state IN (${},${}) THEN 1 ELSE 0 END) AS BIGINT) AS busy FROM supertag_v2_runs",
         first,
         first + 1,
         first + 2
@@ -455,7 +455,7 @@ async fn open_projects_in(
     limit: i64,
     offset: i64,
 ) -> Result<(Vec<TagProjectSummary>, u32)> {
-    let rows = sqlx::query("SELECT project_id,status,outcome,deadline_ms,updated_at_ms,session_id,starting_task_id,notification_task_id FROM supertag_v2_projects WHERE owner_tag_id=$1 AND status NOT IN ($2,$3) ORDER BY updated_at_ms DESC, project_id DESC")
+    let rows = sqlx::query("SELECT project_id,status,outcome,deadline_ms,updated_at_ms,session_id,starting_run_id,notification_run_id FROM supertag_v2_projects WHERE owner_tag_id=$1 AND status NOT IN ($2,$3) ORDER BY updated_at_ms DESC, project_id DESC")
         .bind(viewer.tag())
         .bind(ProjectStatus::Completed as i64)
         .bind(ProjectStatus::Cancelled as i64)
@@ -476,11 +476,11 @@ async fn open_projects_in(
         .skip(offset as usize)
         .take(limit as usize)
     {
-        let notice: Option<String> = row.try_get("notification_task_id")?;
-        let starting: Option<String> = row.try_get("starting_task_id")?;
+        let notice: Option<String> = row.try_get("notification_run_id")?;
+        let starting: Option<String> = row.try_get("starting_run_id")?;
         let (home_provider, home_scope) = match notice.or(starting) {
-            Some(task) => match crate::store::task_in(tx, &task).await {
-                Ok(task) => origin(&task),
+            Some(run) => match crate::store::run_in(tx, &run).await {
+                Ok(run) => origin(&run),
                 Err(StoreError::NotFound(_)) => (String::new(), String::new()),
                 Err(error) => return Err(error),
             },
@@ -700,11 +700,11 @@ async fn delivered_work_in(
 
 /// What this turn's Workspace changes become, for a turn that has a Workspace: every turn gets
 /// it, a Work Session's included, so it names its branch rather than a commit from its checkout.
-pub(crate) fn delivery_note(task: &Task) -> Option<String> {
-    task.workspace.as_ref()?;
+pub(crate) fn delivery_note(run: &Run) -> Option<String> {
+    run.workspace.as_ref()?;
     Some(format!(
         "When this turn changes the Workspace, SuperTag delivers the changes after the turn as one new commit on this Session's branch, {}. That commit replaces any commits you make in your checkout, so their IDs will not exist in the repository, and the branch your checkout shows is not where your work goes: in reports and replies, name this branch, not a commit ID or branch from your checkout.",
-        supertag_protocol::session_branch(&task.tag_id, &task.session_id)
+        supertag_protocol::session_branch(&run.tag_id, &run.session_id)
     ))
 }
 
@@ -718,7 +718,7 @@ pub(crate) async fn portfolio_in(tx: &mut Transaction<'_, Any>, viewer: &Viewer)
     ];
     let inbox = format!("inbox:{}", viewer.tag());
     let inbox_used: Option<String> = sqlx::query_scalar(
-        "SELECT task_id FROM supertag_v2_tasks WHERE tag_id=$1 AND session_id=$2 LIMIT 1",
+        "SELECT run_id FROM supertag_v2_runs WHERE tag_id=$1 AND session_id=$2 LIMIT 1",
     )
     .bind(viewer.tag())
     .bind(&inbox)
@@ -766,22 +766,22 @@ pub(crate) async fn portfolio_in(tx: &mut Transaction<'_, Any>, viewer: &Viewer)
     Ok(lines.join("\n"))
 }
 
-/// A finished Task of the viewer's Tag in a Session the viewer may see: its Session and its
+/// A finished Run of the viewer's Tag in a Session the viewer may see: its Session and its
 /// state. `read_turn` and `read_trace` both read a turn under this one rule.
 async fn visible_turn_in(
     tx: &mut Transaction<'_, Any>,
     viewer: &Viewer,
-    task_id: &str,
+    run_id: &str,
 ) -> Result<(String, i32)> {
     let not_found = || StoreError::NotFound("Turn not found or not visible".into());
     let turn = sqlx::query(
-        "SELECT session_id,state FROM supertag_v2_tasks WHERE task_id=$1 AND tag_id=$2 AND state IN ($3,$4,$5)",
+        "SELECT session_id,state FROM supertag_v2_runs WHERE run_id=$1 AND tag_id=$2 AND state IN ($3,$4,$5)",
     )
-    .bind(task_id)
+    .bind(run_id)
     .bind(viewer.tag())
-    .bind(TaskState::Succeeded as i64)
-    .bind(TaskState::Failed as i64)
-    .bind(TaskState::Cancelled as i64)
+    .bind(RunState::Succeeded as i64)
+    .bind(RunState::Failed as i64)
+    .bind(RunState::Cancelled as i64)
     .fetch_optional(&mut **tx)
     .await?
     .ok_or_else(not_found)?;
@@ -794,7 +794,7 @@ async fn visible_turn_in(
 }
 
 impl Store {
-    /// The live running Attempt's root turn, refused for a Work Session's own Task.
+    /// The live running Attempt's root turn, refused for a Work Session's own Run.
     pub(crate) async fn tag_viewer_in(
         &self,
         tx: &mut Transaction<'_, Any>,
@@ -806,29 +806,27 @@ impl Store {
         let row = owned(
             tx,
             host,
-            &attempt.task_id,
+            &attempt.run_id,
             &attempt.attempt_id,
             &attempt.lease_token,
         )
         .await?;
-        if row.try_get::<i64, _>("state")? != TaskState::Running as i64
+        if row.try_get::<i64, _>("state")? != RunState::Running as i64
             || !lease_is_live(&row, self.execution_now_ms())?
         {
             return Err(StoreError::FailedPrecondition(
                 "reading Sessions requires a live running Attempt".into(),
             ));
         }
-        let task = task_row(&row)?;
-        let kind = task_scope_in(tx, &task.task_id)
-            .await?
-            .map(|scope| scope.kind);
-        if let Some(viewer) = viewer_in(tx, task.clone(), kind).await? {
+        let run = run_row(&row)?;
+        let kind = run_scope_in(tx, &run.run_id).await?.map(|scope| scope.kind);
+        if let Some(viewer) = viewer_in(tx, run.clone(), kind).await? {
             return Ok(viewer);
         }
-        // A Work Session's own Task rereads its own Session, and nothing else.
+        // A Work Session's own Run rereads its own Session, and nothing else.
         if own_session && kind == Some(CHILD) {
             return Ok(Viewer {
-                task,
+                run,
                 turn: Turn::Work,
                 requester: None,
                 project: None,
@@ -837,7 +835,7 @@ impl Store {
         Err(StoreError::FailedPrecondition(WORK_TURN_REFUSAL.into()))
     }
 
-    /// `search_sessions`: succeeded Tasks of visible Sessions, other than the caller's own,
+    /// `search_sessions`: succeeded Runs of visible Sessions, other than the caller's own,
     /// whose request or result contains `query` (case-insensitive), most recent first.
     pub async fn search_tag_sessions(
         &self,
@@ -872,9 +870,9 @@ impl Store {
         let mut matches = Vec::new();
         let mut before = i64::MAX;
         'batches: loop {
-            let rows = sqlx::query(&format!("SELECT task_id,session_id,prompt,result,completed_at_ms,accepted_order FROM supertag_v2_tasks WHERE tag_id=$1 AND state=$2 AND result IS NOT NULL AND session_id<>$3 AND (LOWER(prompt) LIKE $4 ESCAPE '!' OR LOWER(result) LIKE $4 ESCAPE '!') AND accepted_order<$6 AND {HIDDEN_CONVERSATIONS} ORDER BY accepted_order DESC LIMIT $7"))
+            let rows = sqlx::query(&format!("SELECT run_id,session_id,prompt,result,completed_at_ms,accepted_order FROM supertag_v2_runs WHERE tag_id=$1 AND state=$2 AND result IS NOT NULL AND session_id<>$3 AND (LOWER(prompt) LIKE $4 ESCAPE '!' OR LOWER(result) LIKE $4 ESCAPE '!') AND accepted_order<$6 AND {HIDDEN_CONVERSATIONS} ORDER BY accepted_order DESC LIMIT $7"))
                 .bind(viewer.tag())
-                .bind(TaskState::Succeeded as i64)
+                .bind(RunState::Succeeded as i64)
                 .bind(viewer.session())
                 .bind(&pattern)
                 .bind(viewer.requester.as_deref().unwrap_or_default())
@@ -896,9 +894,9 @@ impl Store {
                 let (provider, scope) = match firsts.get(&session) {
                     Some(location) => location.clone(),
                     None => {
-                        let first: i64 = sqlx::query_scalar("SELECT MIN(accepted_order) FROM supertag_v2_tasks WHERE tag_id=$1 AND session_id=$2")
+                        let first: i64 = sqlx::query_scalar("SELECT MIN(accepted_order) FROM supertag_v2_runs WHERE tag_id=$1 AND session_id=$2")
                             .bind(viewer.tag()).bind(&session).fetch_one(&mut *tx).await?;
-                        let location = origin(&task_by_order_in(&mut tx, first).await?);
+                        let location = origin(&run_by_order_in(&mut tx, first).await?);
                         firsts.insert(session.clone(), location.clone());
                         location
                     }
@@ -907,7 +905,7 @@ impl Store {
                 let result: Option<String> = row.try_get("result")?;
                 matches.push(TagSessionSearchHit {
                     session_id: session,
-                    task_id: row.try_get("task_id")?,
+                    run_id: row.try_get("run_id")?,
                     completed_at_ms: row.try_get("completed_at_ms")?,
                     provider,
                     scope,
@@ -928,7 +926,7 @@ impl Store {
         Ok(SearchTagSessionsResponse { matches })
     }
 
-    /// `read_session`: one page of a visible Session's finished Tasks of the caller's Tag.
+    /// `read_session`: one page of a visible Session's finished Runs of the caller's Tag.
     pub async fn read_tag_session(
         &self,
         authority: &AttemptAccess,
@@ -955,9 +953,9 @@ impl Store {
         ))
         .bind(viewer.tag())
         .bind(&input.session_id)
-        .bind(TaskState::Queued as i64)
-        .bind(TaskState::Claimed as i64)
-        .bind(TaskState::Running as i64)
+        .bind(RunState::Queued as i64)
+        .bind(RunState::Claimed as i64)
+        .bind(RunState::Running as i64)
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(not_found)?;
@@ -974,12 +972,12 @@ impl Store {
             ),
             Some(_) => None,
         };
-        let rows = sqlx::query("SELECT task_id,state,prompt,result,completed_at_ms,accepted_order FROM supertag_v2_tasks WHERE tag_id=$1 AND session_id=$2 AND result IS NOT NULL AND state IN ($3,$4,$5) AND accepted_order<$6 ORDER BY accepted_order DESC LIMIT $7")
+        let rows = sqlx::query("SELECT run_id,state,prompt,result,completed_at_ms,accepted_order FROM supertag_v2_runs WHERE tag_id=$1 AND session_id=$2 AND result IS NOT NULL AND state IN ($3,$4,$5) AND accepted_order<$6 ORDER BY accepted_order DESC LIMIT $7")
             .bind(viewer.tag())
             .bind(&input.session_id)
-            .bind(TaskState::Succeeded as i64)
-            .bind(TaskState::Failed as i64)
-            .bind(TaskState::Cancelled as i64)
+            .bind(RunState::Succeeded as i64)
+            .bind(RunState::Failed as i64)
+            .bind(RunState::Cancelled as i64)
             .bind(before)
             .bind(limit)
             .fetch_all(&mut *tx)
@@ -995,7 +993,7 @@ impl Store {
             .iter()
             .map(|row| {
                 Ok(TagSessionEntry {
-                    task_id: row.try_get("task_id")?,
+                    run_id: row.try_get("run_id")?,
                     state: row.try_get::<i64, _>("state")? as i32,
                     request: truncate(&row.try_get::<String, _>("prompt")?, REQUEST_CHARS),
                     result: truncate(
@@ -1017,14 +1015,14 @@ impl Store {
         })
     }
 
-    /// `read_turn`: one page of a visible finished Task's kept events, its own Session's too.
+    /// `read_turn`: one page of a visible finished Run's kept events, its own Session's too.
     pub async fn read_tag_turn(
         &self,
         authority: &AttemptAccess,
         input: &ReadTagTurnRequest,
     ) -> Result<ReadTagTurnResponse> {
         let host = authority.host();
-        name("Task ID", &input.task_id)?;
+        name("Run ID", &input.run_id)?;
         let limit = match input.limit {
             0 => TURN_PAGE,
             1..=TURN_MAX_PAGE => i64::from(input.limit),
@@ -1045,10 +1043,10 @@ impl Store {
         let viewer = self
             .tag_viewer_in(&mut tx, host, Some(authority.lease()), true)
             .await?;
-        let (session, state) = visible_turn_in(&mut tx, &viewer, &input.task_id).await?;
-        let trace = crate::traces::turn_in(&mut tx, &input.task_id).await?;
-        let rows = sqlx::query("SELECT sequence,text,kind,recorded_at_ms FROM supertag_v2_task_events WHERE task_id=$1 AND sequence>$2 ORDER BY sequence LIMIT $3")
-            .bind(&input.task_id)
+        let (session, state) = visible_turn_in(&mut tx, &viewer, &input.run_id).await?;
+        let trace = crate::traces::turn_in(&mut tx, &input.run_id).await?;
+        let rows = sqlx::query("SELECT sequence,text,kind,recorded_at_ms FROM supertag_v2_run_events WHERE run_id=$1 AND sequence>$2 ORDER BY sequence LIMIT $3")
+            .bind(&input.run_id)
             .bind(after)
             .bind(limit)
             .fetch_all(&mut *tx)
@@ -1063,7 +1061,7 @@ impl Store {
             if bytes > TURN_PAGE_BYTES && !events.is_empty() {
                 break;
             }
-            events.push(TaskEvent {
+            events.push(RunEvent {
                 sequence: row.try_get::<i64, _>("sequence")? as u64,
                 text,
                 kind: row.try_get::<i64, _>("kind")? as i32,
@@ -1082,16 +1080,16 @@ impl Store {
         })
     }
 
-    /// `read_trace`: where the normalized trace of a visible finished Task is, for the Worker
+    /// `read_trace`: where the normalized trace of a visible finished Run is, for the Worker
     /// Host that reads its steps. The turn is visible exactly as it is to `read_turn`: the rule
-    /// is the Task's, from its Session's audience, and nothing the trace says.
+    /// is the Run's, from its Session's audience, and nothing the trace says.
     pub async fn find_tag_trace(
         &self,
         authority: &AttemptAccess,
         input: &FindTagTraceRequest,
     ) -> Result<FindTagTraceResponse> {
         let host = authority.host();
-        name("Task ID", &input.task_id)?;
+        name("Run ID", &input.run_id)?;
         if !input.attempt_id.is_empty() {
             name("Attempt ID", &input.attempt_id)?;
         }
@@ -1099,14 +1097,14 @@ impl Store {
         let viewer = self
             .tag_viewer_in(&mut tx, host, Some(authority.lease()), true)
             .await?;
-        let (session_id, _) = visible_turn_in(&mut tx, &viewer, &input.task_id).await?;
-        let record = crate::traces::of_task_in(&mut tx, &input.task_id, &input.attempt_id)
+        let (session_id, _) = visible_turn_in(&mut tx, &viewer, &input.run_id).await?;
+        let record = crate::traces::of_run_in(&mut tx, &input.run_id, &input.attempt_id)
             .await?
             .ok_or_else(|| {
                 StoreError::NotFound(if input.attempt_id.is_empty() {
                     "This turn stored no trace".into()
                 } else {
-                    "That Task Attempt of this turn stored no trace".into()
+                    "That Attempt of this turn stored no trace".into()
                 })
             })?;
         let (trace, normalized) =
@@ -1166,11 +1164,11 @@ impl Store {
             }
             _ if viewer.project.is_some() => viewer.project.clone(),
             _ => {
-                // Only the Control Plane writes a Project's home Task.
+                // Only the Control Plane writes a Project's home Run.
                 sqlx::query_scalar(
-                    "SELECT project_id FROM supertag_v2_projects WHERE home_task_id=$1 AND owner_tag_id=$2",
+                    "SELECT project_id FROM supertag_v2_projects WHERE home_run_id=$1 AND owner_tag_id=$2",
                 )
-                .bind(&viewer.task.task_id)
+                .bind(&viewer.run.run_id)
                 .bind(viewer.tag())
                 .fetch_optional(&mut *tx)
                 .await?
@@ -1207,7 +1205,7 @@ impl Store {
             now_ms,
         )
         .await?;
-        // No Task prompts, results, or failure text. Each Session's delivery stays: it names the
+        // No Run prompts, results, or failure text. Each Session's delivery stays: it names the
         // branch and commit that hold the Tag's delivered work, which its checkout lacks. A Work
         // Session's close and landing are said after its title.
         let mut sessions = Vec::with_capacity(overview.sessions.len());

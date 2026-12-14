@@ -41,19 +41,19 @@ export const Entry = memo(function Entry(props: EntryProps) {
   const own = fromOperator(message);
   const joined = own && message.liveInput?.state === "accepted";
   const turn = answers ?? (joined ? undefined : message);
-  const events = useTurnEvents(props.readEvents, turn ? { ...turn, taskId: turn.task.taskId } : {});
+  const events = useTurnEvents(props.readEvents, turn ? { ...turn, runId: turn.run.runId } : {});
   const shown = answers ?? message;
-  const { task } = shown;
+  const { run } = shown;
   const input = !answers && own ? message.liveInput : undefined;
-  const notice = turnNotice(task.state, input?.state);
+  const notice = turnNotice(run.state, input?.state);
   const inputJoined = input?.state === "accepted";
-  const view = turnView(inputJoined ? [] : events, task.result);
-  const working = RUNNING.has(task.state);
-  const written = !inputJoined && !task.result && writing?.trim() ? writing : undefined;
-  const typing = working && !inputJoined && !task.result;
+  const view = turnView(inputJoined ? [] : events, run.result);
+  const working = RUNNING.has(run.state);
+  const written = !inputJoined && !run.result && writing?.trim() ? writing : undefined;
+  const typing = working && !inputJoined && !run.result;
   const waiting =
-    turn && (turn.task.state === "queued" || turn.task.waitingForHolder) ? wait : undefined;
-  const bubbles = [...view.messages, ...(task.result && !inputJoined ? [task.result] : [])];
+    turn && (turn.run.state === "queued" || turn.run.waitingForHolder) ? wait : undefined;
+  const bubbles = [...view.messages, ...(run.result && !inputJoined ? [run.result] : [])];
   const caption =
     shown.workSessionReportId !== undefined
       ? "Report from a work Session"
@@ -67,10 +67,10 @@ export const Entry = memo(function Entry(props: EntryProps) {
           <text fg={color.faint}>── {dividerLabel(divider)} ──</text>
         </box>
       ) : null}
-      {own && message.task.prompt ? (
+      {own && message.run.prompt ? (
         <box flexDirection="column" alignItems="flex-end" marginTop={1}>
           <box maxWidth="75%" flexDirection="column" alignItems="flex-end">
-            <text fg={color.you}>{safe(message.task.prompt)}</text>
+            <text fg={color.you}>{safe(message.run.prompt)}</text>
           </box>
           {delivery ? <DeliveryLine text={delivery} /> : null}
         </box>

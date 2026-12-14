@@ -97,7 +97,7 @@ impl Store {
         let prior = messages::operation_in(
             &mut tx,
             OperationScope::Workstream,
-            &attempt.task_id,
+            &attempt.run_id,
             &input.operation_id,
         )
         .await?;
@@ -123,10 +123,10 @@ impl Store {
         }
         let prior: Option<String> = sqlx::query_scalar(
             "SELECT message_id FROM supertag_v2_messages
-             WHERE conversation_id=$1 AND source_task_id=$2 AND effect_digest=$3",
+             WHERE conversation_id=$1 AND source_run_id=$2 AND effect_digest=$3",
         )
         .bind(&channel)
-        .bind(&attempt.task_id)
+        .bind(&attempt.run_id)
         .bind(&digest)
         .fetch_optional(&mut *tx)
         .await?;
@@ -168,7 +168,7 @@ impl Store {
         let id = if let Some(id) = prior {
             id
         } else {
-            let project = post_project_in(&mut tx, &attempt.task_id).await?;
+            let project = post_project_in(&mut tx, &attempt.run_id).await?;
             // A post continues no chain: it wakes nobody.
             messages::insert_message_in(
                 &mut tx,
@@ -177,10 +177,10 @@ impl Store {
                     sender: Member::Tag(&author),
                     text: body,
                     hops: 0,
-                    source_task_id: Some(&attempt.task_id),
-                    origin_task_id: None,
+                    source_run_id: Some(&attempt.run_id),
+                    origin_run_id: None,
                     project_id: project.as_deref(),
-                    task_id: None,
+                    run_id: None,
                     effect_digest: Some(&digest),
                     addressees: &recipients,
                     now,
@@ -193,7 +193,7 @@ impl Store {
         messages::record_operation_in(
             &mut tx,
             OperationScope::Workstream,
-            &attempt.task_id,
+            &attempt.run_id,
             &input.operation_id,
             &digest,
             &id,
@@ -208,29 +208,29 @@ impl Store {
     }
 }
 
-/// The Project a post belongs to: its Task's own, or else the Project of the message chain an
+/// The Project a post belongs to: its Run's own, or else the Project of the message chain an
 /// inbox turn (or an approval continuation of one) continues.
-async fn post_project_in(tx: &mut Transaction<'_, Any>, task_id: &str) -> Result<Option<String>> {
+async fn post_project_in(tx: &mut Transaction<'_, Any>, run_id: &str) -> Result<Option<String>> {
     let own: Option<String> =
-        sqlx::query_scalar("SELECT project_id FROM supertag_v2_project_tasks WHERE task_id=$1")
-            .bind(task_id)
+        sqlx::query_scalar("SELECT project_id FROM supertag_v2_project_runs WHERE run_id=$1")
+            .bind(run_id)
             .fetch_optional(&mut **tx)
             .await?;
     if own.is_some() {
         return Ok(own);
     }
     Ok(sqlx::query_scalar(
-        "WITH RECURSIVE source_tasks(task_id) AS (
+        "WITH RECURSIVE source_runs(run_id) AS (
             SELECT CAST($1 AS TEXT)
             UNION
-            SELECT w.task_id FROM supertag_v2_approval_waits w
-            JOIN source_tasks s ON w.continuation_task_id=s.task_id
+            SELECT w.run_id FROM supertag_v2_approval_waits w
+            JOIN source_runs s ON w.continuation_run_id=s.run_id
         ) SELECT w.project_id FROM supertag_v2_session_inputs w
-          JOIN source_tasks s ON w.task_id=s.task_id
+          JOIN source_runs s ON w.run_id=s.run_id
           WHERE w.project_id IS NOT NULL AND w.conversation_id IS NOT NULL
           ORDER BY w.hops DESC,w.created_at_ms,w.position LIMIT 1",
     )
-    .bind(task_id)
+    .bind(run_id)
     .fetch_optional(&mut **tx)
     .await?)
 }
@@ -244,27 +244,27 @@ async fn attempt_team(
     let row = owned(
         tx,
         host,
-        &attempt.task_id,
+        &attempt.run_id,
         &attempt.attempt_id,
         &attempt.lease_token,
     )
     .await?;
-    if row.try_get::<i64, _>("state")? != TaskState::Running as i64 || !lease_is_live(&row, now)? {
+    if row.try_get::<i64, _>("state")? != RunState::Running as i64 || !lease_is_live(&row, now)? {
         return Err(StoreError::FailedPrecondition(
             "Workstream access requires a live running Attempt".into(),
         ));
     }
     let author: String = row.try_get("tag_id")?;
-    let team = workstream_for_task_in(tx, &attempt.task_id, &author).await?;
+    let team = workstream_for_run_in(tx, &attempt.run_id, &author).await?;
     Ok((team, author))
 }
 
-pub(crate) async fn workstream_for_task_in(
+pub(crate) async fn workstream_for_run_in(
     tx: &mut Transaction<'_, Any>,
-    task_id: &str,
+    run_id: &str,
     author: &str,
 ) -> Result<Team> {
-    if crate::work_sessions::task_kind_in(tx, task_id)
+    if crate::work_sessions::run_kind_in(tx, run_id)
         .await?
         .is_some()
     {
@@ -273,8 +273,8 @@ pub(crate) async fn workstream_for_task_in(
     // Only the inbox Session and person conversations reach other Tags: a Project's Session
     // has no Workstream.
     let project: Option<String> =
-        sqlx::query_scalar("SELECT project_id FROM supertag_v2_project_tasks WHERE task_id=$1")
-            .bind(task_id)
+        sqlx::query_scalar("SELECT project_id FROM supertag_v2_project_runs WHERE run_id=$1")
+            .bind(run_id)
             .fetch_optional(&mut **tx)
             .await?;
     if project.is_some() {
@@ -380,7 +380,7 @@ fn post_row(team: &str, message: MessageRow) -> WorkstreamPost {
         author_tag_id: message.sender_id,
         to_tag_ids: message.addressees,
         body: message.text,
-        source_task_id: message.source_task_id.unwrap_or_default(),
+        source_run_id: message.source_run_id.unwrap_or_default(),
         sequence: message.seq as u64,
         created_at_ms: message.created_at_ms,
     }

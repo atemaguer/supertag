@@ -92,7 +92,7 @@ export function cachedMessageTexts(gateway: Gateway, tagId: string): string[] {
   if (!history) return [];
   const texts: string[] = [];
   for (const message of [...history.messages].reverse()) {
-    const { prompt, result } = message.task;
+    const { prompt, result } = message.run;
     if (result) texts.push(result);
     for (const event of [...(message.events ?? [])].reverse())
       if (event.kind === "message" && event.text && event.text !== result) texts.push(event.text);
@@ -326,8 +326,8 @@ function parseHistory(value: unknown, tagId: string): History | undefined {
       message &&
       typeof message === "object" &&
       typeof message.order === "number" &&
-      typeof message.task?.taskId === "string" &&
-      message.task.tagId === tagId,
+      typeof message.run?.runId === "string" &&
+      message.run.tagId === tagId,
   );
   if (!valid) return undefined;
   return {

@@ -17,10 +17,10 @@ use crate::{
     ControlPlane, Store, StoreError,
     inputs::inputs_for_followers_in,
     messages::{self, Member, OperationScope},
-    projects::{project_admission_in, project_link_task_in},
+    projects::{project_admission_in, project_link_run_in},
     store::{
-        ID_BATCH, Result, insert_task_with_requirements, invalid, name, next_order,
-        output_policy_digest, placeholders, tasks_in, text,
+        ID_BATCH, Result, insert_run_with_requirements, invalid, name, next_order,
+        output_policy_digest, placeholders, runs_in, text,
     },
     surface_projects::Command,
 };
@@ -45,12 +45,12 @@ fn goal_command(text: &str) -> Option<Option<String>> {
 }
 
 /// Creates the Project a `/goal` message asks for, owned by the conversation's Tag and homed in
-/// the message's Task, and returns the Control Plane's answer to the message. A request the
+/// the message's Run, and returns the Control Plane's answer to the message. A request the
 /// Control Plane refuses is answered with the reason, and nothing is created.
 async fn goal_in(
     tx: &mut Transaction<'_, Any>,
     principal: &str,
-    task: &Task,
+    run: &Run,
     outcome: Option<&str>,
     now_ms: i64,
 ) -> Result<String> {
@@ -62,7 +62,7 @@ async fn goal_in(
     };
     let request = CreateProjectRequest {
         project_id: crate::surface_projects::new_project_id(outcome),
-        owner_tag_id: task.tag_id.clone(),
+        owner_tag_id: run.tag_id.clone(),
         outcome: outcome.to_owned(),
         ..Default::default()
     };
@@ -74,7 +74,7 @@ async fn goal_in(
         now_ms,
         principal,
         &request,
-        Some(&task.task_id),
+        Some(&run.run_id),
     ))
     .await;
     match created {
@@ -162,7 +162,7 @@ impl Store {
         name("Tag ID", &input.tag_id)?;
         self.ensure_client_tag(principal, &input.tag_id).await?;
         name("operation ID", &input.operation_id)?;
-        text("message", &input.text, crate::store::MAX_TASK_PROMPT_BYTES)?;
+        text("message", &input.text, crate::store::MAX_RUN_PROMPT_BYTES)?;
         if input.text.trim().is_empty() {
             return Err(invalid("message text is required"));
         }
@@ -198,9 +198,9 @@ impl Store {
                 .await?
                 .ok_or_else(|| StoreError::NotFound("Message was not found".into()))?;
             let entry = HistoryEntry {
-                task_id: prior
-                    .task_id
-                    .ok_or_else(|| StoreError::NotFound("Task was not found".into()))?,
+                run_id: prior
+                    .run_id
+                    .ok_or_else(|| StoreError::NotFound("Run was not found".into()))?,
                 report_id: None,
                 order: prior.seq,
             };
@@ -215,7 +215,7 @@ impl Store {
             .clone()
             .unwrap_or_else(|| format!("{SESSION_PREFIX}{}", Uuid::new_v4()));
         project_admission_in(&mut tx, &input.tag_id, &session, now).await?;
-        let task = insert_task_with_requirements(
+        let run = insert_run_with_requirements(
             &mut tx,
             order,
             &input.tag_id,
@@ -224,7 +224,7 @@ impl Store {
             (execution_limits.as_ref(), output_policy.as_ref()),
         )
         .await?;
-        project_link_task_in(&mut tx, &task).await?;
+        project_link_run_in(&mut tx, &run).await?;
         if previous.is_none() {
             open_session_in(&mut tx, principal, &input.tag_id, &session, order, now).await?;
         }
@@ -239,14 +239,14 @@ impl Store {
         .await?;
         // As recorded, so a replay of this send returns the same message.
         let sent_at: Option<i64> =
-            sqlx::query_scalar("SELECT accepted_at_ms FROM supertag_v2_tasks WHERE task_id=$1")
-                .bind(&task.task_id)
+            sqlx::query_scalar("SELECT accepted_at_ms FROM supertag_v2_runs WHERE run_id=$1")
+                .bind(&run.run_id)
                 .fetch_one(&mut *tx)
                 .await?;
         let sent_at = sent_at.unwrap_or_default();
         let seq = append_turn_in(
             &mut tx,
-            &task,
+            &run,
             TurnSender::Person,
             Some((&input.operation_id, &digest)),
             now,
@@ -268,11 +268,11 @@ impl Store {
         // `/goal <outcome>` creates the Project here: the Tag owns it, this conversation is its
         // home, and the Control Plane answers the message itself.
         if let Some(goal) = goal_command(&input.text) {
-            crate::session_inputs::admit_bound_in(&mut tx, &task, own, now).await?;
-            let answer = goal_in(&mut tx, principal, &task, goal.as_deref(), now).await?;
-            crate::surface_projects::settle_in(&mut tx, &task.task_id, &answer, now).await?;
+            crate::session_inputs::admit_bound_in(&mut tx, &run, own, now).await?;
+            let answer = goal_in(&mut tx, principal, &run, goal.as_deref(), now).await?;
+            crate::surface_projects::settle_in(&mut tx, &run.run_id, &answer, now).await?;
             let entry = HistoryEntry {
-                task_id: task.task_id,
+                run_id: run.run_id,
                 report_id: None,
                 order: seq,
             };
@@ -280,15 +280,15 @@ impl Store {
             tx.commit().await?;
             return Ok(message);
         }
-        let own = crate::session_inputs::admit_in(&mut tx, &task, own, now).await?;
-        let live_input = crate::inputs::fold_in(&mut tx, &task, &own, now).await?;
+        let own = crate::session_inputs::admit_in(&mut tx, &run, own, now).await?;
+        let live_input = crate::inputs::fold_in(&mut tx, &run, &own, now).await?;
         tx.commit().await?;
-        Ok(sent(task, live_input, seq, sent_at))
+        Ok(sent(run, live_input, seq, sent_at))
     }
 
     /// The caller's conversations, the latest active first, in a fixed number of queries. Each
     /// count reads only what it needs: unread turns are the range after the caller's read mark, the
-    /// latest turn is found from the newest, and work is the conversation's unfinished Tasks.
+    /// latest turn is found from the newest, and work is the conversation's unfinished Runs.
     pub async fn list_conversations(
         &self,
         principal: &str,
@@ -303,19 +303,19 @@ impl Store {
         let rows = sqlx::query(&format!(
             "SELECT mb.conversation_id,mb.read_seq,tag.member_id AS tag_id,
                     (SELECT m.seq FROM supertag_v2_messages m
-                     JOIN supertag_v2_tasks t ON t.task_id=m.task_id AND t.quiet=0
-                     WHERE m.conversation_id=mb.conversation_id AND m.task_id IS NOT NULL
+                     JOIN supertag_v2_runs t ON t.run_id=m.run_id AND t.quiet=0
+                     WHERE m.conversation_id=mb.conversation_id AND m.run_id IS NOT NULL
                        AND {not_held} AND {shown}
                      ORDER BY m.seq DESC LIMIT 1) AS latest_seq,
                     (SELECT COUNT(*) FROM supertag_v2_messages m
-                     JOIN supertag_v2_tasks t ON t.task_id=m.task_id AND t.quiet=0
+                     JOIN supertag_v2_runs t ON t.run_id=m.run_id AND t.quiet=0
                      WHERE m.conversation_id=mb.conversation_id AND m.seq>mb.read_seq
-                       AND m.task_id IS NOT NULL AND {not_held}
+                       AND m.run_id IS NOT NULL AND {not_held}
                        AND (t.state IN ({FINISHED}) OR (t.state=2 AND t.result IS NOT NULL))) AS unread,
                     (SELECT COUNT(*) FROM supertag_v2_conversation_sessions s
-                     JOIN supertag_v2_tasks t ON t.tag_id=s.tag_id AND t.session_id=s.session_id
+                     JOIN supertag_v2_runs t ON t.tag_id=s.tag_id AND t.session_id=s.session_id
                          AND t.state IN ({UNFINISHED}) AND t.quiet=0
-                     JOIN supertag_v2_messages m ON m.task_id=t.task_id
+                     JOIN supertag_v2_messages m ON m.run_id=t.run_id
                          AND m.conversation_id=s.conversation_id
                      WHERE s.conversation_id=mb.conversation_id
                        AND NOT (t.state=2 AND t.result IS NOT NULL) AND {shown}) AS working
@@ -361,39 +361,39 @@ impl Store {
         let latest = history_at_seqs_in(&mut tx, &latest_seqs).await?;
         let ids: Vec<&str> = latest
             .iter()
-            .map(|(_, entry)| entry.task_id.as_str())
+            .map(|(_, entry)| entry.run_id.as_str())
             .collect();
-        let tasks = tasks_in(&mut tx, &ids).await?;
+        let runs = runs_in(&mut tx, &ids).await?;
         let fired = crate::schedules::fired_by_in(&mut tx, &ids).await?;
         let asking = open_questions_in(&mut tx, &ids).await?;
         for (conversation_id, entry) in &latest {
-            let Some(row) = tasks.get(&entry.task_id) else {
+            let Some(row) = runs.get(&entry.run_id) else {
                 continue;
             };
             let Some(conversation) = conversations.get_mut(conversation_id) else {
                 continue;
             };
-            conversation.session_id = row.task.session_id.clone();
+            conversation.session_id = row.run.session_id.clone();
             let reply = row
-                .task
+                .run
                 .result
                 .as_deref()
                 // A running turn has a result only once its reply showed at harness done.
                 .filter(|result| {
                     !result.is_empty()
-                        && (finished(row.task.state()) || row.task.state() == TaskState::Running)
+                        && (finished(row.run.state()) || row.run.state() == RunState::Running)
                 });
             let (preview, from_tag) = match reply {
                 Some(reply) => (reply, true),
-                None if entry.report_id.is_some() || fired.contains_key(&entry.task_id) => {
+                None if entry.report_id.is_some() || fired.contains_key(&entry.run_id) => {
                     ("", true)
                 }
-                None => (row.task.prompt.as_str(), false),
+                None => (row.run.prompt.as_str(), false),
             };
             conversation.preview = preview.chars().take(PREVIEW_CHARS).collect();
             conversation.preview_from_tag = from_tag;
             conversation.latest_work_session_report_id = entry.report_id.clone();
-            conversation.asking = asking.contains(&entry.task_id);
+            conversation.asking = asking.contains(&entry.run_id);
             conversation.last_activity_at_ms = row
                 .completed_at_ms
                 .or(row.accepted_at_ms)
@@ -419,11 +419,11 @@ impl Store {
         operator(principal)?;
         name("Tag ID", &input.tag_id)?;
         self.ensure_client_tag(principal, &input.tag_id).await?;
-        if input.refresh_task_ids.len() > 128 {
-            return Err(invalid("at most 128 Tasks can be refreshed"));
+        if input.refresh_run_ids.len() > 128 {
+            return Err(invalid("at most 128 Runs can be refreshed"));
         }
-        for id in &input.refresh_task_ids {
-            name("Task ID", id)?;
+        for id in &input.refresh_run_ids {
+            name("Run ID", id)?;
         }
         let limit = page_size(input.limit);
         let cursor = order_cursor(&input.cursor)?;
@@ -478,18 +478,18 @@ impl Store {
         &self,
         principal: &str,
         tag_id: &str,
-        task_id: &str,
+        run_id: &str,
     ) -> Result<ConversationMessage> {
         operator(principal)?;
         name("Tag ID", tag_id)?;
-        name("Task ID", task_id)?;
+        name("Run ID", run_id)?;
         let mut tx = self.pool.begin().await?;
         let conversation_id = conversation_id_in(&mut tx, principal, tag_id)
             .await?
             .ok_or_else(|| StoreError::NotFound("Message was not found".into()))?;
-        let row = sqlx::query(&format!("{HISTORY_WITH_QUIET} AND m.task_id=$2"))
+        let row = sqlx::query(&format!("{HISTORY_WITH_QUIET} AND m.run_id=$2"))
             .bind(&conversation_id)
-            .bind(task_id)
+            .bind(run_id)
             .fetch_optional(&mut *tx)
             .await?
             .ok_or_else(|| StoreError::NotFound("Message was not found".into()))?;
@@ -536,16 +536,16 @@ impl Store {
             .ok_or_else(|| StoreError::NotFound("Conversation was not found".into()))
     }
 
-    pub(crate) async fn ensure_task_access(&self, principal: &str, task_id: &str) -> Result<()> {
-        name("Task ID", task_id)?;
-        // One read, outside a transaction: every Task-scoped call waits on it.
+    pub(crate) async fn ensure_run_access(&self, principal: &str, run_id: &str) -> Result<()> {
+        name("Run ID", run_id)?;
+        // One read, outside a transaction: every Run-scoped call waits on it.
         let owner: Option<String> =
-            sqlx::query_scalar("SELECT owner FROM supertag_v2_task_audience WHERE task_id=$1")
-                .bind(task_id)
+            sqlx::query_scalar("SELECT owner FROM supertag_v2_run_audience WHERE run_id=$1")
+                .bind(run_id)
                 .fetch_optional(&self.pool)
                 .await?;
         if !owner.is_some_and(|owner| crate::store::sees_owner(principal, &owner)) {
-            return Err(StoreError::NotFound("Task was not found".into()));
+            return Err(StoreError::NotFound("Run was not found".into()));
         }
         Ok(())
     }
@@ -554,8 +554,8 @@ impl Store {
         name("live input ID", input_id)?;
         let allowed: Option<i64> = sqlx::query_scalar(&format!(
             "SELECT CAST(1 AS BIGINT) FROM supertag_v2_session_inputs i
-             JOIN supertag_v2_task_audience source ON source.task_id=i.offer_task_id
-             JOIN supertag_v2_task_audience follower ON follower.task_id=i.admitted_task_id
+             JOIN supertag_v2_run_audience source ON source.run_id=i.offer_run_id
+             JOIN supertag_v2_run_audience follower ON follower.run_id=i.admitted_run_id
              WHERE i.input_id=$1 AND i.offer_state IS NOT NULL AND {} AND {}",
             crate::store::sees_owner_sql("source.owner", "$2"),
             crate::store::sees_owner_sql("follower.owner", "$2"),
@@ -571,24 +571,24 @@ impl Store {
     }
 }
 
-pub(crate) async fn task_owner_in(
+pub(crate) async fn run_owner_in(
     tx: &mut Transaction<'_, Any>,
-    task_id: &str,
+    run_id: &str,
 ) -> Result<Option<String>> {
     Ok(
-        sqlx::query_scalar("SELECT owner FROM supertag_v2_task_audience WHERE task_id=$1")
-            .bind(task_id)
+        sqlx::query_scalar("SELECT owner FROM supertag_v2_run_audience WHERE run_id=$1")
+            .bind(run_id)
             .fetch_optional(&mut **tx)
             .await?,
     )
 }
 
-pub(crate) async fn task_access_in(
+pub(crate) async fn run_access_in(
     tx: &mut Transaction<'_, Any>,
     principal: &str,
-    task_id: &str,
+    run_id: &str,
 ) -> Result<bool> {
-    Ok(task_owner_in(tx, task_id)
+    Ok(run_owner_in(tx, run_id)
         .await?
         .is_some_and(|owner| crate::store::sees_owner(principal, &owner)))
 }
@@ -596,51 +596,51 @@ pub(crate) async fn task_access_in(
 /// The conversation's history: the turns of the conversation in `$1`, across all of its Sessions,
 /// without quiet turns or posts held for pacing (`attention`). Callers add conditions from `$2`.
 const HISTORY: &str =
-    "SELECT m.conversation_id,m.task_id,m.seq,wt.work_session_id AS work_session_report_id
+    "SELECT m.conversation_id,m.run_id,m.seq,wt.work_session_id AS work_session_report_id
      FROM supertag_v2_messages m
-     LEFT JOIN supertag_v2_work_session_tasks wt ON wt.task_id=m.task_id AND wt.kind=2
-     WHERE m.conversation_id=$1 AND m.task_id IS NOT NULL
-       AND NOT EXISTS (SELECT 1 FROM supertag_v2_tasks q WHERE q.task_id=m.task_id AND q.quiet=1)
-       AND NOT EXISTS (SELECT 1 FROM supertag_v2_proactive_posts hp WHERE hp.task_id=m.task_id
+     LEFT JOIN supertag_v2_work_session_runs wt ON wt.run_id=m.run_id AND wt.kind=2
+     WHERE m.conversation_id=$1 AND m.run_id IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM supertag_v2_runs q WHERE q.run_id=m.run_id AND q.quiet=1)
+       AND NOT EXISTS (SELECT 1 FROM supertag_v2_proactive_posts hp WHERE hp.run_id=m.run_id
                        AND hp.held_until_ms IS NOT NULL AND hp.released_at_ms IS NULL)";
 /// [`HISTORY`] with its quiet turns, for a client that holds one as unfinished or asks for it: it
-/// learns the turn ended quietly (`Task.quiet`) and drops it. A held post stays out until it is
+/// learns the turn ended quietly (`Run.quiet`) and drops it. A held post stays out until it is
 /// delivered, when it arrives as the newest message.
 const HISTORY_WITH_QUIET: &str =
-    "SELECT m.conversation_id,m.task_id,m.seq,wt.work_session_id AS work_session_report_id
+    "SELECT m.conversation_id,m.run_id,m.seq,wt.work_session_id AS work_session_report_id
      FROM supertag_v2_messages m
-     LEFT JOIN supertag_v2_work_session_tasks wt ON wt.task_id=m.task_id AND wt.kind=2
-     WHERE m.conversation_id=$1 AND m.task_id IS NOT NULL
-       AND NOT EXISTS (SELECT 1 FROM supertag_v2_proactive_posts hp WHERE hp.task_id=m.task_id
+     LEFT JOIN supertag_v2_work_session_runs wt ON wt.run_id=m.run_id AND wt.kind=2
+     WHERE m.conversation_id=$1 AND m.run_id IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM supertag_v2_proactive_posts hp WHERE hp.run_id=m.run_id
                        AND hp.held_until_ms IS NOT NULL AND hp.released_at_ms IS NULL)";
 /// A Schedule's unfinished turn shows only once a person's message is on its way into it or was
-/// taken in (live input states 1, 2, 3 and 5), since it may stay quiet; `t` is the turn's Task.
+/// taken in (live input states 1, 2, 3 and 5), since it may stay quiet; `t` is the turn's Run.
 const SCHEDULE_SHOWN: &str = "NOT (t.state IN (1,2,6)
-    AND EXISTS (SELECT 1 FROM supertag_v2_schedule_fires f WHERE f.task_id=t.task_id)
+    AND EXISTS (SELECT 1 FROM supertag_v2_schedule_fires f WHERE f.run_id=t.run_id)
     AND NOT EXISTS (SELECT 1 FROM supertag_v2_session_inputs i
-                    WHERE i.offer_task_id=t.task_id AND i.offer_state IN (1,2,3,5)))";
+                    WHERE i.offer_run_id=t.run_id AND i.offer_state IN (1,2,3,5)))";
 const UNFINISHED: &str = "1,2,6";
 const FINISHED: &str = "3,4,5";
 /// How much of the latest message a conversation list shows.
 const PREVIEW_CHARS: usize = 200;
 
-fn finished(state: TaskState) -> bool {
+fn finished(state: RunState) -> bool {
     matches!(
         state,
-        TaskState::Succeeded | TaskState::Failed | TaskState::Cancelled
+        RunState::Succeeded | RunState::Failed | RunState::Cancelled
     )
 }
 
-/// A conversation history row: its Task, the report it carries, and its order.
+/// A conversation history row: its Run, the report it carries, and its order.
 struct HistoryEntry {
-    task_id: String,
+    run_id: String,
     report_id: Option<String>,
     order: i64,
 }
 
 fn history_entry(row: &sqlx::any::AnyRow) -> Result<HistoryEntry> {
     Ok(HistoryEntry {
-        task_id: row.try_get("task_id")?,
+        run_id: row.try_get("run_id")?,
         report_id: row.try_get("work_session_report_id")?,
         order: row.try_get("seq")?,
     })
@@ -654,10 +654,10 @@ async fn history_at_seqs_in(
     let mut entries = Vec::with_capacity(places.len());
     for chunk in places.chunks(ID_BATCH / 2) {
         let sql = format!(
-            "SELECT m.conversation_id,m.task_id,m.seq,wt.work_session_id AS work_session_report_id
+            "SELECT m.conversation_id,m.run_id,m.seq,wt.work_session_id AS work_session_report_id
              FROM supertag_v2_messages m
-             LEFT JOIN supertag_v2_work_session_tasks wt ON wt.task_id=m.task_id AND wt.kind=2
-             WHERE m.task_id IS NOT NULL AND ({})",
+             LEFT JOIN supertag_v2_work_session_runs wt ON wt.run_id=m.run_id AND wt.kind=2
+             WHERE m.run_id IS NOT NULL AND ({})",
             (0..chunk.len())
                 .map(|index| format!(
                     "(m.conversation_id=${} AND m.seq=${})",
@@ -698,13 +698,13 @@ async fn changes_in(
         return Ok(None);
     }
     let mut entries = rows.iter().map(history_entry).collect::<Result<Vec<_>>>()?;
-    if !input.refresh_task_ids.is_empty() {
+    if !input.refresh_run_ids.is_empty() {
         let sql = format!(
-            "{HISTORY_WITH_QUIET} AND m.seq<=$2 AND m.task_id IN ({})",
-            placeholders(3, input.refresh_task_ids.len())
+            "{HISTORY_WITH_QUIET} AND m.seq<=$2 AND m.run_id IN ({})",
+            placeholders(3, input.refresh_run_ids.len())
         );
         let mut query = sqlx::query(&sql).bind(conversation_id).bind(after);
-        for id in &input.refresh_task_ids {
+        for id in &input.refresh_run_ids {
             query = query.bind(id);
         }
         for row in query.fetch_all(&mut **tx).await? {
@@ -720,18 +720,18 @@ async fn changes_in(
     Ok((bytes <= PAGE_BYTES).then_some(messages))
 }
 
-/// Which of these Tasks asked a Project question that waits for an answer.
+/// Which of these Runs asked a Project question that waits for an answer.
 async fn open_questions_in(
     tx: &mut Transaction<'_, Any>,
-    task_ids: &[&str],
+    run_ids: &[&str],
 ) -> Result<std::collections::HashSet<String>> {
     let mut open = std::collections::HashSet::new();
-    for chunk in task_ids.chunks(ID_BATCH) {
+    for chunk in run_ids.chunks(ID_BATCH) {
         let sql = format!(
-            "SELECT q.task_id FROM supertag_v2_project_questions q
-             JOIN supertag_v2_tasks t ON t.task_id=q.task_id AND t.attempt_id=q.attempt_id
+            "SELECT q.run_id FROM supertag_v2_project_questions q
+             JOIN supertag_v2_runs t ON t.run_id=q.run_id AND t.attempt_id=q.attempt_id
              JOIN supertag_v2_projects o ON o.project_id=q.project_id
-             WHERE q.task_id IN ({}) AND q.published_at_ms IS NOT NULL AND q.answer_task_id IS NULL
+             WHERE q.run_id IN ({}) AND q.published_at_ms IS NOT NULL AND q.answer_run_id IS NULL
                AND o.status NOT IN (5,6)",
             placeholders(1, chunk.len())
         );
@@ -758,7 +758,7 @@ pub(crate) async fn session_in(
     let latest: Option<String> = sqlx::query_scalar(
         "SELECT t.session_id FROM supertag_v2_conversations c
          JOIN supertag_v2_messages m ON m.conversation_id=c.conversation_id
-         JOIN supertag_v2_tasks t ON t.task_id=m.task_id
+         JOIN supertag_v2_runs t ON t.run_id=m.run_id
          WHERE c.direct_key=$1 ORDER BY m.seq DESC LIMIT 1",
     )
     .bind(person_key(principal, tag))
@@ -833,13 +833,13 @@ pub(crate) enum TurnSender {
     Tag,
 }
 
-/// The one place a turn enters a person's conversation: the conversation of the Session the Task
-/// runs in, as its newest message. Its content is the Task, so the message has no text. With an
-/// operation, the person's receipt for it. Returns the message's seq, or `None` when the Task's
+/// The one place a turn enters a person's conversation: the conversation of the Session the Run
+/// runs in, as its newest message. Its content is the Run, so the message has no text. With an
+/// operation, the person's receipt for it. Returns the message's seq, or `None` when the Run's
 /// Session is no conversation's.
 pub(crate) async fn append_turn_in(
     tx: &mut Transaction<'_, Any>,
-    task: &Task,
+    run: &Run,
     sender: TurnSender,
     operation: Option<(&str, &str)>,
     now: i64,
@@ -848,8 +848,8 @@ pub(crate) async fn append_turn_in(
         "SELECT principal,conversation_id FROM supertag_v2_conversation_sessions
          WHERE session_id=$1 AND tag_id=$2",
     )
-    .bind(&task.session_id)
-    .bind(&task.tag_id)
+    .bind(&run.session_id)
+    .bind(&run.tag_id)
     .fetch_optional(&mut **tx)
     .await?;
     let Some((principal, conversation_id)) = session else {
@@ -861,14 +861,14 @@ pub(crate) async fn append_turn_in(
             conversation_id: &conversation_id,
             sender: match sender {
                 TurnSender::Person => Member::Principal(&principal),
-                TurnSender::Tag => Member::Tag(&task.tag_id),
+                TurnSender::Tag => Member::Tag(&run.tag_id),
             },
             text: "",
             hops: 0,
-            source_task_id: None,
-            origin_task_id: None,
+            source_run_id: None,
+            origin_run_id: None,
             project_id: None,
-            task_id: Some(&task.task_id),
+            run_id: Some(&run.run_id),
             effect_digest: None,
             addressees: &[],
             now,
@@ -891,13 +891,13 @@ pub(crate) async fn append_turn_in(
 
 /// A message the Control Plane just accepted.
 fn sent(
-    task: Task,
+    run: Run,
     live_input: Option<LiveInput>,
     order: i64,
     sent_at_ms: i64,
 ) -> ConversationMessage {
     ConversationMessage {
-        task: Some(task),
+        run: Some(run),
         live_input,
         work_session_report_id: None,
         events: Vec::new(),
@@ -917,7 +917,7 @@ async fn message_in(
     messages_in(tx, vec![entry])
         .await?
         .pop()
-        .ok_or_else(|| StoreError::NotFound("Task was not found".into()))
+        .ok_or_else(|| StoreError::NotFound("Run was not found".into()))
 }
 
 /// The messages of these history entries, in their order. It takes the same few queries however
@@ -929,12 +929,12 @@ async fn messages_in(
     if entries.is_empty() {
         return Ok(Vec::new());
     }
-    let ids: Vec<&str> = entries.iter().map(|entry| entry.task_id.as_str()).collect();
-    let tasks = tasks_in(tx, &ids).await?;
+    let ids: Vec<&str> = entries.iter().map(|entry| entry.run_id.as_str()).collect();
+    let runs = runs_in(tx, &ids).await?;
     let followers: Vec<&str> = entries
         .iter()
         .filter(|entry| entry.report_id.is_none())
-        .map(|entry| entry.task_id.as_str())
+        .map(|entry| entry.run_id.as_str())
         .collect();
     let mut inputs = if followers.is_empty() {
         Default::default()
@@ -951,7 +951,7 @@ async fn messages_in(
     entries
         .into_iter()
         .map(|entry| {
-            let schedule_id = fired.remove(&entry.task_id);
+            let schedule_id = fired.remove(&entry.run_id);
             let work_session_close_reason = entry
                 .report_id
                 .as_ref()
@@ -959,22 +959,22 @@ async fn messages_in(
                 .unwrap_or_default();
             // A report or a Schedule's turn has no operator message.
             let is_report = entry.report_id.is_some() || schedule_id.is_some();
-            let (events, events_truncated) = events.remove(&entry.task_id).unwrap_or_default();
-            let row = tasks
-                .get(&entry.task_id)
-                .ok_or_else(|| StoreError::NotFound("Task was not found".into()))?;
-            let mut task = row.task.clone();
+            let (events, events_truncated) = events.remove(&entry.run_id).unwrap_or_default();
+            let row = runs
+                .get(&entry.run_id)
+                .ok_or_else(|| StoreError::NotFound("Run was not found".into()))?;
+            let mut run = row.run.clone();
             if is_report {
                 // Report and wake-up input is execution data. The conversation only presents
                 // its reply.
-                task.prompt.clear();
+                run.prompt.clear();
             }
             Ok(ConversationMessage {
-                task: Some(task),
+                run: Some(run),
                 live_input: if is_report {
                     None
                 } else {
-                    inputs.remove(&entry.task_id)
+                    inputs.remove(&entry.run_id)
                 },
                 work_session_report_id: entry.report_id,
                 events,
@@ -989,32 +989,32 @@ async fn messages_in(
         .collect()
 }
 
-/// What each Task's turn shows from its events, oldest first: every message the Tag wrote and
+/// What each Run's turn shows from its events, oldest first: every message the Tag wrote and
 /// its latest activity or plan event, keeping the latest within [`MESSAGE_EVENT_BYTES`]. The
 /// flag says earlier messages were left out.
 async fn message_events_in(
     tx: &mut Transaction<'_, Any>,
-    task_ids: &[&str],
-) -> Result<std::collections::HashMap<String, (Vec<TaskEvent>, bool)>> {
-    let mut read: std::collections::HashMap<String, Vec<TaskEvent>> = Default::default();
-    for chunk in task_ids.chunks(ID_BATCH) {
+    run_ids: &[&str],
+) -> Result<std::collections::HashMap<String, (Vec<RunEvent>, bool)>> {
+    let mut read: std::collections::HashMap<String, Vec<RunEvent>> = Default::default();
+    for chunk in run_ids.chunks(ID_BATCH) {
         let sql = format!(
-            "SELECT e.task_id,e.sequence,e.text,e.kind,e.recorded_at_ms FROM supertag_v2_task_events e
-             WHERE e.task_id IN ({}) AND (e.kind=$1 OR e.sequence=(
-                 SELECT MAX(l.sequence) FROM supertag_v2_task_events l WHERE l.task_id=e.task_id AND l.kind<>$1 AND l.kind<>{}))
-             ORDER BY e.task_id,e.sequence",
+            "SELECT e.run_id,e.sequence,e.text,e.kind,e.recorded_at_ms FROM supertag_v2_run_events e
+             WHERE e.run_id IN ({}) AND (e.kind=$1 OR e.sequence=(
+                 SELECT MAX(l.sequence) FROM supertag_v2_run_events l WHERE l.run_id=e.run_id AND l.kind<>$1 AND l.kind<>{}))
+             ORDER BY e.run_id,e.sequence",
             placeholders(2, chunk.len()),
-            // A tool decision is an audit record, not the Task's status.
-            TaskEventKind::ToolDecision as i64
+            // A tool decision is an audit record, not the Run's status.
+            RunEventKind::ToolDecision as i64
         );
-        let mut query = sqlx::query(&sql).bind(TaskEventKind::Message as i64);
+        let mut query = sqlx::query(&sql).bind(RunEventKind::Message as i64);
         for id in chunk {
             query = query.bind(*id);
         }
         for row in query.fetch_all(&mut **tx).await? {
-            read.entry(row.try_get("task_id")?)
+            read.entry(row.try_get("run_id")?)
                 .or_default()
-                .push(TaskEvent {
+                .push(RunEvent {
                     sequence: row.try_get::<i64, _>("sequence")? as u64,
                     text: row.try_get("text")?,
                     kind: row.try_get::<i64, _>("kind")? as i32,
@@ -1024,7 +1024,7 @@ async fn message_events_in(
     }
     Ok(read
         .into_iter()
-        .map(|(task_id, mut events)| {
+        .map(|(run_id, mut events)| {
             let mut bytes = 0;
             let kept = events
                 .iter()
@@ -1036,7 +1036,7 @@ async fn message_events_in(
                 .count();
             let truncated = kept < events.len();
             events.drain(..events.len() - kept);
-            (task_id, (events, truncated))
+            (run_id, (events, truncated))
         })
         .collect())
 }
@@ -1156,7 +1156,7 @@ impl conversations_server::Conversations for ControlPlane {
         let input = request.into_inner();
         Ok(Response::new(
             self.store
-                .get_message(&principal, &input.tag_id, &input.task_id)
+                .get_message(&principal, &input.tag_id, &input.run_id)
                 .await?,
         ))
     }

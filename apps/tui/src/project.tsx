@@ -53,13 +53,13 @@ export function projectLines(project: Project, tagName: (tagId: string) => strin
       `Idle since ${date(project.idleSinceMs)}: its owner's last turn left nothing running`,
     );
   if (project.createdBy) lines.push(`Created by ${project.createdBy}`);
-  if (!project.startingTaskId) lines.push("Its first turn has not started.");
+  if (!project.startingRunId) lines.push("Its first turn has not started.");
   return lines;
 }
 
 interface Exchange {
   text: string;
-  taskId?: string;
+  runId?: string;
   state?: string;
   result?: string;
   error?: string;
@@ -107,20 +107,20 @@ export function ProjectView({
   useWatchRefresh(read, 5_000, watch, changed);
 
   // The follow-up's reply: read until its turn finishes.
-  const taskId = exchange?.taskId;
+  const runId = exchange?.runId;
   const finished = exchange?.result !== undefined;
   useEffect(() => {
-    if (!taskId || finished) return;
+    if (!runId || finished) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
       try {
-        const task = await gateway.taskResult(taskId);
+        const run = await gateway.runResult(runId);
         if (stopped) return;
-        const done = ["succeeded", "failed", "cancelled"].includes(task.state);
+        const done = ["succeeded", "failed", "cancelled"].includes(run.state);
         setExchange((prior) =>
-          prior && prior.taskId === taskId
-            ? { ...prior, state: task.state, ...(done ? { result: task.result } : {}) }
+          prior && prior.runId === runId
+            ? { ...prior, state: run.state, ...(done ? { result: run.result } : {}) }
             : prior,
         );
         if (done) return;
@@ -134,7 +134,7 @@ export function ProjectView({
       stopped = true;
       clearTimeout(timer);
     };
-  }, [gateway, taskId, finished]);
+  }, [gateway, runId, finished]);
 
   async function send(text: string) {
     const trimmed = text.trim();
@@ -143,7 +143,7 @@ export function ProjectView({
     setProblem("");
     try {
       const sent = await gateway.messageProject(id, trimmed);
-      setExchange({ text: trimmed, taskId: sent.taskId, state: "queued" });
+      setExchange({ text: trimmed, runId: sent.runId, state: "queued" });
       setDraft("");
       setMode("view");
     } catch (error) {
@@ -333,7 +333,7 @@ export function ProjectForm({
       if (key.name === "return" || key.name === "enter") {
         onClose();
         onShow(created.projectId);
-      } else if (key.name === "r" && !created.startingTaskId) void create();
+      } else if (key.name === "r" && !created.startingRunId) void create();
       return;
     }
     if (key.name === "up") setField(at.current - 1);
@@ -356,9 +356,9 @@ export function ProjectForm({
       {created ? (
         <>
           <text fg={color.strong}>Created Project {safe(created.projectId)}.</text>
-          {created.startingTaskId ? (
+          {created.startingRunId ? (
             <text fg={color.text}>
-              {safe(ownerName)} took its first turn as Task {safe(created.startingTaskId)}.
+              {safe(ownerName)} took its first turn as Run {safe(created.startingRunId)}.
             </text>
           ) : (
             <text fg={color.warning}>
@@ -369,7 +369,7 @@ export function ProjectForm({
           <text fg={color.faint}>
             {busy
               ? "Waiting for the Gateway…"
-              : `Enter shows the Project${created.startingTaskId ? "" : " · r starts it"} · Esc back`}
+              : `Enter shows the Project${created.startingRunId ? "" : " · r starts it"} · Esc back`}
           </text>
         </>
       ) : (

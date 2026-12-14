@@ -1,5 +1,5 @@
 //! Delivered Workspace commits reach a local Workspace's repository as one branch per Session,
-//! written by the Worker Host that maps it as each Task delivers.
+//! written by the Worker Host that maps it as each Run delivers.
 #[path = "support/children.rs"]
 mod children;
 use children::reaped;
@@ -41,7 +41,7 @@ database_tests! {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     the_host_writes_each_session_delivery_to_its_branch_and_leaves_moved_branches;
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    local_supervisor_advances_one_session_branch_for_each_task;
+    local_supervisor_advances_one_session_branch_for_each_run;
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     a_merge_follow_up_advances_its_session_branch_and_lands;
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -174,9 +174,9 @@ async fn the_host_writes_each_session_delivery_to_its_branch_and_leaves_moved_br
     let branch = supertag_protocol::session_branch("builder", "feature");
     let mut hosts = 0;
     let mut run = async |tag: &str, prompt: &str, extra: &[&str]| -> Result<Value> {
-        let task = json(credentials.operator(
+        let run = json(credentials.operator(
             &[
-                "task",
+                "run",
                 "submit",
                 "--tag",
                 tag,
@@ -187,18 +187,18 @@ async fn the_host_writes_each_session_delivery_to_its_branch_and_leaves_moved_br
             &public,
         ))
         .await?;
-        let task_id = field(&task, "task_id")?.to_owned();
+        let run_id = field(&run, "run_id")?.to_owned();
         hosts += 1;
         let mut worker =
             credentials.worker(&public, &root.join(format!("host-{hosts}")), &checkout);
         worker.args(extra);
         success(worker).await?;
-        let task = json(credentials.operator(&["get", "task", &task_id], &public)).await?;
-        ensure!(task["state"] == "TASK_STATE_SUCCEEDED", "{task}");
-        Ok(task)
+        let run = json(credentials.operator(&["get", "run", &run_id], &public)).await?;
+        ensure!(run["state"] == "RUN_STATE_SUCCEEDED", "{run}");
+        Ok(run)
     };
 
-    // The first Task of the Session creates its branch, the second advances it.
+    // The first Run of the Session creates its branch, the second advances it.
     let first = run("builder", "first", &[]).await?;
     let first_head = field(&first["workspace_delivery"], "head_commit")?.to_owned();
     assert_eq!(
@@ -221,7 +221,7 @@ async fn the_host_writes_each_session_delivery_to_its_branch_and_leaves_moved_br
     );
 
     // A person moves the branch: the next delivery no longer continues it, so it stays put, and
-    // the Task still succeeds.
+    // the Run still succeeds.
     let tree = git(&checkout, &["rev-parse", &format!("{base}^{{tree}}")]).await?;
     let person = git(
         &checkout,
@@ -262,9 +262,7 @@ async fn the_host_writes_each_session_delivery_to_its_branch_and_leaves_moved_br
     Ok(())
 }
 
-async fn local_supervisor_advances_one_session_branch_for_each_task(
-    database: String,
-) -> Result<()> {
+async fn local_supervisor_advances_one_session_branch_for_each_run(database: String) -> Result<()> {
     let directory = tempfile::tempdir()?;
     let root = directory.path();
     let source = root.join("source");
@@ -301,8 +299,8 @@ async fn local_supervisor_advances_one_session_branch_for_each_task(
         let branch = supertag_protocol::session_branch("builder", "feature");
         let mut heads = Vec::new();
         for prompt in ["first", "second"] {
-            let task = json(cli(&[
-                "task",
+            let run = json(cli(&[
+                "run",
                 "submit",
                 "--tag",
                 "builder",
@@ -311,21 +309,21 @@ async fn local_supervisor_advances_one_session_branch_for_each_task(
                 prompt,
             ]))
             .await?;
-            let task_id = field(&task, "task_id")?.to_owned();
+            let run_id = field(&run, "run_id")?.to_owned();
             let head = timeout(WAIT, async {
                 loop {
-                    let task = json(cli(&["get", "task", &task_id])).await?;
-                    ensure!(task["state"] != "TASK_STATE_FAILED", "{task}");
-                    if task["state"] == "TASK_STATE_SUCCEEDED" {
+                    let run = json(cli(&["get", "run", &run_id])).await?;
+                    ensure!(run["state"] != "RUN_STATE_FAILED", "{run}");
+                    if run["state"] == "RUN_STATE_SUCCEEDED" {
                         return Ok::<_, anyhow::Error>(
-                            field(&task["workspace_delivery"], "head_commit")?.to_owned(),
+                            field(&run["workspace_delivery"], "head_commit")?.to_owned(),
                         );
                     }
                     sleep(Duration::from_millis(50)).await;
                 }
             })
             .await
-            .context("Task did not finish")??;
+            .context("Run did not finish")??;
             timeout(WAIT, async {
                 while branch_head(&source, &branch).await? != Some(head.clone()) {
                     sleep(Duration::from_millis(50)).await;
@@ -367,7 +365,7 @@ async fn local_supervisor_advances_one_session_branch_for_each_task(
     result
 }
 
-/// A Session whose work conflicts with the branch it merges into gets a merge follow-up Task.
+/// A Session whose work conflicts with the branch it merges into gets a merge follow-up Run.
 /// Its delivery is a merge commit, which carries the target's new commits beside the Session's
 /// own: the host writes it to the Session's branch like any other delivery, and the supervisor
 /// then merges the Session into the target.
@@ -404,23 +402,23 @@ async fn a_merge_follow_up_advances_its_session_branch_and_lands(database: Strin
             &base,
         ]))
         .await?;
-        let succeeded = async |task_id: &str| -> Result<Value> {
+        let succeeded = async |run_id: &str| -> Result<Value> {
             timeout(WAIT, async {
                 loop {
-                    let task = json(cli(&["get", "task", task_id])).await?;
-                    ensure!(task["state"] != "TASK_STATE_FAILED", "{task}");
-                    if task["state"] == "TASK_STATE_SUCCEEDED" {
-                        return Ok(task);
+                    let run = json(cli(&["get", "run", run_id])).await?;
+                    ensure!(run["state"] != "RUN_STATE_FAILED", "{run}");
+                    if run["state"] == "RUN_STATE_SUCCEEDED" {
+                        return Ok(run);
                     }
                     sleep(Duration::from_millis(50)).await;
                 }
             })
             .await
-            .with_context(|| format!("Task {task_id} did not finish: {}", logs()))?
+            .with_context(|| format!("Run {run_id} did not finish: {}", logs()))?
         };
         // A Work Session's turn changes the file; its delivery creates the Session's branch.
         let parent = json(cli(&[
-            "task",
+            "run",
             "submit",
             "--tag",
             "builder",
@@ -429,7 +427,7 @@ async fn a_merge_follow_up_advances_its_session_branch_and_lands(database: Strin
             "start: Glossary | edit: session",
         ]))
         .await?;
-        succeeded(field(&parent, "task_id")?).await?;
+        succeeded(field(&parent, "run_id")?).await?;
         let work = timeout(WAIT, async {
             loop {
                 let listed = json(cli(&[
@@ -450,8 +448,8 @@ async fn a_merge_follow_up_advances_its_session_branch_and_lands(database: Strin
         .await
         .context("the Work Session did not start")??;
         let session = field(&work, "work_session_id")?.to_owned();
-        let first_task = field(&work, "latest_task_id")?.to_owned();
-        let first = succeeded(&first_task).await?;
+        let first_run = field(&work, "latest_run_id")?.to_owned();
+        let first = succeeded(&first_run).await?;
         let first_head = field(&first["workspace_delivery"], "head_commit")?.to_owned();
         let branch = supertag_protocol::session_branch("builder", &session);
         let branch_reaches = async |head: &str, what: &str| -> Result<()> {
@@ -477,14 +475,14 @@ async fn a_merge_follow_up_advances_its_session_branch_and_lands(database: Strin
         let person = git(&source, &["rev-parse", "HEAD"]).await?;
         git(&source, &["checkout", "--quiet", "main"]).await?;
 
-        // The Session's work is reported done: the merge conflicts, so it gets a follow-up Task
+        // The Session's work is reported done: the merge conflicts, so it gets a follow-up Run
         // that merges the target into its work.
         success(cli(&["session", "close", &session])).await?;
         let follow_up = timeout(WAIT, async {
             loop {
                 let work = json(cli(&["get", "session", &session])).await?;
-                let latest = field(&work, "latest_task_id")?;
-                if latest != first_task {
+                let latest = field(&work, "latest_run_id")?;
+                if latest != first_run {
                     return Ok::<_, anyhow::Error>(latest.to_owned());
                 }
                 sleep(Duration::from_millis(50)).await;
@@ -541,7 +539,7 @@ async fn a_merge_follow_up_advances_its_session_branch_and_lands(database: Strin
 }
 
 /// A Work Session whose `edit` goes into `workspace.txt`, closed so that it merges into `agents`
-/// under `check`. Returns the supervisor, the Session, its first Task, and the base commit.
+/// under `check`. Returns the supervisor, the Session, its first Run, and the base commit.
 async fn checked_session(
     root: &Path,
     database: &str,
@@ -643,7 +641,7 @@ async fn checked_session_closed(
         ]))
         .await?;
         json(cli(&[
-            "task",
+            "run",
             "submit",
             "--tag",
             "builder",
@@ -664,7 +662,7 @@ async fn checked_session_closed(
                 ]))
                 .await?;
                 if let Some(work) = listed["work_sessions"].get(0)
-                    && work["latest_task_state"] == "TASK_STATE_SUCCEEDED"
+                    && work["latest_run_state"] == "RUN_STATE_SUCCEEDED"
                 {
                     return Ok::<_, anyhow::Error>(work.clone());
                 }
@@ -674,7 +672,7 @@ async fn checked_session_closed(
         .await
         .with_context(|| format!("the Work Session did not finish: {}", supervisor.logs()))??;
         let session = field(&work, "work_session_id")?.to_owned();
-        let first = field(&work, "latest_task_id")?.to_owned();
+        let first = field(&work, "latest_run_id")?.to_owned();
         let branch = supertag_protocol::session_branch("builder", &session);
         timeout(WAIT, async {
             while branch_head(&source, &branch).await?.is_none() {
@@ -703,7 +701,7 @@ async fn checked_session_closed(
     }
 }
 
-/// A Session whose merge fails the Workspace's check gets a follow-up Task with the check's
+/// A Session whose merge fails the Workspace's check gets a follow-up Run with the check's
 /// output, and `agents` stays where it was. Once the follow-up's work passes, the exact merge that
 /// passed lands.
 async fn a_failed_check_returns_the_merge_to_its_session_until_it_passes(
@@ -721,7 +719,7 @@ async fn a_failed_check_returns_the_merge_to_its_session_until_it_passes(
         let follow_up = timeout(WAIT, async {
             loop {
                 let work = json(cli(&["get", "session", &session])).await?;
-                let latest = field(&work, "latest_task_id")?;
+                let latest = field(&work, "latest_run_id")?;
                 if latest != first {
                     return Ok::<_, anyhow::Error>(latest.to_owned());
                 }
@@ -730,11 +728,11 @@ async fn a_failed_check_returns_the_merge_to_its_session_until_it_passes(
         })
         .await
         .with_context(|| format!("the Session got no check follow-up: {}", supervisor.logs()))??;
-        let task = timeout(WAIT, async {
+        let run = timeout(WAIT, async {
             loop {
-                let task = json(cli(&["get", "task", &follow_up])).await?;
-                if task["state"] == "TASK_STATE_SUCCEEDED" {
-                    return Ok::<_, anyhow::Error>(task);
+                let run = json(cli(&["get", "run", &follow_up])).await?;
+                if run["state"] == "RUN_STATE_SUCCEEDED" {
+                    return Ok::<_, anyhow::Error>(run);
                 }
                 sleep(Duration::from_millis(50)).await;
             }
@@ -743,11 +741,11 @@ async fn a_failed_check_returns_the_merge_to_its_session_until_it_passes(
         .with_context(|| format!("the follow-up did not finish: {}", supervisor.logs()))??;
         // The fixture answers a check follow-up with the last line of the failure it was given.
         assert_eq!(
-            task["result"],
+            run["result"],
             "Fixed what the check reported: workspace.txt is not fixed"
         );
         // The follow-up merges the target into the Session's checkout, as after a conflict.
-        assert_eq!(task["workspace"]["merge_commit"], base.as_str());
+        assert_eq!(run["workspace"]["merge_commit"], base.as_str());
         // Its fix passes, and the Session lands.
         timeout(WAIT, async {
             while git(&source, &["rev-parse", "agents"]).await? == base {
@@ -771,7 +769,7 @@ async fn a_failed_check_returns_the_merge_to_its_session_until_it_passes(
     result
 }
 
-/// A local Workspace that names a mascc executable attaches every Task checkout to it, tells the
+/// A local Workspace that names a mascc executable attaches every Run checkout to it, tells the
 /// check what it judges, and tells mascc of the landing. A mascc that fails changes nothing.
 async fn a_workspace_with_mascc_attaches_each_checkout_and_records_the_landing(
     database: String,
@@ -808,7 +806,7 @@ esac
         r#"printf '%s|%s|%s|%s|%s|%s\n' "$$SUPERTAG_SESSION_ID" "$$SUPERTAG_TARGET_BRANCH" "$$SUPERTAG_SESSION_COMMIT" "$$SUPERTAG_CANDIDATE_COMMIT" "$$SUPERTAG_TAG_ID" "$$SUPERTAG_SESSION_KEY" >> '{}'; /usr/bin/grep -q fixed workspace.txt || {{ echo 'workspace.txt is not fixed'; exit 1; }}"#,
         checked.display()
     );
-    // The first Task's attach fails, and the Task runs all the same.
+    // The first Run's attach fails, and the Run executes all the same.
     let (supervisor, session, _, base) = checked_session_closed(
         root,
         &database,
@@ -863,7 +861,7 @@ esac
             .collect();
         // Each names the checkout, the mapped repository, a base commit, the branch Sessions
         // merge into, the commit the checkout started from, the Session's key, and the Tag; a
-        // Work Session's first Task also names its title.
+        // Work Session's first Run also names its title.
         for words in &attached {
             ensure!(
                 words.len() >= 16
@@ -882,10 +880,10 @@ esac
             )
             .await?;
         }
-        // The conversation's Task attached first, to its own Session.
+        // The conversation's Run attached first, to its own Session.
         let key = format!("builder/{session}");
         ensure!(attached[0][12] == "builder/conversation", "{log}");
-        // The Work Session's Task and its check follow-up each attached their own checkout to
+        // The Work Session's Run and its check follow-up each attached their own checkout to
         // the same work. Both derive from the base commit: the first starts there, and the
         // follow-up merged the target in, which had not moved. The follow-up starts from the
         // Session's first delivery.
@@ -894,7 +892,7 @@ esac
         ensure!(work[0][6] == base && work[1][6] == base, "{log}");
         ensure!(work[0][10] == base && work[1][10] != base, "{log}");
         ensure!(work[0][2] != work[1][2], "{log}");
-        // Each Session's first Task names a title: the conversation's from its prompt, the Work
+        // Each Session's first Run names a title: the conversation's from its prompt, the Work
         // Session's its own. The follow-up names none, so mascc keeps the Work Session's. The
         // machine's own operator asked for all of them, and is named to mascc as nobody.
         ensure!(
@@ -968,7 +966,7 @@ esac
         // prompt of SuperTag's own that carries none of mascc's words.
         let cli = |args: &[&str]| supervisor.cli(args);
         json(cli(&[
-            "task",
+            "run",
             "submit",
             "--tag",
             "builder",
@@ -978,13 +976,13 @@ esac
         ]))
         .await?;
         let turns = async || {
-            let listed = json(cli(&["get", "tasks", "--session", "second"])).await?;
-            anyhow::Ok(listed["tasks"].as_array().context("tasks")?.clone())
+            let listed = json(cli(&["get", "runs", "--session", "second"])).await?;
+            anyhow::Ok(listed["runs"].as_array().context("runs")?.clone())
         };
         timeout(WAIT, async {
             loop {
                 let listed = turns().await?;
-                if listed.len() == 1 && listed[0]["state"] == "TASK_STATE_SUCCEEDED" {
+                if listed.len() == 1 && listed[0]["state"] == "RUN_STATE_SUCCEEDED" {
                     return anyhow::Ok(());
                 }
                 sleep(Duration::from_millis(100)).await;
@@ -994,15 +992,15 @@ esac
         .with_context(|| format!("the second Session never finished: {}", supervisor.logs()))??;
         fs::write(
             root.join("mascc.feed"),
-            r#"{"works": [{"task": "builder/second", "txn_id": 7, "gone": [], "warnings": [
+            r#"{"works": [{"run": "builder/second", "txn_id": 7, "gone": [], "warnings": [
                 {"id": "w-00000000000000b1", "severity": "conflict", "delivery": "interrupt",
                  "kind": "ww", "label": "changed the same code", "path": "workspace.txt",
                  "lines": [1, 1],
-                 "other": {"task": "builder/conversation", "state": "uncommitted"},
+                 "other": {"run": "builder/conversation", "state": "uncommitted"},
                  "text": "MASCC'S OWN WORDS"},
                 {"id": "w-00000000000000b2", "severity": "awareness", "delivery": "interrupt",
                  "label": "read before it changed", "path": "workspace.txt", "lines": null,
-                 "other": {"task": "builder/conversation", "state": "uncommitted"},
+                 "other": {"run": "builder/conversation", "state": "uncommitted"},
                  "text": "MASCC'S OWN WORDS"}]}], "cursor": "c1"}"#,
         )?;
         timeout(WAIT, async {
@@ -1021,7 +1019,7 @@ esac
                 let listed = turns().await?;
                 if listed
                     .iter()
-                    .all(|task| task["state"] == "TASK_STATE_SUCCEEDED")
+                    .all(|run| run["state"] == "RUN_STATE_SUCCEEDED")
                 {
                     return anyhow::Ok(listed);
                 }
@@ -1032,7 +1030,7 @@ esac
         .with_context(|| format!("the woken turn never ended: {}", supervisor.logs()))??;
         let prompts: Vec<&str> = woken
             .iter()
-            .filter_map(|task| task["result"].as_str())
+            .filter_map(|run| run["result"].as_str())
             .collect();
         ensure!(
             prompts
@@ -1052,7 +1050,7 @@ esac
                 || turns()
                     .await?
                     .iter()
-                    .any(|task| task["state"] != "TASK_STATE_SUCCEEDED")
+                    .any(|run| run["state"] != "RUN_STATE_SUCCEEDED")
             {
                 sleep(Duration::from_millis(200)).await;
             }
@@ -1103,13 +1101,13 @@ async fn a_check_that_keeps_failing_waits_for_a_person(database: String) -> Resu
         })
         .await
         .with_context(|| format!("the landing was never held: {}", supervisor.logs()))?;
-        let tasks = json(supervisor.cli(&["get", "tasks", "--session", &session])).await?;
-        let follow_ups = tasks["tasks"]
+        let runs = json(supervisor.cli(&["get", "runs", "--session", &session])).await?;
+        let follow_ups = runs["runs"]
             .as_array()
-            .context("tasks")?
+            .context("runs")?
             .iter()
-            .filter(|task| {
-                task["result"]
+            .filter(|run| {
+                run["result"]
                     .as_str()
                     .is_some_and(|result| result.starts_with("Fixed what the check reported"))
             })
@@ -1235,7 +1233,7 @@ async fn a_discarded_work_session_never_lands(database: String) -> Result<()> {
     result
 }
 
-/// A follow-up Task that fails, as one does when the provider's usage limit is reached, doesn't
+/// A follow-up Run that fails, as one does when the provider's usage limit is reached, doesn't
 /// strand the Session's work: the merge runs again and gives it a new follow-up, and after three
 /// failed follow-ups it waits for a person.
 async fn a_merge_whose_follow_up_fails_is_tried_again_then_waits(database: String) -> Result<()> {
@@ -1251,7 +1249,7 @@ async fn a_merge_whose_follow_up_fails_is_tried_again_then_waits(database: Strin
     let source = root.join("source");
     let result = async {
         timeout(WAIT * 6, async {
-            while !supervisor.logs().contains("follow-up Tasks failed 3 times") {
+            while !supervisor.logs().contains("follow-up Runs failed 3 times") {
                 sleep(Duration::from_millis(200)).await;
             }
         })
@@ -1262,12 +1260,12 @@ async fn a_merge_whose_follow_up_fails_is_tried_again_then_waits(database: Strin
             "{}",
             supervisor.logs()
         );
-        let tasks = json(supervisor.cli(&["get", "tasks", "--session", &session])).await?;
-        let failed = tasks["tasks"]
+        let runs = json(supervisor.cli(&["get", "runs", "--session", &session])).await?;
+        let failed = runs["runs"]
             .as_array()
-            .context("tasks")?
+            .context("runs")?
             .iter()
-            .filter(|task| task["state"] == "TASK_STATE_FAILED")
+            .filter(|run| run["state"] == "RUN_STATE_FAILED")
             .count();
         assert_eq!(failed, 3);
         assert_eq!(git(&source, &["rev-parse", "agents"]).await?, base);
@@ -1339,7 +1337,7 @@ async fn a_pushed_merge_branch_follows_its_remote_with_nothing_to_merge(
     result
 }
 
-/// A closed Work Session whose Task changes the supervisor never saw still lands: the next
+/// A closed Work Session whose Run changes the supervisor never saw still lands: the next
 /// supervisor reconciles closed Work Sessions when it starts.
 async fn a_closed_session_whose_change_was_missed_lands_by_reconciling(
     database: String,
@@ -1646,7 +1644,7 @@ async fn one_supervisor_lands_for_the_local_and_a_remote_control_plane(
                     }
                 };
                 json(cli(&[
-                    "task",
+                    "run",
                     "submit",
                     "--tag",
                     "builder",
@@ -1667,7 +1665,7 @@ async fn one_supervisor_lands_for_the_local_and_a_remote_control_plane(
                         ]))
                         .await?;
                         if let Some(work) = listed["work_sessions"].get(0)
-                            && work["latest_task_state"] == "TASK_STATE_SUCCEEDED"
+                            && work["latest_run_state"] == "RUN_STATE_SUCCEEDED"
                         {
                             return Ok::<_, anyhow::Error>(
                                 field(work, "work_session_id")?.to_owned(),

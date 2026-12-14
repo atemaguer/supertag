@@ -6,7 +6,7 @@
 //! replays its result; reusing a key for different arguments fails closed; a receipt that was
 //! begun and never settled is in doubt and is never acquired again; a failed provider call may be
 //! retried. Deliberate differences: the journal is the Control Plane's database rather than a
-//! Worker-local file, so receipts survive host loss and are shared by every Attempt and Task of
+//! Worker-local file, so receipts survive host loss and are shared by every Attempt and Run of
 //! the Tag; and a later Attempt may settle an in-doubt receipt after reconciling it with the
 //! provider, which the TypeScript journal left to each integration. A receipt begun by another
 //! Attempt that is still running is in flight rather than in doubt, and only that Attempt may
@@ -19,7 +19,7 @@ use tonic::{Request, Response, Status};
 
 use crate::{
     ControlPlane, HostAuthority, Store, StoreError, approvals,
-    store::{Result, invalid, lease_is_live, name, owned, task_row},
+    store::{Result, invalid, lease_is_live, name, owned, run_row},
 };
 
 const STARTED: i64 = 1;
@@ -72,7 +72,7 @@ fn receipt(row: &AnyRow, state: EffectReceiptState, replayed: bool) -> Result<Ef
         error: row
             .try_get::<Option<String>, _>("error")?
             .unwrap_or_default(),
-        task_id: row.try_get("task_id")?,
+        run_id: row.try_get("run_id")?,
         attempt_id: row.try_get("attempt_id")?,
         started_at_ms: row.try_get("started_at_ms")?,
         settled_at_ms: row.try_get("settled_at_ms")?,
@@ -80,7 +80,7 @@ fn receipt(row: &AnyRow, state: EffectReceiptState, replayed: bool) -> Result<Ef
     })
 }
 
-/// Whether an unsettled receipt was begun by another Attempt that is still its Task's running
+/// Whether an unsettled receipt was begun by another Attempt that is still its Run's running
 /// Attempt. A late lease renewal does not end it: only recovery or a finish replaces the Attempt.
 async fn in_flight_elsewhere(
     tx: &mut sqlx::Transaction<'_, sqlx::Any>,
@@ -92,11 +92,11 @@ async fn in_flight_elsewhere(
         return Ok(false);
     }
     let running: Option<i64> = sqlx::query_scalar(
-        "SELECT 1 FROM supertag_v2_tasks WHERE task_id=$1 AND attempt_id=$2 AND state=$3",
+        "SELECT 1 FROM supertag_v2_runs WHERE run_id=$1 AND attempt_id=$2 AND state=$3",
     )
-    .bind(prior.try_get::<String, _>("task_id")?)
+    .bind(prior.try_get::<String, _>("run_id")?)
     .bind(&began)
-    .bind(TaskState::Running as i64)
+    .bind(RunState::Running as i64)
     .fetch_optional(&mut **tx)
     .await?;
     Ok(running.is_some())
@@ -128,19 +128,19 @@ impl Store {
         let row = owned(
             &mut tx,
             host,
-            &attempt.task_id,
+            &attempt.run_id,
             &attempt.attempt_id,
             &attempt.lease_token,
         )
         .await?;
-        let task = task_row(&row)?;
-        if task.state() != TaskState::Running || !lease_is_live(&row, now)? {
+        let run = run_row(&row)?;
+        if run.state() != RunState::Running || !lease_is_live(&row, now)? {
             return Err(StoreError::FailedPrecondition(
                 "an effect requires a live running Attempt".into(),
             ));
         }
         let prior = sqlx::query(SELECT)
-            .bind(&task.tag_id)
+            .bind(&run.tag_id)
             .bind(effect.key)
             .fetch_optional(&mut *tx)
             .await?;
@@ -169,22 +169,22 @@ impl Store {
                     return Ok(doubt);
                 }
                 FAILED => {
-                    sqlx::query("UPDATE supertag_v2_effect_receipts SET state=$1,result_json=NULL,error=NULL,task_id=$2,attempt_id=$3,started_at_ms=$4,settled_at_ms=NULL WHERE tag_id=$5 AND idempotency_key=$6")
-                        .bind(STARTED).bind(&task.task_id).bind(&attempt.attempt_id).bind(now)
-                        .bind(&task.tag_id).bind(effect.key).execute(&mut *tx).await?;
+                    sqlx::query("UPDATE supertag_v2_effect_receipts SET state=$1,result_json=NULL,error=NULL,run_id=$2,attempt_id=$3,started_at_ms=$4,settled_at_ms=NULL WHERE tag_id=$5 AND idempotency_key=$6")
+                        .bind(STARTED).bind(&run.run_id).bind(&attempt.attempt_id).bind(now)
+                        .bind(&run.tag_id).bind(effect.key).execute(&mut *tx).await?;
                     EffectReceiptState::Acquired
                 }
                 _ => return Err(invalid("stored effect receipt state is invalid")),
             }
         } else {
-            sqlx::query("INSERT INTO supertag_v2_effect_receipts (tag_id,idempotency_key,fingerprint,operation,state,task_id,attempt_id,started_at_ms) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)")
-                .bind(&task.tag_id).bind(effect.key).bind(&effect.fingerprint).bind(effect.operation)
-                .bind(STARTED).bind(&task.task_id).bind(&attempt.attempt_id).bind(now)
+            sqlx::query("INSERT INTO supertag_v2_effect_receipts (tag_id,idempotency_key,fingerprint,operation,state,run_id,attempt_id,started_at_ms) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)")
+                .bind(&run.tag_id).bind(effect.key).bind(&effect.fingerprint).bind(effect.operation)
+                .bind(STARTED).bind(&run.run_id).bind(&attempt.attempt_id).bind(now)
                 .execute(&mut *tx).await?;
             EffectReceiptState::Acquired
         };
         let row = sqlx::query(SELECT)
-            .bind(&task.tag_id)
+            .bind(&run.tag_id)
             .bind(effect.key)
             .fetch_one(&mut *tx)
             .await?;
@@ -261,14 +261,14 @@ impl Store {
         let row = owned(
             &mut tx,
             host,
-            &attempt.task_id,
+            &attempt.run_id,
             &attempt.attempt_id,
             &attempt.lease_token,
         )
         .await?;
-        let task = task_row(&row)?;
+        let run = run_row(&row)?;
         let prior = sqlx::query(SELECT)
-            .bind(&task.tag_id)
+            .bind(&run.tag_id)
             .bind(effect.key)
             .fetch_optional(&mut *tx)
             .await?
@@ -293,7 +293,7 @@ impl Store {
         }
         if current == STARTED {
             sqlx::query(&format!("UPDATE supertag_v2_effect_receipts SET state=$1,{column}=$2,settled_at_ms=$3 WHERE tag_id=$4 AND idempotency_key=$5 AND state=$6"))
-                .bind(state).bind(value).bind(now).bind(&task.tag_id).bind(effect.key).bind(STARTED)
+                .bind(state).bind(value).bind(now).bind(&run.tag_id).bind(effect.key).bind(STARTED)
                 .execute(&mut *tx).await?;
         } else if current != state
             || prior.try_get::<Option<String>, _>(column)?.as_deref() != Some(value)
@@ -303,7 +303,7 @@ impl Store {
             ));
         }
         let row = sqlx::query(SELECT)
-            .bind(&task.tag_id)
+            .bind(&run.tag_id)
             .bind(effect.key)
             .fetch_one(&mut *tx)
             .await?;

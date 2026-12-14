@@ -55,7 +55,7 @@ impl Texts {
     }
 
     /// Records text; it says whether what a follow shows changed.
-    fn set(&self, tag_id: &str, task_id: &str, input: &PublishTaskTextRequest) -> bool {
+    fn set(&self, tag_id: &str, run_id: &str, input: &PublishRunTextRequest) -> bool {
         let version = self.version();
         let mut text = input.text.clone();
         if text.len() > MAX_TEXT_BYTES {
@@ -67,7 +67,7 @@ impl Texts {
         }
         let mut turns = self.turns.lock().unwrap();
         turns.retain(|_, turn| turn.updated.elapsed() < ABANDONED);
-        let turn = turns.entry(task_id.to_owned()).or_insert(Turn {
+        let turn = turns.entry(run_id.to_owned()).or_insert(Turn {
             tag_id: tag_id.to_owned(),
             recorded_through: 0,
             after_sequence: input.after_sequence,
@@ -98,10 +98,10 @@ impl Texts {
 
     /// The turn recorded message event `sequence`: text written before it is that message. The
     /// Tag whose follows see the text cleared, if it was.
-    fn recorded(&self, task_id: &str, sequence: u64) -> Option<String> {
+    fn recorded(&self, run_id: &str, sequence: u64) -> Option<String> {
         let version = self.version();
         let mut turns = self.turns.lock().unwrap();
-        let turn = turns.get_mut(task_id)?;
+        let turn = turns.get_mut(run_id)?;
         turn.recorded_through = turn.recorded_through.max(sequence);
         if turn.after_sequence >= sequence || turn.text.is_empty() {
             return None;
@@ -112,18 +112,18 @@ impl Texts {
     }
 
     /// The turn finished; its result replaces any text. The Tag whose follows saw text, if any.
-    fn forget(&self, task_id: &str) -> Option<String> {
+    fn forget(&self, run_id: &str) -> Option<String> {
         self.turns
             .lock()
             .unwrap()
-            .remove(task_id)
+            .remove(run_id)
             .filter(|turn| !turn.text.is_empty())
             .map(|turn| turn.tag_id)
     }
 
-    pub(crate) fn shown(&self, task_id: &str) -> Option<Shown> {
+    pub(crate) fn shown(&self, run_id: &str) -> Option<Shown> {
         let turns = self.turns.lock().unwrap();
-        let turn = turns.get(task_id).filter(|turn| !turn.text.is_empty())?;
+        let turn = turns.get(run_id).filter(|turn| !turn.text.is_empty())?;
         Some(Shown {
             version: turn.version,
             after_sequence: turn.after_sequence,
@@ -138,38 +138,38 @@ impl Store {
     pub async fn publish_text(
         &self,
         authority: &crate::AttemptAccess,
-        input: &PublishTaskTextRequest,
+        input: &PublishRunTextRequest,
     ) -> Result<()> {
         let attempt = authority.lease();
-        let task = self
+        let run = self
             .inspect_attempt(
                 authority.host(),
-                &attempt.task_id,
+                &attempt.run_id,
                 &attempt.attempt_id,
                 &attempt.lease_token,
             )
             .await?;
-        if task.state() != TaskState::Running {
+        if run.state() != RunState::Running {
             return Err(StoreError::FailedPrecondition(
-                "the Task Attempt is not running".into(),
+                "the Attempt is not running".into(),
             ));
         }
-        if self.live.texts.set(&task.tag_id, &attempt.task_id, input) {
-            self.live.bus.text(&task.tag_id);
+        if self.live.texts.set(&run.tag_id, &attempt.run_id, input) {
+            self.live.bus.text(&run.tag_id);
         }
         Ok(())
     }
 
     /// A message event was recorded for the turn after commit.
-    pub(crate) fn text_recorded(&self, task_id: &str, sequence: u64) {
-        if let Some(tag_id) = self.live.texts.recorded(task_id, sequence) {
+    pub(crate) fn text_recorded(&self, run_id: &str, sequence: u64) {
+        if let Some(tag_id) = self.live.texts.recorded(run_id, sequence) {
             self.live.bus.text(&tag_id);
         }
     }
 
     /// The turn finished after commit.
-    pub(crate) fn text_finished(&self, task_id: &str) {
-        if let Some(tag_id) = self.live.texts.forget(task_id) {
+    pub(crate) fn text_finished(&self, run_id: &str) {
+        if let Some(tag_id) = self.live.texts.forget(run_id) {
             self.live.bus.text(&tag_id);
         }
     }

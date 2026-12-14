@@ -76,7 +76,7 @@ def _summary_receipt(summary: ap.ArtifactSummary) -> bool:
         and all(
             _bounded(identity, 256)
             for identity in (
-                summary.producer.task_id,
+                summary.producer.run_id,
                 summary.producer.attempt_id,
                 summary.producer.tag_id,
                 summary.producer.session_id,
@@ -100,10 +100,10 @@ def _manifest_receipt(artifact: ap.CapturedArtifact) -> bool:
 
 
 class _ArtifactTools:
-    def __init__(self, channel: Any, metadata: Any, task: Any, redactor: Any) -> None:
+    def __init__(self, channel: Any, metadata: Any, run: Any, redactor: Any) -> None:
         self.channel = channel
         self.metadata = metadata
-        self.task = task
+        self.run = run
         self.redactor = redactor
         self.effects = asyncio.Lock()
 
@@ -152,8 +152,8 @@ class _ArtifactTools:
         if (
             not _bounded(acquisition.acquisition_id, 256)
             or acquisition.operation_id != operation
-            or acquisition.task_id != self.task.task_id
-            or acquisition.attempt_id != self.task.attempt_id
+            or acquisition.run_id != self.run.run_id
+            or acquisition.attempt_id != self.run.attempt_id
             or acquisition.artifact_id != artifact
             or acquisition.delivery != delivery
             or acquisition.state != ap.ARTIFACT_ACQUISITION_STATE_DELIVERED
@@ -166,13 +166,13 @@ class _ArtifactTools:
         self,
         query: Annotated[str, Field(max_length=1000)] | None = None,
         kind: Annotated[str, Field(max_length=64)] | None = None,
-        taskId: ID | None = None,
+        runId: ID | None = None,
         limit: Annotated[int, Field(strict=True, ge=1, le=50)] | None = None,
         beforeOrder: Annotated[str, Field(pattern=r"^[0-9]{1,19}$")] | None = None,
     ) -> str:
         """Find captured artifacts visible in this Session or Project."""
-        if taskId is not None:
-            self._check_id(taskId)
+        if runId is not None:
+            self._check_id(runId)
         if kind and (not _bounded(kind, 64) or self.redactor.redact(kind) != kind):
             raise ValueError("invalid artifact kind")
         before = int(beforeOrder or "0")
@@ -183,7 +183,7 @@ class _ArtifactTools:
             ap.HarnessFindArtifactsRequest(
                 query=self.redactor.redact(query or ""),
                 kind=kind or "",
-                task_id=taskId or "",
+                run_id=runId or "",
                 limit=limit or 0,
                 before_order=before,
             ),
@@ -194,7 +194,7 @@ class _ArtifactTools:
             or found.next_before_order > 2**63 - 1
             or (before and found.next_before_order >= before)
             or not all(map(_summary_receipt, found.artifacts))
-            or (taskId and any(item.producer.task_id != taskId for item in found.artifacts))
+            or (runId and any(item.producer.run_id != runId for item in found.artifacts))
             or (kind and any(item.description.kind != kind for item in found.artifacts))
         ):
             raise _InvalidReceipt()
@@ -290,7 +290,7 @@ class _ArtifactTools:
         self._verify_acquisition(
             attached.acquisition, operation, artifactId, paths, ap.ARTIFACT_DELIVERY_MATERIALIZE
         )
-        owner = _digest(self.task.attempt_id.encode())
+        owner = _digest(self.run.attempt_id.encode())
         destination = f"inputs/{owner}/artifact-{_digest(operation.encode())}"
         if attached.local_path != destination or attached.acquisition.destination != destination:
             raise _InvalidReceipt()
@@ -326,10 +326,10 @@ class _ArtifactTools:
         if (
             not _manifest_receipt(captured)
             or captured.summary.description != description
-            or producer.task_id != self.task.task_id
-            or producer.attempt_id != self.task.attempt_id
-            or producer.tag_id != self.task.tag_id
-            or producer.session_id != self.task.session_id
+            or producer.run_id != self.run.run_id
+            or producer.attempt_id != self.run.attempt_id
+            or producer.tag_id != self.run.tag_id
+            or producer.session_id != self.run.session_id
             or producer.HasField("native_session_id")
             or [file.path for file in captured.files] != sorted(paths)
         ):
@@ -340,14 +340,14 @@ class _ArtifactTools:
         )
 
 
-def artifact_tools(channel: Any, metadata: Any, run: Any, redactor: Any) -> list[Any]:
-    tools = _ArtifactTools(channel, metadata, run.task, redactor)
+def artifact_tools(channel: Any, metadata: Any, harness_attempt: Any, redactor: Any) -> list[Any]:
+    tools = _ArtifactTools(channel, metadata, harness_attempt.run, redactor)
     selected = []
-    if run.may_acquire_artifacts:
+    if harness_attempt.may_acquire_artifacts:
         selected.extend([tools.find_artifacts, tools.inspect_artifact, tools.read_artifact])
-    if "files:read" in run.task.allowed_actions:
-        if run.may_acquire_artifacts and run.may_materialize_artifacts:
+    if "files:read" in harness_attempt.run.allowed_actions:
+        if harness_attempt.may_acquire_artifacts and harness_attempt.may_materialize_artifacts:
             selected.append(tools.attach_artifact)
-        if run.may_capture_artifacts:
+        if harness_attempt.may_capture_artifacts:
             selected.append(tools.capture_artifact)
     return [function_tool(tool, failure_error_function=_tool_error) for tool in selected]

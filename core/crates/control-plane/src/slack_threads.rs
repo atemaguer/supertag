@@ -2,7 +2,7 @@
 //! Gateway memory and its configured default Tag never own an activated route.
 use super::*;
 use crate::surface_policy::{
-    Admission, VerifiedConnectorOrigin, VerifiedScope, admit_connector_task_in,
+    Admission, VerifiedConnectorOrigin, VerifiedScope, admit_connector_run_in,
 };
 use supertag_protocol::v2::{AcceptSlackEventRequest, AcceptSlackEventResponse};
 
@@ -48,18 +48,18 @@ impl Store {
         );
         let (mut tx, order) = self.write().await?;
         // A refused message replays as answered: its notice was posted once, with its receipts.
-        let prior = sqlx::query("SELECT request_digest,task_id FROM supertag_v2_slack_events WHERE account_id=$1 AND event_id=$2")
+        let prior = sqlx::query("SELECT request_digest,run_id FROM supertag_v2_slack_events WHERE account_id=$1 AND event_id=$2")
             .bind(account).bind(&input.event_id).fetch_optional(&mut *tx).await?;
         if let Some(prior) = prior {
-            let task = replay(&mut tx, &prior, &fingerprint).await?;
+            let run = replay(&mut tx, &prior, &fingerprint).await?;
             tx.commit().await?;
-            return Ok(AcceptSlackEventResponse { task });
+            return Ok(AcceptSlackEventResponse { run });
         }
-        let logical = sqlx::query("SELECT request_digest,task_id,refusal FROM supertag_v2_slack_messages WHERE account_id=$1 AND team_id=$2 AND channel_id=$3 AND message_ts=$4")
+        let logical = sqlx::query("SELECT request_digest,run_id,refusal FROM supertag_v2_slack_messages WHERE account_id=$1 AND team_id=$2 AND channel_id=$3 AND message_ts=$4")
             .bind(account).bind(&input.team_id).bind(&input.channel_id).bind(&input.message_ts)
             .fetch_optional(&mut *tx).await?;
         if let Some(logical) = logical {
-            let task = replay(&mut tx, &logical, &fingerprint).await?;
+            let run = replay(&mut tx, &logical, &fingerprint).await?;
             let refusal: Option<String> = logical.try_get("refusal")?;
             record_event(
                 &mut tx,
@@ -67,12 +67,12 @@ impl Store {
                 account,
                 &input.event_id,
                 &fingerprint,
-                task.as_ref().map(|task| task.task_id.as_str()),
+                run.as_ref().map(|run| run.run_id.as_str()),
                 refusal.as_deref(),
             )
             .await?;
             tx.commit().await?;
-            return Ok(AcceptSlackEventResponse { task });
+            return Ok(AcceptSlackEventResponse { run });
         }
         let route = sqlx::query("SELECT tag_id,session_id FROM supertag_v2_slack_threads WHERE account_id=$1 AND team_id=$2 AND channel_id=$3 AND thread_ts=$4")
             .bind(account).bind(&input.team_id).bind(&input.channel_id).bind(&input.thread_ts)
@@ -96,7 +96,7 @@ impl Store {
                 )
                 .await?;
                 tx.commit().await?;
-                return Ok(AcceptSlackEventResponse { task: None });
+                return Ok(AcceptSlackEventResponse { run: None });
             }
             (tag, route.try_get::<String, _>("session_id")?)
         } else if let Some(tag) = &input.mention_tag_id {
@@ -116,7 +116,7 @@ impl Store {
             // No receipt for an ignored, unactivated reply: the same delivery can
             // be retried after a mention activates its thread, as in the old runtime.
             tx.commit().await?;
-            return Ok(AcceptSlackEventResponse { task: None });
+            return Ok(AcceptSlackEventResponse { run: None });
         };
         let origin = VerifiedConnectorOrigin {
             connector_account_id: account,
@@ -156,8 +156,8 @@ impl Store {
             Err(error) => return Err(error),
         };
         let audit_call = crate::surface_projects::audit_call_id(account, &input.event_id);
-        let (task, answered) = match admitted {
-            Admission::Admitted(task, answered) => (*task, answered),
+        let (run, answered) = match admitted {
+            Admission::Admitted(run, answered) => (*run, answered),
             Admission::Refused(text) => {
                 refuse(
                     &mut tx,
@@ -170,20 +170,20 @@ impl Store {
                 .await?;
                 tx.commit().await?;
                 self.emit_audit_call(&audit_call).await;
-                return Ok(AcceptSlackEventResponse { task: None });
+                return Ok(AcceptSlackEventResponse { run: None });
             }
         };
-        let Some(task) = task else {
+        let Some(run) = run else {
             tx.commit().await?;
             self.emit_audit_call(&audit_call).await;
-            return Ok(AcceptSlackEventResponse { task: None });
+            return Ok(AcceptSlackEventResponse { run: None });
         };
         // Only a message that starts a run is acknowledged now. One that went into a running
         // turn, or waits behind another, is acknowledged by the run that answers it.
-        if crate::reply_progress::starts_run_in(&mut tx, &task).await? {
+        if crate::reply_progress::starts_run_in(&mut tx, &run).await? {
             crate::reply_progress::acknowledge_in(
                 &mut tx,
-                &task,
+                &run,
                 account,
                 &input.channel_id,
                 &input.thread_ts,
@@ -196,7 +196,7 @@ impl Store {
                 .execute(&mut *tx).await?;
         }
         // Keep the existing outbox's source record. Its digest remains identical
-        // to AcceptEvent so private exact receipt lookups still describe the Task.
+        // to AcceptEvent so private exact receipt lookups still describe the Run.
         let thread = Some(input.thread_ts.clone());
         let source_digest = format!(
             "{:x}",
@@ -209,7 +209,7 @@ impl Store {
             ))?)
         );
         let source_collision: Option<String> = sqlx::query_scalar(
-            "SELECT task_id FROM supertag_v2_inbound_events WHERE account_id=$1 AND event_id=$2",
+            "SELECT run_id FROM supertag_v2_inbound_events WHERE account_id=$1 AND event_id=$2",
         )
         .bind(account)
         .bind(&input.event_id)
@@ -220,11 +220,11 @@ impl Store {
                 "event ID was already admitted by another connector route".into(),
             ));
         }
-        sqlx::query("INSERT INTO supertag_v2_inbound_events (account_id,event_id,request_digest,task_id,conversation_id,thread_id) VALUES ($1,$2,$3,$4,$5,$6)")
-            .bind(account).bind(&input.event_id).bind(source_digest).bind(&task.task_id).bind(&input.channel_id).bind(&input.thread_ts)
+        sqlx::query("INSERT INTO supertag_v2_inbound_events (account_id,event_id,request_digest,run_id,conversation_id,thread_id) VALUES ($1,$2,$3,$4,$5,$6)")
+            .bind(account).bind(&input.event_id).bind(source_digest).bind(&run.run_id).bind(&input.channel_id).bind(&input.thread_ts)
             .execute(&mut *tx).await?;
-        sqlx::query("INSERT INTO supertag_v2_slack_messages (account_id,team_id,channel_id,message_ts,request_digest,task_id) VALUES ($1,$2,$3,$4,$5,$6)")
-            .bind(account).bind(&input.team_id).bind(&input.channel_id).bind(&input.message_ts).bind(&fingerprint).bind(&task.task_id)
+        sqlx::query("INSERT INTO supertag_v2_slack_messages (account_id,team_id,channel_id,message_ts,request_digest,run_id) VALUES ($1,$2,$3,$4,$5,$6)")
+            .bind(account).bind(&input.team_id).bind(&input.channel_id).bind(&input.message_ts).bind(&fingerprint).bind(&run.run_id)
             .execute(&mut *tx).await?;
         record_event(
             &mut tx,
@@ -232,17 +232,17 @@ impl Store {
             account,
             &input.event_id,
             &fingerprint,
-            Some(&task.task_id),
+            Some(&run.run_id),
             None,
         )
         .await?;
         if answered {
-            crate::surface_projects::reply_in(&mut tx, &task).await?;
+            crate::surface_projects::reply_in(&mut tx, &run).await?;
         }
         supertag_protocol::crash_point("control-plane.slack-admission", "before-commit");
         tx.commit().await?;
         self.emit_audit_call(&audit_call).await;
-        Ok(AcceptSlackEventResponse { task: Some(task) })
+        Ok(AcceptSlackEventResponse { run: Some(run) })
     }
 }
 
@@ -281,7 +281,7 @@ async fn admit(
         Some(admission) => admission,
         None => Admission::Admitted(
             Box::new(
-                admit_connector_task_in(
+                admit_connector_run_in(
                     tx,
                     order,
                     origin,
@@ -297,7 +297,7 @@ async fn admit(
     })
 }
 
-/// Records a refused message's receipts without a Task and answers it once in its thread.
+/// Records a refused message's receipts without a Run and answers it once in its thread.
 async fn refuse(
     tx: &mut Transaction<'_, Any>,
     now: i64,
@@ -333,25 +333,25 @@ async fn refuse(
     .await
 }
 
-/// The Task a receipt recorded, or `None` for a refused message.
+/// The Run a receipt recorded, or `None` for a refused message.
 async fn replay(
     tx: &mut Transaction<'_, Any>,
     prior: &AnyRow,
     fingerprint: &str,
-) -> Result<Option<Task>> {
+) -> Result<Option<Run>> {
     if prior.try_get::<String, _>("request_digest")? != fingerprint {
         return Err(StoreError::Conflict(
             "Slack event or message was used with different content or routing".into(),
         ));
     }
-    match prior.try_get::<Option<String>, _>("task_id")? {
-        Some(task) => Ok(Some(task_in(tx, &task).await?)),
+    match prior.try_get::<Option<String>, _>("run_id")? {
+        Some(run) => Ok(Some(run_in(tx, &run).await?)),
         None => Ok(None),
     }
 }
 
 /// How long Slack and Lark event-ID receipts are kept. Slack redelivers an event for about an hour
-/// and Lark for less; the message receipts, which map messages to Tasks, are kept.
+/// and Lark for less; the message receipts, which map messages to Runs, are kept.
 pub(crate) const EVENT_RECEIPT_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
 impl Store {
@@ -378,11 +378,11 @@ async fn record_event(
     account: &str,
     event: &str,
     fingerprint: &str,
-    task: Option<&str>,
+    run: Option<&str>,
     refusal: Option<&str>,
 ) -> Result<()> {
-    sqlx::query("INSERT INTO supertag_v2_slack_events (account_id,event_id,request_digest,task_id,refusal,received_at_ms) VALUES ($1,$2,$3,$4,$5,$6)")
-        .bind(account).bind(event).bind(fingerprint).bind(task).bind(refusal).bind(now).execute(&mut **tx).await?;
+    sqlx::query("INSERT INTO supertag_v2_slack_events (account_id,event_id,request_digest,run_id,refusal,received_at_ms) VALUES ($1,$2,$3,$4,$5,$6)")
+        .bind(account).bind(event).bind(fingerprint).bind(run).bind(refusal).bind(now).execute(&mut **tx).await?;
     Ok(())
 }
 
@@ -439,10 +439,10 @@ mod tests {
                 .accept_slack_event(PRINCIPAL, &reply)
                 .await
                 .unwrap()
-                .task
+                .run
                 .is_none()
         );
-        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_tasks")
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_runs")
             .fetch_one(&store.pool)
             .await
             .unwrap();
@@ -452,7 +452,7 @@ mod tests {
             .accept_slack_event(PRINCIPAL, &mention)
             .await
             .unwrap()
-            .task
+            .run
             .unwrap();
         assert_eq!(accepted.tag_id, "builder");
         assert!(accepted.session_id.starts_with("slack:"));
@@ -465,11 +465,11 @@ mod tests {
             first.accept_slack_event(PRINCIPAL, &reply),
             second.accept_slack_event(PRINCIPAL, &reply)
         );
-        let left = left.unwrap().task.unwrap();
-        assert_eq!(left, right.unwrap().task.unwrap());
+        let left = left.unwrap().run.unwrap();
+        assert_eq!(left, right.unwrap().run.unwrap());
         assert_eq!(left.session_id, accepted.session_id);
         assert_eq!(left.tag_id, accepted.tag_id);
-        assert_ne!(left.task_id, accepted.task_id);
+        assert_ne!(left.run_id, accepted.run_id);
         let mut twin = mention.clone();
         twin.event_id = "EvMESSAGETWIN".into();
         twin.mention_tag_id = None;
@@ -478,7 +478,7 @@ mod tests {
                 .accept_slack_event(PRINCIPAL, &twin)
                 .await
                 .unwrap()
-                .task,
+                .run,
             Some(accepted.clone())
         );
         let mut changed = reply.clone();
@@ -511,7 +511,7 @@ mod tests {
                     .accept_slack_event(principal, &unrelated)
                     .await
                     .unwrap()
-                    .task
+                    .run
                     .is_none(),
                 "unrelated {field} continued the Session"
             );
@@ -539,12 +539,12 @@ mod tests {
                     .accept_slack_event(PRINCIPAL, delivery)
                     .await
                     .unwrap()
-                    .task
+                    .run
                     .is_none()
             );
         }
         let notices: Vec<(String, String, Option<String>)> = sqlx::query_as(
-            "SELECT text,conversation_id,thread_id FROM supertag_v2_replies WHERE task_id IS NULL",
+            "SELECT text,conversation_id,thread_id FROM supertag_v2_replies WHERE run_id IS NULL",
         )
         .fetch_all(&first.pool)
         .await
@@ -569,18 +569,18 @@ mod tests {
                 .accept_slack_event(PRINCIPAL, &next_mention)
                 .await
                 .unwrap()
-                .task
+                .run
                 .unwrap()
                 .tag_id,
             "builder"
         );
-        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_tasks")
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_runs")
             .fetch_one(&first.pool)
             .await
             .unwrap();
         assert_eq!(
             count, 3,
-            "provider and logical duplicates never add another Task"
+            "provider and logical duplicates never add another Run"
         );
 
         // Failed admission does not leave an active thread behind.
@@ -597,7 +597,7 @@ mod tests {
                 .accept_slack_event(PRINCIPAL, &missing)
                 .await
                 .unwrap()
-                .task
+                .run
                 .is_none()
         );
         first.close().await;
@@ -646,7 +646,7 @@ mod tests {
     }
 
     /// Slack and Lark event-ID receipts expire after seven days; a redelivered message after that
-    /// still finds its message receipt and its original Task.
+    /// still finds its message receipt and its original Run.
     async fn receipt_expiry(url: &str) {
         use supertag_protocol::v2::{AcceptLarkEventRequest, LarkDomain};
         let clock = std::sync::Arc::new(std::sync::atomic::AtomicI64::new(1_800_000_000_000));
@@ -674,17 +674,17 @@ mod tests {
             mention_tag_id: Some("builder".into()),
             direct: false,
         };
-        let slack_task = store
+        let slack_run = store
             .accept_slack_event("connector:slack-test", &slack)
             .await
             .unwrap()
-            .task
+            .run
             .unwrap();
-        let lark_task = store
+        let lark_run = store
             .accept_lark_event("connector:lark/shared", &lark)
             .await
             .unwrap()
-            .task
+            .run
             .unwrap();
         let receipts = |store: &Store| {
             let pool = store.pool.clone();
@@ -706,28 +706,28 @@ mod tests {
         clock.fetch_add(2, std::sync::atomic::Ordering::SeqCst);
         assert_eq!(store.sweep_event_receipts().await.unwrap(), 2);
         assert_eq!(receipts(&store).await, 0);
-        // A late redelivery still maps to the original Tasks through the message receipts.
+        // A late redelivery still maps to the original Runs through the message receipts.
         assert_eq!(
             store
                 .accept_slack_event("connector:slack-test", &slack)
                 .await
                 .unwrap()
-                .task,
-            Some(slack_task)
+                .run,
+            Some(slack_run)
         );
         assert_eq!(
             store
                 .accept_lark_event("connector:lark/shared", &lark)
                 .await
                 .unwrap()
-                .task,
-            Some(lark_task)
+                .run,
+            Some(lark_run)
         );
-        let tasks: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_tasks")
+        let runs: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_runs")
             .fetch_one(&store.pool)
             .await
             .unwrap();
-        assert_eq!(tasks, 2);
+        assert_eq!(runs, 2);
         store.close().await;
     }
 

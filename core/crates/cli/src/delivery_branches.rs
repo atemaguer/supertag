@@ -1,9 +1,9 @@
 //! Local Workspaces' `land` beyond their Session branches: the supervisor follows each delivered
-//! Task of a Workspace one of its Worker Hosts maps and runs the Workspace's `land`
+//! Run of a Workspace one of its Worker Hosts maps and runs the Workspace's `land`
 //! ([`crate::local_landing`]).
 //!
 //! The Worker Host writes each Session branch `supertag/session/<id>` into the mapped repository
-//! itself as the Task delivers, from its own copy of the commit; no delivery bytes pass through
+//! itself as the Run delivers, from its own copy of the commit; no delivery bytes pass through
 //! the Control Plane. The supervisor only checks the branch holds the delivered commit.
 
 use std::{
@@ -17,7 +17,7 @@ use supertag_protocol::negotiation::ProtocolChannel;
 use supertag_protocol::{
     MAX_MESSAGE_BYTES,
     v2::{
-        GetTaskRequest, ListWorkSessionsRequest, TaskState, WatchKind, WatchRequest,
+        GetRunRequest, ListWorkSessionsRequest, RunState, WatchKind, WatchRequest,
         operator_client::OperatorClient, operator_events_client::OperatorEventsClient,
         watch_event::Update, work_sessions_client::WorkSessionsClient,
     },
@@ -27,7 +27,7 @@ use tonic::Code;
 use crate::request;
 
 /// Whether `repository`'s branch `branch` holds `head`: the Worker Host writes each local
-/// Session branch itself as the Task delivers.
+/// Session branch itself as the Run delivers.
 async fn holds(repository: &Path, branch: &str, head: &str) -> Result<bool> {
     let output = tokio::process::Command::new("git")
         .current_dir(repository)
@@ -86,13 +86,13 @@ pub fn state_directory(root: &Path, remote: Option<&str>) -> PathBuf {
 }
 
 /// How often the supervisor reconciles closed Work Sessions with what it merged, so a Session
-/// whose Task change it missed (a stream reconnect, a restart) still lands. It also runs at start.
+/// whose Run change it missed (a stream reconnect, a restart) still lands. It also runs at start.
 const RECONCILE_INTERVAL: Duration = Duration::from_secs(60);
 
 /// How often [`merge_loop`] looks for Sessions to merge.
 const MERGE_INTERVAL: Duration = Duration::from_secs(3);
 
-/// Follow Task changes on one Control Plane and import each succeeded Task's delivery into the
+/// Follow Run changes on one Control Plane and import each succeeded Run's delivery into the
 /// repository mapped for its Workspace. `directory` is that Control Plane's
 /// [`state_directory`]; its resume token survives restarts, so a delivery made while the
 /// supervisor was stopped is imported when it starts again.
@@ -145,7 +145,7 @@ pub async fn follow(
             ))
         });
     let _conflicts = conflicts.map(AbortOnDrop);
-    // Deliveries already in their branch; a Task's later changes need no second download.
+    // Deliveries already in their branch; a Run's later changes need no second download.
     let mut imported = HashSet::new();
     let mut delay = Duration::from_millis(250);
     loop {
@@ -164,7 +164,7 @@ pub async fn follow(
                 .watch(supertag_protocol::authenticated_request(
                     WatchRequest {
                         resume_token: resume.clone(),
-                        kinds: vec![WatchKind::Task as i32],
+                        kinds: vec![WatchKind::Run as i32],
                     },
                     &token,
                     None,
@@ -176,7 +176,7 @@ pub async fn follow(
                 match event.update {
                     Some(Update::Change(_)) if drops_changes() => {}
                     Some(Update::Change(change)) => {
-                        if let Err(error) = import_task(
+                        if let Err(error) = import_run(
                             &channel,
                             &token,
                             &change.id,
@@ -188,13 +188,13 @@ pub async fn follow(
                         .await
                         {
                             log(&format!(
-                                "Session branch for Task {} was not landed: {error:#}",
+                                "Session branch for Run {} was not landed: {error:#}",
                                 change.id
                             ));
                         }
                     }
                     Some(Update::Resync(_)) => log(
-                        "Session landing missed Task changes; reconciling closed Work Sessions lands them",
+                        "Session landing missed Run changes; reconciling closed Work Sessions lands them",
                     ),
                     _ => {}
                 }
@@ -223,7 +223,7 @@ pub async fn follow(
     }
 }
 
-/// Test builds drop every Task change when `SUPERTAG_TEST_DROP_LANDING_EVENTS` is set, so only
+/// Test builds drop every Run change when `SUPERTAG_TEST_DROP_LANDING_EVENTS` is set, so only
 /// reconciling lands a Session.
 fn drops_changes() -> bool {
     #[cfg(feature = "test-fixtures")]
@@ -234,7 +234,7 @@ fn drops_changes() -> bool {
 }
 
 /// Queues each closed Work Session of a `merge` Workspace whose committed delivery was neither
-/// merged nor stopped on, through the same path as its Task's change. A Session already queued
+/// merged nor stopped on, through the same path as its Run's change. A Session already queued
 /// stays as it is, and one already merged is found merged again, so racing the change event
 /// merges it once.
 async fn reconcile(
@@ -275,10 +275,10 @@ async fn reconcile(
             {
                 continue;
             }
-            if let Err(error) = import_task(
+            if let Err(error) = import_run(
                 channel,
                 token,
-                &work.latest_task_id,
+                &work.latest_run_id,
                 (repositories, pending),
                 &mut HashSet::new(),
                 false,
@@ -299,10 +299,10 @@ async fn reconcile(
     }
 }
 
-async fn import_task(
+async fn import_run(
     channel: &ProtocolChannel,
     token: &str,
-    task_id: &str,
+    run_id: &str,
     (repositories, pending): (&Repositories, &crate::local_landing::Pending),
     imported: &mut HashSet<String>,
     replace: bool,
@@ -311,20 +311,20 @@ async fn import_task(
     let mut operator = OperatorClient::new(channel.clone())
         .max_decoding_message_size(MAX_MESSAGE_BYTES)
         .max_encoding_message_size(MAX_MESSAGE_BYTES);
-    let task = match operator
-        .get_task(request(
-            GetTaskRequest {
-                task_id: task_id.into(),
+    let run = match operator
+        .get_run(request(
+            GetRunRequest {
+                run_id: run_id.into(),
             },
             token,
         )?)
         .await
     {
-        Ok(task) => task.into_inner(),
+        Ok(run) => run.into_inner(),
         Err(status) if status.code() == Code::NotFound => return Ok(()),
         Err(status) => return Err(status.into()),
     };
-    let Some(delivery) = task.workspace_delivery.clone() else {
+    let Some(delivery) = run.workspace_delivery.clone() else {
         return Ok(());
     };
     let Some(landing) = repositories.get(&delivery.workspace_id) else {
@@ -332,9 +332,9 @@ async fn import_task(
     };
     let repository = &landing.path;
     // A remote Workspace lands on its own remote instead.
-    if task.state() != TaskState::Succeeded
+    if run.state() != RunState::Succeeded
         || delivery.head_commit == delivery.base_commit
-        || task
+        || run
             .workspace
             .as_ref()
             .is_some_and(|workspace| workspace.remote.is_some())
@@ -342,7 +342,7 @@ async fn import_task(
     {
         return Ok(());
     }
-    let branch = supertag_protocol::session_branch(&task.tag_id, &task.session_id);
+    let branch = supertag_protocol::session_branch(&run.tag_id, &run.session_id);
     ensure!(
         holds(repository, &branch, &delivery.head_commit).await?,
         "the Worklet did not write {} to branch {branch} in {}",
@@ -350,7 +350,7 @@ async fn import_task(
         repository.display()
     );
     imported.insert(delivery.delivery_id.clone());
-    crate::local_landing::imported(&task, &branch, landing, pending, replace, log).await
+    crate::local_landing::imported(&run, &branch, landing, pending, replace, log).await
 }
 
 /// The landing Control Plane's endpoint: `server_ca`, the landing hosts' `control-plane-ca`,

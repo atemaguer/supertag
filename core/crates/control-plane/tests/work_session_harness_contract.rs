@@ -50,19 +50,19 @@ async fn claim(
     harness: HarnessKind,
 ) -> Option<InspectAttemptRequest> {
     let assignment = store
-        .claim_task_for_host(host, &Uuid::new_v4().to_string(), &[], harness)
+        .claim_run_for_host(host, &Uuid::new_v4().to_string(), &[], harness)
         .await
         .unwrap()?;
     let attempt = InspectAttemptRequest {
-        task_id: assignment.task.unwrap().task_id,
+        run_id: assignment.run.unwrap().run_id,
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     };
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -98,11 +98,11 @@ async fn put(
         .await
 }
 
-async fn submit(store: &Store, tag: &str, session: &str) -> Task {
+async fn submit(store: &Store, tag: &str, session: &str) -> Run {
     store
-        .submit_task(
+        .submit_run(
             OP,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 tag_id: tag.into(),
                 session_id: session.into(),
                 operation_id: Uuid::new_v4().to_string(),
@@ -143,7 +143,7 @@ async fn any_harness_contract(url: String) {
     ));
     let parent = submit(&store, "lead", "parent").await;
     let lead = claim(&store, &codex, HarnessKind::Codex).await.unwrap();
-    assert_eq!(lead.task_id, parent.task_id);
+    assert_eq!(lead.run_id, parent.run_id);
     let started = store
         .start_work_session(
             &supertag_control_plane::AttemptAccess::new(&codex, &lead),
@@ -154,13 +154,13 @@ async fn any_harness_contract(url: String) {
         )
         .await
         .unwrap();
-    let child = store.get_task(&started.latest_task_id).await.unwrap();
+    let child = store.get_run(&started.latest_run_id).await.unwrap();
     assert_eq!(child.harness_kind(), HarnessKind::Unspecified);
     let claimed = claim(&store, &claude, HarnessKind::ClaudeCode)
         .await
         .unwrap();
-    assert_eq!(claimed.task_id, child.task_id);
-    let pinned = store.get_task(&child.task_id).await.unwrap();
+    assert_eq!(claimed.run_id, child.run_id);
+    let pinned = store.get_run(&child.run_id).await.unwrap();
     assert_eq!(pinned.harness_kind(), HarnessKind::ClaudeCode);
     let explicit = store
         .start_work_session(
@@ -171,7 +171,7 @@ async fn any_harness_contract(url: String) {
         .unwrap();
     assert_eq!(
         store
-            .get_task(&explicit.latest_task_id)
+            .get_run(&explicit.latest_run_id)
             .await
             .unwrap()
             .harness_kind(),
@@ -219,7 +219,7 @@ async fn contract(url: String) {
     // The lead runs Codex; its Work Session names Claude Code and only that harness claims it.
     let parent = submit(&store, "lead", "parent").await;
     let lead = claim(&store, &codex, HarnessKind::Codex).await.unwrap();
-    assert_eq!(lead.task_id, parent.task_id);
+    assert_eq!(lead.run_id, parent.run_id);
     let started = store
         .start_work_session(
             &supertag_control_plane::AttemptAccess::new(&codex, &lead),
@@ -227,7 +227,7 @@ async fn contract(url: String) {
         )
         .await
         .unwrap();
-    let child = store.get_task(&started.latest_task_id).await.unwrap();
+    let child = store.get_run(&started.latest_run_id).await.unwrap();
     assert_eq!(child.harness_kind(), HarnessKind::ClaudeCode);
     assert_eq!(child.tag_id, "lead");
     assert!(
@@ -263,7 +263,7 @@ async fn contract(url: String) {
         ));
     }
     let placement = store
-        .diagnose_task_placement(&started.latest_task_id)
+        .diagnose_run_placement(&started.latest_run_id)
         .await
         .unwrap();
     let codex_placement = placement
@@ -276,7 +276,7 @@ async fn contract(url: String) {
     let placed = claim(&store, &claude, HarnessKind::ClaudeCode)
         .await
         .unwrap();
-    assert_eq!(placed.task_id, started.latest_task_id);
+    assert_eq!(placed.run_id, started.latest_run_id);
 
     // Refusals: an unknown harness, one no bound Worker Host runs, and the same harness is a
     // plain start.
@@ -307,10 +307,10 @@ async fn contract(url: String) {
         )
         .await
         .unwrap();
-    let same = store.get_task(&same.latest_task_id).await.unwrap();
+    let same = store.get_run(&same.latest_run_id).await.unwrap();
     assert_eq!(same.harness_kind(), HarnessKind::Codex);
     let codex_child = claim(&store, &codex, HarnessKind::Codex).await.unwrap();
-    assert_eq!(codex_child.task_id, same.task_id);
+    assert_eq!(codex_child.run_id, same.run_id);
 
     // Permissions are checked against the named harness's capabilities: Cursor runs commands
     // only with file writes, so this Tag's Work Session cannot run there.
@@ -324,7 +324,7 @@ async fn contract(url: String) {
     .unwrap();
     let builder = submit(&store, "builder", "parent").await;
     let attempt = claim(&store, &codex, HarnessKind::Codex).await.unwrap();
-    assert_eq!(attempt.task_id, builder.task_id);
+    assert_eq!(attempt.run_id, builder.run_id);
     let mismatched = store
         .start_work_session(
             &supertag_control_plane::AttemptAccess::new(&codex, &attempt),

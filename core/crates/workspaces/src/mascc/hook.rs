@@ -42,7 +42,7 @@ const MAX_REPORTED: usize = 256;
 const MAX_FAILURE_LINES: usize = 5;
 const MAX_REASON_CHARACTERS: usize = 200;
 
-/// mascc's record of a Task Attempt's checkout, as the Worker named it to the adapter.
+/// mascc's record of an Attempt's checkout, as the Worker named it to the adapter.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Attachment {
     /// The operator's mascc executable, an absolute path.

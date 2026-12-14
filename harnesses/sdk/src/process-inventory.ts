@@ -394,16 +394,16 @@ export function procInventory(
         let failure: unknown;
         try {
           // Any thread can fork. The leader's children file alone misses those children.
-          const task = join(base, "task");
-          const threads = (await readdir(task)).filter((tid) => /^[1-9]\d*$/.test(tid));
+          const run = join(base, "run");
+          const threads = (await readdir(run)).filter((tid) => /^[1-9]\d*$/.test(tid));
           await boundedEach(threads, PROC_READ_CONCURRENCY, async (tid) => {
             let text: string;
             try {
-              text = await readFile(join(task, tid, "children"), "utf8");
+              text = await readFile(join(run, tid, "children"), "utf8");
             } catch (error) {
               if (vanished(error)) {
                 try {
-                  await lstat(join(task, tid));
+                  await lstat(join(run, tid));
                 } catch (threadError) {
                   if (vanished(threadError)) return; // This thread exited during the scan.
                   throw threadError;
@@ -411,7 +411,7 @@ export function procInventory(
                 // An exiting thread stays listed as a zombie of a live process, and its children
                 // file is gone already: it has no children left to stop.
                 try {
-                  const thread = parseProcStat(await readFile(join(task, tid, "stat"), "utf8"));
+                  const thread = parseProcStat(await readFile(join(run, tid, "stat"), "utf8"));
                   if (
                     thread &&
                     (thread.state === "Z" || thread.state === "X" || thread.state === "x")
@@ -427,7 +427,7 @@ export function procInventory(
             for (const value of text.trim().split(/\s+/).filter(Boolean)) {
               const child = Number(value);
               if (!/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(child))
-                throw new Error(`Unreadable child PID in ${task}/${tid}/children`);
+                throw new Error(`Unreadable child PID in ${run}/${tid}/children`);
               children.add(child);
             }
           });

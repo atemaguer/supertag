@@ -9,8 +9,8 @@ use std::collections::HashMap;
 
 use sqlx::{Any, Row, Transaction};
 use supertag_protocol::v2::{
-    ProjectStatus, SessionSummary, SessionSummaryReason, SetTagSessionSummaryRequest,
-    SetTagSessionSummaryResponse, Task, TaskState, WorkspaceDeliveryReference,
+    ProjectStatus, Run, RunState, SessionSummary, SessionSummaryReason,
+    SetTagSessionSummaryRequest, SetTagSessionSummaryResponse, WorkspaceDeliveryReference,
 };
 
 use crate::{
@@ -49,7 +49,7 @@ pub(crate) struct Written {
     pub(crate) text: String,
     reason: i32,
     harness: i32,
-    pub(crate) task_id: String,
+    pub(crate) run_id: String,
     pub(crate) through_order: i64,
     written_at_ms: i64,
 }
@@ -60,33 +60,33 @@ impl Written {
             text,
             reason: self.reason,
             harness: self.harness,
-            task_id: self.task_id.clone(),
+            run_id: self.run_id.clone(),
             written_at_ms: Some(self.written_at_ms),
         }
     }
 }
 
-/// Replaces the Session summary of `task`'s Session with `text`, written by `task`.
+/// Replaces the Session summary of `run`'s Session with `text`, written by `run`.
 pub(crate) async fn write_in(
     tx: &mut Transaction<'_, Any>,
-    task: &Task,
+    run: &Run,
     text: &str,
     reason: SessionSummaryReason,
     now_ms: i64,
 ) -> Result<()> {
     let order: i64 =
-        sqlx::query_scalar("SELECT accepted_order FROM supertag_v2_tasks WHERE task_id=$1")
-            .bind(&task.task_id)
+        sqlx::query_scalar("SELECT accepted_order FROM supertag_v2_runs WHERE run_id=$1")
+            .bind(&run.run_id)
             .fetch_one(&mut **tx)
             .await?;
-    sqlx::query("INSERT INTO supertag_v2_session_summaries (tag_id,session_id,text,reason,harness_kind,task_id,attempt_id,through_order,written_at_ms) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (tag_id,session_id) DO UPDATE SET text=excluded.text,reason=excluded.reason,harness_kind=excluded.harness_kind,task_id=excluded.task_id,attempt_id=excluded.attempt_id,through_order=excluded.through_order,written_at_ms=excluded.written_at_ms")
-        .bind(&task.tag_id)
-        .bind(&task.session_id)
+    sqlx::query("INSERT INTO supertag_v2_session_summaries (tag_id,session_id,text,reason,harness_kind,run_id,attempt_id,through_order,written_at_ms) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (tag_id,session_id) DO UPDATE SET text=excluded.text,reason=excluded.reason,harness_kind=excluded.harness_kind,run_id=excluded.run_id,attempt_id=excluded.attempt_id,through_order=excluded.through_order,written_at_ms=excluded.written_at_ms")
+        .bind(&run.tag_id)
+        .bind(&run.session_id)
         .bind(cut(text, MAX_CHARS))
         .bind(reason as i64)
-        .bind(i64::from(task.harness_kind))
-        .bind(&task.task_id)
-        .bind(task.attempt_id.as_deref().unwrap_or_default())
+        .bind(i64::from(run.harness_kind))
+        .bind(&run.run_id)
+        .bind(run.attempt_id.as_deref().unwrap_or_default())
         .bind(order)
         .bind(now_ms)
         .execute(&mut **tx)
@@ -100,7 +100,7 @@ pub(crate) async fn written_in(
     tag: &str,
     session: &str,
 ) -> Result<Option<Written>> {
-    sqlx::query("SELECT text,reason,harness_kind,task_id,through_order,written_at_ms FROM supertag_v2_session_summaries WHERE tag_id=$1 AND session_id=$2")
+    sqlx::query("SELECT text,reason,harness_kind,run_id,through_order,written_at_ms FROM supertag_v2_session_summaries WHERE tag_id=$1 AND session_id=$2")
         .bind(tag)
         .bind(session)
         .fetch_optional(&mut **tx)
@@ -110,7 +110,7 @@ pub(crate) async fn written_in(
                 text: row.try_get("text")?,
                 reason: row.try_get::<i64, _>("reason")? as i32,
                 harness: row.try_get::<i64, _>("harness_kind")? as i32,
-                task_id: row.try_get("task_id")?,
+                run_id: row.try_get("run_id")?,
                 through_order: row.try_get("through_order")?,
                 written_at_ms: row.try_get("written_at_ms")?,
             })
@@ -118,18 +118,18 @@ pub(crate) async fn written_in(
         .transpose()
 }
 
-/// The written summary a fresh native session of `task` starts from: only one a turn of the
+/// The written summary a fresh native session of `run` starts from: only one a turn of the
 /// same audience wrote, as the recap's turns are.
 pub(crate) async fn for_recap_in(
     tx: &mut Transaction<'_, Any>,
-    task: &Task,
+    run: &Run,
 ) -> Result<Option<SessionSummary>> {
-    let Some(written) = written_in(tx, &task.tag_id, &task.session_id).await? else {
+    let Some(written) = written_in(tx, &run.tag_id, &run.session_id).await? else {
         return Ok(None);
     };
-    let same: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_task_audience writer JOIN supertag_v2_task_audience current_audience ON current_audience.task_id=$2 WHERE writer.task_id=$1 AND writer.owner=current_audience.owner")
-        .bind(&written.task_id)
-        .bind(&task.task_id)
+    let same: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_run_audience writer JOIN supertag_v2_run_audience current_audience ON current_audience.run_id=$2 WHERE writer.run_id=$1 AND writer.owner=current_audience.owner")
+        .bind(&written.run_id)
+        .bind(&run.run_id)
         .fetch_one(&mut **tx)
         .await?;
     Ok((same != 0).then(|| written.wire(written.text.clone())))
@@ -218,7 +218,7 @@ pub(crate) async fn for_readers_in(
     for chunk in sessions.chunks(crate::store::ID_BATCH) {
         let ids = crate::store::placeholders(2, chunk.len());
         let sql = format!(
-            "SELECT session_id,text,reason,harness_kind,task_id,through_order,written_at_ms FROM supertag_v2_session_summaries WHERE tag_id=$1 AND session_id IN ({ids})"
+            "SELECT session_id,text,reason,harness_kind,run_id,through_order,written_at_ms FROM supertag_v2_session_summaries WHERE tag_id=$1 AND session_id IN ({ids})"
         );
         for row in bind_all(sqlx::query(&sql).bind(tag), chunk)
             .fetch_all(&mut **tx)
@@ -230,7 +230,7 @@ pub(crate) async fn for_readers_in(
                     text: row.try_get("text")?,
                     reason: row.try_get::<i64, _>("reason")? as i32,
                     harness: row.try_get::<i64, _>("harness_kind")? as i32,
-                    task_id: row.try_get("task_id")?,
+                    run_id: row.try_get("run_id")?,
                     through_order: row.try_get("through_order")?,
                     written_at_ms: row.try_get("written_at_ms")?,
                 },
@@ -271,16 +271,16 @@ pub(crate) async fn for_readers_in(
         // Finished turns, the latest of them, and whether a turn is in progress, in one pass.
         let ids = crate::store::placeholders(8, chunk.len());
         let sql = format!(
-            "SELECT session_id,CAST(SUM(CASE WHEN {FINISHED} THEN 1 ELSE 0 END) AS BIGINT) AS finished,MAX(CASE WHEN {FINISHED} THEN accepted_order END) AS latest_order,CAST(MAX(CASE WHEN state IN ($2,$6,$7) THEN 1 ELSE 0 END) AS BIGINT) AS open FROM supertag_v2_tasks WHERE tag_id=$1 AND session_id IN ({ids}) GROUP BY session_id"
+            "SELECT session_id,CAST(SUM(CASE WHEN {FINISHED} THEN 1 ELSE 0 END) AS BIGINT) AS finished,MAX(CASE WHEN {FINISHED} THEN accepted_order END) AS latest_order,CAST(MAX(CASE WHEN state IN ($2,$6,$7) THEN 1 ELSE 0 END) AS BIGINT) AS open FROM supertag_v2_runs WHERE tag_id=$1 AND session_id IN ({ids}) GROUP BY session_id"
         );
         let query = sqlx::query(&sql)
             .bind(tag)
-            .bind(TaskState::Queued as i64)
-            .bind(TaskState::Succeeded as i64)
-            .bind(TaskState::Failed as i64)
-            .bind(TaskState::Cancelled as i64)
-            .bind(TaskState::Claimed as i64)
-            .bind(TaskState::Running as i64);
+            .bind(RunState::Queued as i64)
+            .bind(RunState::Succeeded as i64)
+            .bind(RunState::Failed as i64)
+            .bind(RunState::Cancelled as i64)
+            .bind(RunState::Claimed as i64)
+            .bind(RunState::Running as i64);
         for row in bind_all(query, chunk).fetch_all(&mut **tx).await? {
             if let Some(record) = records.get_mut(&row.try_get::<String, _>("session_id")?) {
                 record.finished = row.try_get("finished")?;
@@ -293,7 +293,7 @@ pub(crate) async fn for_readers_in(
     }
     for chunk in latest_orders.chunks(crate::store::ID_BATCH) {
         let sql = format!(
-            "SELECT session_id,accepted_order,prompt,result FROM supertag_v2_tasks WHERE accepted_order IN ({})",
+            "SELECT session_id,accepted_order,prompt,result FROM supertag_v2_runs WHERE accepted_order IN ({})",
             crate::store::placeholders(1, chunk.len())
         );
         let mut query = sqlx::query(&sql);
@@ -426,8 +426,8 @@ impl Store {
             _ => SessionSummaryReason::Tool,
         };
         let now = self.execution_now_ms();
-        write_in(&mut tx, &viewer.task, text, reason, now).await?;
-        let summary = written_in(&mut tx, &viewer.task.tag_id, &viewer.task.session_id)
+        write_in(&mut tx, &viewer.run, text, reason, now).await?;
+        let summary = written_in(&mut tx, &viewer.run.tag_id, &viewer.run.session_id)
             .await?
             .map(|written| written.wire(written.text.clone()));
         tx.commit().await?;

@@ -44,10 +44,10 @@ use supertag_protocol::v2::{
     ListTagProjectsRequest, ListTagProjectsResponse, ListTagSessionsRequest,
     ListTagSessionsResponse, Project, ReadTagProjectRequest, ReadTagSessionRequest,
     ReadTagSessionResponse, ReadTagTraceRequest, ReadTagTraceResponse, ReadTagTurnRequest,
-    ReadTagTurnResponse, SearchTagSessionsRequest, SearchTagSessionsResponse,
+    ReadTagTurnResponse, RunState, SearchTagSessionsRequest, SearchTagSessionsResponse,
     SetTagSessionSummaryRequest, SetTagSessionSummaryResponse, TagProjectSummary, TagProjectView,
     TagSessionAudience, TagSessionEntry, TagSessionSearchHit, TagSessionSummary, TagTraceSubagent,
-    TagTurnTrace, TaskState,
+    TagTurnTrace,
     harness_tag_sessions_server::{HarnessTagSessions, HarnessTagSessionsServer},
 };
 use supertag_protocol::v2::{SearchTracesRequest, SearchTracesResponse, TraceSearchHit};
@@ -56,11 +56,11 @@ use supertag_protocol::{
     v2::{
         AdapterBootstrap, AppliedExecutionLimits, ConfirmExecutionLimitsResponse,
         ExecutionLimitEnforcement, ExecutionLimits, HarnessAskQuestionRequest,
-        HarnessAttachRequest, HarnessCompleteRequest, HarnessCompleteResponse,
-        HarnessPublishRequest, HarnessPublishTextRequest, HarnessPublishTextResponse, HarnessRun,
+        HarnessAttachRequest, HarnessAttempt, HarnessCompleteRequest, HarnessCompleteResponse,
+        HarnessPublishRequest, HarnessPublishTextRequest, HarnessPublishTextResponse,
         HarnessSettleLiveInputRequest, HarnessTakeLiveInputRequest, HarnessUsageRequest, LiveInput,
         LiveInputReceipt, LiveInputState, ProjectQuestion, ReportAttemptUsageResponse,
-        ReportedCostLimit, SessionCheckpoint, TakeInputResponse, Task, TaskEvent, TaskEventKind,
+        ReportedCostLimit, Run, RunEvent, RunEventKind, SessionCheckpoint, TakeInputResponse,
         harness_questions_server::{HarnessQuestions, HarnessQuestionsServer},
         harness_server::{Harness, HarnessServer},
     },
@@ -76,7 +76,7 @@ const TOKEN: &str = "synthetic-harness-transport-secret";
 #[derive(Default)]
 struct Observed {
     resolved_skills: Vec<supertag_protocol::v2::ResolvedSkill>,
-    policy_snapshot: Option<supertag_protocol::v2::TaskPolicySnapshot>,
+    policy_snapshot: Option<supertag_protocol::v2::RunPolicySnapshot>,
     events: Vec<HarnessPublishRequest>,
     texts: Vec<HarnessPublishTextRequest>,
     outcome: Option<HarnessCompleteRequest>,
@@ -132,7 +132,7 @@ impl HarnessFixture {
 
 #[derive(Clone)]
 struct HarnessFixture {
-    task: Task,
+    run: Run,
     observed: Arc<Mutex<Observed>>,
     checkpoint: Option<SessionCheckpoint>,
     may_ask: bool,
@@ -209,7 +209,7 @@ impl HarnessArtifacts for HarnessFixture {
                 artifact_id: "artifact-fixture".into(),
                 file_count: input.paths.len() as u32,
                 producer: Some(ArtifactProducer {
-                    task_id: self.task.task_id.clone(),
+                    run_id: self.run.run_id.clone(),
                     attempt_id: "native-attempt".into(),
                     ..Default::default()
                 }),
@@ -225,16 +225,16 @@ impl Harness for HarnessFixture {
     async fn attach(
         &self,
         request: Request<HarnessAttachRequest>,
-    ) -> Result<Response<HarnessRun>, Status> {
+    ) -> Result<Response<HarnessAttempt>, Status> {
         self.authenticate(&request)?;
         let observed = self.observed.lock().await;
-        let mut task = self.task.clone();
+        let mut run = self.run.clone();
         if let Some(snapshot) = &observed.policy_snapshot {
-            task.policy_snapshot = Some(snapshot.clone());
+            run.policy_snapshot = Some(snapshot.clone());
         }
-        task.execution_limits = observed.execution_limits.clone();
-        Ok(Response::new(HarnessRun {
-            task: Some(task),
+        run.execution_limits = observed.execution_limits.clone();
+        Ok(Response::new(HarnessAttempt {
+            run: Some(run),
             attempt_id: "native-attempt".into(),
             checkpoint: self.checkpoint.clone(),
             may_ask_project_question: self.may_ask,
@@ -315,15 +315,15 @@ impl Harness for HarnessFixture {
     async fn publish(
         &self,
         request: Request<HarnessPublishRequest>,
-    ) -> Result<Response<TaskEvent>, Status> {
+    ) -> Result<Response<RunEvent>, Status> {
         self.authenticate(&request)?;
         self.ride_out_partition().await;
         let event = request.into_inner();
         let mut observed = self.observed.lock().await;
         assert_eq!(event.sequence, observed.events.len() as u64 + 1);
         assert!(event.text.len() <= 16_384);
-        assert_ne!(event.kind(), TaskEventKind::Unspecified);
-        let result = TaskEvent {
+        assert_ne!(event.kind(), RunEventKind::Unspecified);
+        let result = RunEvent {
             sequence: event.sequence,
             text: event.text.clone(),
             kind: event.kind,
@@ -412,10 +412,10 @@ impl HarnessQuestions for HarnessFixture {
             return Err(Status::unavailable("lost durable Ask response"));
         }
         Ok(Response::new(ProjectQuestion {
-            task_id: if observed.bad_question_receipt {
-                "foreign-task".into()
+            run_id: if observed.bad_question_receipt {
+                "foreign-run".into()
             } else {
-                self.task.task_id.clone()
+                self.run.run_id.clone()
             },
             attempt_id: "native-attempt".into(),
             project_id: "native-project".into(),
@@ -474,7 +474,7 @@ impl HarnessWorkstreams for HarnessFixture {
                 None,
                 Some(Approval {
                     approval_id: "approve-post".into(),
-                    task_id: "native-task".into(),
+                    run_id: "native-run".into(),
                     attempt_id: "native-attempt".into(),
                     action: "workstream:post".into(),
                     state: ApprovalState::Pending.into(),
@@ -485,7 +485,7 @@ impl HarnessWorkstreams for HarnessFixture {
             (
                 Some(WorkstreamPost {
                     post_id: "accepted-post".into(),
-                    source_task_id: "native-task".into(),
+                    source_run_id: "native-run".into(),
                     body: input.body,
                     to_tag_ids: input.to_tag_ids,
                     sequence: 7,
@@ -552,7 +552,7 @@ impl HarnessMailbox for HarnessFixture {
             project_id: "project".into(),
             commit: "ab".repeat(20),
             workspace_id: "repo".into(),
-            source_task_id: "child-task".into(),
+            source_run_id: "child-run".into(),
             requester_tag_id: "native-tag".into(),
             reviewer_tag_id: request.recipient_tag_id.clone(),
             requested_at_ms: 100,
@@ -565,7 +565,7 @@ impl HarnessMailbox for HarnessFixture {
                 review.verdict = Some(CommitReviewVerdict {
                     decision: input.verdict,
                     summary: request.text,
-                    task_id: "native-task".into(),
+                    run_id: "native-run".into(),
                     recorded_at_ms: 101,
                 });
                 return Ok(Response::new(SendTagMessageResponse {
@@ -587,7 +587,7 @@ impl HarnessMailbox for HarnessFixture {
                     .as_ref()
                     .map_or("direct-receipt", |review| &review.request_id)
                     .into(),
-                source_task_id: "native-task".into(),
+                source_run_id: "native-run".into(),
                 sender_tag_id: "native-tag".into(),
                 recipient_tag_id: request.recipient_tag_id,
                 text: request.text,
@@ -720,7 +720,7 @@ impl HarnessTagSessions for HarnessFixture {
         Ok(Response::new(SearchTagSessionsResponse {
             matches: vec![TagSessionSearchHit {
                 session_id: "conversation/earlier".into(),
-                task_id: "earlier-task".into(),
+                run_id: "earlier-run".into(),
                 completed_at_ms: Some(1_796_083_200_000),
                 provider: "slack".into(),
                 scope: "channel:C1".into(),
@@ -743,7 +743,7 @@ impl HarnessTagSessions for HarnessFixture {
         Ok(Response::new(ReadTagSessionResponse {
             session: None,
             entries: vec![TagSessionEntry {
-                task_id: "earlier-task".into(),
+                run_id: "earlier-run".into(),
                 state: 3,
                 request: "Draft".into(),
                 result: format!("tag-read-receipt {KEY}"),
@@ -770,7 +770,7 @@ impl HarnessTagSessions for HarnessFixture {
         request: Request<ReadTagTurnRequest>,
     ) -> Result<Response<ReadTagTurnResponse>, Status> {
         self.authenticate(&request)?;
-        assert_eq!(request.get_ref().task_id, "earlier-task");
+        assert_eq!(request.get_ref().run_id, "earlier-run");
         assert_eq!(request.get_ref().after, Some(2));
         self.observed
             .lock()
@@ -779,11 +779,11 @@ impl HarnessTagSessions for HarnessFixture {
             .push("read_turn");
         Ok(Response::new(ReadTagTurnResponse {
             session_id: "conversation/earlier".into(),
-            state: TaskState::Succeeded as i32,
-            events: vec![TaskEvent {
+            state: RunState::Succeeded as i32,
+            events: vec![RunEvent {
                 sequence: 3,
                 text: format!("tag-turn-receipt {KEY}"),
-                kind: TaskEventKind::Activity as i32,
+                kind: RunEventKind::Activity as i32,
                 recorded_at_ms: None,
             }],
             next_after: None,
@@ -802,7 +802,7 @@ impl HarnessTagSessions for HarnessFixture {
         assert_eq!(
             request.get_ref(),
             &ReadTagTraceRequest {
-                task_id: "earlier-task".into(),
+                run_id: "earlier-run".into(),
                 attempt_id: String::new(),
                 after: 6,
                 limit: 1,
@@ -861,7 +861,7 @@ impl HarnessTagSessions for HarnessFixture {
             hits: vec![TraceSearchHit {
                 tag_id: "docs".into(),
                 session_id: "conversation/earlier".into(),
-                task_id: "earlier-task".into(),
+                run_id: "earlier-run".into(),
                 attempt_id: "earlier-attempt".into(),
                 trajectory_id: "subagents/agent-7".into(),
                 step: 2,
@@ -943,12 +943,12 @@ impl HarnessWorkSessions for HarnessFixture {
         Ok(Response::new(WorkSession {
             work_session_id: "work/codex-fixture".into(),
             title: request.title,
-            starter_task_id: self.task.task_id.clone(),
-            parent_session_id: self.task.session_id.clone(),
-            parent_tag_id: self.task.tag_id.clone(),
-            tag_id: self.task.tag_id.clone(),
-            latest_task_id: "child-task".into(),
-            latest_task_state: supertag_protocol::v2::TaskState::Queued as i32,
+            starter_run_id: self.run.run_id.clone(),
+            parent_session_id: self.run.session_id.clone(),
+            parent_tag_id: self.run.tag_id.clone(),
+            tag_id: self.run.tag_id.clone(),
+            latest_run_id: "child-run".into(),
+            latest_run_state: supertag_protocol::v2::RunState::Queued as i32,
             created_order: 10,
             ..Default::default()
         }))
@@ -967,12 +967,12 @@ impl HarnessWorkSessions for HarnessFixture {
         }
         Ok(Response::new(WorkSession {
             work_session_id: request.work_session_id,
-            starter_task_id: self.task.task_id.clone(),
-            parent_session_id: self.task.session_id.clone(),
-            parent_tag_id: self.task.tag_id.clone(),
+            starter_run_id: self.run.run_id.clone(),
+            parent_session_id: self.run.session_id.clone(),
+            parent_tag_id: self.run.tag_id.clone(),
             tag_id: "other-team-tag".into(),
-            latest_task_id: "continued-child-task".into(),
-            latest_task_state: supertag_protocol::v2::TaskState::Queued as i32,
+            latest_run_id: "continued-child-run".into(),
+            latest_run_state: supertag_protocol::v2::RunState::Queued as i32,
             created_order: 11,
             ..Default::default()
         }))
@@ -990,8 +990,8 @@ impl HarnessWorkSessions for HarnessFixture {
             return Err(Status::unavailable("synthetic question response loss"));
         }
         Ok(Response::new(WorkSessionQuestion {
-            work_session_id: self.task.session_id.clone(),
-            task_id: self.task.task_id.clone(),
+            work_session_id: self.run.session_id.clone(),
+            run_id: self.run.run_id.clone(),
             attempt_id: "native-attempt".into(),
             text: request.text,
             ..Default::default()
@@ -1048,11 +1048,11 @@ impl HarnessProcess {
         };
         let observed = Arc::new(Mutex::new(Observed::default()));
         let fixture = HarnessFixture {
-            task: Task {
+            run: Run {
                 harness_kind: 0,
                 workspace: None,
                 workspace_delivery: None,
-                task_id: "native-task".into(),
+                run_id: "native-run".into(),
                 tag_id: "native-tag".into(),
                 session_id: if coordination
                     .as_ref()
@@ -1552,9 +1552,9 @@ fn successful(text: &str) -> String {
 }
 
 #[tokio::test]
-async fn native_skill_delivery_is_explicit_for_read_only_and_writable_tasks() -> Result<()> {
+async fn native_skill_delivery_is_explicit_for_read_only_and_writable_runs() -> Result<()> {
     use supertag_protocol::v2::{
-        ContextPin, ContextSet, PolicyContextItem, ResolvedSkill, TaskPolicySnapshot,
+        ContextPin, ContextSet, PolicyContextItem, ResolvedSkill, RunPolicySnapshot,
     };
     let source = tempfile::tempdir()?;
     let path = source.path().canonicalize()?;
@@ -1565,7 +1565,7 @@ async fn native_skill_delivery_is_explicit_for_read_only_and_writable_tasks() ->
     let digest =
         supertag_workspaces::packages::capture(&path, &tokio_util::sync::CancellationToken::new())?
             .digest;
-    let snapshot = TaskPolicySnapshot {
+    let snapshot = RunPolicySnapshot {
         version: 1,
         context_sets: vec![ContextSet {
             set_id: "set".into(),
@@ -1649,7 +1649,7 @@ async fn native_skill_delivery_is_explicit_for_read_only_and_writable_tasks() ->
                     .exists()
             );
         } else if index == 2 {
-            // A writable Task receives its Skills too, with unadmitted ones still disabled.
+            // A writable Run receives its Skills too, with unadmitted ones still disabled.
             ensure!(outcome.succeeded, "{}", outcome.result);
             let requests = native.read("requests.jsonl")?;
             assert!(requests.contains("skills/config/write"));
@@ -1680,9 +1680,9 @@ async fn steering_fixture(
         let mut observed = server.observed.lock().await;
         observed.input = Some(LiveInput {
             input_id: "live-input".into(),
-            task_id: "native-task".into(),
+            run_id: "native-run".into(),
             attempt_id: "native-attempt".into(),
-            follower_task_id: "follower-task".into(),
+            follower_run_id: "follower-run".into(),
             text: "Use the revised requirement".into(),
             state: LiveInputState::Dispatching as i32,
             order: 1,
@@ -1889,7 +1889,7 @@ async fn installed_native_sign_in_steers_one_turn_and_resumes_its_checkpoint() -
     let server = HarnessProcess::with_prompt(&["files:read"],None,"Write a detailed 350-word explanation of how checking an exact turn identity makes live steering reliable. Do not run any tools or read any files.").await?;
     {
         let mut observed = server.observed.lock().await;
-        observed.input=Some(LiveInput { input_id:"live-native-input".into(),task_id:"native-task".into(),attempt_id:"native-attempt".into(),follower_task_id:"native-follower".into(),text:"Replace the previous request. Reply with exactly NATIVE_STEER_OK. Do not use tools.".into(),state:LiveInputState::Dispatching as i32,order:1 });
+        observed.input=Some(LiveInput { input_id:"live-native-input".into(),run_id:"native-run".into(),attempt_id:"native-attempt".into(),follower_run_id:"native-follower".into(),text:"Replace the previous request. Reply with exactly NATIVE_STEER_OK. Do not use tools.".into(),state:LiveInputState::Dispatching as i32,order:1 });
         observed.valid_for_ms = 30_000;
     }
     run(options, server.bootstrap.clone()).await?;
@@ -2034,7 +2034,7 @@ async fn unknown_codex_notifications_degrade_by_shape() -> Result<()> {
 }
 
 /// Progress is cosmetic: an unreadable plan, an unknown step status, a very long plan, or a plan
-/// after the turn completed never fails the Task. (A plan naming another turn is still a protocol
+/// after the turn completed never fails the Run. (A plan naming another turn is still a protocol
 /// violation, rejected for every turn notification before the plan is read.)
 #[tokio::test]
 async fn unusual_native_plans_never_fail_the_turn() -> Result<()> {
@@ -2106,7 +2106,7 @@ async fn native_app_server_uses_exact_model_read_only_sandbox_scoped_env_and_red
     // The Tag's message is the only event: no harness status line reads as its reply.
     assert_eq!(observed.events.len(), 1);
     assert_eq!(observed.events[0].text, outcome.result);
-    assert_eq!(observed.events[0].kind(), TaskEventKind::Message);
+    assert_eq!(observed.events[0].kind(), RunEventKind::Message);
     let args = fixture.args()?;
     assert_eq!(&args[..3], ["app-server", "--listen", "stdio://"]);
     assert!(!args.iter().any(|value| value == "--ephemeral"));
@@ -2139,12 +2139,12 @@ async fn native_app_server_uses_exact_model_read_only_sandbox_scoped_env_and_red
             .iter()
             .any(|value| value.contains(KEY) || value.contains(TOKEN))
     );
-    // Every turn hears how its memory works; this one keeps no Codex memory and no notes. A Task
+    // Every turn hears how its memory works; this one keeps no Codex memory and no notes. A Run
     // without web:fetch hears so, rather than finding out from a failed fetch.
     assert_eq!(
         fixture.read("prompt")?,
         format!(
-            "Tag instructions:\nReview carefully\n\n{}\n\n{}\n\nTask:\nInspect this fixture\n",
+            "Tag instructions:\nReview carefully\n\n{}\n\n{}\n\nRequest:\nInspect this fixture\n",
             supertag_protocol::memory_context(false, None),
             supertag_protocol::NO_WEB_ACCESS
         )
@@ -2266,7 +2266,7 @@ async fn code_mode_commands_run_only_with_web_fetch_and_fail_clearly_without_it(
             true,
             true,
         ),
-        // A Task that only reads runs code mode under a profile without network.
+        // A Run that only reads runs code mode under a profile without network.
         (&["files:read"], true, true),
     ] {
         let fixture = NativeFixture::new(&successful("fixture answer"), "exit 0")?;
@@ -2300,7 +2300,7 @@ async fn code_mode_commands_run_only_with_web_fetch_and_fail_clearly_without_it(
             assert_eq!(
                 outcome.result,
                 "Codex model gpt-fixture-exact needs Codex code mode to run commands, and \
-                 SuperTag starts code mode only when the Task also has web:fetch, because \
+                 SuperTag starts code mode only when the Run also has web:fetch, because \
                  code-mode commands can reach the network that the commands:execute sandbox \
                  otherwise blocks. Grant the Tag web:fetch and files:write. Or select a Codex \
                  model that is not code-mode-only, or, to only read files, take commands:execute \
@@ -2423,13 +2423,13 @@ esac
             common("stop"),
         ]
     );
-    // What mascc held at the start is in the prompt, before the Task.
+    // What mascc held at the start is in the prompt, before the Run.
     let prompt = fixture.read("prompt")?;
     let held = prompt
         .find("[mascc] held for this Session")
         .context("not in the prompt")?;
     assert!(
-        held < prompt.find("Task:\n").context("no Task")?,
+        held < prompt.find("Request:\n").context("no Request")?,
         "{prompt}"
     );
     // What it answered once the command ended reached the running turn, once, as input.
@@ -2514,7 +2514,7 @@ esac
 #[tokio::test]
 async fn each_message_is_its_own_event_and_commands_and_edits_are_activity_lines() -> Result<()> {
     // The sentence Codex writes before it works is a message the person sees at once; what it
-    // runs and edits are activity lines; its last message is also the Task's result.
+    // runs and edits are activity lines; its last message is also the Run's result.
     let fixture = NativeFixture::new(
         &event_lines(&[
             json!({"type":"thread.started","thread_id":"native-thread"}),
@@ -2540,7 +2540,7 @@ async fn each_message_is_its_own_event_and_commands_and_edits_are_activity_lines
     let outcome = observed.outcome.as_ref().context("no native outcome")?;
     assert!(outcome.succeeded, "{}", outcome.result);
     assert_eq!(outcome.result, "Fixed the failing test.");
-    let events: Vec<(TaskEventKind, &str)> = observed
+    let events: Vec<(RunEventKind, &str)> = observed
         .events
         .iter()
         .map(|event| (event.kind(), event.text.as_str()))
@@ -2549,15 +2549,15 @@ async fn each_message_is_its_own_event_and_commands_and_edits_are_activity_lines
         events,
         [
             (
-                TaskEventKind::Message,
+                RunEventKind::Message,
                 "I'll run the tests, then fix what fails."
             ),
             (
-                TaskEventKind::Activity,
+                RunEventKind::Activity,
                 "Running pnpm test --token [REDACTED]…"
             ),
-            (TaskEventKind::Activity, "Edited src/a.rs, src/b.rs"),
-            (TaskEventKind::Message, "Fixed the failing test."),
+            (RunEventKind::Activity, "Edited src/a.rs, src/b.rs"),
+            (RunEventKind::Message, "Fixed the failing test."),
         ]
     );
     // The answer's text is shown as Codex writes it, after the edit.
@@ -2575,7 +2575,7 @@ async fn disposable_write_and_commands_select_legacy_loopback_profile_and_protec
 -> Result<()> {
     let fixture = NativeFixture::new(&successful("updated fixture"), "exit 0")?;
     let common = fixture.directory.path().join("common.git");
-    let worktree = common.join("worktrees/task");
+    let worktree = common.join("worktrees/run");
     std::fs::create_dir_all(&worktree)?;
     std::fs::write(
         fixture.workspace.join(".git"),
@@ -2617,7 +2617,7 @@ async fn disposable_write_and_commands_select_legacy_loopback_profile_and_protec
             .collect::<Vec<_>>()
             .join(", ")
     );
-    // Then only deny entries: the home's credential folders and the Task's sign-in copy.
+    // Then only deny entries: the home's credential folders and the Run's sign-in copy.
     assert!(
         args.iter().any(
             |value| value
@@ -3150,7 +3150,7 @@ async fn continuation_restores_native_history_in_a_new_home_and_reapplies_curren
     assert_eq!(trace["steps"][0]["message"], "second native turn");
     assert_eq!(
         trace["extra"]["supertag"],
-        json!({"tag_id": "native-tag", "session_id": "native-session", "task_id": "native-task", "attempt_id": "native-attempt"})
+        json!({"tag_id": "native-tag", "session_id": "native-session", "run_id": "native-run", "attempt_id": "native-attempt"})
     );
     let raw = second.raw()?;
     assert_eq!(raw.lines().count(), 2, "{raw}");
@@ -3346,7 +3346,7 @@ async fn native_project_question_is_scoped_idempotent_and_leaves_with_its_author
         "ask"
     );
     assert!(!fixture.read("env")?.contains(TOKEN));
-    // A Task that only reads runs code mode, and the supertag namespace stays directly callable.
+    // A Run that only reads runs code mode, and the supertag namespace stays directly callable.
     let args = fixture.read("args")?;
     assert!(args.contains("features.code_mode_host=true"));
     assert!(args.contains("features.code_mode.direct_only_tool_namespaces=[\"supertag\"]"));
@@ -3740,7 +3740,7 @@ async fn outdated_checkpoint_starts_a_fresh_thread_from_the_recap() -> Result<()
         archive["tool_manifest"] = json!("none-v1+tag-sessions-v1")
     })?;
     let history = vec![supertag_protocol::v2::AttemptHistoryEntry {
-        task_id: "earlier-task".into(),
+        run_id: "earlier-run".into(),
         prompt: "What is the release plan?".into(),
         result: Some(format!("recap-result-receipt {KEY}")),
         messages: vec!["recap-message-receipt".into()],
@@ -4079,7 +4079,7 @@ async fn a_codex_memory_turn_hears_its_memory_and_never_consolidates() -> Result
     assert_eq!(
         native.read("prompt")?,
         format!(
-            "Tag instructions:\nReview carefully\n\n{}\n\n{}\n\nTask:\nInspect this fixture\n",
+            "Tag instructions:\nReview carefully\n\n{}\n\n{}\n\nRequest:\nInspect this fixture\n",
             supertag_protocol::memory_context(false, Some(supertag_protocol::HarnessMemory::Codex)),
             supertag_protocol::NO_WEB_ACCESS
         )

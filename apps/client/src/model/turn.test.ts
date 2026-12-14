@@ -59,7 +59,7 @@ it("merges a turn's carried events with those read since, once each and in order
   expect(mergeEvents(carried, [])).toBe(carried);
 });
 
-it("shows a message's links in Task activity as their text", () => {
+it("shows a message's links in Run activity as their text", () => {
   expect(
     eventLine({
       sequence: 1,

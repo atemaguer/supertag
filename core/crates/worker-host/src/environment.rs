@@ -1,4 +1,4 @@
-//! Host machine conditions around Task Attempts: free disk space and keeping the machine awake.
+//! Host machine conditions around Attempts: free disk space and keeping the machine awake.
 //!
 //! Matches TypeScript `apps/cli/src/disk-space.ts` (`lowDiskWarning`) and
 //! `apps/cli/src/keep-awake.ts` (`KeepAwake`, `keepAwakeCommand`).
@@ -90,7 +90,7 @@ impl KeepAwakeCommand {
                 args: [
                     "--what=idle:sleep",
                     "--who=SuperTag",
-                    "--why=Running Task Attempts",
+                    "--why=Running Attempts",
                     "--mode=block",
                     "tail",
                     &format!("--pid={pid}"),
@@ -109,7 +109,7 @@ impl KeepAwakeCommand {
 /// How many times one hold restarts its OS command after it exits unexpectedly.
 pub const MAX_KEEP_AWAKE_RESTARTS: u32 = 3;
 
-/// Keeps the machine awake while Task Attempts run. The first running Attempt starts the OS
+/// Keeps the machine awake while Attempts run. The first running Attempt starts the OS
 /// command and the last one to finish stops it. A missing command is reported once and the
 /// host keeps working.
 pub(crate) struct KeepAwake {
@@ -194,14 +194,14 @@ async fn hold(
                 Ok(child) => child,
                 Err(error) => {
                     supertag_protocol::terminal_text::warn(&format!(
-                        "Cannot keep the machine awake with {}: {error}. Task Attempts still run, but the machine may sleep during them.",
+                        "Cannot keep the machine awake with {}: {error}. Attempts still run, but the machine may sleep during them.",
                         command.label
                     ));
                     return;
                 }
             };
             supertag_protocol::terminal_text::warn(&format!(
-                "Keeping the machine awake ({}) while Task Attempts run.",
+                "Keeping the machine awake ({}) while Attempts run.",
                 command.label,
             ));
             let idle = tokio::select! {
@@ -221,7 +221,7 @@ async fn hold(
             match idle {
                 None => return,
                 Some(true) => break,
-                // The OS command ended on its own while Task Attempts still run: start it
+                // The OS command ended on its own while Attempts still run: start it
                 // again a bounded number of times so a command that keeps exiting cannot spin.
                 Some(false) if !ended(&running.borrow()) && restarts < MAX_KEEP_AWAKE_RESTARTS => {
                     restarts += 1;

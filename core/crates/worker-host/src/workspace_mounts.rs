@@ -419,7 +419,7 @@ impl WorkspaceMounts {
             root.sync_all()?;
             let staging = open_dir_at(&root, &entry.staging)?;
             private(&staging)?;
-            // A read-write copy's marker is the Task's to delete, so cleanup
+            // A read-write copy's marker is the Run's to delete, so cleanup
             // also recognizes the tree by its directory identity.
             save_tree(&receipts, index, identity(&staging)?)?;
             let mut marker = create_at(&staging, MARKER, 0o400)?;
@@ -545,7 +545,7 @@ fn copy_instructions(
     }
     if !writable.is_empty() {
         text.push_str(&format!(
-            "\n\nRead-write Workspace data is available at these paths{relative}: {}. Files you change or create there are written back to their Volume when the Task succeeds; deletions and links are not.",
+            "\n\nRead-write Workspace data is available at these paths{relative}: {}. Files you change or create there are written back to their Volume when the Run succeeds; deletions and links are not.",
             serde_json::to_string(writable)?
         ));
     }
@@ -755,7 +755,7 @@ fn owned(
 }
 
 /// Remove a tree without following links. A read-write copy holds whatever
-/// the Task made there, so names are raw bytes and counts are unbounded.
+/// the Run made there, so names are raw bytes and counts are unbounded.
 fn remove_tree_at(parent: &File, name: &CStr, depth: usize) -> Result<()> {
     ensure!(
         depth <= MAX_REMOVE_DEPTH,

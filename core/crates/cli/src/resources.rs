@@ -3,7 +3,7 @@
 //!
 //! The CLI grammar is ACTION RESOURCE for verbs that apply to every resource (`get`, `describe`,
 //! `watch`, `delete`, `apply`, `diff`), and RESOURCE VERB for actions only one resource has
-//! (`tag put`, `task submit`, `host drain`), named by the same noun `get` takes. [`KINDS`] is the
+//! (`tag put`, `run submit`, `host drain`), named by the same noun `get` takes. [`KINDS`] is the
 //! one table of resource kinds: every kind is read with `get`, and the table says which kinds
 //! `get` and `describe` read by ID, which `get` lists without one, which `delete` removes, and
 //! which `watch` follows. A test checks the command tree against it.
@@ -23,8 +23,8 @@ use crate::observe::{Output, describe_text};
 use crate::{
     Connection, artifacts, auth_keys, connect_operator, enrollments, host_status, inbox, inputs,
     mailbox, memories, operator_access, organization, policy, projects, remote_workspaces, replies,
-    request, schedules, surface_policy, tags, tasks, teams, triggers, users, volumes,
-    work_sessions, workspace_landings, workspace_mounts,
+    request, runs, schedules, surface_policy, tags, teams, triggers, users, volumes, work_sessions,
+    workspace_landings, workspace_mounts,
 };
 
 /// A resource kind. The singular is the canonical name; the plural is accepted too.
@@ -32,8 +32,8 @@ use crate::{
 pub enum Kind {
     #[value(alias = "tags")]
     Tag,
-    #[value(alias = "tasks")]
-    Task,
+    #[value(alias = "runs")]
+    Run,
     #[value(alias = "projects")]
     Project,
     #[value(alias = "teams")]
@@ -157,13 +157,7 @@ const LIST_ONLY: [bool; 4] = [false, true, false, false];
 /// Every resource kind the CLI reads.
 pub(crate) const KINDS: &[KindSpec] = &[
     kind(Kind::Tag, "tag", "tags", "Tag", LIST_WATCH),
-    kind(
-        Kind::Task,
-        "task",
-        "tasks",
-        "Task",
-        [true, true, false, true],
-    ),
+    kind(Kind::Run, "run", "runs", "Run", [true, true, false, true]),
     kind(Kind::Project, "project", "projects", "Project", LIST_WATCH),
     kind(
         Kind::Team,
@@ -322,13 +316,13 @@ pub enum GetCommand {
         #[command(flatten)]
         list: tags::ListArgs,
     },
-    /// Read a Task, or list recent Tasks, newest first.
-    #[command(visible_alias = "tasks")]
-    Task {
-        /// Task ID. Omit to list.
+    /// Read a Run, or list recent Runs, newest first.
+    #[command(visible_alias = "runs")]
+    Run {
+        /// Run ID. Omit to list.
         id: Option<String>,
         #[command(flatten)]
-        list: tasks::ListArgs,
+        list: runs::ListArgs,
     },
     /// Read one Project, or list Projects.
     #[command(visible_alias = "projects")]
@@ -370,15 +364,15 @@ pub enum GetCommand {
         #[command(flatten)]
         list: enrollments::ListArgs,
     },
-    /// Read one Work Session, its latest Task, and its report, or list the Work Sessions started
+    /// Read one Work Session, its latest Run, and its report, or list the Work Sessions started
     /// from a parent Session.
     #[command(visible_alias = "sessions")]
     Session {
         /// Work Session ID. Omit to list.
         id: Option<String>,
-        /// Show the child Task associated with this report.
+        /// Show the child Run associated with this report.
         #[arg(long, requires = "id")]
-        report_task: Option<String>,
+        report_run: Option<String>,
         #[command(flatten)]
         list: work_sessions::ListArgs,
     },
@@ -469,11 +463,11 @@ pub enum GetCommand {
         #[command(flatten)]
         list: operator_access::ListArgs,
     },
-    /// Read an artifact's provenance and exact file manifest, or list the artifacts a Task
+    /// Read an artifact's provenance and exact file manifest, or list the artifacts a Run
     /// captured.
     #[command(visible_alias = "artifacts")]
     Artifact {
-        /// Artifact ID. Omit to list with --task.
+        /// Artifact ID. Omit to list with --run.
         id: Option<String>,
         #[command(flatten)]
         list: artifacts::ListArgs,
@@ -494,10 +488,10 @@ pub enum GetCommand {
         #[command(flatten)]
         list: replies::ListArgs,
     },
-    /// Read the delivery status and fallback Task of a message sent to a running Task.
+    /// Read the delivery status and fallback Run of a message sent to a running Run.
     #[command(visible_alias = "inputs")]
     Input {
-        /// Input ID, as `task input` printed it.
+        /// Input ID, as `run input` printed it.
         id: String,
     },
     /// Read one verified connector account, or list them.
@@ -549,10 +543,10 @@ pub enum GetCommand {
         #[command(flatten)]
         list: inbox::ApprovalListArgs,
     },
-    /// Read the full question a Project Task asked.
+    /// Read the full question a Project Run asked.
     #[command(visible_alias = "questions")]
     Question {
-        /// The ID of the Task that asked.
+        /// The ID of the Run that asked.
         id: String,
     },
     /// List the questions and work waiting for an operator.
@@ -725,8 +719,8 @@ pub async fn get(connection: Connection, command: GetCommand) -> Result<()> {
     let (kind, id) = match command {
         GetCommand::Tag { id: Some(id), .. } => (Kind::Tag, id),
         GetCommand::Tag { id: None, list } => return print(tags::list(connection, list)).await,
-        GetCommand::Task { id: Some(id), .. } => (Kind::Task, id),
-        GetCommand::Task { id: None, list } => return print(tasks::list(connection, list)).await,
+        GetCommand::Run { id: Some(id), .. } => (Kind::Run, id),
+        GetCommand::Run { id: None, list } => return print(runs::list(connection, list)).await,
         GetCommand::Project { id: Some(id), .. } => (Kind::Project, id),
         GetCommand::Project { id: None, list } => {
             return print(projects::list(connection, list)).await;
@@ -747,11 +741,11 @@ pub async fn get(connection: Connection, command: GetCommand) -> Result<()> {
         }
         GetCommand::Session {
             id: Some(id),
-            report_task,
+            report_run,
             ..
         } => {
             let (channel, token) = connect_operator(connection).await?;
-            return print(work_sessions::fetch(channel, &token, id, report_task)).await;
+            return print(work_sessions::fetch(channel, &token, id, report_run)).await;
         }
         GetCommand::Session { id: None, list, .. } => {
             return print(work_sessions::list(connection, list)).await;
@@ -899,7 +893,7 @@ async fn print(value: impl Future<Output = Result<Value>>) -> Result<()> {
 async fn fetch(channel: ProtocolChannel, token: &str, kind: Kind, id: String) -> Result<Value> {
     match kind {
         Kind::Tag => tags::fetch(channel, token, id).await,
-        Kind::Task => tasks::fetch(channel, token, id).await,
+        Kind::Run => runs::fetch(channel, token, id).await,
         Kind::Project => projects::fetch(channel, token, id).await,
         Kind::Team => teams::fetch(channel, token, id).await,
         Kind::Host => host_status::fetch(channel, token, id).await,
@@ -971,7 +965,7 @@ pub async fn describe(connection: Connection, args: DescribeArgs) -> Result<()> 
         return Ok(());
     }
     let mut value = fetch(channel.clone(), &token, args.kind, args.id.clone()).await?;
-    // What the Tag may do and what grants it, and how its Tasks run or why they cannot.
+    // What the Tag may do and what grants it, and how its Runs execute or why they cannot.
     if args.kind == Kind::Tag {
         let policy = crate::tag_policy::read(
             &mut OperatorClient::new(channel.clone())

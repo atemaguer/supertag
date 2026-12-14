@@ -68,7 +68,7 @@ more: no header selects a Tag or changes a SuperTag setting. SuperTag tells the 
 sender's text is and that an external person wrote it, so text that imitates SuperTag's own lines
 stays what it is.
 
-Each admitted message is one **Task**, one turn of the Tag's work. One sender's messages in one
+Each admitted message is one **Run**, one turn of the Tag's work. One sender's messages in one
 email thread continue one **Session**, the Tag's thread of work, so the Tag remembers the
 conversation. A thread with two allowed senders is two separate conversations: each sender has
 their own Session and gets only the answers to their own messages.

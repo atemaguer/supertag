@@ -1,4 +1,4 @@
-//! Ships a Task Attempt's trace directory to the trace store, knowing no harness's format.
+//! Ships an Attempt's trace directory to the trace store, knowing no harness's format.
 //!
 //! The adapter's whole contract is the directory: its harness's own records land as append-only
 //! JSONL files under `raw/` while the turn runs, and it writes the normalized `trace.atif.json`

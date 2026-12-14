@@ -1,5 +1,5 @@
 //! What a Tag may do and how it runs, composed from the Tag, the Permission Sets it holds itself,
-//! and its active Roles and theirs, as the Control Plane composes it when it accepts a Task. `describe tag` shows
+//! and its active Roles and theirs, as the Control Plane composes it when it accepts a Run. `describe tag` shows
 //! where each permission comes from, and apply and Role assignment report what a Tag gains.
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -85,7 +85,7 @@ impl TagPolicy {
     }
 
     /// `describe tag`'s view: each permission with what grants it, and the execution settings or
-    /// the conflict that stops the Tag's Tasks.
+    /// the conflict that stops the Tag's Runs.
     pub(crate) fn describe(&self) -> (Value, Value) {
         let permissions = self
             .grants()

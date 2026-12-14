@@ -33,17 +33,17 @@ database_tests! {
     #[tokio::test]
     named_auth_keys_and_rotated_host_credentials;
     #[tokio::test]
-    workspace_setup_prepares_checkouts_and_a_failure_fails_the_task;
+    workspace_setup_prepares_checkouts_and_a_failure_fails_the_run;
     #[tokio::test]
     a_tag_following_a_branch_starts_each_session_at_its_current_commit;
     #[tokio::test]
-    a_sessions_next_task_reuses_its_checkout_on_the_same_host;
+    a_sessions_next_run_reuses_its_checkout_on_the_same_host;
     #[tokio::test]
-    a_repository_that_cannot_be_prepared_fails_the_task_with_its_cause;
+    a_repository_that_cannot_be_prepared_fails_the_run_with_its_cause;
     #[tokio::test]
     a_shallow_clone_runs_a_session_and_lands_its_branch;
     #[tokio::test]
-    a_repository_with_submodules_runs_a_task_and_keeps_their_pins;
+    a_repository_with_submodules_runs_a_run_and_keeps_their_pins;
 }
 
 struct Services {
@@ -82,7 +82,7 @@ impl Services {
         command
     }
 
-    /// A Worker Host that runs one Task, if any, and exits.
+    /// A Worker Host that runs one Run, if any, and exits.
     fn worker(&self, state: &Path, token: Option<&str>, workspaces: &[(&str, &Path)]) -> Command {
         let mut command = bare(&[
             "worklet",
@@ -159,7 +159,7 @@ async fn one_host_serves_several_named_workspaces(database: String) -> Result<()
         ]))
         .await?;
     }
-    let mut tasks = Vec::new();
+    let mut runs = Vec::new();
     for tag in [
         "app-builder",
         "alias-builder",
@@ -167,8 +167,8 @@ async fn one_host_serves_several_named_workspaces(database: String) -> Result<()
         "missing-builder",
         "other-builder",
     ] {
-        let task = json(cli(&[
-            "task",
+        let run = json(cli(&[
+            "run",
             "submit",
             "--tag",
             tag,
@@ -177,7 +177,7 @@ async fn one_host_serves_several_named_workspaces(database: String) -> Result<()
             tag,
         ]))
         .await?;
-        tasks.push(field(&task, "task_id")?.to_owned());
+        runs.push(field(&run, "run_id")?.to_owned());
     }
 
     let mappings: [(&str, &Path); 4] = [
@@ -213,7 +213,7 @@ async fn one_host_serves_several_named_workspaces(database: String) -> Result<()
     for _ in 0..3 {
         success(services.worker(&state, Some(&services.host), &mappings)).await?;
     }
-    let get = |id: &str| cli(&["get", "task", id]);
+    let get = |id: &str| cli(&["get", "run", id]);
     for (index, (workspace, before)) in [
         ("app", "app source\n"),
         ("alias", "app source\n"),
@@ -222,33 +222,33 @@ async fn one_host_serves_several_named_workspaces(database: String) -> Result<()
     .into_iter()
     .enumerate()
     {
-        let task = json(get(&tasks[index])).await?;
-        assert_eq!(task["state"], "TASK_STATE_SUCCEEDED", "{task}");
-        // Each Task ran in a checkout of its own Workspace's source.
+        let run = json(get(&runs[index])).await?;
+        assert_eq!(run["state"], "RUN_STATE_SUCCEEDED", "{run}");
+        // Each Run ran in a checkout of its own Workspace's source.
         assert_eq!(
-            task["result"],
+            run["result"],
             format!(
                 "{}\nWorkspace before:\n{before}",
                 ["app-builder", "alias-builder", "docs-writer"][index]
             )
         );
-        assert_eq!(task["workspace_delivery"]["workspace_id"], workspace);
+        assert_eq!(run["workspace_delivery"]["workspace_id"], workspace);
         assert_ne!(
-            task["workspace_delivery"]["head_commit"],
-            task["workspace_delivery"]["base_commit"]
+            run["workspace_delivery"]["head_commit"],
+            run["workspace_delivery"]["base_commit"]
         );
     }
     // Aliases deliver independently. The host lands each delivery in its source checkout as
     // that Session's branch, and leaves the operator's working tree and HEAD alone.
-    let head = |task: &Value| {
-        task["workspace_delivery"]["head_commit"]
+    let head = |run: &Value| {
+        run["workspace_delivery"]["head_commit"]
             .as_str()
             .map(str::to_owned)
             .context("delivery head")
     };
-    let app_head = head(&json(get(&tasks[0])).await?)?;
-    let alias_head = head(&json(get(&tasks[1])).await?)?;
-    let docs_head = head(&json(get(&tasks[2])).await?)?;
+    let app_head = head(&json(get(&runs[0])).await?)?;
+    let alias_head = head(&json(get(&runs[1])).await?)?;
+    let docs_head = head(&json(get(&runs[2])).await?)?;
     assert_ne!(app_head, alias_head);
     untouched_but_for_session_branches(&app, &app_base, &[&app_head, &alias_head]).await?;
     untouched_but_for_session_branches(&docs, &docs_base, &[&docs_head]).await?;
@@ -259,8 +259,8 @@ async fn one_host_serves_several_named_workspaces(database: String) -> Result<()
 
     // A mapping whose source is missing is not advertised, and an unmapped Workspace never runs.
     success(services.worker(&state, Some(&services.host), &mappings)).await?;
-    for task in &tasks[3..] {
-        assert_eq!(json(get(task)).await?["state"], "TASK_STATE_QUEUED");
+    for run in &runs[3..] {
+        assert_eq!(json(get(run)).await?["state"], "RUN_STATE_QUEUED");
     }
     let host = json(cli(&["get", "host", "local"])).await?;
     assert_eq!(host["workspace_ids"], json!(["alias", "app", "docs"]));
@@ -269,23 +269,23 @@ async fn one_host_serves_several_named_workspaces(database: String) -> Result<()
         ensure!(labels.contains(&json!(label)), "{host}");
     }
     ensure!(!labels.contains(&json!("workspace:missing")), "{host}");
-    let diagnosis = json(cli(&["placement", "explain", &tasks[4]])).await?;
+    let diagnosis = json(cli(&["placement", "explain", &runs[4]])).await?;
     assert_eq!(diagnosis["missing_labels"], json!(["workspace:other"]));
 
     // Once the missing source appears, the same configuration advertises and runs it.
     git(root, &["clone", "--quiet", "app", "missing"]).await?;
     success(services.worker(&state, Some(&services.host), &mappings)).await?;
-    let ran = json(get(&tasks[3])).await?;
-    assert_eq!(ran["state"], "TASK_STATE_SUCCEEDED", "{ran}");
+    let ran = json(get(&runs[3])).await?;
+    assert_eq!(ran["state"], "RUN_STATE_SUCCEEDED", "{ran}");
     assert_eq!(ran["workspace_delivery"]["workspace_id"], "missing");
-    assert_eq!(json(get(&tasks[4])).await?["state"], "TASK_STATE_QUEUED");
+    assert_eq!(json(get(&runs[4])).await?["state"], "RUN_STATE_QUEUED");
     Ok(())
 }
 
-/// tests/workspace-setup-outputs.test.ts: `setup` prepares each Task checkout on the base commit,
-/// its ignored outputs reach the Task, and a failed setup fails the Task before the harness starts
+/// tests/workspace-setup-outputs.test.ts: `setup` prepares each Run checkout on the base commit,
+/// its ignored outputs reach the Run, and a failed setup fails the Run before the harness starts
 /// with its untrusted output.
-async fn workspace_setup_prepares_checkouts_and_a_failure_fails_the_task(
+async fn workspace_setup_prepares_checkouts_and_a_failure_fails_the_run(
     database: String,
 ) -> Result<()> {
     let directory = tempfile::tempdir()?;
@@ -316,7 +316,7 @@ async fn workspace_setup_prepares_checkouts_and_a_failure_fails_the_task(
     .await?;
     let submit = |session: &str| {
         cli(&[
-            "task",
+            "run",
             "submit",
             "--tag",
             "builder",
@@ -325,10 +325,10 @@ async fn workspace_setup_prepares_checkouts_and_a_failure_fails_the_task(
             session,
         ])
     };
-    let runs = root.join("setup-runs");
+    let setup_log = root.join("setup-runs");
     let install = format!(
         "pwd -P >> '{}' && mkdir deps && echo installed > deps/marker",
-        runs.display()
+        setup_log.display()
     );
     let state = root.join("host-state");
     let worker = |setup: &str| {
@@ -336,39 +336,39 @@ async fn workspace_setup_prepares_checkouts_and_a_failure_fails_the_task(
         command.arg(format!("--workspace-setup=app={setup}"));
         command
     };
-    let mut tasks = Vec::new();
+    let mut runs = Vec::new();
     for session in ["first", "second"] {
-        tasks.push(field(&json(submit(session)).await?, "task_id")?.to_owned());
+        runs.push(field(&json(submit(session)).await?, "run_id")?.to_owned());
         success(worker(&install)).await?;
     }
-    for task in &tasks {
-        let task = json(cli(&["get", "task", task])).await?;
-        assert_eq!(task["state"], "TASK_STATE_SUCCEEDED", "{task}");
-        // Setup's ignored output reached the checkout; the delivery holds only the Task's edit.
+    for run in &runs {
+        let run = json(cli(&["get", "run", run])).await?;
+        assert_eq!(run["state"], "RUN_STATE_SUCCEEDED", "{run}");
+        // Setup's ignored output reached the checkout; the delivery holds only the Run's edit.
         assert_ne!(
-            task["workspace_delivery"]["head_commit"],
-            task["workspace_delivery"]["base_commit"]
+            run["workspace_delivery"]["head_commit"],
+            run["workspace_delivery"]["base_commit"]
         );
     }
-    // Setup ran once in each Task's own checkout in host state, never in the mapped source.
-    let runs = std::fs::read_to_string(&runs)?;
-    let directories = runs.lines().collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(directories.len(), 2, "{runs}");
+    // Setup ran once in each Run's own checkout in host state, never in the mapped source.
+    let setup_log = std::fs::read_to_string(&setup_log)?;
+    let directories = setup_log.lines().collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(directories.len(), 2, "{setup_log}");
     let state = state.canonicalize()?;
     ensure!(
         directories
             .iter()
             .all(|directory| Path::new(directory).starts_with(&state)),
-        "{runs}"
+        "{setup_log}"
     );
 
-    let failed = field(&json(submit("broken")).await?, "task_id")?.to_owned();
+    let failed = field(&json(submit("broken")).await?, "run_id")?.to_owned();
     success(worker(
         "echo resolving packages; echo 'registry unreachable' >&2; exit 7",
     ))
     .await?;
-    let failed = json(cli(&["get", "task", &failed])).await?;
-    assert_eq!(failed["state"], "TASK_STATE_FAILED", "{failed}");
+    let failed = json(cli(&["get", "run", &failed])).await?;
+    assert_eq!(failed["state"], "RUN_STATE_FAILED", "{failed}");
     let result = failed["result"].as_str().context("result")?;
     ensure!(result.starts_with("Workspace setup failed"), "{result}");
     ensure!(result.contains("registry unreachable"), "{result}");
@@ -379,10 +379,10 @@ async fn workspace_setup_prepares_checkouts_and_a_failure_fails_the_task(
     Ok(())
 }
 
-/// A repository SuperTag cannot check out fails the Task before its harness starts, and the
-/// Task's result, which is the reply its sender reads, says what the repository is and where the
+/// A repository SuperTag cannot check out fails the Run before its harness starts, and the
+/// Run's result, which is the reply its sender reads, says what the repository is and where the
 /// full detail is.
-async fn a_repository_that_cannot_be_prepared_fails_the_task_with_its_cause(
+async fn a_repository_that_cannot_be_prepared_fails_the_run_with_its_cause(
     database: String,
 ) -> Result<()> {
     let directory = tempfile::tempdir()?;
@@ -414,8 +414,8 @@ async fn a_repository_that_cannot_be_prepared_fails_the_task_with_its_cause(
         &base,
     ]))
     .await?;
-    let task = json(cli(&[
-        "task",
+    let run = json(cli(&[
+        "run",
         "submit",
         "--tag",
         "builder",
@@ -424,14 +424,14 @@ async fn a_repository_that_cannot_be_prepared_fails_the_task_with_its_cause(
         "first",
     ]))
     .await?;
-    let task = field(&task, "task_id")?.to_owned();
+    let run = field(&run, "run_id")?.to_owned();
     let state = root.join("host-state");
     success(services.worker(&state, Some(&services.host), &[("app", &app)])).await?;
-    let failed = json(cli(&["get", "task", &task])).await?;
-    assert_eq!(failed["state"], "TASK_STATE_FAILED", "{failed}");
+    let failed = json(cli(&["get", "run", &run])).await?;
+    assert_eq!(failed["state"], "RUN_STATE_FAILED", "{failed}");
     assert_eq!(
         failed["result"],
-        "Task workspace could not be prepared safely: the repository tracks a symbolic link that points outside the repository (`link`), which SuperTag does not check out. Run `supertag logs` on its Worker Host for the full detail."
+        "Run workspace could not be prepared safely: the repository tracks a symbolic link that points outside the repository (`link`), which SuperTag does not check out. Run `supertag logs` on its Worker Host for the full detail."
     );
     Ok(())
 }
@@ -456,9 +456,9 @@ async fn session_branch(checkout: &Path) -> Result<(String, String)> {
     Ok((name.to_owned(), commit.to_owned()))
 }
 
-/// A Workspace mapped to a shallow clone, such as `git clone --depth 1` makes: a Session's Tasks
+/// A Workspace mapped to a shallow clone, such as `git clone --depth 1` makes: a Session's Runs
 /// run, and its branch lands in the clone with the history the clone has. Making the clone
-/// complete between two Tasks changes nothing for the Session.
+/// complete between two Runs changes nothing for the Session.
 async fn a_shallow_clone_runs_a_session_and_lands_its_branch(database: String) -> Result<()> {
     let directory = tempfile::tempdir()?;
     let root = directory.path();
@@ -493,7 +493,7 @@ async fn a_shallow_clone_runs_a_session_and_lands_its_branch(database: String) -
     let state = root.join("host-state");
     let run = |prompt: &'static str| {
         let submit = cli(&[
-            "task",
+            "run",
             "submit",
             "--tag",
             "builder",
@@ -503,11 +503,11 @@ async fn a_shallow_clone_runs_a_session_and_lands_its_branch(database: String) -
         ]);
         let worker = services.worker(&state, Some(&services.host), &[("app", &app)]);
         async {
-            let task = field(&json(submit).await?, "task_id")?.to_owned();
+            let run = field(&json(submit).await?, "run_id")?.to_owned();
             success(worker).await?;
-            let task = json(services.cli(&["get", "task", &task])).await?;
-            assert_eq!(task["state"], "TASK_STATE_SUCCEEDED", "{task}");
-            Ok::<_, anyhow::Error>(task)
+            let run = json(services.cli(&["get", "run", &run])).await?;
+            assert_eq!(run["state"], "RUN_STATE_SUCCEEDED", "{run}");
+            Ok::<_, anyhow::Error>(run)
         }
     };
 
@@ -534,7 +534,7 @@ async fn a_shallow_clone_runs_a_session_and_lands_its_branch(database: String) -
     assert_eq!(git(&app, &["rev-parse", "HEAD"]).await?, base);
     assert_eq!(git(&app, &["status", "--porcelain"]).await?, "");
 
-    // The clone is made complete, and the Session's next Task continues its delivery.
+    // The clone is made complete, and the Session's next Run continues its delivery.
     git(&app, &["fetch", "--quiet", "--unshallow"]).await?;
     ensure!(!app.join(".git/shallow").exists());
     let second = run("second").await?;
@@ -552,10 +552,10 @@ async fn a_shallow_clone_runs_a_session_and_lands_its_branch(database: String) -
     Ok(())
 }
 
-/// A Workspace whose repository has a submodule: the Task's checkout holds an empty directory
+/// A Workspace whose repository has a submodule: the Run's checkout holds an empty directory
 /// for it, the delivery changes the repository's own file and pins the submodule where it was,
-/// and the Task's result says that what it left in the submodule was not delivered.
-async fn a_repository_with_submodules_runs_a_task_and_keeps_their_pins(
+/// and the Run's result says that what it left in the submodule was not delivered.
+async fn a_repository_with_submodules_runs_a_run_and_keeps_their_pins(
     database: String,
 ) -> Result<()> {
     let directory = tempfile::tempdir()?;
@@ -590,8 +590,8 @@ async fn a_repository_with_submodules_runs_a_task_and_keeps_their_pins(
     ]))
     .await?;
     let prompt = "fill submodule vendor/library";
-    let task = json(cli(&[
-        "task",
+    let run = json(cli(&[
+        "run",
         "submit",
         "--tag",
         "builder",
@@ -600,21 +600,21 @@ async fn a_repository_with_submodules_runs_a_task_and_keeps_their_pins(
         prompt,
     ]))
     .await?;
-    let task = field(&task, "task_id")?.to_owned();
+    let run = field(&run, "run_id")?.to_owned();
     let state = root.join("host-state");
     success(services.worker(&state, Some(&services.host), &[("app", &app)])).await?;
-    let task = json(cli(&["get", "task", &task])).await?;
-    assert_eq!(task["state"], "TASK_STATE_SUCCEEDED", "{task}");
+    let run = json(cli(&["get", "run", &run])).await?;
+    assert_eq!(run["state"], "RUN_STATE_SUCCEEDED", "{run}");
     assert_eq!(
-        task["result"],
+        run["result"],
         format!(
-            "{prompt}\nWorkspace before:\napp source\n\nSuperTag did not deliver what this Task left inside Git submodules (`vendor/library`). A delivery holds the repository's own files and keeps each submodule at the commit the repository pins."
+            "{prompt}\nWorkspace before:\napp source\n\nSuperTag did not deliver what this Run left inside Git submodules (`vendor/library`). A delivery holds the repository's own files and keeps each submodule at the commit the repository pins."
         )
     );
-    let head = field(&task["workspace_delivery"], "head_commit")?.to_owned();
+    let head = field(&run["workspace_delivery"], "head_commit")?.to_owned();
     let (branch, landed) = session_branch(&app).await?;
     assert_eq!(landed, head);
-    // The delivery holds the Task's edits to the repository's own files and nothing else.
+    // The delivery holds the Run's edits to the repository's own files and nothing else.
     assert_eq!(
         git(&app, &["diff", "--name-only", &base, &branch]).await?,
         "artifact.bin\nworkspace.txt"
@@ -631,10 +631,10 @@ async fn a_repository_with_submodules_runs_a_task_and_keeps_their_pins(
     Ok(())
 }
 
-/// A Session's later Tasks on the same host move its delivered checkout instead of writing it
+/// A Session's later Runs on the same host move its delivered checkout instead of writing it
 /// again: setup runs once, an unchanged file keeps its inode, and each delivery still continues the
 /// last one.
-async fn a_sessions_next_task_reuses_its_checkout_on_the_same_host(database: String) -> Result<()> {
+async fn a_sessions_next_run_reuses_its_checkout_on_the_same_host(database: String) -> Result<()> {
     use std::os::unix::fs::MetadataExt;
     let directory = tempfile::tempdir()?;
     let root = directory.path();
@@ -663,8 +663,8 @@ async fn a_sessions_next_task_reuses_its_checkout_on_the_same_host(database: Str
         &base,
     ]))
     .await?;
-    let runs = root.join("setup-runs");
-    let install = format!("echo run >> '{}' && mkdir deps", runs.display());
+    let setup_log = root.join("setup-runs");
+    let install = format!("echo run >> '{}' && mkdir deps", setup_log.display());
     let state = root.join("host-state");
     // The checkout the host kept for the Session, and its unchanged file's inode.
     let parked = || -> Result<u64> {
@@ -680,9 +680,9 @@ async fn a_sessions_next_task_reuses_its_checkout_on_the_same_host(database: Str
     let mut inodes = Vec::new();
     let mut heads = Vec::new();
     for prompt in ["first", "second", "third"] {
-        let task = field(
+        let run = field(
             &json(cli(&[
-                "task",
+                "run",
                 "submit",
                 "--tag",
                 "builder",
@@ -691,7 +691,7 @@ async fn a_sessions_next_task_reuses_its_checkout_on_the_same_host(database: Str
                 prompt,
             ]))
             .await?,
-            "task_id",
+            "run_id",
         )?
         .to_owned();
         let mut worker = services.worker(&state, Some(&services.host), &[("app", &app)]);
@@ -699,17 +699,17 @@ async fn a_sessions_next_task_reuses_its_checkout_on_the_same_host(database: Str
         // The host keeps the checkout whatever this machine's free space.
         worker.env("SUPERTAG_TEST_PARK_MIN_FREE_BYTES", "0");
         success(worker).await?;
-        let task = json(cli(&["get", "task", &task])).await?;
-        assert_eq!(task["state"], "TASK_STATE_SUCCEEDED", "{task}");
-        let delivery = &task["workspace_delivery"];
+        let run = json(cli(&["get", "run", &run])).await?;
+        assert_eq!(run["state"], "RUN_STATE_SUCCEEDED", "{run}");
+        let delivery = &run["workspace_delivery"];
         if let Some(previous) = heads.last() {
-            assert_eq!(&delivery["start_commit"], previous, "{task}");
+            assert_eq!(&delivery["start_commit"], previous, "{run}");
         }
         heads.push(delivery["head_commit"].clone());
         inodes.push(parked()?);
     }
     // Setup ran for the first checkout only; the later two reused it.
-    assert_eq!(std::fs::read_to_string(&runs)?.lines().count(), 1);
+    assert_eq!(std::fs::read_to_string(&setup_log)?.lines().count(), 1);
     assert!(
         inodes.windows(2).all(|pair| pair[0] == pair[1]),
         "{inodes:?}"
@@ -796,66 +796,58 @@ async fn a_tag_following_a_branch_starts_each_session_at_its_current_commit(
     );
 
     let submit = |tag: &str, session: &str| {
-        cli(&[
-            "task",
-            "submit",
-            "--tag",
-            tag,
-            "--session",
-            session,
-            session,
-        ])
+        cli(&["run", "submit", "--tag", tag, "--session", session, session])
     };
     let state = root.join("host-state");
     let worker = || services.worker(&state, Some(&services.host), &[("app", &app)]);
-    let get = |id: &str| cli(&["get", "task", id]);
+    let get = |id: &str| cli(&["get", "run", id]);
 
     // The first Session starts from the branch's commit when its first Attempt starts.
-    let alpha = field(&json(submit("builder", "alpha")).await?, "task_id")?.to_owned();
+    let alpha = field(&json(submit("builder", "alpha")).await?, "run_id")?.to_owned();
     let queued = json(get(&alpha)).await?;
     assert_eq!(queued["workspace"]["base_commit"], "", "{queued}");
     assert_eq!(queued["workspace"]["ref"], branch.as_str(), "{queued}");
     success(worker()).await?;
     let alpha = json(get(&alpha)).await?;
-    assert_eq!(alpha["state"], "TASK_STATE_SUCCEEDED", "{alpha}");
+    assert_eq!(alpha["state"], "RUN_STATE_SUCCEEDED", "{alpha}");
     assert_eq!(alpha["result"], "alpha\nWorkspace before:\napp source\n");
     assert_eq!(alpha["workspace"]["base_commit"], first.as_str(), "{alpha}");
     assert_eq!(alpha["workspace_delivery"]["base_commit"], first.as_str());
 
-    // The branch moves on. A later Task of the same Session keeps its commit; a new Session
+    // The branch moves on. A later Run of the same Session keeps its commit; a new Session
     // starts from the branch's new commit.
     std::fs::write(app.join("workspace.txt"), "app source v2\n")?;
     git(&app, &["commit", "--quiet", "-am", "Advance the branch"]).await?;
     let second = git(&app, &["rev-parse", "HEAD"]).await?;
-    let again = field(&json(submit("builder", "alpha")).await?, "task_id")?.to_owned();
+    let again = field(&json(submit("builder", "alpha")).await?, "run_id")?.to_owned();
     assert_eq!(
         json(get(&again)).await?["workspace"]["base_commit"],
         first.as_str()
     );
     success(worker()).await?;
     let again = json(get(&again)).await?;
-    assert_eq!(again["state"], "TASK_STATE_SUCCEEDED", "{again}");
+    assert_eq!(again["state"], "RUN_STATE_SUCCEEDED", "{again}");
     assert_eq!(again["workspace_delivery"]["base_commit"], first.as_str());
-    let beta = field(&json(submit("builder", "beta")).await?, "task_id")?.to_owned();
+    let beta = field(&json(submit("builder", "beta")).await?, "run_id")?.to_owned();
     success(worker()).await?;
     let beta = json(get(&beta)).await?;
-    assert_eq!(beta["state"], "TASK_STATE_SUCCEEDED", "{beta}");
+    assert_eq!(beta["state"], "RUN_STATE_SUCCEEDED", "{beta}");
     assert_eq!(beta["result"], "beta\nWorkspace before:\napp source v2\n");
     assert_eq!(beta["workspace"]["base_commit"], second.as_str(), "{beta}");
     assert_eq!(beta["workspace_delivery"]["base_commit"], second.as_str());
 
-    // A branch the host's checkout lacks fails the Task before the harness runs.
-    let ghost = field(&json(submit("ghost", "gamma")).await?, "task_id")?.to_owned();
+    // A branch the host's checkout lacks fails the Run before the harness runs.
+    let ghost = field(&json(submit("ghost", "gamma")).await?, "run_id")?.to_owned();
     success(worker()).await?;
     let ghost = json(get(&ghost)).await?;
-    assert_eq!(ghost["state"], "TASK_STATE_FAILED", "{ghost}");
+    assert_eq!(ghost["state"], "RUN_STATE_FAILED", "{ghost}");
     assert_eq!(
         ghost["result"],
         "Workspace branch no-such-branch does not name a commit on this Worker Host"
     );
     assert_eq!(ghost["workspace"]["base_commit"], "", "{ghost}");
     // The operator's HEAD and working tree are untouched; each delivered Session has its branch,
-    // at its latest delivery, and the failed Task added none.
+    // at its latest delivery, and the failed Run added none.
     let again_head = again["workspace_delivery"]["head_commit"]
         .as_str()
         .context("delivery head")?;
@@ -991,7 +983,7 @@ async fn named_auth_keys_and_rotated_host_credentials(database: String) -> Resul
     );
 
     let submit = |prompt: &str| {
-        let mut command = cli(&["task", "submit", "--tag", "builder", "--session", "work"]);
+        let mut command = cli(&["run", "submit", "--tag", "builder", "--session", "work"]);
         command.arg(prompt);
         command
     };
@@ -1000,8 +992,8 @@ async fn named_auth_keys_and_rotated_host_credentials(database: String) -> Resul
     let first = json(submit("first")).await?;
     success(run(None)).await?;
     assert_eq!(
-        json(cli(&["get", "task", field(&first, "task_id")?])).await?["state"],
-        "TASK_STATE_SUCCEEDED"
+        json(cli(&["get", "run", field(&first, "run_id")?])).await?["state"],
+        "RUN_STATE_SUCCEEDED"
     );
     let host = json(cli(&["get", "host", "laptop-host"])).await?;
     assert_eq!(host["credential_revision"], 1);
@@ -1017,8 +1009,8 @@ async fn named_auth_keys_and_rotated_host_credentials(database: String) -> Resul
     let second = json(submit("second")).await?;
     success(run(None)).await?;
     assert_eq!(
-        json(cli(&["get", "task", field(&second, "task_id")?])).await?["state"],
-        "TASK_STATE_SUCCEEDED"
+        json(cli(&["get", "run", field(&second, "run_id")?])).await?["state"],
+        "RUN_STATE_SUCCEEDED"
     );
 
     // Rotating to a file stops the installed credential at once.
@@ -1036,7 +1028,7 @@ async fn named_auth_keys_and_rotated_host_credentials(database: String) -> Resul
     }
     let token = std::fs::read_to_string(&out)?.trim().to_owned();
     let third = json(submit("third")).await?;
-    let third_id = field(&third, "task_id")?.to_owned();
+    let third_id = field(&third, "run_id")?.to_owned();
     let stale = output(run(None)).await?;
     ensure!(
         !stale.status.success()
@@ -1045,13 +1037,13 @@ async fn named_auth_keys_and_rotated_host_credentials(database: String) -> Resul
         String::from_utf8_lossy(&stale.stderr)
     );
     assert_eq!(
-        json(cli(&["get", "task", &third_id])).await?["state"],
-        "TASK_STATE_QUEUED"
+        json(cli(&["get", "run", &third_id])).await?["state"],
+        "RUN_STATE_QUEUED"
     );
     success(run(Some(&token))).await?;
     assert_eq!(
-        json(cli(&["get", "task", &third_id])).await?["state"],
-        "TASK_STATE_SUCCEEDED"
+        json(cli(&["get", "run", &third_id])).await?["state"],
+        "RUN_STATE_SUCCEEDED"
     );
     // An existing output file is refused before anything rotates.
     let refused = output({

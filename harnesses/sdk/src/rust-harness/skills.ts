@@ -2,11 +2,11 @@ import { cp, lstat, readFile, writeFile } from "node:fs/promises";
 import { basename, isAbsolute } from "node:path";
 import { parse, stringify } from "yaml";
 import { digestContextPackage } from "../index.js";
-import type { ResolvedSkill, Task } from "./gen/supertag/runtime/v2/runtime_pb.js";
+import type { ResolvedSkill, Run } from "./gen/supertag/runtime/v2/runtime_pb.js";
 
-/** The `reference` of a Skill Context Item that loads every Skill available to the Task. */
+/** The `reference` of a Skill Context Item that loads every Skill available to the Run. */
 export const SKILL_WILDCARD = "*";
-/** The most Skills one Task delivers. */
+/** The most Skills one Run delivers. */
 export const MAX_DELIVERED_SKILLS = 64;
 const PACKAGE_LIMITS = { maxFiles: 2048, maxBytes: 64 * 1024 * 1024 };
 const itemKey = (setId: string, itemId: string) => JSON.stringify([setId, itemId]);
@@ -15,13 +15,13 @@ const itemKey = (setId: string, itemId: string) => JSON.stringify([setId, itemId
 export type SelectedSkill = { skill: ResolvedSkill; named: boolean };
 
 /**
- * The delivered Skills, one per reference, checked against the Task's accepted Context Items: a
+ * The delivered Skills, one per reference, checked against the Run's accepted Context Items: a
  * named item resolves to its own reference, a `*` item to any number of Skills, and every
  * required item to one.
  */
-export function selectSkills(task: Task, delivered: readonly ResolvedSkill[]): SelectedSkill[] {
+export function selectSkills(run: Run, delivered: readonly ResolvedSkill[]): SelectedSkill[] {
   const items = new Map(
-    task.policySnapshot?.contextSets.flatMap((set) =>
+    run.policySnapshot?.contextSets.flatMap((set) =>
       set.items.map((item) => [itemKey(set.setId, item.itemId), item] as const),
     ),
   );

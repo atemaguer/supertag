@@ -129,7 +129,7 @@ SuperTag, and when its services are stopped it shows "Starting SuperTag…" and 
 
 After you upgrade the app, your local services may still run the release an older `supertag`
 started. The app then can't connect, and offers **Restart SuperTag with VERSION**, its own
-version. It asks first, because Tasks running now are interrupted. Then it runs its bundled
+version. It asks first, because Runs running now are interrupted. Then it runs its bundled
 `supertag down` and `supertag up` against the same state directory (`~/.supertag`, or
 `SUPERTAG_STATE_DIR`), shows each step, and connects. `up` migrates the database, as in
 [Upgrade](#upgrade). If either command fails, the app shows what it printed and where the logs
@@ -156,7 +156,7 @@ release and checks its signature. After that, a banner in the window's bottom ri
 
 A ready update also installs when you quit the app, so the next time it opens it is the new
 version. Either way, the new version first runs `supertag up` with its own CLI, which restarts
-your local services with the new build, as in [Upgrade](#upgrade). Tasks running then are
+your local services with the new build, as in [Upgrade](#upgrade). Runs running then are
 interrupted and follow the recovery rules.
 
 If a download or an install fails, the banner says so and offers **Download from GitHub**, which
@@ -171,7 +171,7 @@ its own version.
 ## Build only the CLI
 
 For a server or container that runs only the Control Plane or a Gateway, build the CLI alone.
-It also runs Codex Tasks:
+It also runs Codex Runs:
 
 ```sh
 cargo build --release --locked --manifest-path core/Cargo.toml -p supertag-cli --bin supertag
@@ -227,7 +227,7 @@ release in place. Older releases stay under `~/.local/share/supertag/versions`.
 | `supertag update --check` | Prints this CLI's version and the latest release's, and installs nothing |
 | `supertag update --version 0.3.5` | Installs that release, including an older one |
 | `supertag update --verify COMMAND` | Runs COMMAND before switching to the new release, and switches only when it succeeds |
-| `supertag update --wait` | Waits for running Task Attempts to finish, then restarts the local services on the new release |
+| `supertag update --wait` | Waits for running Attempts to finish, then restarts the local services on the new release |
 
 `--verify` runs its command with `/bin/sh` and `SUPERTAG_UPDATE_BINARY` naming the new release's
 `supertag`, while the link still names the running one. Use it to try a release on a throwaway
@@ -236,14 +236,14 @@ instance first, such as the repository's end-to-end journeys
 fails, nothing changes.
 
 When the local services run an older release, `update` restarts them on the new one, but only
-when no Task Attempt is running. It stops them, copies their SQLite database to
+when no Attempt is running. It stops them, copies their SQLite database to
 `~/.supertag/backups/TIME-pre-VERSION` (keeping the newest three), and starts them on the new
 release. When the new release doesn't start and its Control Plane doesn't answer within a minute,
 `update` goes back: it restores the database it copied, points `supertag` at the previous release
 again, starts the services on it, and fails with what happened. A Control Plane on PostgreSQL
-keeps no database in the state directory, so back that one up yourself. When Task Attempts are
+keeps no database in the state directory, so back that one up yourself. When Attempts are
 running, `update` leaves the services as they are and prints the command to run later, such as
-`supertag up`; with `--wait` it waits for the Task Attempts instead. It also leaves them alone when they don't
+`supertag up`; with `--wait` it waits for the Attempts instead. It also leaves them alone when they don't
 run the current `~/.supertag/supertag.yaml`: you edited it since they started, or started them
 with options instead. Run `supertag up` yourself then, with any options you started them with. After going back to an older release, `update` never restarts them, because
 an older Control Plane refuses a database a newer one migrated.
@@ -259,16 +259,16 @@ with the new one:
 
 ```text
 SuperTag 0.3.0 runs in /Users/you/.supertag, a different build than this CLI, so it restarts with this one.
-Stopped SuperTag 0.3.0 services (protocol 2) without draining through the Control Plane, because this CLI speaks protocol 5. Their Worker Hosts stopped gracefully; Task Attempts they were running follow the recovery rules.
+Stopped SuperTag 0.3.0 services (protocol 2) without draining through the Control Plane, because this CLI speaks protocol 5. Their Worker Hosts stopped gracefully; Attempts they were running follow the recovery rules.
 Restarted SuperTag: 0.3.2 (protocol 6) → 0.3.39 (protocol 0.2.0).
 Started SuperTag in the background (process 4242).
 Migrated the database schema from version 82 to 83.
 ```
 
-While Task Attempts run on this machine, `up` first waits for them to finish, as
-`supertag update --wait` does, and says so: `Task Attempts are running (1); the local services
+While Attempts run on this machine, `up` first waits for them to finish, as
+`supertag update --wait` does, and says so: `Attempts are running (1); the local services
 restart on SuperTag 0.3.39 when they finish.` It counts them through the old Control Plane, or
-from the Worker Hosts' journals when that Control Plane speaks another protocol. Task Attempts on a
+from the Worker Hosts' journals when that Control Plane speaks another protocol. Attempts on a
 Worker Host here that serves another Control Plane count too, from its journal. Press Ctrl-C to
 leave the old services running, or pass `--force` to restart without waiting.
 

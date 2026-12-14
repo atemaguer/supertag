@@ -1,6 +1,6 @@
 //! This Worker Host's artifact storage, and the transports that read from it.
 //!
-//! Every artifact a Task captures and every Workspace delivery's patch and bundle stay here, on the
+//! Every artifact a Run captures and every Workspace delivery's patch and bundle stay here, on the
 //! producing Worker Host: the Control Plane stores and relays none of their bytes. An opt-in peer
 //! listener lets other Worker Hosts read artifacts directly under a Control Plane grant.
 use std::{
@@ -835,7 +835,7 @@ mod tests {
         let id = storage.id.clone();
         let snapshots = Snapshots::open(&state, "attempt")?;
         let attempt = InspectAttemptRequest {
-            task_id: "task".into(),
+            run_id: "task".into(),
             attempt_id: "attempt".into(),
             lease_token: "private-lease".into(),
         };

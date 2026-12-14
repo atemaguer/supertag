@@ -28,14 +28,14 @@ async fn project(store: &Store, id: &str) -> Project {
 
 async fn start(store: &Store, host: &HostAuthority, operation: &str) -> InspectAttemptRequest {
     let assignment = store
-        .claim_task_with_profile(
+        .claim_run_with_profile(
             host,
             operation,
             &["repo".into()],
             HarnessKind::Cursor,
             &[],
             Some(&HarnessExecutionProfile {
-                task_artifact_inputs: true,
+                run_artifact_inputs: true,
                 remote_file_workspace: true,
                 ..Default::default()
             }),
@@ -43,12 +43,12 @@ async fn start(store: &Store, host: &HostAuthority, operation: &str) -> InspectA
         .await
         .unwrap()
         .unwrap();
-    let task_id = assignment.task.unwrap().task_id;
+    let run_id = assignment.run.unwrap().run_id;
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: task_id.clone(),
+            &StartRunRequest {
+                run_id: run_id.clone(),
                 attempt_id: assignment.attempt_id.clone(),
                 lease_token: assignment.lease_token.clone(),
             },
@@ -56,7 +56,7 @@ async fn start(store: &Store, host: &HostAuthority, operation: &str) -> InspectA
         .await
         .unwrap();
     InspectAttemptRequest {
-        task_id,
+        run_id,
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     }
@@ -134,7 +134,7 @@ async fn exercise(url: &str) {
     support::hold_artifacts(&store, &host).await;
     let destination = project(&store, "same-project").await;
     let producer = start(&store, &host, "produce").await;
-    assert_eq!(producer.task_id, destination.starting_task_id);
+    assert_eq!(producer.run_id, destination.starting_run_id);
     let submitted = capture(&store, &host, &producer, "submitted").await;
     let submitted_id = submitted.summary.unwrap().artifact_id;
     let capture_only = capture(&store, &host, &producer, "capture-only").await;
@@ -147,7 +147,7 @@ async fn exercise(url: &str) {
         workspace_id: "repo".into(),
         delivery_id: format!(
             "{:x}",
-            Sha256::digest(serde_json::to_vec(&(&producer.task_id, &producer.attempt_id)).unwrap())
+            Sha256::digest(serde_json::to_vec(&(&producer.run_id, &producer.attempt_id)).unwrap())
         ),
         base_commit: BASE.into(),
         start_commit: BASE.into(),
@@ -169,10 +169,10 @@ async fn exercise(url: &str) {
         .await
         .unwrap();
     store
-        .finish_task(
+        .finish_run(
             &host,
-            &FinishTaskRequest {
-                task_id: producer.task_id.clone(),
+            &FinishRunRequest {
+                run_id: producer.run_id.clone(),
                 attempt_id: producer.attempt_id.clone(),
                 lease_token: producer.lease_token.clone(),
                 result: "Reported evidence".into(),
@@ -187,51 +187,51 @@ async fn exercise(url: &str) {
         )
         .await
         .unwrap();
-    let mut request = SubmitTaskRequest {
+    let mut request = SubmitRunRequest {
         tag_id: "research".into(),
         session_id: destination.session_id.clone(),
         operation_id: "consumer".into(),
         prompt: "Use the pinned report".into(),
-        input_artifacts: vec![TaskArtifactInputSelection {
+        input_artifacts: vec![RunArtifactInputSelection {
             artifact_id: submitted_id.clone(),
             paths: vec!["other.txt".into()],
             require_accepted: false,
         }],
         ..Default::default()
     };
-    assert!(store.submit_task(OPERATOR, &request).await.is_err());
+    assert!(store.submit_run(OPERATOR, &request).await.is_err());
     request.input_artifacts[0].artifact_id = capture_only_id;
     request.input_artifacts[0].paths = vec!["report.txt".into()];
-    assert!(store.submit_task(OPERATOR, &request).await.is_err());
+    assert!(store.submit_run(OPERATOR, &request).await.is_err());
     request.input_artifacts[0].artifact_id = submitted_id;
     request.input_artifacts[0].require_accepted = true;
-    assert!(store.submit_task(OPERATOR, &request).await.is_err());
+    assert!(store.submit_run(OPERATOR, &request).await.is_err());
     request.input_artifacts[0].require_accepted = false;
     let project_session = request.session_id.clone();
     request.session_id = "ordinary-session".into();
-    assert!(store.submit_task(OPERATOR, &request).await.is_err());
+    assert!(store.submit_run(OPERATOR, &request).await.is_err());
     request.session_id = project_session;
-    let accepted = store.submit_task(OPERATOR, &request).await.unwrap();
+    let accepted = store.submit_run(OPERATOR, &request).await.unwrap();
     assert_eq!(accepted.input_artifacts.len(), 1);
     let pinned = &accepted.input_artifacts[0];
-    assert_eq!(pinned.source_task_id, producer.task_id);
+    assert_eq!(pinned.source_run_id, producer.run_id);
     assert_eq!(pinned.source_attempt_id, producer.attempt_id);
     assert_eq!(pinned.files.len(), 1);
     assert_eq!(pinned.files[0].path, "report.txt");
     assert_eq!(pinned.files[0].blob, submitted.files[1].blob);
     let restarted = Store::open(url).await.unwrap();
     assert_eq!(
-        restarted.submit_task(OPERATOR, &request).await.unwrap(),
+        restarted.submit_run(OPERATOR, &request).await.unwrap(),
         accepted
     );
     request.input_artifacts.clear();
     assert!(matches!(
-        store.submit_task(OPERATOR, &request).await,
+        store.submit_run(OPERATOR, &request).await,
         Err(StoreError::Conflict(_))
     ));
     assert!(
         store
-            .claim_task_with_profile(
+            .claim_run_with_profile(
                 &host,
                 "host-without-input-capability",
                 &["repo".into()],
@@ -244,8 +244,8 @@ async fn exercise(url: &str) {
             .is_none()
     );
     let consumer = start(&store, &host, "consume").await;
-    assert_eq!(consumer.task_id, accepted.task_id);
-    let operation = supertag_protocol::task_artifact_inputs::operation_id(&pinned.artifact_id);
+    assert_eq!(consumer.run_id, accepted.run_id);
+    let operation = supertag_protocol::run_artifact_inputs::operation_id(&pinned.artifact_id);
     let mut acquire = AcquireArtifactRequest {
         operation_id: operation.clone(),
         artifact_id: pinned.artifact_id.clone(),
@@ -310,16 +310,16 @@ async fn exercise(url: &str) {
     let foreign = project(&store, "other-project").await;
     request.operation_id = "foreign-consumer".into();
     request.session_id = foreign.session_id;
-    request.input_artifacts = vec![TaskArtifactInputSelection {
+    request.input_artifacts = vec![RunArtifactInputSelection {
         artifact_id: pinned.artifact_id.clone(),
         paths: vec!["report.txt".into()],
         require_accepted: false,
     }];
-    assert!(store.submit_task(OPERATOR, &request).await.is_err());
+    assert!(store.submit_run(OPERATOR, &request).await.is_err());
 }
 
 #[tokio::test]
-async fn sqlite_task_artifact_inputs() {
+async fn sqlite_run_artifact_inputs() {
     let directory = tempfile::tempdir().unwrap();
     let url = format!(
         "sqlite://{}?mode=rwc",
@@ -330,7 +330,7 @@ async fn sqlite_task_artifact_inputs() {
 
 #[tokio::test]
 #[ignore = "requires SUPERTAG_RUST_TEST_POSTGRES_URL_FILE"]
-async fn postgres_task_artifact_inputs() {
+async fn postgres_run_artifact_inputs() {
     let file =
         std::env::var_os("SUPERTAG_RUST_TEST_POSTGRES_URL_FILE").expect("test database file");
     let admin_url = std::fs::read_to_string(file).unwrap();

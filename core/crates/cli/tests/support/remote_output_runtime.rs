@@ -2,17 +2,17 @@ use super::*;
 use supertag_protocol::{
     artifacts::managed_output_directory,
     git_outputs::MANIFEST_PATH,
-    v2::{OutputGitMode, OutputPathPatterns, TaskOutputPolicy},
+    v2::{OutputGitMode, OutputPathPatterns, RunOutputPolicy},
 };
 
 async fn submit(
     runtime: &mut Runtime<'_>,
     mode: &str,
-    policy: Option<TaskOutputPolicy>,
-) -> Result<Task> {
+    policy: Option<RunOutputPolicy>,
+) -> Result<Run> {
     Ok(runtime
         .operator
-        .submit_task(runtime.credentials.request(SubmitTaskRequest {
+        .submit_run(runtime.credentials.request(SubmitRunRequest {
             tag_id: TAG.into(),
             session_id: mode.into(),
             operation_id: format!("submit-{mode}"),
@@ -24,8 +24,8 @@ async fn submit(
         .into_inner())
 }
 
-fn declared(required: &[&str], git: OutputGitMode, max_bytes: u64) -> TaskOutputPolicy {
-    TaskOutputPolicy {
+fn declared(required: &[&str], git: OutputGitMode, max_bytes: u64) -> RunOutputPolicy {
+    RunOutputPolicy {
         directory: Some("deliverables".into()),
         required: required.iter().map(|path| (*path).into()).collect(),
         include: Some(OutputPathPatterns {
@@ -114,8 +114,8 @@ async fn frozen_outputs_survive_worker_restart(
         );
         sleep(Duration::from_millis(20)).await;
     };
-    let running = runtime.task(&submitted.task_id).await?;
-    assert_eq!(running.state(), TaskState::Running);
+    let running = runtime.run(&submitted.run_id).await?;
+    assert_eq!(running.state(), RunState::Running);
     assert!(running.artifacts.is_empty());
     let attempt_id = running.attempt_id.as_deref().context("producing Attempt")?;
     let path = format!("{}/report.txt", managed_output_directory(attempt_id));
@@ -161,7 +161,7 @@ async fn frozen_outputs_survive_worker_restart(
     worker.kill().await?;
     std::fs::remove_file(&hold)?;
     worker_exit(runtime.worker_with_remote(fixture, mode, false, Some(provider))?).await?;
-    let result = runtime.assert_success(&submitted.task_id, mode).await?;
+    let result = runtime.assert_success(&submitted.run_id, mode).await?;
     assert_eq!(result.artifacts.len(), 1);
     let artifact = &result.artifacts[0];
     assert_eq!(artifact.paths.as_slice(), std::slice::from_ref(&path));
@@ -193,7 +193,7 @@ async fn policies(
     provider: RemoteWorkspace,
 ) -> Result<()> {
     let mode = "remote-output-declared";
-    let task = submit(
+    let run = submit(
         runtime,
         mode,
         Some(declared(&["reports/report.txt"], OutputGitMode::Ignore, 64)),
@@ -201,12 +201,9 @@ async fn policies(
     .await?;
     worker_exit(runtime.worker_with_remote(fixture, "local-no-output-capability", false, None)?)
         .await?;
-    assert_eq!(
-        runtime.task(&task.task_id).await?.state(),
-        TaskState::Queued
-    );
+    assert_eq!(runtime.run(&run.run_id).await?.state(), RunState::Queued);
     worker_exit(runtime.worker_with_remote(fixture, mode, false, Some(provider))?).await?;
-    let result = runtime.assert_success(&task.task_id, mode).await?;
+    let result = runtime.assert_success(&run.run_id, mode).await?;
     assert_eq!(result.artifacts.len(), 1);
     let artifact = &result.artifacts[0];
     assert_eq!(
@@ -233,24 +230,24 @@ async fn policies(
                 OutputGitMode::Capture,
                 64,
             )),
-            Some("Required Task output is missing"),
+            Some("Required Run output is missing"),
         ),
         (
             "remote-output-tracked",
             Some(declared(&["workspace.txt"], OutputGitMode::Ignore, 64)),
-            Some("Required Task output is missing"),
+            Some("Required Run output is missing"),
         ),
         (
             "remote-output-cap",
             Some(declared(&[], OutputGitMode::Ignore, 8)),
-            Some("Task output files could not be captured safely"),
+            Some("Run output files could not be captured safely"),
         ),
     ] {
-        let task = submit(runtime, mode, policy).await?;
+        let run = submit(runtime, mode, policy).await?;
         worker_exit(runtime.worker_with_remote(fixture, mode, false, Some(provider))?).await?;
-        let result = runtime.task(&task.task_id).await?;
+        let result = runtime.run(&run.run_id).await?;
         if let Some(message) = expected {
-            assert_eq!(result.state(), TaskState::Failed);
+            assert_eq!(result.state(), RunState::Failed);
             assert_eq!(result.result.as_deref(), Some(message));
             assert!(result.workspace_delivery.is_none());
             // The operator's execution report says why behind the fixed result.
@@ -264,12 +261,12 @@ async fn policies(
                     detail
                         .iter()
                         .any(|line| line
-                            .starts_with("Task output files could not be captured safely: ")),
+                            .starts_with("Run output files could not be captured safely: ")),
                     "{detail:?}"
                 );
             }
         } else {
-            assert_eq!(result.state(), TaskState::Succeeded);
+            assert_eq!(result.state(), RunState::Succeeded);
         }
         assert!(result.artifacts.is_empty());
     }
@@ -277,14 +274,14 @@ async fn policies(
         .tag(fixture, TAG, HarnessKind::Cursor, &["files:read"])
         .await?;
     let mode = "remote-output-readonly";
-    let task = submit(
+    let run = submit(
         runtime,
         mode,
         Some(declared(&["workspace.txt"], OutputGitMode::Capture, 2048)),
     )
     .await?;
     worker_exit(runtime.worker_with_remote(fixture, mode, false, Some(provider))?).await?;
-    let result = runtime.assert_success(&task.task_id, mode).await?;
+    let result = runtime.assert_success(&run.run_id, mode).await?;
     assert_eq!(result.artifacts.len(), 1);
     assert_eq!(result.artifacts[0].paths, [MANIFEST_PATH, "workspace.txt"]);
     assert_eq!(
@@ -318,9 +315,9 @@ async fn git_policies(
             .unwrap()
             .patterns
             .push("gone.txt".into());
-        let task = submit(runtime, mode, Some(policy)).await?;
+        let run = submit(runtime, mode, Some(policy)).await?;
         worker_exit(runtime.worker_with_remote(fixture, mode, false, Some(provider))?).await?;
-        let result = runtime.assert_success(&task.task_id, mode).await?;
+        let result = runtime.assert_success(&run.run_id, mode).await?;
         assert_eq!(result.artifacts.len(), 1);
         let artifact = &result.artifacts[0];
         let reference = git_mode == OutputGitMode::Reference;

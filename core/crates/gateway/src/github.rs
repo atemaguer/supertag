@@ -1,4 +1,4 @@
-//! Signed GitHub events and journaled issue/PR comments. No credentials reach Tasks.
+//! Signed GitHub events and journaled issue/PR comments. No credentials reach Runs.
 #[cfg(test)]
 mod auth_tests;
 mod delivery;

@@ -70,7 +70,7 @@ pub(crate) async fn export(args: ExportArgs) -> Result<()> {
         }
     };
     outln!(
-        "Exported {} rows from {} tables at schema version {} to {}. It holds Task prompts, results, and Auth Key and Operator Token hashes: keep it private. Secrets in the Gateway's credential vault are not in it.",
+        "Exported {} rows from {} tables at schema version {} to {}. It holds Run prompts, results, and Auth Key and Operator Token hashes: keep it private. Secrets in the Gateway's credential vault are not in it.",
         summary.rows,
         summary.tables,
         summary.schema_version,

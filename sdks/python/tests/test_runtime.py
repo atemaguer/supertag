@@ -35,7 +35,7 @@ from supertag.tools import (
     ToolOperation,
 )
 
-from .helpers import task_attempt
+from .helpers import attempt_spec
 
 
 class FakeInputProvider:
@@ -80,7 +80,7 @@ class FakeEnvironmentProvider:
 
     async def provision(
         self,
-        _task: Any,
+        _run: Any,
         _profile: WorkerProfile,
         _plan: EnvironmentPlan,
         _cancellation: CancellationToken,
@@ -89,7 +89,7 @@ class FakeEnvironmentProvider:
 
     async def provision_runtime(
         self,
-        _task: Any,
+        _run: Any,
         _profile: WorkerProfile,
         _plan: EnvironmentPlan,
         _cancellation: CancellationToken,
@@ -155,8 +155,8 @@ class RecordingPromotionHook:
     def __init__(self) -> None:
         self.values: list[tuple[str, str]] = []
 
-    async def promote(self, task: Any, session_state: SessionStateRef) -> None:
-        self.values.append((task.task_id, session_state.id))
+    async def promote(self, run: Any, session_state: SessionStateRef) -> None:
+        self.values.append((run.run_id, session_state.id))
 
 
 class SecretToolProvider:
@@ -277,7 +277,7 @@ async def test_created_worker_orchestrates_and_normalizes_lifecycle() -> None:
         )
     )
 
-    attempt = task_attempt(profile_id="runtime")
+    attempt = attempt_spec(profile_id="runtime")
     attempt["authorization"]["roles"] = [
         {
             "assignmentId": "assignment-reviewer",
@@ -331,7 +331,7 @@ async def test_created_worker_orchestrates_and_normalizes_lifecycle() -> None:
         "How you work:\n"
         "State unresolved risk."
     )
-    assert hook.values == [("task-1", "session_state-1")]
+    assert hook.values == [("run-1", "session_state-1")]
     assert provider.environment.disposed == ["completed"]
     assert harness.execution.closed
 
@@ -353,8 +353,8 @@ async def test_created_worker_describes_merged_capabilities() -> None:
     assert descriptor.type == "supertag"
     assert descriptor.max_concurrency == 3
     assert {(item.id, item.version) for item in descriptor.capabilities} == {
-        ("supertag.task-attempt.events", 1),
-        ("supertag.task-attempt.cancellation", 1),
+        ("supertag.run-attempt.events", 1),
+        ("supertag.run-attempt.cancellation", 1),
         ("supertag.execution.local-process", 1),
     }
 
@@ -374,12 +374,12 @@ async def test_created_worker_fails_before_provision_when_cancelled() -> None:
     cancellation.cancel("requester cancelled")
 
     events = [
-        event async for event in worker.execute(task_attempt(profile_id="runtime"), cancellation)
+        event async for event in worker.execute(attempt_spec(profile_id="runtime"), cancellation)
     ]
 
     assert [event["type"] for event in events] == ["execution.started", "execution.failed"]
     assert events[-1]["error"] == {
-        "name": "TaskCancelledError",
+        "name": "RunCancelledError",
         "message": "requester cancelled",
     }
     assert provider.environment.prepared is None
@@ -396,8 +396,8 @@ async def test_session_history_is_available_as_canonical_replay_fallback() -> No
             environments=(FakeEnvironmentProvider(),),
         )
     )
-    attempt = task_attempt(profile_id="runtime")
-    attempt["session"]["history"] = [{"taskId": "prior-task", "summary": "Prior result"}]
+    attempt = attempt_spec(profile_id="runtime")
+    attempt["session"]["history"] = [{"runId": "prior-run", "summary": "Prior result"}]
 
     events = [event async for event in worker.execute(attempt, CancellationToken())]
 
@@ -407,7 +407,7 @@ async def test_session_history_is_available_as_canonical_replay_fallback() -> No
     replay = harness.context.continuity.replay_input
     assert replay is not None
     assert replay.kind == "history"
-    assert '"taskId":"prior-task"' in replay.content
+    assert '"runId":"prior-run"' in replay.content
 
 
 @pytest.mark.asyncio
@@ -429,7 +429,7 @@ async def test_worker_redacts_resolved_tool_secrets_from_events_and_errors() -> 
         )
     )
 
-    attempt = task_attempt(profile_id="redaction")
+    attempt = attempt_spec(profile_id="redaction")
     attempt["session"]["persistence"] = {
         "controlPlaneUrl": "https://control-plane.example",
         "token": "session-only-secret-sentinel",
@@ -473,7 +473,7 @@ async def test_cancellation_interrupts_inflight_harness_and_terminal_follows_cle
 
     async def collect() -> list[dict[str, Any]]:
         events = []
-        async for event in worker.execute(task_attempt(profile_id="runtime"), token):
+        async for event in worker.execute(attempt_spec(profile_id="runtime"), token):
             if event["type"] == "execution.failed":
                 assert harness.execution.closed
                 assert provider.environment.disposed == ["cancelled"]
@@ -505,14 +505,14 @@ async def test_cleanup_failure_never_emits_terminal_receipt() -> None:
     )
     events = []
     with pytest.raises(ExecutionCleanupError, match="ownership unresolved"):
-        async for event in worker.execute(task_attempt(profile_id="runtime"), CancellationToken()):
+        async for event in worker.execute(attempt_spec(profile_id="runtime"), CancellationToken()):
             events.append(event)
     assert not any(event["type"] in ("execution.failed", "execution.completed") for event in events)
     with pytest.raises(ExecutionCleanupError):
         _ = [
             event
             async for event in worker.execute(
-                task_attempt(profile_id="runtime"), CancellationToken()
+                attempt_spec(profile_id="runtime"), CancellationToken()
             )
         ]
 
@@ -539,7 +539,7 @@ async def test_required_environment_capability_rejected_before_provision() -> No
     )
     events = [
         event
-        async for event in worker.execute(task_attempt(profile_id="runtime"), CancellationToken())
+        async for event in worker.execute(attempt_spec(profile_id="runtime"), CancellationToken())
     ]
     assert events[-1]["type"] == "execution.failed"
     assert provider.environment.prepared is None
@@ -606,7 +606,7 @@ async def test_split_runtime_and_execution_environments_are_prepared_and_reporte
 
     events = [
         event
-        async for event in worker.execute(task_attempt(profile_id="runtime"), CancellationToken())
+        async for event in worker.execute(attempt_spec(profile_id="runtime"), CancellationToken())
     ]
 
     assert harness.environments is not None
@@ -662,7 +662,7 @@ async def test_split_profile_is_rejected_before_environment_provisioning() -> No
         _ = [
             event
             async for event in worker.execute(
-                task_attempt(profile_id="runtime"), CancellationToken()
+                attempt_spec(profile_id="runtime"), CancellationToken()
             )
         ]
     assert runtime_provider.environment.prepared is None

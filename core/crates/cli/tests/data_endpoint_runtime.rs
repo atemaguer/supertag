@@ -1,4 +1,4 @@
-//! A Worker sends its Task Attempt's data calls to the data endpoint the Control Plane names, and
+//! A Worker sends its Attempt's data calls to the data endpoint the Control Plane names, and
 //! only there. Through a Gateway, its events, streamed text, and question reach the Control Plane;
 //! a data endpoint that refuses connections fails the Attempt once, with failure detail naming
 //! that endpoint, and nothing falls back to the Control Plane.
@@ -99,7 +99,7 @@ impl Services {
         command
     }
 
-    /// A Worker Host on the Control Plane itself, which runs one Task Attempt and exits.
+    /// A Worker Host on the Control Plane itself, which runs one Attempt and exits.
     fn worklet(&self, state: &std::path::Path, args: &[&str]) -> Command {
         let mut command = bare(&[
             "worklet",
@@ -184,18 +184,18 @@ async fn a_workers_data_calls_reach_the_control_plane_through_the_gateway(
         relayed.load(Ordering::SeqCst) > 0,
         "the Worker opened no connection to its data endpoint"
     );
-    let tasks = json(services.cli(&["get", "tasks"])).await?;
-    let task = tasks
+    let runs = json(services.cli(&["get", "runs"])).await?;
+    let run = runs
         .as_array()
-        .or_else(|| tasks["tasks"].as_array())
-        .and_then(|tasks| tasks.first())
-        .with_context(|| format!("no Task: {tasks}"))?;
-    let task_id = field(task, "task_id")?;
-    let settled = json(services.cli(&["get", "task", task_id])).await?;
+        .or_else(|| runs["runs"].as_array())
+        .and_then(|runs| runs.first())
+        .with_context(|| format!("no Run: {runs}"))?;
+    let run_id = field(run, "run_id")?;
+    let settled = json(services.cli(&["get", "run", run_id])).await?;
     // The fixture fails its turn when any of its data calls fails, and the Worker has no other
     // connection for them: each went through the data endpoint.
-    assert_eq!(settled["state"], "TASK_STATE_SUCCEEDED", "{settled}");
-    let events = text(services.cli(&["task", "events", task_id])).await?;
+    assert_eq!(settled["state"], "RUN_STATE_SUCCEEDED", "{settled}");
+    let events = text(services.cli(&["run", "events", run_id])).await?;
     ensure!(
         events.contains("I'll check the fixture, then answer"),
         "the Worker's event is missing: {events}"
@@ -220,8 +220,8 @@ async fn an_unreachable_data_endpoint_fails_the_attempt_once_and_names_it(
     drop(refusing);
     let services = Services::start(&database, &data_endpoint).await?;
     json(services.cli(&["tag", "put", "builder", "--instructions", "Build it"])).await?;
-    let task = json(services.cli(&[
-        "task",
+    let run = json(services.cli(&[
+        "run",
         "submit",
         "--tag",
         "builder",
@@ -230,7 +230,7 @@ async fn an_unreachable_data_endpoint_fails_the_attempt_once_and_names_it(
         "build it",
     ]))
     .await?;
-    let task_id = field(&task, "task_id")?.to_owned();
+    let run_id = field(&run, "run_id")?.to_owned();
     let state = directory.path().join("host");
     let status = timeout(
         WAIT,
@@ -241,8 +241,8 @@ async fn an_unreachable_data_endpoint_fails_the_attempt_once_and_names_it(
     .await
     .context("the Worklet did not exit")??;
     ensure!(status.success(), "the Worklet exited with {status}");
-    let settled = json(services.cli(&["get", "task", &task_id])).await?;
-    assert_eq!(settled["state"], "TASK_STATE_FAILED", "{settled}");
+    let settled = json(services.cli(&["get", "run", &run_id])).await?;
+    assert_eq!(settled["state"], "RUN_STATE_FAILED", "{settled}");
     let detail = settled["execution_report"]["failure_detail"].to_string();
     ensure!(
         detail.contains(&format!("the data endpoint {data_endpoint} is unreachable")),
@@ -251,8 +251,8 @@ async fn an_unreachable_data_endpoint_fails_the_attempt_once_and_names_it(
     // One Attempt, finished once: a later host finds nothing to do and changes nothing.
     let again = timeout(WAIT, services.worklet(&state, &[]).status()).await??;
     ensure!(again.success(), "the second Worklet exited with {again}");
-    let after = json(services.cli(&["get", "task", &task_id])).await?;
-    assert_eq!(after["state"], "TASK_STATE_FAILED", "{after}");
+    let after = json(services.cli(&["get", "run", &run_id])).await?;
+    assert_eq!(after["state"], "RUN_STATE_FAILED", "{after}");
     assert_eq!(after["attempt_id"], settled["attempt_id"], "{after}");
     assert_eq!(
         after["finished_at_ms"], settled["finished_at_ms"],

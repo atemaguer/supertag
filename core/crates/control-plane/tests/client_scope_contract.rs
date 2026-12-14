@@ -54,24 +54,24 @@ fn project(id: &str, tag: &str) -> CreateProjectRequest {
     }
 }
 
-/// Runs the Project's starting Task to a published question.
-async fn ask(store: &Store, host: &HostAuthority, task_id: &str, text: &str) {
+/// Runs the Project's starting Run to a published question.
+async fn ask(store: &Store, host: &HostAuthority, run_id: &str, text: &str) {
     let assignment = store
-        .claim_task(host, &Uuid::new_v4().to_string())
+        .claim_run(host, &Uuid::new_v4().to_string())
         .await
         .unwrap()
-        .expect("expected Task");
+        .expect("expected Run");
     let attempt = InspectAttemptRequest {
-        task_id: task_id.into(),
+        run_id: run_id.into(),
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     };
-    assert_eq!(assignment.task.unwrap().task_id, task_id);
+    assert_eq!(assignment.run.unwrap().run_id, run_id);
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -89,10 +89,10 @@ async fn ask(store: &Store, host: &HostAuthority, task_id: &str, text: &str) {
         .await
         .unwrap();
     store
-        .finish_task(
+        .finish_run(
             host,
-            &FinishTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &FinishRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
                 succeeded: true,
@@ -115,9 +115,9 @@ async fn inbox(store: &Store, principal: &str) -> Vec<String> {
         .collect()
 }
 
-fn answer(task_id: &str, operation: &str) -> AnswerQuestionRequest {
+fn answer(run_id: &str, operation: &str) -> AnswerQuestionRequest {
     AnswerQuestionRequest {
-        task_id: task_id.into(),
+        run_id: run_id.into(),
         operation_id: operation.into(),
         text: "Also push to main".into(),
     }
@@ -148,17 +148,11 @@ async fn contract(url: &str) {
         .create_project(OPERATOR, &project("op-secret", "owner"))
         .await
         .unwrap();
-    ask(
-        &store,
-        &host,
-        &secret.starting_task_id,
-        "Which credentials?",
-    )
-    .await;
+    ask(&store, &host, &secret.starting_run_id, "Which credentials?").await;
     // Choosing another conversation's thread for a Project's notices is an operator's call: a
     // client is refused before the thread is even looked up, and nothing is created.
     let chooses = CreateProjectRequest {
-        notification_task_id: Some("operator-thread".into()),
+        notification_run_id: Some("operator-thread".into()),
         ..project("mine", "other")
     };
     let refused = store.create_project(MALLORY, &chooses).await;
@@ -171,7 +165,7 @@ async fn contract(url: &str) {
         .create_project(MALLORY, &project("mine", "other"))
         .await
         .unwrap();
-    ask(&store, &host, &mine.starting_task_id, "Which branch?").await;
+    ask(&store, &host, &mine.starting_run_id, "Which branch?").await;
 
     // The operator's Inbox lists both; the client's lists only its own.
     let mut seen = inbox(&store, OPERATOR).await;
@@ -192,18 +186,18 @@ async fn contract(url: &str) {
 
     // The client cannot read or answer the operator's question, as if it did not exist.
     assert!(matches!(
-        store.get_question(MALLORY, &secret.starting_task_id).await,
+        store.get_question(MALLORY, &secret.starting_run_id).await,
         Err(StoreError::NotFound(_))
     ));
     assert!(matches!(
         store
-            .answer_question(MALLORY, &answer(&secret.starting_task_id, "inject"))
+            .answer_question(MALLORY, &answer(&secret.starting_run_id, "inject"))
             .await,
         Err(StoreError::NotFound(_))
     ));
     assert_eq!(
         store
-            .get_question(OPERATOR, &secret.starting_task_id)
+            .get_question(OPERATOR, &secret.starting_run_id)
             .await
             .unwrap()
             .text,
@@ -212,14 +206,14 @@ async fn contract(url: &str) {
     // It reads and answers its own.
     assert_eq!(
         store
-            .get_question(MALLORY, &mine.starting_task_id)
+            .get_question(MALLORY, &mine.starting_run_id)
             .await
             .unwrap()
             .text,
         "Which branch?"
     );
     let answered = store
-        .answer_question(MALLORY, &answer(&mine.starting_task_id, "mine"))
+        .answer_question(MALLORY, &answer(&mine.starting_run_id, "mine"))
         .await
         .unwrap();
     assert_eq!(answered.tag_id, "other");

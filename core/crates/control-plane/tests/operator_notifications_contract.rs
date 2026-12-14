@@ -137,7 +137,7 @@ impl Fixture {
         (notification.status(), notification.reason)
     }
 
-    async fn running(&self, task_id: &str) -> InspectAttemptRequest {
+    async fn running(&self, run_id: &str) -> InspectAttemptRequest {
         // Clock jumps outlive the host's presence; register it again before each claim.
         self.store
             .register_host("notify-host", "test-incarnation")
@@ -145,21 +145,21 @@ impl Fixture {
             .unwrap();
         let assignment = self
             .store
-            .claim_task(&self.host, &Uuid::new_v4().to_string())
+            .claim_run(&self.host, &Uuid::new_v4().to_string())
             .await
             .unwrap()
-            .expect("a queued Task");
-        assert_eq!(assignment.task.unwrap().task_id, task_id);
+            .expect("a queued Run");
+        assert_eq!(assignment.run.unwrap().run_id, run_id);
         let attempt = InspectAttemptRequest {
-            task_id: task_id.into(),
+            run_id: run_id.into(),
             attempt_id: assignment.attempt_id,
             lease_token: assignment.lease_token,
         };
         self.store
-            .start_task(
+            .start_run(
                 &self.host,
-                &StartTaskRequest {
-                    task_id: attempt.task_id.clone(),
+                &StartRunRequest {
+                    run_id: attempt.run_id.clone(),
                     attempt_id: attempt.attempt_id.clone(),
                     lease_token: attempt.lease_token.clone(),
                 },
@@ -169,7 +169,7 @@ impl Fixture {
         attempt
     }
 
-    /// The running Attempt's lease lapses: the Task needs attention.
+    /// The running Attempt's lease lapses: the Run needs attention.
     async fn expire(&self) {
         self.advance(30_000);
         self.store.sweep_expired_attempts().await.unwrap();
@@ -180,7 +180,7 @@ impl Fixture {
             .resolve_attempt(
                 OPERATOR,
                 &ResolveAttemptRequest {
-                    task_id: attempt.task_id.clone(),
+                    run_id: attempt.run_id.clone(),
                     attempt_id: attempt.attempt_id.clone(),
                     operation_id: format!("retry-{}", attempt.attempt_id),
                     decision: AttemptDecision::Retry as i32,
@@ -194,7 +194,7 @@ impl Fixture {
 
     async fn ask(&self, id: &str) {
         let project = self.project(id).await;
-        let attempt = self.running(&project.starting_task_id).await;
+        let attempt = self.running(&project.starting_run_id).await;
         self.store
             .ask_question(
                 &supertag_control_plane::AttemptAccess::new(&self.host, &attempt),
@@ -206,10 +206,10 @@ impl Fixture {
             .await
             .unwrap();
         self.store
-            .finish_task(
+            .finish_run(
                 &self.host,
-                &FinishTaskRequest {
-                    task_id: attempt.task_id.clone(),
+                &FinishRunRequest {
+                    run_id: attempt.run_id.clone(),
                     attempt_id: attempt.attempt_id.clone(),
                     lease_token: attempt.lease_token.clone(),
                     succeeded: true,
@@ -247,12 +247,12 @@ async fn contract(url: &str) {
 
     // Nothing is configured: nothing is recorded or sent.
     let first = f.project("first").await;
-    let attempt = f.running(&first.starting_task_id).await;
+    let attempt = f.running(&first.starting_run_id).await;
     f.expire().await;
     assert!(f.claim(&[]).await.is_none());
     // TS `listOperatorNotificationsForItems` through the Inbox enricher: per-item status.
     assert_eq!(
-        f.status("first", InboxItemKind::TaskAttention).await,
+        f.status("first", InboxItemKind::RunAttention).await,
         (InboxNotificationStatus::NotConfigured, String::new())
     );
     assert!(matches!(
@@ -286,12 +286,12 @@ async fn contract(url: &str) {
     assert_eq!(
         message.text,
         format!(
-            "Project first needs you: Task {task} is uncertain: Attempt {attempt} may have executed, and only an operator on its Worker Host can recover it\n`supertag describe project first`",
-            task = first.starting_task_id,
+            "Project first needs you: Run {run} is uncertain: Attempt {attempt} may have executed, and only an operator on its Worker Host can recover it\n`supertag describe project first`",
+            run = first.starting_run_id,
             attempt = attempt.attempt_id
         )
     );
-    assert_eq!(message.kinds, ["task_attention"]);
+    assert_eq!(message.kinds, ["run_attention"]);
     assert_eq!(message.command, "supertag describe project first");
     assert_eq!(message.attempt_count, 1);
     assert_eq!(message.max_attempts, 5);
@@ -306,7 +306,7 @@ async fn contract(url: &str) {
         Some("1794470009.000001")
     );
     assert_eq!(
-        f.status("first", InboxItemKind::TaskAttention).await,
+        f.status("first", InboxItemKind::RunAttention).await,
         (InboxNotificationStatus::Delivered, "via slack".into())
     );
     // A settled lease cannot be settled again, and nothing repeats.
@@ -318,7 +318,7 @@ async fn contract(url: &str) {
 
     // A second occurrence inside the window waits.
     f.retry(&attempt).await;
-    let second = f.running(&first.starting_task_id).await;
+    let second = f.running(&first.starting_run_id).await;
     f.expire().await;
     assert!(f.claim(&[slack()]).await.is_none());
     f.advance(WINDOW_MS - 30_000 + 1_000);
@@ -326,8 +326,8 @@ async fn contract(url: &str) {
     assert_eq!(
         summary.text,
         format!(
-            "Project first has 1 more item that needs you:\n- Task {task} is uncertain: Attempt {attempt} may have executed, and only an operator on its Worker Host can recover it: `supertag task resolve-attempt {task} {attempt} --decision retry --evidence TEXT --confirmed-stopped`\n`supertag get inbox-items --project first`",
-            task = first.starting_task_id,
+            "Project first has 1 more item that needs you:\n- Run {run} is uncertain: Attempt {attempt} may have executed, and only an operator on its Worker Host can recover it: `supertag run resolve-attempt {run} {attempt} --decision retry --evidence TEXT --confirmed-stopped`\n`supertag get inbox-items --project first`",
+            run = first.starting_run_id,
             attempt = second.attempt_id
         )
     );
@@ -349,7 +349,7 @@ async fn contract(url: &str) {
     );
     // The second occurrence waits for its next attempt.
     assert_eq!(
-        f.status("first", InboxItemKind::TaskAttention).await,
+        f.status("first", InboxItemKind::RunAttention).await,
         (InboxNotificationStatus::Pending, "retry 2/5".into())
     );
     assert!(f.claim(&[slack()]).await.is_none());
@@ -394,7 +394,7 @@ async fn contract(url: &str) {
         provider: NotificationProvider::Webhook as i32,
     };
     let abandoned = f.project("abandoned").await;
-    f.running(&abandoned.starting_task_id).await;
+    f.running(&abandoned.starting_run_id).await;
     f.expire().await;
     f.advance(WINDOW_MS);
     // This destination is new, so it first hears about every open item.

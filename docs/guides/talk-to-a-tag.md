@@ -3,7 +3,7 @@
 Send a **Tag** a message from your terminal and get its reply, without Slack or another
 collaboration surface. A Tag is a persistent, proactive, multiplayer AI actor with its own identity, responsibilities, permissions, and
 work history. You have one conversation with each Tag. It continues a **Session**, a thread of
-work, and a **Task** is one turn in it, so follow-ups continue where you left off.
+work, and a **Run** is one turn in it, so follow-ups continue where you left off.
 
 Use this for questions and small requests. To give a Tag an outcome to own, create a
 [Project](projects.md).
@@ -38,7 +38,7 @@ its own.
 
 Before longer work, the Tag first writes one short sentence saying what it is about to do, which
 appears as its own message as soon as the Tag writes it. The conversation shows only messages;
-`supertag task events TASK_ID` prints the commands the Tag runs. The first message arrives once
+`supertag run events RUN_ID` prints the commands the Tag runs. The first message arrives once
 the Tag's harness has started and written its first sentence, which takes a few seconds.
 
 If there is no local setup, run `supertag init`. For a shared Control Plane, ask its operator to
@@ -64,7 +64,7 @@ it. A currency budget stops a Claude Code turn when it is spent; with other
 Select a name in the desktop app's **Tags** list to open that conversation.
 The lead Tag is pinned first, marked with a pin on its avatar, and other Tags follow in order of
 latest activity. Each row shows the Tag's latest message under its name, or **No messages yet**.
-Beside the name, in place of the time, **Working** means a Task is queued or running. **Needs you** means the
+Beside the name, in place of the time, **Working** means a Run is queued or running. **Needs you** means the
 Tag's latest message is a question you have yet to answer, or it waits for an approval. The folded rail shows a status dot.
 The Gateway switcher sits at the foot of the sidebar. Your messages and the
 Tag's are grouped by sender, and a time divider marks a pause of more than fifteen minutes.
@@ -79,7 +79,7 @@ time you open the app.
 The desktop app's conversation shows only messages, as a messaging app does: yours, each message
 the Tag writes, its first sentence included, and its answer. What the Tag does on the way, such as
 the commands it runs and the files it reads, stays out of the conversation. While it works, a `···`
-bubble sits at the end of its reply; select it to see the Task's activity. Once the answer arrives,
+bubble sits at the end of its reply; select it to see the Run's activity. Once the answer arrives,
 the reply's actions on hover open the activity. A turn that took 30 seconds or more says so
 under its reply, such as "Worked for 2m 14s"; select it to open the same activity. Another line
 under the reply appears only when the turn failed, was cancelled, or needs attention.
@@ -89,7 +89,7 @@ turn, its [Workspace](workspaces.md) with the branch it follows, and its harness
 what it does not know, such as the host before the Tag's first turn.
 
 In the desktop app, drag the sidebar's edge to resize it, or past its narrowest to fold it into a
-rail of avatars; ⌘B does the same. The Task activity pane resizes from its edge too. ⌘1 to ⌘9 open
+rail of avatars; ⌘B does the same. The Run activity pane resizes from its edge too. ⌘1 to ⌘9 open
 the Tags in order, ⌘↑ and ⌘↓ the previous and next, and ⌘N creates a Tag; use Ctrl in place of
 ⌘ outside macOS. The gear beside the Gateway switcher, or ⌘, opens **Settings**. Its pages
 set which key sends a message, how the sidebar shows, and what this device notifies about; list
@@ -115,10 +115,10 @@ in its own Session, or give the Tag a Project.
 ## Follow longer work
 
 The Tag answers a quick question directly. For longer work, such as researching a slow export,
-it can start a **work Session**, a separate thread that runs the work as its own Task. The Tag
+it can start a **work Session**, a separate thread that runs the work as its own Run. The Tag
 tells you when it starts and reports back when the work finishes or needs a decision.
 `supertag get session --parent-tag lead --parent-session SESSION_ID` lists the conversation's
-work Sessions, and `supertag task events TASK_ID` shows a Task's commands, tool calls, and result.
+work Sessions, and `supertag run events RUN_ID` shows a Run's commands, tool calls, and result.
 
 You don't need to wait while work runs: `supertag message --no-wait` returns once the message is
 accepted. The report appears in the conversation when you return.
@@ -149,13 +149,13 @@ those messages people read or answered. You can also see how many checks stayed 
 start rate, if it has one. See
 [Quiet results](../reference/coordination.md#quiet-results).
 
-## See a Task's files
+## See a Run's files
 
-While a Task runs on a Worker Host on your own machine, the desktop app shows its checkout under
-**Files** in the Task's activity panel: open folders, read text files in a read-only viewer, and
-show a file in Finder. Binary files are listed but don't open. The list refreshes while the Task
-runs. The app reads the files from your disk; they never pass through the Control Plane. A Task on
-another machine says "Files on Worker Host NAME are unreachable from here". For a finished Task,
+While a Run is running on a Worker Host on your own machine, the desktop app shows its checkout under
+**Files** in the Run's activity panel: open folders, read text files in a read-only viewer, and
+show a file in Finder. Binary files are listed but don't open. The list refreshes while the Run
+runs. The app reads the files from your disk; they never pass through the Control Plane. A Run on
+another machine says "Files on Worker Host NAME are unreachable from here". For a finished Run,
 **Files** names its Session branch, `supertag/session/ID`, with `git diff` and `git checkout`
 commands to copy and run in the Workspace's repository. The app and the Worklet know they share a machine from
 `~/.supertag/machine-id`, a random identifier created on first use, whichever state directory
@@ -163,7 +163,7 @@ each one uses.
 
 ## See what a Tag fetched
 
-When a Tag's Permission Sets limit `web:fetch` to named hosts, each Task Attempt's web requests go
+When a Tag's Permission Sets limit `web:fetch` to named hosts, each Attempt's web requests go
 through the egress proxy of its **Worker**, the process that runs it, which keeps a log of what it allowed and refused. Operators see it in the
 desktop app by selecting the Tag's name above the conversation, then **Network**. See [Network log](../reference/iam.md#network-log).
 
@@ -180,7 +180,7 @@ The Tag sets a **Schedule**, a durable wake-up for itself in this conversation, 
 when it will look. When the time comes, its reply appears in the conversation as a normal
 message, marked "Scheduled", with no message from you before it. Nothing shows while the Tag
 checks unless you write to it meanwhile, and a recurring check that finds nothing new stays quiet: no message, nothing unread,
-though `supertag describe task` still shows the turn ran. Unprompted messages arrive at most once
+though `supertag describe run` still shows the turn ran. Unprompted messages arrive at most once
 every 30 minutes; later ones wait and arrive together, or as soon as you write. A Schedule takes effect only
 when the turn that set it succeeds. Recurring ones run at least an hour apart. A Tag schedules only
 when it holds the `schedule:create` runtime action, which `supertag init` and the New Tag forms
@@ -236,7 +236,7 @@ shows the reason.
 
 To give a Project a new direction or request a revision, send its owner a turn in the
 Project's Session; see [Send messages from scripts](#send-messages-from-scripts). If the
-Project has a pending question, answer it with `supertag question answer TASK_ID TEXT`. For a
+Project has a pending question, answer it with `supertag question answer RUN_ID TEXT`. For a
 Project on Slack or another collaboration surface, the owner's reply appears in the home thread.
 
 The Project keeps working as its Sessions report back. It shares a budget across its own
@@ -261,32 +261,32 @@ next:
 - The Tag's turn waits for your approval. Decide it with `supertag approval approve ID` or
   `supertag approval deny ID --reason TEXT`, and the command keeps waiting for the reply.
 - The turn finished by asking you a question. The command prints the reply, names
-  `supertag question answer TASK_ID TEXT`, and exits 0.
+  `supertag question answer RUN_ID TEXT`, and exits 0.
 - The message was sent into a turn that was already running, and its delivery is uncertain. The
   command keeps waiting, because operator recovery may still deliver it.
 - The connection to the Gateway is lost. The command says so, and says again when the connection
   is back. After 5 minutes without the Gateway, it exits non-zero. The reply still shows in
   the conversation.
 
-Scripts that keep separate threads send a turn with `supertag task submit`. A Session name is the
+Scripts that keep separate threads send a turn with `supertag run submit`. A Session name is the
 thread: a new name starts one, and reusing it continues it. These Sessions don't appear in the
-desktop app, and `task submit` refuses your conversation's own Session and suggests `message`
-instead. It prints the Task as JSON, including its `task_id`. Follow and steer it:
+desktop app, and `run submit` refuses your conversation's own Session and suggests `message`
+instead. It prints the Run as JSON, including its `run_id`. Follow and steer it:
 
 ```sh
-supertag task submit --tag lead --session release-notes "Draft the release notes for 2.4."
-supertag watch task
-supertag task events TASK_ID
-supertag task input TASK_ID "Focus on the payment module."
-supertag task cancel TASK_ID
+supertag run submit --tag lead --session release-notes "Draft the release notes for 2.4."
+supertag watch run
+supertag run events RUN_ID
+supertag run input RUN_ID "Focus on the payment module."
+supertag run cancel RUN_ID
 ```
 
-`task input` delivers a message to a running Task, or queues it as the Session's next turn when
-the Task cannot take it. `describe task TASK_ID` explains a Task that is waiting, such as one
-with no Worker Host that may run its Tag, and `placement explain TASK_ID` lists which bound
+`run input` delivers a message to a running Run, or queues it as the Session's next turn when
+the Run cannot take it. `describe run RUN_ID` explains a Run that is waiting, such as one
+with no Worker Host that may run its Tag, and `placement explain RUN_ID` lists which bound
 Worker Hosts can take it and why the others cannot.
 
-`task submit` also takes execution limits, such as `--max-reported-tokens`. A limit the Tag's
+`run submit` also takes execution limits, such as `--max-reported-tokens`. A limit the Tag's
 harness cannot enforce is refused at submission, with the limits that harness supports.
 
 To give a working Project a follow-up, submit to its owner in the Project's Session, the
@@ -301,7 +301,7 @@ For a coding agent that operates SuperTag from a separate conversation, see
 Your conversation shows under its Tag with its latest message, and the
 desktop app marks replies you have not read. The desktop app's Dock badge counts them; see [Notifications in the apps](#notifications-in-the-apps). What you have read is kept once for each conversation, so reading a reply in one app clears it in the others. A Project's conversation is titled by the Project. A work Session the Tag started appears
 beneath the conversation that started it; `supertag get session --parent-tag lead --parent-session SESSION_ID`
-lists them, and `supertag describe session ID` shows one with its latest Task and report.
+lists them, and `supertag describe session ID` shows one with its latest Run and report.
 
 ## Rules
 
@@ -329,7 +329,7 @@ lists them, and `supertag describe session ID` shows one with its latest Task an
   delivers its commits to the Session's own branch under `supertag/session/`, such as
   `supertag/session/0f3c2a9e…`. Your checkout stays on its branch. The report names the branch,
   and a continued work Session commits on top of it, on the same branch. See
-  [where a work Session's edits go](../concepts/tasks.md#where-a-work-sessions-edits-go).
+  [where a work Session's edits go](../concepts/runs.md#where-a-work-sessions-edits-go).
 - **Worker Host capacity controls how many work Sessions run at once per conversation.** One
   message starts at most 16, and a conversation holds at most the Tag's `maxWorkSessions` unfinished work Sessions. A message whose
   limits allow no parallel agents (`maxNativeAgents: 0`) starts none.
@@ -337,7 +337,7 @@ lists them, and `supertag describe session ID` shows one with its latest Task an
   each work Session it starts or continues may spend what the message and its work Sessions
   haven't spent yet. Once less than a twentieth of the message's limits is left, the Tag does the
   work in its own reply. See
-  [how work Sessions share a budget](../concepts/tasks.md#how-work-sessions-share-a-budget).
+  [how work Sessions share a budget](../concepts/runs.md#how-work-sessions-share-a-budget).
 - **A message you send while the Tag reports a work Session gets its own turn.** It isn't added to
   the report.
 - **Only your conversation can answer its work Sessions.** The Tag continues a work Session only
@@ -356,9 +356,9 @@ lists them, and `supertag describe session ID` shows one with its latest Task an
   it works, your message can join the turn in progress. Otherwise it waits, and the next turn
   reads it together with any other messages you sent meanwhile, then answers them once. A joined
   message the Tag has yet to read when the turn ends waits for the next turn the same way. See
-  [messages while work is running](../concepts/tasks.md#messages-while-work-is-running).
-- **`The requesting Task already finished; request expired`.** The work Session no longer waits
-  on that request: it moved on to a later Task, or its Task ended without waiting on it. If the
+  [messages while work is running](../concepts/runs.md#messages-while-work-is-running).
+- **`The requesting Run already finished; request expired`.** The work Session no longer waits
+  on that request: it moved on to a later Run, or its Run ended without waiting on it. If the
   work Session still needs the action, its next call creates a new request and notice.
 - **`Tag NAME does not exist`.** Check the name with `supertag get tag`.
 

@@ -36,7 +36,7 @@ async function turn(directory: string, memory: string, name: string, prompt: str
     permissionMode: "dontAsk",
     settingSources: [],
     settings: { autoMemoryDirectory: root },
-    systemPrompt: "You are a SuperTag Tag working on an accepted Task. Be brief.",
+    systemPrompt: "You are a SuperTag Tag working on an accepted Run. Be brief.",
     model: "haiku",
     maxTurns: 6,
     persistSession: false,

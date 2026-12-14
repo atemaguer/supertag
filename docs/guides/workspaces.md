@@ -1,15 +1,15 @@
 # Work in a repository with Workspaces
 
 Let Tags change a repository without touching your checkout. A **Tag** is a persistent, proactive, multiplayer AI actor
-with its own identity, responsibilities, permissions, and work history. A **Workspace** is a named repository its Tasks
-work in. Each **Task Attempt**, one execution of a Task, runs in its own checkout pinned to an
+with its own identity, responsibilities, permissions, and work history. A **Workspace** is a named repository its Runs
+work in. Each **Attempt**, one execution of a Run, runs in its own checkout pinned to an
 exact commit, on a **Worker Host**, the machine that runs the work. Its changes come back as a
 branch you review. See the [glossary](../reference/glossary.md) for other terms.
 
 ## How it works
 
 ```text
-Tag lead ── Workspace app (base commit 4f2c…) ── Task ── Worker Host
+Tag lead ── Workspace app (base commit 4f2c…) ── Run ── Worker Host
                                                          │ pinned checkout, harness runs
                                                          │ commits, verifies, bundles
                                                          v
@@ -20,14 +20,14 @@ your repository  <──  branch supertag/session/HASH  <── delivery
    Workspace**, a repository on any git server that each host's **Worklet** reads with a
    credential the Control Plane grants.
 2. A Tag is bound to the Workspace.
-3. Each Task Attempt gets a separate checkout at the pinned commit. Later Tasks of the same
+3. Each Attempt gets a separate checkout at the pinned commit. Later Runs of the same
    Session continue on the Session's own branch, on top of the earlier ones.
 4. After the harness finishes, the Worklet commits the changes, verifies them, and delivers a Git
    bundle and a patch. When the harness committed its whole change itself, the delivered commit
    keeps the harness's message. Otherwise a work Session's commit is titled after the work
-   Session, with the Task's result as its body, and any other commit's message is the first
-   sentence of the Task's result. Every delivered commit ends with a `SuperTag-Task: TASK`
-   trailer, so `supertag describe task TASK` and `supertag task trace TASK` show the turn that
+   Session, with the Run's result as its body, and any other commit's message is the first
+   sentence of the Run's result. Every delivered commit ends with a `SuperTag-Run: RUN`
+   trailer, so `supertag describe run RUN` and `supertag run trace RUN` show the turn that
    made it. New files your `.gitignore` matches, and untracked caches such as
    `__pycache__/` and `node_modules/`, are left out; see
    [Worker Host reference](../reference/worker.md#workspaces).
@@ -91,7 +91,7 @@ spec:
 ```
 
 A local Workspace needs a full base commit or a branch to follow. With a base commit, new Sessions
-start from it; move the Tag to a newer commit by putting the binding again. The Tag's Tasks run
+start from it; move the Tag to a newer commit by putting the binding again. The Tag's Runs execute
 only on hosts that map the Workspace.
 
 `--workspace` also takes a folder, such as `.` or `~/code/app`: the local services add its
@@ -128,25 +128,25 @@ both, and only a Workspace with a local checkout can follow a branch; a remote W
 its branch itself. `ref` is a short branch name such as `main` or `release/2.1`, not `refs/heads/main`, a
 tag, or a remote-tracking branch.
 
-The Worklet that starts a Session's first Task looks the branch up in its host's checkout of the
+The Worklet that starts a Session's first Run looks the branch up in its host's checkout of the
 Workspace and records the commit it names. Once the Session has delivered a commit, every later
-Task of it works from that same commit and its own branch, even after the branch moves. Until
-then, each Task looks the branch up again, so a long-lived conversation or Project that only
+Run of it works from that same commit and its own branch, even after the branch moves. Until
+then, each Run looks the branch up again, so a long-lived conversation or Project that only
 directs work sees where the branch is now. The next new Session looks the branch up again too. A Work
 Session a turn starts is a new Session too: it starts from the branch's current commit, not from
 the commit its parent's Session recorded.
-`supertag get task ID` shows the branch as `ref` and the recorded commit as `base_commit`, which
+`supertag get run ID` shows the branch as `ref` and the recorded commit as `base_commit`, which
 stays empty until the Worklet has looked it up. When the host's checkout has no such branch, the
-Task fails before the harness starts, with `Workspace branch BRANCH does not name a commit on
+Run fails before the harness starts, with `Workspace branch BRANCH does not name a commit on
 this Worker Host`; if Git itself fails during the lookup, it fails with `Workspace branch BRANCH
-could not be resolved on this Worker Host`. A Worklet that stops during the lookup leaves the Task
+could not be resolved on this Worker Host`. A Worklet that stops during the lookup leaves the Run
 for recovery instead. SuperTag never fetches: update the host's checkout to move the branch.
 
 ### Prepare each checkout with setup
 
 `setup` runs a shell command, such as `npm ci`, in each new checkout before the harness starts. It
 runs on the host, outside any harness sandbox, with a 10-minute limit, and receives no provider
-credentials. A failed setup fails the Task Attempt with the command's output. When a Session's
+credentials. A failed setup fails the Attempt with the command's output. When a Session's
 next turn reuses its previous checkout on the same host, the setup outputs stay as the previous
 turn left them, and setup does not run again. Only that Session's own turns share them.
 
@@ -159,19 +159,19 @@ Sessions already under way keep working.
 
 A repository with submodules works in a limited way:
 
-- Each submodule is an empty directory in a Task's checkout. SuperTag never fetches a submodule
+- Each submodule is an empty directory in a Run's checkout. SuperTag never fetches a submodule
   and never contacts its URL.
-- A delivery keeps every submodule at the commit the repository pins. A Task cannot move, add, or
+- A delivery keeps every submodule at the commit the repository pins. A Run cannot move, add, or
   remove one.
-- What a Task writes inside a submodule's directory is left out of its delivery, and the Task's
+- What a Run writes inside a submodule's directory is left out of its delivery, and the Run's
   result says so.
-- `.gitmodules` is a tracked file like any other, and a Task can edit it.
+- `.gitmodules` is a tracked file like any other, and a Run can edit it.
 
 To change a submodule's code, map the submodule's own repository as another Workspace.
 
 ## 3. See the branches appear
 
-With `land: local`, the default, the Worklet writes each delivered Task into the mapped
+With `land: local`, the default, the Worklet writes each delivered Run into the mapped
 repository as it delivers:
 
 ```sh
@@ -181,17 +181,17 @@ git -C ~/code/app diff main...supertag/session/HASH
 
 Your checkout stays on its own branch; SuperTag never switches it or changes its files. A branch
 someone moved outside SuperTag is left as it is. With `land: patch`, the Worklet writes no branch. A
-Task with no commits delivers nothing. The Control Plane stores no delivery: the branch comes from
-the Worker Host that ran the Task, which maps the repository. Fetch it into another clone with
+Run with no commits delivers nothing. The Control Plane stores no delivery: the branch comes from
+the Worker Host that ran the Run, which maps the repository. Fetch it into another clone with
 `git fetch ~/code/app supertag/session/HASH`.
 
 ## Build on earlier work in the same Session
 
-Every Task of a Session continues the Session's branch. Ask for a revision in the same
-conversation, and the next Task starts from the earlier commits. A remote Workspace's Session
+Every Run of a Session continues the Session's branch. Ask for a revision in the same
+conversation, and the next Run starts from the earlier commits. A remote Workspace's Session
 continues on any host, which reads the Session's branch from the git server; a local Workspace's
 Session continues only on the host that holds its commits. Submit
-independent work in a new Session with `supertag task submit --session NAME`; it gets its own
+independent work in a new Session with `supertag run submit --session NAME`; it gets its own
 branch.
 
 A new Session starts from the Workspace's ref, not from another Session's branch. Delivery
@@ -221,12 +221,12 @@ records a merge commit authored by the Tag, never rebases, and never force-pushe
 first fetches the remote's branch and fast-forwards yours when others pushed there, so the Session
 merges with their commits and the push goes through; a branch that diverged from the remote's
 waits until you merge the two yourself. It also catches your branch up about once a minute when
-nothing waits to merge, so new Sessions start from what others pushed. When a follow-up Task fails,
+nothing waits to merge, so new Sessions start from what others pushed. When a follow-up Run fails,
 such as when the provider's usage limit is reached, the merge runs again and gives the Session a
 new one; after three failed follow-ups it waits for you. It refuses to
 move a branch you have checked out, so merge into a branch you are not working on. A conflict is
-never resolved for you: the Session gets a follow-up Task that starts with the merge in its
-checkout and the conflicting files marked, and it merges again once that Task succeeds.
+never resolved for you: the Session gets a follow-up Run that starts with the merge in its
+checkout and the conflicting files marked, and it merges again once that Run succeeds.
 
 ### Check a merge before it lands
 
@@ -247,8 +247,8 @@ then the check there. Your branch moves only to the exact commit that passed. If
 while the check ran, the Session is merged and checked again. Checks of one Workspace run one at a
 time, in order.
 
-When the check fails, nothing moves. The Session gets a follow-up Task that starts with your
-branch merged into its checkout and the end of the check's output in its prompt. Once that Task
+When the check fails, nothing moves. The Session gets a follow-up Run that starts with your
+branch merged into its checkout and the end of the check's output in its prompt. Once that Run
 succeeds, the Session is merged and checked again by itself: the Tag does not close it again. After three such follow-ups in a row, the
 Session gets no fourth: `supertag logs` says the merge waits for a person. Continue the Work
 Session with instructions, and its next delivery starts the count again.
@@ -323,7 +323,7 @@ mascc check every open Session's work against the new branch.
 
 Your [check](#check-a-merge-before-it-lands) can ask mascc too, for example with `mascc prepare
 --task "$$SUPERTAG_SESSION_KEY"`. A check that fails on what mascc finds is an ordinary check
-failure: the Session gets the same follow-up Task, with the end of the check's output, and the
+failure: the Session gets the same follow-up Run, with the end of the check's output, and the
 same limit of three follow-ups in a row applies.
 
 mascc only adds text to what the Tag sees. It cannot allow or deny a tool call or stop a turn:
@@ -341,9 +341,9 @@ needs no clone and stores no credential: the Control Plane grants a credential f
 and the Worklet keeps it only in memory, never in a harness or sandbox. A GitHub App credential is
 narrowed to a token for the one repository, which expires within an hour; an HTTPS token or SSH
 key is handed over as it is. A credential helper runs only on the Control Plane's machine, so a
-Workspace whose read credential is a helper can't run Tasks. A `file://` remote is a path on the
+Workspace whose read credential is a helper can't run Runs. A `file://` remote is a path on the
 Control Plane's machine, so only hosts that share that filesystem can read it. The Worklet that
-ran each Task pushes the Session's changes back the same way, with the push credential, granted
+ran each Run pushes the Session's changes back the same way, with the push credential, granted
 only while it holds the landing. Hosts enrolled with `--work-sessions-of` receive only minted
 GitHub App tokens, never a stored HTTPS token or SSH key, so use a GitHub App Workspace Credential
 for remote Workspaces those hosts run.
@@ -417,30 +417,30 @@ Without `ref`, it follows the server's default branch.
 
 | `land` | What happens |
 | --- | --- |
-| omitted | Each delivered Task updates the Session's branch `supertag/session/HASH` on the server |
+| omitted | Each delivered Run updates the Session's branch `supertag/session/HASH` on the server |
 | `merge` | The Session's branch too, and once the Session's work is reported done it is merged into the target branch with a merge commit, which is pushed |
 | `review` | The Session's branch too, and its draft pull request against `base` is opened or updated (GitHub) |
 
-The Worklet that ran the Task pushes from its own copy of the commits; the Control Plane opens
+The Worklet that ran the Run pushes from its own copy of the commits; the Control Plane opens
 review pull requests. SuperTag pushes only `supertag/session/...` branches and the Workspace's merge target, and
 only fast-forward. A branch someone changed outside SuperTag is never overwritten: its landing is
 held with the reason. Merge commits name the Tag as their author with a SuperTag no-reply address,
-and the person who asked as a co-author. A merge conflict gives the Session a follow-up Task, as
+and the person who asked as a co-author. A merge conflict gives the Session a follow-up Run, as
 for a local Workspace. Validating the content is your server's job: run CI on `supertag/**` and
 on the merge target, and protect your default branch.
 
 `supertag get landings --session-id SESSION` shows where each Session's changes went: `queued`,
-`landed` with the commit, `conflict` with the follow-up Task, or `held` with the reason. A Task
+`landed` with the commit, `conflict` with the follow-up Run, or `held` with the reason. A Run
 succeeds whether or not its changes landed. The Control Plane keeps no copy of a result, so
-landing reads it from the Worklet that ran the Task; while that host is away, the landing
+landing reads it from the Worklet that ran the Run; while that host is away, the landing
 waits and retries once the host reports Ready again.
 
 ### Review changes in GitHub pull requests
 
 With `review`, people review a Session's work as a draft pull request, as they would a
-colleague's. Each delivered Task pushes the Session's branch and then opens the Session's draft
+colleague's. Each delivered Run pushes the Session's branch and then opens the Session's draft
 pull request against `base`, or updates its title and description. One Session has one pull
-request; its title is the Work Session's title, and its description is the latest Task's result.
+request; its title is the Work Session's title, and its description is the latest Run's result.
 
 ```sh
 supertag workspace put app --remote https://github.com/acme/app.git --ref main \
@@ -464,7 +464,7 @@ pull request is merged, the Work Session that opened it closes, provided the
 
 ## Attach data outside the repository
 
-A **Volume** registers a host directory or an S3 bucket and prefix of data. A Task receives it as
+A **Volume** registers a host directory or an S3 bucket and prefix of data. A Run receives it as
 a fresh copy beside its checkout, never as a live mount. Three parties agree on each copy:
 
 1. The operator registers the Volume. An `s3://` source names a credential label, never a secret:
@@ -505,26 +505,26 @@ a fresh copy beside its checkout, never as a live mount. Three parties agree on 
 Each destination sits directly in a mapped `destinationRoot`. `maxBytes` defaults to 1 GiB and may
 be at most 20 GiB. Copies require the Tag's `files:read` action, and a `read-write` copy also needs
 `files:write`. A Tag with copies may not run commands or fetch from the web. Codex, Claude Code,
-Cursor, and OpenCode Tasks take copies. The Control Plane freezes each Volume's revision when it
-accepts the Task; `supertag get workspace-volume datasets` shows the source and revision.
+Cursor, and OpenCode Runs take copies. The Control Plane freezes each Volume's revision when it
+accepts the Run; `supertag get workspace-volume datasets` shows the source and revision.
 
-The Task Attempt's [Worker](../reference/glossary.md#worker), the process that runs it, makes each copy after the checkout and `setup`, so prepared images and
+The Attempt's [Worker](../reference/glossary.md#worker), the process that runs it, makes each copy after the checkout and `setup`, so prepared images and
 snapshots never contain the data. The Volume credential never leaves the Worker's process. A copy is
-refused when it passes its `maxBytes`, when one Task Attempt's copies together pass 20 GiB, or when
-it holds more than 10,000 files, symbolic links, or files with another hard link. A Cursor Task in
+refused when it passes its `maxBytes`, when one Attempt's copies together pass 20 GiB, or when
+it holds more than 10,000 files, symbolic links, or files with another hard link. A Cursor Run in
 a Modal Workspace receives only the files, uploaded to `volumes/<digest>/<name>` inside
 its checkout; the sandbox image needs `python3`.
 
-After a successful Task Attempt, its Worker writes a read-write copy's changed and created
-files back to the Volume, never deletions or links. A failed or cancelled Task Attempt writes
-nothing. `supertag describe task ID` shows what was written: `complete`, `partial`, or `refused`.
+After a successful Attempt, its Worker writes a read-write copy's changed and created
+files back to the Volume, never deletions or links. A failed or cancelled Attempt writes
+nothing. `supertag describe run ID` shows what was written: `complete`, `partial`, or `refused`.
 A Workspace Volume must stay outside artifact storage. See [Worker Host reference](../reference/worker.md#workspace-volumes).
 
 ## Read other repositories
 
 A Tag works in one Workspace, but a change often needs another repository to read: the API a web
 app calls, or shared protocol definitions. Without a monorepo, give the Tag **Workspace
-references**: up to eight other Workspaces it reads. Each Task Attempt gets a read-only copy of
+references**: up to eight other Workspaces it reads. Each Attempt gets a read-only copy of
 each one beside its checkout.
 
 ```sh
@@ -549,20 +549,20 @@ spec:
   Workspace on a git server.
 - A local reference is read at the commit its `ref` names on the Worker Host, or without one at
   the branch its repository has checked out. A remote reference is read at the commit its Session
-  pinned when the Session began, so every Task of a Session reads the same files.
-- The Task's instructions name where each one is: a directory named after its `path`, or its
+  pinned when the Session began, so every Run of a Session reads the same files.
+- The Run's instructions name where each one is: a directory named after its `path`, or its
   Workspace ID. It holds the files only, with no `.git`. It is read-only and never delivered, so
-  the Task changes only its own Workspace.
-- The Tag's Tasks run on Worker Hosts that map every local reference and can read remote
-  Workspaces. `supertag placement explain TASK` names a reference no host offers.
-- One reference holds at most 2 GiB, and one Task Attempt's references 4 GiB together.
+  the Run changes only its own Workspace.
+- The Tag's Runs execute on Worker Hosts that map every local reference and can read remote
+  Workspaces. `supertag placement explain RUN` names a reference no host offers.
+- One reference holds at most 2 GiB, and one Attempt's references 4 GiB together.
 - Only an operator adds or changes a Tag's references. A remote Workspace stays until no Tag
   references it.
 
 ## Select repository Skills and MCP servers
 
 A Context Set can select **Skills**, reusable instruction packages, including the repository's
-own: those in `.claude/skills` and `.agents/skills` at the commit the Task starts from. A Context
+own: those in `.claude/skills` and `.agents/skills` at the commit the Run starts from. A Context
 Set item with `reference: "*"` loads every Skill the host has; see
 [Skills](../reference/context-resolution.md#skills). A Workspace's own `.mcp.json` servers run
 only when the Tag lists them:
@@ -572,11 +572,11 @@ supertag tag put builder --instructions "Implement bounded changes with tests." 
   --workspace app --workspace-base COMMIT --workspace-mcp docs-search
 ```
 
-The Worker reads `.mcp.json` from the Task's base commit, not from a Task's changes.
+The Worker reads `.mcp.json` from the Run's base commit, not from a Run's changes.
 
 ## Run in Modal sandboxes
 
-A host can keep Cursor and Claude Code Tasks' checkouts in a Modal sandbox while the
+A host can keep Cursor and Claude Code Runs' checkouts in a Modal sandbox while the
 harness stays on the host. A repository's `.devcontainer` settings choose the sandbox's image and setup. See
 [Run a harness in a sandbox](workers.md#run-a-harness-in-a-sandbox).
 
@@ -590,9 +590,9 @@ gets at most two replacements; after a third stop, the turn fails.
 | What | Where |
 | --- | --- |
 | Your checkout | Untouched. Deliveries arrive only as `supertag/session/...` branches |
-| Task checkouts | The Worker Host's state directory, one per Task Attempt |
-| Workspace references | The Worker Host's state directory, read-only, one copy per Task Attempt, removed when it ends |
-| Deliveries | Bundles and patches, kept on the Worker Host that ran the Task. The Control Plane relays none of them |
+| Run checkouts | The Worker Host's state directory, one per Attempt |
+| Workspace references | The Worker Host's state directory, read-only, one copy per Attempt, removed when it ends |
+| Deliveries | Bundles and patches, kept on the Worker Host that ran the Run. The Control Plane relays none of them |
 | Landed changes | A remote Workspace's server, on `supertag/session/...` branches and the merge target |
 | Workspace Credentials | The credential vault of the machine that runs the Control Plane. A Worklet holds one only in memory, for a read the Control Plane granted; never in a harness or sandbox |
 | Captured artifacts | The Worker Host that captured them; see [Artifacts](../reference/artifacts.md) |
@@ -601,16 +601,16 @@ gets at most two replacements; after a third stop, the turn fails.
 
 - A local Workspace follows a branch only as far as each host's checkout: SuperTag never fetches,
   so update the checkout, or put a newer `baseCommit`, to move new Sessions forward.
-- The Worklet's own Git commands ignore repository hooks, filters, and configuration, and a Task
+- The Worklet's own Git commands ignore repository hooks, filters, and configuration, and an
   Attempt fails when the repository's Git configuration changes while it runs.
 - Workspace Volumes arrive as copies only; a Tag with copies may not run commands or fetch from
   the web.
-- A Task reads its Workspace references but cannot change them: one Task delivers to one
-  repository. Tasks with references do not run in a Modal sandbox or a command sandbox yet.
+- A Run reads its Workspace references but cannot change them: one Run delivers to one
+  repository. Runs with references do not run in a Modal sandbox or a command sandbox yet.
 - Git LFS is refused with a clear error: keep large files in a Volume.
-- A submodule is an empty directory in a Task's checkout, and no delivery changes the commit it
-  pins. `setup` cannot fill one: the Task's checkout starts with it empty again.
-- A Task in a Modal sandbox needs a repository with its whole history and no submodules.
+- A submodule is an empty directory in a Run's checkout, and no delivery changes the commit it
+  pins. `setup` cannot fill one: the Run's checkout starts with it empty again.
+- A Run in a Modal sandbox needs a repository with its whole history and no submodules.
   So does a remote Workspace's git server, for the history.
 - `merge` lands only a Work Session, when its work is reported done; a conversation's own Session
   never merges, so use `branch` for it.

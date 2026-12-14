@@ -387,7 +387,7 @@ fn process_exists(pid: i32) -> bool {
 }
 
 /// Drops the database if the case's future is dropped before it finishes (a Tokio timeout or a
-/// cancelled task), which skips the cleanup after the body.
+/// cancelled run), which skips the cleanup after the body.
 struct DatabaseGuard {
     options: PgConnectOptions,
     name: Option<String>,

@@ -21,21 +21,21 @@ const QUOTED: &str = "72f9c1e";
 
 async fn start(store: &Store, host: &HostAuthority, expected: &str) -> InspectAttemptRequest {
     let assignment = store
-        .claim_task_with_workspaces(host, &Uuid::new_v4().to_string(), &["repo".into()])
+        .claim_run_with_workspaces(host, &Uuid::new_v4().to_string(), &["repo".into()])
         .await
         .unwrap()
-        .expect("expected Task");
-    assert_eq!(assignment.task.unwrap().task_id, expected);
+        .expect("expected Run");
+    assert_eq!(assignment.run.unwrap().run_id, expected);
     let attempt = InspectAttemptRequest {
-        task_id: expected.into(),
+        run_id: expected.into(),
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     };
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -70,7 +70,7 @@ async fn deliver(
             delivery_id: format!(
                 "{:x}",
                 Sha256::digest(
-                    serde_json::to_vec(&(&attempt.task_id, &attempt.attempt_id)).unwrap()
+                    serde_json::to_vec(&(&attempt.run_id, &attempt.attempt_id)).unwrap()
                 )
             ),
             base_commit: BASE.into(),
@@ -94,10 +94,10 @@ async fn deliver(
         .await
         .unwrap();
     store
-        .finish_task(
+        .finish_run(
             host,
-            &FinishTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &FinishRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
                 succeeded: true,
@@ -152,7 +152,7 @@ async fn contract(url: &str) {
     let project_branch = session_branch("owner", &project.session_id);
 
     // The Project's first turn delivers; it is told its branch before it reports.
-    let first = start(&store, &host, &project.starting_task_id).await;
+    let first = start(&store, &host, &project.starting_run_id).await;
     let told = portfolio(&store, &host, &first).await;
     assert!(
         told.contains(&format!(
@@ -174,16 +174,16 @@ async fn contract(url: &str) {
     // Its next turn continues from the delivered commit and sees it as its own.
     let wake: String = {
         let mut database = sqlx::AnyConnection::connect(url).await.unwrap();
-        let task = sqlx::query_scalar(
-            "SELECT task_id FROM supertag_v2_tasks WHERE session_id=$1 AND task_id<>$2 AND state=1",
+        let run = sqlx::query_scalar(
+            "SELECT run_id FROM supertag_v2_runs WHERE session_id=$1 AND run_id<>$2 AND state=1",
         )
         .bind(&project.session_id)
-        .bind(&project.starting_task_id)
+        .bind(&project.starting_run_id)
         .fetch_one(&mut database)
         .await
         .unwrap();
         database.close().await.unwrap();
-        task
+        run
     };
     let second = start(&store, &host, &wake).await;
     assert_eq!(
@@ -227,9 +227,9 @@ async fn contract(url: &str) {
     // A later, unrelated Session starts from the Workspace's ref, not the Project's branch, and
     // sees the delivered work, its branch and its state.
     let chat = store
-        .submit_task(
+        .submit_run(
             OPERATOR,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 tag_id: "owner".into(),
                 session_id: "chat".into(),
                 operation_id: Uuid::new_v4().to_string(),
@@ -239,7 +239,7 @@ async fn contract(url: &str) {
         )
         .await
         .unwrap();
-    let later = start(&store, &host, &chat.task_id).await;
+    let later = start(&store, &host, &chat.run_id).await;
     assert!(
         store
             .get_workspace_continuation(&host, &later)
@@ -288,9 +288,9 @@ async fn contract(url: &str) {
 
     // A Session whose deliveries changed nothing is not listed as delivered work.
     let next = store
-        .submit_task(
+        .submit_run(
             OPERATOR,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 tag_id: "owner".into(),
                 session_id: "chat".into(),
                 operation_id: Uuid::new_v4().to_string(),
@@ -300,7 +300,7 @@ async fn contract(url: &str) {
         )
         .await
         .unwrap();
-    let after = start(&store, &host, &next.task_id).await;
+    let after = start(&store, &host, &next.run_id).await;
     let listed = portfolio(&store, &host, &after).await;
     assert!(!listed.contains("- Session chat"), "{listed}");
 
@@ -327,7 +327,7 @@ async fn contract(url: &str) {
         ProjectSignal::Progress,
     )
     .await;
-    let child = start(&store, &host, &work.latest_task_id).await;
+    let child = start(&store, &host, &work.latest_run_id).await;
     let caps = store
         .attempt_capabilities(&AttemptAccess::new(&host, &child))
         .await

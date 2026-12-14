@@ -32,9 +32,9 @@ use sha2::Sha256;
 use supertag_protocol::{
     HOST_GENERATION_HEADER, authenticated_request,
     v2::{
-        AttemptDecision, CancelTaskRequest, ClaimConnectorRequest, ClaimReplyRequest,
-        GetTaskRequest, InspectAttemptRequest, ListEventsRequest, PutTagRequest, ReplyState,
-        ResolveAttemptRequest, SettleReplyRequest, SubmitTaskRequest, Task, TaskEvent, TaskState,
+        AttemptDecision, CancelRunRequest, ClaimConnectorRequest, ClaimReplyRequest, GetRunRequest,
+        InspectAttemptRequest, ListEventsRequest, PutTagRequest, ReplyState, ResolveAttemptRequest,
+        Run, RunEvent, RunState, SettleReplyRequest, SubmitRunRequest,
         connector_client::ConnectorClient, operator_client::OperatorClient,
         worker_host_client::WorkerHostClient,
     },
@@ -366,21 +366,21 @@ fn worker(
     Process::spawn(command, directory, "worklet", false)
 }
 
-async fn task(
+async fn run(
     client: &mut OperatorClient<ProtocolChannel>,
     credentials: &Credentials,
     id: &str,
-) -> Result<Task> {
-    let mut task = client
-        .get_task(credentials.request(GetTaskRequest { task_id: id.into() })?)
+) -> Result<Run> {
+    let mut run = client
+        .get_run(credentials.request(GetRunRequest { run_id: id.into() })?)
         .await?
         .into_inner();
-    // Only GetTask computes the execution report; these cases compare Tasks other calls return.
-    task.execution_report = None;
+    // Only GetRun computes the execution report; these cases compare Runs other calls return.
+    run.execution_report = None;
     // Nor when it and its Attempts ran.
-    (task.claimed_at_ms, task.started_at_ms, task.finished_at_ms) = (None, None, None);
-    task.attempts.clear();
-    Ok(task)
+    (run.claimed_at_ms, run.started_at_ms, run.finished_at_ms) = (None, None, None);
+    run.attempts.clear();
+    Ok(run)
 }
 
 async fn events(
@@ -388,10 +388,10 @@ async fn events(
     credentials: &Credentials,
     id: &str,
     after: u64,
-) -> Result<Vec<TaskEvent>> {
+) -> Result<Vec<RunEvent>> {
     Ok(client
         .list_events(credentials.request(ListEventsRequest {
-            task_id: id.into(),
+            run_id: id.into(),
             after_sequence: after,
             limit: 100,
         })?)
@@ -404,11 +404,11 @@ async fn wait_for_state(
     client: &mut OperatorClient<ProtocolChannel>,
     credentials: &Credentials,
     id: &str,
-    expected: TaskState,
-) -> Result<Task> {
+    expected: RunState,
+) -> Result<Run> {
     let deadline = Instant::now() + WAIT;
     loop {
-        let observed = task(client, credentials, id).await?;
+        let observed = run(client, credentials, id).await?;
         if observed.state() == expected {
             return Ok(observed);
         }
@@ -445,7 +445,7 @@ async fn exercise_split_runtime(database: &str, directory: &Path) -> Result<()> 
         credentials.command(),
         directory,
         &[
-            "task",
+            "run",
             "submit",
             "--gateway",
             &services.endpoint,
@@ -459,13 +459,13 @@ async fn exercise_split_runtime(database: &str, directory: &Path) -> Result<()> 
         ],
     )
     .await?;
-    let id = submitted["task_id"]
+    let id = submitted["run_id"]
         .as_str()
-        .context("submit CLI did not return a Task identity")?
+        .context("submit CLI did not return a Run identity")?
         .to_owned();
     let mut client = services.client().await?;
-    let accepted = task(&mut client, &credentials, &id).await?;
-    assert_eq!(accepted.state(), TaskState::Queued);
+    let accepted = run(&mut client, &credentials, &id).await?;
+    assert_eq!(accepted.state(), RunState::Queued);
     assert_eq!(accepted.tag_revision, 1);
     assert_eq!(accepted.instructions, "Review carefully");
     assert_eq!(accepted.allowed_actions, ["files:read"]);
@@ -493,7 +493,7 @@ async fn exercise_split_runtime(database: &str, directory: &Path) -> Result<()> 
         .await?
         .into_inner();
     assert_eq!(edited.revision, 2);
-    let submit = SubmitTaskRequest {
+    let submit = SubmitRunRequest {
         output_policy: None,
         execution_limits: None,
         tag_id: "engineer".into(),
@@ -503,7 +503,7 @@ async fn exercise_split_runtime(database: &str, directory: &Path) -> Result<()> 
         input_artifacts: vec![],
     };
     let retried = client
-        .submit_task(credentials.request(submit.clone())?)
+        .submit_run(credentials.request(submit.clone())?)
         .await?
         .into_inner();
     assert_eq!(
@@ -511,7 +511,7 @@ async fn exercise_split_runtime(database: &str, directory: &Path) -> Result<()> 
         "a retry must recover accepted policy, even after a Tag edit"
     );
     let conflict = client
-        .submit_task(credentials.request(SubmitTaskRequest {
+        .submit_run(credentials.request(SubmitRunRequest {
             prompt: "different intent".into(),
             ..submit.clone()
         })?)
@@ -520,7 +520,7 @@ async fn exercise_split_runtime(database: &str, directory: &Path) -> Result<()> 
     assert_eq!(conflict.code(), Code::AlreadyExists);
 
     let mut host = worker(&services, directory, &credentials, false)?;
-    let completed = wait_for_state(&mut client, &credentials, &id, TaskState::Succeeded).await?;
+    let completed = wait_for_state(&mut client, &credentials, &id, RunState::Succeeded).await?;
     host.successful_exit().await?;
     assert_eq!(
         completed.result.as_deref(),
@@ -543,10 +543,10 @@ async fn exercise_split_runtime(database: &str, directory: &Path) -> Result<()> 
     services.crash()?;
     services = Services::start(database, directory, &credentials).await?;
     client = services.client().await?;
-    assert_eq!(task(&mut client, &credentials, &id).await?, completed);
+    assert_eq!(run(&mut client, &credentials, &id).await?, completed);
     assert_eq!(
         client
-            .submit_task(credentials.request(submit)?)
+            .submit_run(credentials.request(submit)?)
             .await?
             .into_inner(),
         completed
@@ -565,7 +565,7 @@ async fn exercise_split_runtime(database: &str, directory: &Path) -> Result<()> 
     );
 
     let cancel = client
-        .submit_task(credentials.request(SubmitTaskRequest {
+        .submit_run(credentials.request(SubmitRunRequest {
             output_policy: None,
             execution_limits: None,
             tag_id: "engineer".into(),
@@ -579,15 +579,9 @@ async fn exercise_split_runtime(database: &str, directory: &Path) -> Result<()> 
     assert_eq!(cancel.tag_revision, 2);
     assert_eq!(cancel.allowed_actions, ["files:write"]);
     let mut cancel_host = worker(&services, directory, &credentials, true)?;
-    wait_for_state(
-        &mut client,
-        &credentials,
-        &cancel.task_id,
-        TaskState::Running,
-    )
-    .await?;
+    wait_for_state(&mut client, &credentials, &cancel.run_id, RunState::Running).await?;
     let deadline = Instant::now() + WAIT;
-    while events(&mut client, &credentials, &cancel.task_id, 0)
+    while events(&mut client, &credentials, &cancel.run_id, 0)
         .await?
         .is_empty()
     {
@@ -603,8 +597,8 @@ async fn exercise_split_runtime(database: &str, directory: &Path) -> Result<()> 
         "the waiting fixture must still be running"
     );
     client
-        .cancel_task(credentials.request(CancelTaskRequest {
-            task_id: cancel.task_id.clone(),
+        .cancel_run(credentials.request(CancelRunRequest {
+            run_id: cancel.run_id.clone(),
         })?)
         .await?;
     cancel_host.successful_exit().await?;
@@ -614,10 +608,10 @@ async fn exercise_split_runtime(database: &str, directory: &Path) -> Result<()> 
             "cancelled adapter {pid} was not reaped"
         );
     }
-    let cancelled = task(&mut client, &credentials, &cancel.task_id).await?;
-    assert_eq!(cancelled.state(), TaskState::Cancelled);
+    let cancelled = run(&mut client, &credentials, &cancel.run_id).await?;
+    assert_eq!(cancelled.state(), RunState::Cancelled);
     assert!(cancelled.result.is_none());
-    let cancelled_events = events(&mut client, &credentials, &cancel.task_id, 0).await?;
+    let cancelled_events = events(&mut client, &credentials, &cancel.run_id, 0).await?;
     assert_eq!(
         cancelled_events.len(),
         1,
@@ -633,7 +627,7 @@ database_tests! {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     killed_local_supervisor_stops_services_and_refuses_stale_endpoint;
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    local_shutdown_replays_finish_before_next_session_task_without_rerunning_adapter;
+    local_shutdown_replays_finish_before_next_session_run_without_rerunning_adapter;
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     local_up_runs_work_and_reaps_its_services;
     #[tokio::test]
@@ -641,7 +635,7 @@ database_tests! {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     killed_worker_host_stops_adapter_and_restart_reclaims_without_rerunning;
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    attempt_time_limit_stops_the_adapter_and_fails_the_task;
+    attempt_time_limit_stops_the_adapter_and_fails_the_run;
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     signed_slack_event_and_reply_receipt_survive_gateway_restart_without_resending;
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -859,7 +853,7 @@ impl Drop for DescendantCleanup {
     }
 }
 
-async fn attempt_time_limit_stops_the_adapter_and_fails_the_task(database: String) -> Result<()> {
+async fn attempt_time_limit_stops_the_adapter_and_fails_the_run(database: String) -> Result<()> {
     let directory = TempDir::new()?;
     let credentials = Credentials::new();
     let services = Services::start(&database, directory.path(), &credentials).await?;
@@ -886,7 +880,7 @@ async fn attempt_time_limit_stops_the_adapter_and_fails_the_task(database: Strin
         })?)
         .await?;
     let accepted = client
-        .submit_task(credentials.request(SubmitTaskRequest {
+        .submit_run(credentials.request(SubmitRunRequest {
             output_policy: None,
             execution_limits: None,
             tag_id: "engineer".into(),
@@ -917,8 +911,8 @@ async fn attempt_time_limit_stops_the_adapter_and_fails_the_task(database: Strin
     let started = Instant::now();
     let mut host = Process::spawn(command, directory.path(), "time-limited-host", false)?;
     assert!(host.exited().await?.success(), "{}", host.logs());
-    let failed = task(&mut client, &credentials, &accepted.task_id).await?;
-    assert_eq!(failed.state(), TaskState::Failed);
+    let failed = run(&mut client, &credentials, &accepted.run_id).await?;
+    assert_eq!(failed.state(), RunState::Failed);
     assert_eq!(
         failed.result.as_deref(),
         Some("Harness execution timed out")
@@ -954,7 +948,7 @@ async fn killed_worker_host_stops_adapter_and_restart_reclaims_without_rerunning
             tag_id: "engineer".into(),
             instructions: "Require explicit recovery".into(),
             execution: None,
-            // Commands that may have run outside a sandbox keep the reclaimed Task from being
+            // Commands that may have run outside a sandbox keep the reclaimed Run from being
             // run again (redelivery_contract.rs covers the rule).
             allowed_actions: vec!["files:read".into(), "commands:execute".into()],
             memory: None,
@@ -965,7 +959,7 @@ async fn killed_worker_host_stops_adapter_and_restart_reclaims_without_rerunning
         })?)
         .await?;
     let accepted = client
-        .submit_task(credentials.request(SubmitTaskRequest {
+        .submit_run(credentials.request(SubmitRunRequest {
             output_policy: None,
             execution_limits: None,
             tag_id: "engineer".into(),
@@ -994,13 +988,13 @@ async fn killed_worker_host_stops_adapter_and_restart_reclaims_without_rerunning
     let running = wait_for_state(
         &mut client,
         &credentials,
-        &accepted.task_id,
-        TaskState::Running,
+        &accepted.run_id,
+        RunState::Running,
     )
     .await?;
     let deadline = Instant::now() + WAIT;
     let recorded = loop {
-        let recorded = events(&mut client, &credentials, &accepted.task_id, 0).await?;
+        let recorded = events(&mut client, &credentials, &accepted.run_id, 0).await?;
         if !recorded.is_empty() {
             break recorded;
         }
@@ -1029,7 +1023,7 @@ async fn killed_worker_host_stops_adapter_and_restart_reclaims_without_rerunning
     let journal = std::fs::read(&journal_path)?;
     let entry: Value = serde_json::from_slice(&journal)?;
     assert_eq!(entry["stage"], "executing");
-    assert_eq!(entry["task_id"], accepted.task_id);
+    assert_eq!(entry["run_id"], accepted.run_id);
     assert_eq!(host.crash()?.signal(), Some(libc::SIGKILL));
     cleanup.wait_and_disarm().await?;
     assert!(
@@ -1043,7 +1037,7 @@ async fn killed_worker_host_stops_adapter_and_restart_reclaims_without_rerunning
     );
 
     let queued = client
-        .submit_task(credentials.request(SubmitTaskRequest {
+        .submit_run(credentials.request(SubmitRunRequest {
             output_policy: None,
             execution_limits: None,
             tag_id: "engineer".into(),
@@ -1080,12 +1074,12 @@ async fn killed_worker_host_stops_adapter_and_restart_reclaims_without_rerunning
     );
     assert_eq!(std::fs::read(&journal_path)?, journal);
     assert_eq!(
-        task(&mut client, &credentials, &accepted.task_id).await?,
+        run(&mut client, &credentials, &accepted.run_id).await?,
         running,
         "an unproven restart must not invent an outcome"
     );
 
-    // With every recorded process group gone, the restarted host reclaims the Attempt. Its Task
+    // With every recorded process group gone, the restarted host reclaims the Attempt. Its Run
     // may have run commands outside a sandbox, so it fails with an unknown outcome, is never
     // rerun, and the host claims new work.
     std::fs::remove_file(&pending)?;
@@ -1099,8 +1093,8 @@ async fn killed_worker_host_stops_adapter_and_restart_reclaims_without_rerunning
     let reclaimed = wait_for_state(
         &mut client,
         &credentials,
-        &accepted.task_id,
-        TaskState::Failed,
+        &accepted.run_id,
+        RunState::Failed,
     )
     .await?;
     assert!(
@@ -1113,25 +1107,19 @@ async fn killed_worker_host_stops_adapter_and_restart_reclaims_without_rerunning
     );
     assert_eq!(reclaimed.attempt_id, running.attempt_id);
     assert_eq!(
-        events(&mut client, &credentials, &accepted.task_id, 0).await?,
+        events(&mut client, &credentials, &accepted.run_id, 0).await?,
         recorded
     );
-    wait_for_state(
-        &mut client,
-        &credentials,
-        &queued.task_id,
-        TaskState::Running,
-    )
-    .await?;
+    wait_for_state(&mut client, &credentials, &queued.run_id, RunState::Running).await?;
     let deadline = Instant::now() + WAIT;
     while std::fs::read_to_string(&launches)?.lines().count() < 2 {
-        ensure!(Instant::now() < deadline, "the queued Task never launched");
+        ensure!(Instant::now() < deadline, "the queued Run never launched");
         sleep(Duration::from_millis(10)).await;
     }
     assert_eq!(
         std::fs::read_to_string(&launches)?.lines().count(),
         2,
-        "only the queued Task launches an adapter after the restart"
+        "only the queued Run launches an adapter after the restart"
     );
     let mut cleanup = DescendantCleanup(self::descendants(restarted.child.id())?);
     restarted.crash()?;
@@ -1174,7 +1162,7 @@ async fn killed_local_supervisor_stops_services_and_refuses_stale_endpoint(
     std::fs::write(&endpoint, format!("http://{}\n", stale.local_addr()?))?;
     let mut command = local_command();
     command
-        .args(["get", "task"])
+        .args(["get", "run"])
         .arg("--state-directory")
         .arg(&state)
         .arg("untrusted-stale-endpoint");
@@ -1238,7 +1226,7 @@ async fn killed_local_supervisor_stops_services_and_refuses_stale_endpoint(
     Ok(())
 }
 
-async fn local_shutdown_replays_finish_before_next_session_task_without_rerunning_adapter(
+async fn local_shutdown_replays_finish_before_next_session_run_without_rerunning_adapter(
     database: String,
 ) -> Result<()> {
     let directory = TempDir::new()?;
@@ -1269,7 +1257,7 @@ async fn local_shutdown_replays_finish_before_next_session_task_without_rerunnin
         })?)
         .await?;
     let first = client
-        .submit_task(credentials.request(SubmitTaskRequest {
+        .submit_run(credentials.request(SubmitRunRequest {
             output_policy: None,
             execution_limits: None,
             tag_id: "engineer".into(),
@@ -1280,16 +1268,10 @@ async fn local_shutdown_replays_finish_before_next_session_task_without_rerunnin
         })?)
         .await?
         .into_inner();
-    wait_for_state(
-        &mut client,
-        &credentials,
-        &first.task_id,
-        TaskState::Running,
-    )
-    .await?;
+    wait_for_state(&mut client, &credentials, &first.run_id, RunState::Running).await?;
     let deadline = Instant::now() + WAIT;
     let before = loop {
-        let recorded = events(&mut client, &credentials, &first.task_id, 0).await?;
+        let recorded = events(&mut client, &credentials, &first.run_id, 0).await?;
         if !recorded.is_empty() {
             break recorded;
         }
@@ -1301,9 +1283,9 @@ async fn local_shutdown_replays_finish_before_next_session_task_without_rerunnin
     };
     assert_eq!(before.len(), 1);
     assert_eq!(std::fs::read_to_string(&launches)?.lines().count(), 1);
-    let running = task(&mut client, &credentials, &first.task_id).await?;
+    let running = run(&mut client, &credentials, &first.run_id).await?;
     let next = client
-        .submit_task(credentials.request(SubmitTaskRequest {
+        .submit_run(credentials.request(SubmitRunRequest {
             output_policy: None,
             execution_limits: None,
             tag_id: "engineer".into(),
@@ -1314,7 +1296,7 @@ async fn local_shutdown_replays_finish_before_next_session_task_without_rerunnin
         })?)
         .await?
         .into_inner();
-    assert_eq!(next.state(), TaskState::Queued);
+    assert_eq!(next.state(), RunState::Queued);
 
     // The Control Plane, the Gateway clients connect to, and the Worker Host.
     let children = direct_children(supervisor.child.id())?;
@@ -1341,7 +1323,7 @@ async fn local_shutdown_replays_finish_before_next_session_task_without_rerunnin
         journal["stage"], "finish",
         "shutdown must durably record the stopped execution"
     );
-    assert_eq!(journal["task_id"], first.task_id);
+    assert_eq!(journal["run_id"], first.run_id);
     assert_eq!(
         journal["attempt_id"].as_str(),
         running.attempt_id.as_deref()
@@ -1350,30 +1332,24 @@ async fn local_shutdown_replays_finish_before_next_session_task_without_rerunnin
 
     let (mut restarted, mut client) =
         local_up(&database, directory.path(), &state, &adapter, false).await?;
-    let failed =
-        wait_for_state(&mut client, &credentials, &first.task_id, TaskState::Failed).await?;
+    let failed = wait_for_state(&mut client, &credentials, &first.run_id, RunState::Failed).await?;
     assert_eq!(failed.attempt_id, running.attempt_id);
     assert_eq!(
         failed.result.as_deref(),
         Some("Harness execution was interrupted")
     );
-    let completed = wait_for_state(
-        &mut client,
-        &credentials,
-        &next.task_id,
-        TaskState::Succeeded,
-    )
-    .await?;
+    let completed =
+        wait_for_state(&mut client, &credentials, &next.run_id, RunState::Succeeded).await?;
     assert_eq!(
         completed.result.as_deref(),
         Some("Resume safely: continue after shutdown [files:read]")
     );
     assert_eq!(
-        events(&mut client, &credentials, &first.task_id, 0).await?,
+        events(&mut client, &credentials, &first.run_id, 0).await?,
         before
     );
     assert_eq!(
-        events(&mut client, &credentials, &next.task_id, 0)
+        events(&mut client, &credentials, &next.run_id, 0)
             .await?
             .len(),
         2
@@ -1381,7 +1357,7 @@ async fn local_shutdown_replays_finish_before_next_session_task_without_rerunnin
     assert_eq!(
         std::fs::read_to_string(&launches)?.lines().count(),
         2,
-        "restart must run only the next Task, not replay the interrupted adapter"
+        "restart must run only the next Run, not replay the interrupted adapter"
     );
     let children = direct_children(restarted.child.id())?;
     restarted.terminate()?;
@@ -1439,7 +1415,7 @@ async fn local_up_runs_work_and_reaps_its_services(database: String) -> Result<(
         local_command(),
         directory.path(),
         &[
-            "task",
+            "run",
             "submit",
             "--state-directory",
             state_arg,
@@ -1453,18 +1429,18 @@ async fn local_up_runs_work_and_reaps_its_services(database: String) -> Result<(
         ],
     )
     .await?;
-    let id = submitted["task_id"]
+    let id = submitted["run_id"]
         .as_str()
-        .context("submit did not return Task identity")?;
+        .context("submit did not return Run identity")?;
     let deadline = Instant::now() + WAIT;
     loop {
         let observed = cli(
             local_command(),
             directory.path(),
-            &["get", "task", "--state-directory", state_arg, id],
+            &["get", "run", "--state-directory", state_arg, id],
         )
         .await?;
-        if observed["state"] == "TASK_STATE_SUCCEEDED" {
+        if observed["state"] == "RUN_STATE_SUCCEEDED" {
             assert_eq!(
                 observed["result"],
                 "Check local startup: inspect local repository [files:read]"
@@ -1473,7 +1449,7 @@ async fn local_up_runs_work_and_reaps_its_services(database: String) -> Result<(
         }
         ensure!(
             Instant::now() < deadline,
-            "local Task did not complete: {observed}"
+            "local Run did not complete: {observed}"
         );
         sleep(Duration::from_millis(10)).await;
     }
@@ -1865,7 +1841,7 @@ async fn signed_slack_event_and_reply_receipt_survive_gateway_restart_without_re
     // A redelivery with different content can never succeed, so the Gateway acknowledges it
     // (and logs it) rather than letting Slack retry. That it is told apart from the first
     // event proves the first acknowledgement followed durable admission; the exact private
-    // replay below still returns the original Task.
+    // replay below still returns the original Run.
     assert_eq!(
         signed_slack_event(&http, "different intent").await?,
         reqwest::StatusCode::OK
@@ -1886,9 +1862,9 @@ async fn signed_slack_event_and_reply_receipt_survive_gateway_restart_without_re
         .accept_slack_event(connector_request(&credentials, accepted_input.clone())?)
         .await?
         .into_inner()
-        .task
+        .run
         .context("signed Slack event was not accepted")?;
-    assert_eq!(accepted.state(), TaskState::Queued);
+    assert_eq!(accepted.state(), RunState::Queued);
     assert_eq!(accepted.allowed_actions, ["files:read"]);
     assert_eq!(
         accepted
@@ -1899,7 +1875,7 @@ async fn signed_slack_event_and_reply_receipt_survive_gateway_restart_without_re
             .location_id,
         location.location_id
     );
-    // The acknowledgement is posted once for the admitted Task, then replaced in place.
+    // The acknowledgement is posted once for the admitted Run, then replaced in place.
     mock.wait_for_requests(1).await?;
     {
         let requests = mock.requests.lock().await;
@@ -1923,8 +1899,8 @@ async fn signed_slack_event_and_reply_receipt_survive_gateway_restart_without_re
     let completed = wait_for_state(
         &mut operator,
         &credentials,
-        &accepted.task_id,
-        TaskState::Succeeded,
+        &accepted.run_id,
+        RunState::Succeeded,
     )
     .await?;
     host.successful_exit().await?;
@@ -2012,8 +1988,8 @@ async fn signed_slack_event_and_reply_receipt_survive_gateway_restart_without_re
         .accept_slack_event(connector_request(&credentials, accepted_input)?)
         .await?
         .into_inner()
-        .task
-        .context("signed Slack replay lost its accepted Task")?;
+        .run
+        .context("signed Slack replay lost its accepted Run")?;
     assert_eq!(replayed, completed);
     // A replay of the recorded settlement must agree with the stored outcome;
     // settling as failed or uncertain during restart would conflict here.
@@ -2037,7 +2013,7 @@ async fn signed_slack_event_and_reply_receipt_survive_gateway_restart_without_re
         .into_inner();
     assert_eq!(delivered.state(), ReplyState::Delivered);
     assert_eq!(delivered.provider_receipt.as_deref(), Some(SLACK_RECEIPT));
-    assert_eq!(delivered.task_id, completed.task_id);
+    assert_eq!(delivered.run_id, completed.run_id);
     // Claim as the Gateway's own stable owner identity: only the owner may claim.
     let owner = std::fs::read_to_string(
         journal
@@ -2077,7 +2053,7 @@ async fn signed_slack_event_and_reply_receipt_survive_gateway_restart_without_re
     );
     let mut operator = services.client().await?;
     assert_eq!(
-        events(&mut operator, &credentials, &accepted.task_id, 0)
+        events(&mut operator, &credentials, &accepted.run_id, 0)
             .await?
             .len(),
         2
@@ -2471,17 +2447,17 @@ async fn native_codex_records_usage_and_restores_session_after_services_restart(
         ],
     )
     .await?;
-    let task_id = project["starting_task_id"]
+    let run_id = project["starting_run_id"]
         .as_str()
-        .context("missing starting Task")?;
+        .context("missing starting Run")?;
     let deadline = Instant::now() + WAIT;
     let settled = loop {
-        let observed = task(&mut operator, &credentials, task_id).await?;
-        if observed.state() == TaskState::Succeeded {
+        let observed = run(&mut operator, &credentials, run_id).await?;
+        if observed.state() == RunState::Succeeded {
             break observed;
         }
         ensure!(
-            observed.state() != TaskState::Failed,
+            observed.state() != RunState::Failed,
             "native Codex fixture failed: {:?}",
             observed.result
         );
@@ -2504,17 +2480,17 @@ async fn native_codex_records_usage_and_restores_session_after_services_restart(
         ],
     )
     .await?;
-    assert_eq!(stored["starting_task_id"].as_str(), Some(task_id));
+    assert_eq!(stored["starting_run_id"].as_str(), Some(run_id));
     assert_eq!(stored["status"], "PROJECT_STATUS_WORKING");
     let usage = cli(
         local_command(),
         directory.path(),
         &[
-            "task",
+            "run",
             "usage",
             "--state-directory",
             local,
-            task_id,
+            run_id,
             settled.attempt_id.as_deref().context("missing Attempt")?,
         ],
     )
@@ -2562,7 +2538,7 @@ async fn native_codex_records_usage_and_restores_session_after_services_restart(
         .as_str()
         .context("missing Session ID")?;
     let resume = |operation_id: &str| {
-        credentials.request(SubmitTaskRequest {
+        credentials.request(SubmitRunRequest {
             output_policy: None,
             execution_limits: None,
             tag_id: "native-engineer".into(),
@@ -2578,31 +2554,31 @@ async fn native_codex_records_usage_and_restores_session_after_services_restart(
     corrupted[0] ^= 1;
     std::fs::write(archive, corrupted)?;
     let fresh = operator
-        .submit_task(resume("resume-corrupt")?)
+        .submit_run(resume("resume-corrupt")?)
         .await?
         .into_inner();
     let fresh = wait_for_state(
         &mut operator,
         &credentials,
-        &fresh.task_id,
-        TaskState::Succeeded,
+        &fresh.run_id,
+        RunState::Succeeded,
     )
     .await?;
     assert_eq!(fresh.result.as_deref(), Some("Native adapter verified"));
     let next = operator
-        .submit_task(resume("resume-clean")?)
+        .submit_run(resume("resume-clean")?)
         .await?
         .into_inner();
     let next = wait_for_state(
         &mut operator,
         &credentials,
-        &next.task_id,
-        TaskState::Succeeded,
+        &next.run_id,
+        RunState::Succeeded,
     )
     .await?;
     assert_eq!(next.result.as_deref(), Some("Native adapter resumed"));
     let running = operator
-        .submit_task(credentials.request(SubmitTaskRequest {
+        .submit_run(credentials.request(SubmitRunRequest {
             output_policy: None,
             execution_limits: None,
             tag_id: "native-engineer".into(),
@@ -2616,13 +2592,13 @@ async fn native_codex_records_usage_and_restores_session_after_services_restart(
     wait_for_state(
         &mut operator,
         &credentials,
-        &running.task_id,
-        TaskState::Running,
+        &running.run_id,
+        RunState::Running,
     )
     .await?;
     let input = inputs
         .queue_input(credentials.request(QueueInputRequest {
-            task_id: running.task_id.clone(),
+            run_id: running.run_id.clone(),
             operation_id: "native-live-input".into(),
             text: "Use the live correction".into(),
         })?)
@@ -2631,8 +2607,8 @@ async fn native_codex_records_usage_and_restores_session_after_services_restart(
     let steered = wait_for_state(
         &mut operator,
         &credentials,
-        &running.task_id,
-        TaskState::Succeeded,
+        &running.run_id,
+        RunState::Succeeded,
     )
     .await?;
     assert_eq!(steered.result.as_deref(), Some("Native adapter steered"));
@@ -2643,14 +2619,14 @@ async fn native_codex_records_usage_and_restores_session_after_services_restart(
         .await?
         .into_inner();
     assert_eq!(receipt.state(), LiveInputState::Accepted);
-    let follower = task(&mut operator, &credentials, &receipt.follower_task_id).await?;
-    assert_eq!(follower.state(), TaskState::Succeeded);
+    let follower = run(&mut operator, &credentials, &receipt.follower_run_id).await?;
+    assert_eq!(follower.state(), RunState::Succeeded);
     assert!(
         follower.attempt_id.is_none(),
         "accepted input must not launch another native turn"
     );
     let ambiguous = operator
-        .submit_task(credentials.request(SubmitTaskRequest {
+        .submit_run(credentials.request(SubmitRunRequest {
             output_policy: None,
             execution_limits: None,
             tag_id: "native-engineer".into(),
@@ -2664,13 +2640,13 @@ async fn native_codex_records_usage_and_restores_session_after_services_restart(
     wait_for_state(
         &mut operator,
         &credentials,
-        &ambiguous.task_id,
-        TaskState::Running,
+        &ambiguous.run_id,
+        RunState::Running,
     )
     .await?;
     let ambiguous_input = inputs
         .queue_input(credentials.request(QueueInputRequest {
-            task_id: ambiguous.task_id.clone(),
+            run_id: ambiguous.run_id.clone(),
             operation_id: "native-ambiguous-input".into(),
             text: "Simulate lost acknowledgement".into(),
         })?)
@@ -2679,8 +2655,8 @@ async fn native_codex_records_usage_and_restores_session_after_services_restart(
     wait_for_state(
         &mut operator,
         &credentials,
-        &ambiguous.task_id,
-        TaskState::Failed,
+        &ambiguous.run_id,
+        RunState::Failed,
     )
     .await?;
     let receipt = inputs
@@ -2690,8 +2666,8 @@ async fn native_codex_records_usage_and_restores_session_after_services_restart(
         .await?
         .into_inner();
     assert_eq!(receipt.state(), LiveInputState::Unknown);
-    let follower = task(&mut operator, &credentials, &receipt.follower_task_id).await?;
-    assert_eq!(follower.state(), TaskState::Queued);
+    let follower = run(&mut operator, &credentials, &receipt.follower_run_id).await?;
+    assert_eq!(follower.state(), RunState::Queued);
     assert!(
         follower.attempt_id.is_none(),
         "ambiguous input must not be blindly replayed"
@@ -2761,7 +2737,7 @@ async fn control_plane_partition_expires_execution_and_requires_audited_retry_be
         })?)
         .await?;
     let accepted = operator
-        .submit_task(credentials.request(SubmitTaskRequest {
+        .submit_run(credentials.request(SubmitRunRequest {
             output_policy: None,
             execution_limits: None,
             tag_id: "engineer".into(),
@@ -2773,7 +2749,7 @@ async fn control_plane_partition_expires_execution_and_requires_audited_retry_be
         .await?
         .into_inner();
     let pending = operator
-        .submit_task(credentials.request(SubmitTaskRequest {
+        .submit_run(credentials.request(SubmitRunRequest {
             output_policy: None,
             execution_limits: None,
             tag_id: "engineer".into(),
@@ -2813,13 +2789,13 @@ async fn control_plane_partition_expires_execution_and_requires_audited_retry_be
     let running = wait_for_state(
         &mut operator,
         &credentials,
-        &accepted.task_id,
-        TaskState::Running,
+        &accepted.run_id,
+        RunState::Running,
     )
     .await?;
     let deadline = Instant::now() + WAIT;
     let original_events = loop {
-        let events = events(&mut operator, &credentials, &accepted.task_id, 0).await?;
+        let events = events(&mut operator, &credentials, &accepted.run_id, 0).await?;
         if !events.is_empty() {
             break events;
         }
@@ -2838,11 +2814,11 @@ async fn control_plane_partition_expires_execution_and_requires_audited_retry_be
         serde_json::from_slice(&std::fs::read(state.join("slots/0/attempt.json"))?)?;
     assert_eq!(journal["stage"], "executing");
     let old_attempt = InspectAttemptRequest {
-        task_id: accepted.task_id.clone(),
+        run_id: accepted.run_id.clone(),
         attempt_id: running
             .attempt_id
             .clone()
-            .context("running Task omitted Attempt identity")?,
+            .context("running Run omitted Attempt identity")?,
         lease_token: journal["lease_token"]
             .as_str()
             .context("host journal omitted ownership proof")?
@@ -2859,8 +2835,8 @@ async fn control_plane_partition_expires_execution_and_requires_audited_retry_be
     let mut last_state = running.state();
     loop {
         match private_operator
-            .get_task(credentials.request(GetTaskRequest {
-                task_id: accepted.task_id.clone(),
+            .get_run(credentials.request(GetRunRequest {
+                run_id: accepted.run_id.clone(),
             })?)
             .await
         {
@@ -2869,13 +2845,13 @@ async fn control_plane_partition_expires_execution_and_requires_audited_retry_be
                 if Instant::now() < deadline
                     && (matches!(error.code(), Code::Unavailable | Code::DeadlineExceeded)
                         || error.code() == Code::Cancelled && error.source().is_some()) => {}
-            Err(error) => return Err(error).context("poll Task state during the partition"),
+            Err(error) => return Err(error).context("poll Run state during the partition"),
         }
         let mut alive = false;
         for pid in &cleanup.0 {
             alive |= process_exists(*pid)?;
         }
-        if !alive && last_state == TaskState::Uncertain {
+        if !alive && last_state == RunState::Uncertain {
             break;
         }
         ensure!(
@@ -2895,7 +2871,7 @@ async fn control_plane_partition_expires_execution_and_requires_audited_retry_be
     );
     assert_eq!(std::fs::read_to_string(&launches)?.lines().count(), 1);
     let resolution_input = ResolveAttemptRequest {
-        task_id: accepted.task_id.clone(),
+        run_id: accepted.run_id.clone(),
         attempt_id: old_attempt.attempt_id.clone(),
         operation_id: "audited-partition-retry".into(),
         decision: AttemptDecision::Retry as i32,
@@ -2916,15 +2892,15 @@ async fn control_plane_partition_expires_execution_and_requires_audited_retry_be
     );
 
     // Rebind the original route. The surviving host can now deliver its saved
-    // cleanup receipt, which leaves the Task uncertain and the Session blocked.
+    // cleanup receipt, which leaves the Run uncertain and the Session blocked.
     let _relay = Relay::start(relay_address, upstream).await?;
     host.successful_exit().await?;
-    let uncertain = task(&mut operator, &credentials, &accepted.task_id).await?;
-    assert_eq!(uncertain.state(), TaskState::Uncertain);
+    let uncertain = run(&mut operator, &credentials, &accepted.run_id).await?;
+    assert_eq!(uncertain.state(), RunState::Uncertain);
     assert_eq!(uncertain.attempt_id, running.attempt_id);
     assert!(uncertain.result.is_none());
     assert_eq!(
-        events(&mut operator, &credentials, &accepted.task_id, 0).await?,
+        events(&mut operator, &credentials, &accepted.run_id, 0).await?,
         original_events
     );
     let host_channel = protocol::negotiated(
@@ -2951,17 +2927,17 @@ async fn control_plane_partition_expires_execution_and_requires_audited_retry_be
         "restoring connectivity must not replay uncertain work"
     );
     assert_eq!(
-        task(&mut operator, &credentials, &pending.task_id)
+        run(&mut operator, &credentials, &pending.run_id)
             .await?
             .state(),
-        TaskState::Queued
+        RunState::Queued
     );
 
     let resolution = operator
         .resolve_attempt(credentials.request(resolution_input.clone())?)
         .await?
         .into_inner();
-    assert_eq!(resolution.task_id, accepted.task_id);
+    assert_eq!(resolution.run_id, accepted.run_id);
     assert_eq!(resolution.attempt_id, old_attempt.attempt_id);
     assert_eq!(resolution.decision, AttemptDecision::Retry as i32);
     assert_eq!(resolution.operator_id, "local");
@@ -2979,16 +2955,16 @@ async fn control_plane_partition_expires_execution_and_requires_audited_retry_be
         .await?
         .into_inner();
     assert_eq!(receipt.resolution, Some(resolution));
-    let retry_queued = task(&mut operator, &credentials, &accepted.task_id).await?;
-    assert_eq!(retry_queued.state(), TaskState::Queued);
+    let retry_queued = run(&mut operator, &credentials, &accepted.run_id).await?;
+    assert_eq!(retry_queued.state(), RunState::Queued);
     assert!(retry_queued.attempt_id.is_none());
     let mut retried_host =
         Process::spawn(host_command(false), directory.path(), "retried-host", false)?;
     let completed = wait_for_state(
         &mut operator,
         &credentials,
-        &accepted.task_id,
-        TaskState::Succeeded,
+        &accepted.run_id,
+        RunState::Succeeded,
     )
     .await?;
     retried_host.successful_exit().await?;
@@ -3002,7 +2978,7 @@ async fn control_plane_partition_expires_execution_and_requires_audited_retry_be
         )
     );
     assert_eq!(std::fs::read_to_string(&launches)?.lines().count(), 2);
-    let history = events(&mut operator, &credentials, &accepted.task_id, 0).await?;
+    let history = events(&mut operator, &credentials, &accepted.run_id, 0).await?;
     assert_eq!(
         history
             .iter()
@@ -3025,8 +3001,8 @@ async fn control_plane_partition_expires_execution_and_requires_audited_retry_be
     wait_for_state(
         &mut operator,
         &credentials,
-        &pending.task_id,
-        TaskState::Succeeded,
+        &pending.run_id,
+        RunState::Succeeded,
     )
     .await?;
     next_host.successful_exit().await?;
@@ -3448,7 +3424,7 @@ async fn native_codex_plan_replaces_the_slack_acknowledgement_in_place(
 
 /// A person's Slack message sent while the Tag's Codex turn runs is folded into that turn: the
 /// Control Plane records it as live input, the Worker Host hands it to the real Codex adapter,
-/// which steers the native turn (`turn/steer`) with it. Its own Task settles without a run, the
+/// which steers the native turn (`turn/steer`) with it. Its own Run settles without a run, the
 /// acknowledgement says a follow-up is being read, and the thread gets one reply.
 async fn native_codex_takes_a_folded_slack_message_into_its_running_turn(
     database: String,
@@ -3507,9 +3483,9 @@ async fn native_codex_takes_a_folded_slack_message_into_its_running_turn(
         .env("HOME", &home);
     let mut host = Process::spawn(command, directory, "codex-host", false)?;
     let mut db = crate::database::connect(&database).await?;
-    let tasks = async |db: &mut sqlx::AnyConnection| -> Result<Vec<(String, i64, Option<String>)>> {
+    let runs = async |db: &mut sqlx::AnyConnection| -> Result<Vec<(String, i64, Option<String>)>> {
         Ok(sqlx::query_as(
-            "SELECT task_id,state,attempt_id FROM supertag_v2_tasks ORDER BY accepted_order",
+            "SELECT run_id,state,attempt_id FROM supertag_v2_runs ORDER BY accepted_order",
         )
         .fetch_all(db)
         .await?)
@@ -3517,10 +3493,10 @@ async fn native_codex_takes_a_folded_slack_message_into_its_running_turn(
     // The mention's turn runs and waits for live input.
     let deadline = Instant::now() + WAIT;
     let running = loop {
-        let listed = tasks(&mut db).await?;
+        let listed = runs(&mut db).await?;
         if let Some((id, _, _)) = listed
             .iter()
-            .find(|(_, state, _)| *state == TaskState::Running as i64)
+            .find(|(_, state, _)| *state == RunState::Running as i64)
         {
             break id.clone();
         }
@@ -3546,16 +3522,16 @@ async fn native_codex_takes_a_folded_slack_message_into_its_running_turn(
         let log = std::fs::read_to_string(&host.log).unwrap_or_default();
         return Err(error.context(format!("Codex Worker Host log: {log}")));
     }
-    let listed = tasks(&mut db).await?;
+    let listed = runs(&mut db).await?;
     assert_eq!(listed.len(), 2, "{listed:?}");
     let (first, follower) = (&listed[0], &listed[1]);
     assert_eq!(first.0, running);
-    assert_eq!(first.1, TaskState::Succeeded as i64, "{listed:?}");
+    assert_eq!(first.1, RunState::Succeeded as i64, "{listed:?}");
     // The folded message settled through the running turn and never ran on its own.
-    assert_eq!(follower.1, TaskState::Succeeded as i64, "{listed:?}");
+    assert_eq!(follower.1, RunState::Succeeded as i64, "{listed:?}");
     assert_eq!(follower.2, None, "the folded message launched its own run");
     let (state, follower_id): (i64, String) = sqlx::query_as(
-        "SELECT offer_state,admitted_task_id FROM supertag_v2_session_inputs WHERE offer_task_id=$1",
+        "SELECT offer_state,admitted_run_id FROM supertag_v2_session_inputs WHERE offer_run_id=$1",
     )
     .bind(&running)
     .fetch_one(&mut db)

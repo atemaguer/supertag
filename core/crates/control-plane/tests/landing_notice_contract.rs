@@ -16,21 +16,21 @@ const LANDED: &str = "3333333333333333333333333333333333333333";
 
 async fn start(store: &Store, host: &HostAuthority, expected: &str) -> InspectAttemptRequest {
     let assignment = store
-        .claim_task_with_workspaces(host, &Uuid::new_v4().to_string(), &["repo".into()])
+        .claim_run_with_workspaces(host, &Uuid::new_v4().to_string(), &["repo".into()])
         .await
         .unwrap()
-        .expect("expected Task");
-    assert_eq!(assignment.task.unwrap().task_id, expected);
+        .expect("expected Run");
+    assert_eq!(assignment.run.unwrap().run_id, expected);
     let attempt = InspectAttemptRequest {
-        task_id: expected.into(),
+        run_id: expected.into(),
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     };
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -49,10 +49,10 @@ async fn finish(
 ) {
     let delivery = Some(deliver(store, host, attempt, head).await);
     store
-        .finish_task(
+        .finish_run(
             host,
-            &FinishTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &FinishRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
                 succeeded: true,
@@ -91,7 +91,7 @@ async fn deliver(
             delivery_id: format!(
                 "{:x}",
                 Sha256::digest(
-                    serde_json::to_vec(&(&attempt.task_id, &attempt.attempt_id)).unwrap()
+                    serde_json::to_vec(&(&attempt.run_id, &attempt.attempt_id)).unwrap()
                 )
             ),
             base_commit: BASE.into(),
@@ -117,11 +117,11 @@ async fn deliver(
     delivery.delivery.unwrap()
 }
 
-/// The queued Tasks in the Project's Session, by prompt.
+/// The queued Runs in the Project's Session, by prompt.
 async fn queued(url: &str, session: &str) -> Vec<(String, String)> {
     let mut database = sqlx::AnyConnection::connect(url).await.unwrap();
     let rows: Vec<(String, String)> = sqlx::query_as(
-        "SELECT task_id, prompt FROM supertag_v2_tasks WHERE session_id=$1 AND state=1 ORDER BY accepted_order",
+        "SELECT run_id, prompt FROM supertag_v2_runs WHERE session_id=$1 AND state=1 ORDER BY accepted_order",
     )
     .bind(session)
     .fetch_all(&mut database)
@@ -178,7 +178,7 @@ async fn contract(url: &str) {
         .unwrap();
 
     // The owner starts a Work Session and waits for it.
-    let first = start(&store, &host, &project.starting_task_id).await;
+    let first = start(&store, &host, &project.starting_run_id).await;
     let work = store
         .start_work_session(
             &AttemptAccess::new(&host, &first),
@@ -195,13 +195,13 @@ async fn contract(url: &str) {
 
     // The Work Session delivers; its report turn reaches the owner, who reports it is blocked
     // on the landing it cannot see.
-    let child = start(&store, &host, &work.latest_task_id).await;
+    let child = start(&store, &host, &work.latest_run_id).await;
     finish(&store, &host, &child, ProjectSignal::Progress, Some(HEAD)).await;
     let report = store
         .get_work_session(OPERATOR, &work.work_session_id)
         .await
         .unwrap()
-        .report_task_id
+        .report_run_id
         .expect("a report turn");
     let reported = start(&store, &host, &report).await;
     finish(&store, &host, &reported, ProjectSignal::Blocked, None).await;
@@ -257,7 +257,7 @@ async fn contract(url: &str) {
         "waiting-1",
         &work.work_session_id,
         "",
-        "its follow-up Tasks failed 3 times",
+        "its follow-up Runs failed 3 times",
     );
     assert!(
         store
@@ -270,7 +270,7 @@ async fn contract(url: &str) {
     assert_eq!(told.len(), 2, "{told:?}");
     assert!(
         told[1].1.contains(
-            "did not land on main and waits for a person: its follow-up Tasks failed 3 times"
+            "did not land on main and waits for a person: its follow-up Runs failed 3 times"
         ),
         "{}",
         told[1].1

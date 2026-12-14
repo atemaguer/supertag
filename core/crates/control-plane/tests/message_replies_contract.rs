@@ -29,7 +29,7 @@ struct Fixture {
 }
 
 impl Fixture {
-    /// A person's message to the Tag, in their conversation: its Task, claimed and started.
+    /// A person's message to the Tag, in their conversation: its Run, claimed and started.
     async fn person(&self, tag: &str, text: &str) -> InspectAttemptRequest {
         self.store
             .send_message(
@@ -49,26 +49,26 @@ impl Fixture {
 
     async fn try_claim(&self) -> Option<Assignment> {
         self.store
-            .claim_task(&self.host, &Uuid::new_v4().to_string())
+            .claim_run(&self.host, &Uuid::new_v4().to_string())
             .await
             .unwrap()
     }
 
-    /// Claims and starts the next Task, which must be the Tag's.
+    /// Claims and starts the next Run, which must be the Tag's.
     async fn claim(&self, tag: &str) -> InspectAttemptRequest {
-        let assignment = self.try_claim().await.expect("queued Task");
-        let task = assignment.task.unwrap();
-        assert_eq!(task.tag_id, tag);
+        let assignment = self.try_claim().await.expect("queued Run");
+        let run = assignment.run.unwrap();
+        assert_eq!(run.tag_id, tag);
         let attempt = InspectAttemptRequest {
-            task_id: task.task_id,
+            run_id: run.run_id,
             attempt_id: assignment.attempt_id,
             lease_token: assignment.lease_token,
         };
         self.store
-            .start_task(
+            .start_run(
                 &self.host,
-                &StartTaskRequest {
-                    task_id: attempt.task_id.clone(),
+                &StartRunRequest {
+                    run_id: attempt.run_id.clone(),
                     attempt_id: attempt.attempt_id.clone(),
                     lease_token: attempt.lease_token.clone(),
                 },
@@ -78,16 +78,16 @@ impl Fixture {
         attempt
     }
 
-    async fn task(&self, attempt: &InspectAttemptRequest) -> Task {
-        self.store.get_task(&attempt.task_id).await.unwrap()
+    async fn run(&self, attempt: &InspectAttemptRequest) -> Run {
+        self.store.get_run(&attempt.run_id).await.unwrap()
     }
 
     async fn finish(&self, attempt: &InspectAttemptRequest) {
         self.store
-            .finish_task(
+            .finish_run(
                 &self.host,
-                &FinishTaskRequest {
-                    task_id: attempt.task_id.clone(),
+                &FinishRunRequest {
+                    run_id: attempt.run_id.clone(),
                     attempt_id: attempt.attempt_id.clone(),
                     lease_token: attempt.lease_token.clone(),
                     succeeded: true,
@@ -120,7 +120,7 @@ impl Fixture {
             .await
     }
 
-    /// Moves the clock and turns due wakes into inbox Tasks.
+    /// Moves the clock and turns due wakes into inbox Runs.
     async fn settle(&self, by: i64) {
         self.clock.fetch_add(by, Ordering::SeqCst);
         self.store.sweep_mailbox().await.unwrap();
@@ -147,7 +147,7 @@ impl Fixture {
     async fn wakes(&self, tag: &str) -> Vec<Option<i64>> {
         sqlx::query_scalar(
             "SELECT not_before_ms FROM supertag_v2_session_inputs
-             WHERE tag_id=$1 AND kind=4 AND task_id IS NULL ORDER BY position",
+             WHERE tag_id=$1 AND kind=4 AND run_id IS NULL ORDER BY position",
         )
         .bind(tag)
         .fetch_all(&self.pool)
@@ -170,10 +170,10 @@ impl Fixture {
         wakes.unwrap_or(0)
     }
 
-    /// The mutual wakes counted for the originating Task.
+    /// The mutual wakes counted for the originating Run.
     async fn mutual(&self, origin: &str) -> i64 {
         let wakes: Option<i64> =
-            sqlx::query_scalar("SELECT wakes FROM supertag_v2_wake_pairs WHERE origin_task_id=$1")
+            sqlx::query_scalar("SELECT wakes FROM supertag_v2_wake_pairs WHERE origin_run_id=$1")
                 .bind(origin)
                 .fetch_optional(&self.pool)
                 .await
@@ -181,15 +181,13 @@ impl Fixture {
         wakes.unwrap_or(0)
     }
 
-    /// The Task that answered the ask, if any.
+    /// The Run that answered the ask, if any.
     async fn answer(&self, message_id: &str) -> Option<String> {
-        sqlx::query_scalar(
-            "SELECT answer_task_id FROM supertag_v2_message_asks WHERE message_id=$1",
-        )
-        .bind(message_id)
-        .fetch_one(&self.pool)
-        .await
-        .unwrap()
+        sqlx::query_scalar("SELECT answer_run_id FROM supertag_v2_message_asks WHERE message_id=$1")
+            .bind(message_id)
+            .fetch_one(&self.pool)
+            .await
+            .unwrap()
     }
 
     async fn mailbox(&self, tag: &str, message_id: &str) -> TagMessage {
@@ -219,35 +217,35 @@ async fn returned_to_the_asking_session(f: &Fixture) {
     f.set_limits(
         "mutual",
         TeamWakeLimits {
-            mutual_per_task: Some(4),
+            mutual_per_run: Some(4),
             ..Default::default()
         },
     )
     .await;
     let asking = f.person("asker", "Find out which branch ships").await;
-    let session = f.task(&asking).await.session_id;
+    let session = f.run(&asking).await.session_id;
     assert!(session.starts_with("conversation/"), "{session}");
     let ask = id(f.send(&asking, "helper", "Which branch ships?", "").await);
     assert_eq!(f.answer(&ask).await, None, "the conversation asked");
-    assert_eq!(f.mutual(&asking.task_id).await, 1);
+    assert_eq!(f.mutual(&asking.run_id).await, 1);
 
     f.settle(DEBOUNCE_MS).await;
     let inbox = f.claim("helper").await;
-    let prompt = f.task(&inbox).await.prompt;
+    let prompt = f.run(&inbox).await.prompt;
     assert!(prompt.contains(&format!("id=\"{ask}\"")), "{prompt}");
     assert!(prompt.contains("replyTo"), "{prompt}");
     let sent = f.send(&inbox, "asker", "<main> ships", &ask).await.unwrap();
     assert_eq!(sent.wake_deferred, "");
     let reply = sent.message.unwrap();
-    assert_eq!(reply.hops, 1, "the reply continues the asking Task's chain");
+    assert_eq!(reply.hops, 1, "the reply continues the asking Run's chain");
     assert_eq!(reply.state(), TagMessageState::Pending);
 
     // One turn in the asking Session, and no inbox wake. It counts as the wake it replaces.
     assert!(f.wakes("asker").await.is_empty());
     assert_eq!(f.counted("asker").await, 1);
-    assert_eq!(f.mutual(&asking.task_id).await, 2);
+    assert_eq!(f.mutual(&asking.run_id).await, 2);
     let turn_id = f.answer(&ask).await.expect("the ask is answered");
-    assert_eq!(reply.task_id.as_deref(), Some(turn_id.as_str()));
+    assert_eq!(reply.run_id.as_deref(), Some(turn_id.as_str()));
     assert!(
         f.try_claim().await.is_none(),
         "the reply's turn waits behind the Session's running turn"
@@ -259,26 +257,26 @@ async fn returned_to_the_asking_session(f: &Fixture) {
     let second = f.send(&inbox, "asker", "And dev ships Friday", &ask).await;
     assert_eq!(second.unwrap().wake_deferred, "");
     assert_eq!(f.wakes("asker").await.len(), 1);
-    assert_eq!(f.mutual(&asking.task_id).await, 3);
+    assert_eq!(f.mutual(&asking.run_id).await, 3);
     assert_eq!(f.answer(&ask).await, Some(turn_id.clone()));
     f.finish(&inbox).await;
 
     f.finish(&asking).await;
     let turn = f.claim("asker").await;
-    assert_eq!(turn.task_id, turn_id);
-    let task = f.task(&turn).await;
-    assert_eq!(task.session_id, session);
+    assert_eq!(turn.run_id, turn_id);
+    let run = f.run(&turn).await;
+    assert_eq!(run.session_id, session);
     assert!(
-        task.prompt.contains(&format!(
+        run.prompt.contains(&format!(
             "<tag-reply from=\"helper\" id=\"{}\" to=\"{ask}\">\n&lt;main&gt; ships\n</tag-reply>",
             reply.message_id
         )),
         "{}",
-        task.prompt
+        run.prompt
     );
     // It acts for the conversation's person, replies to them alone, and may stay quiet.
     let (kind, requester, audience): (i64, String, String) = sqlx::query_as(
-        "SELECT kind,requester,audience FROM supertag_v2_session_inputs WHERE admitted_task_id=$1",
+        "SELECT kind,requester,audience FROM supertag_v2_session_inputs WHERE admitted_run_id=$1",
     )
     .bind(&turn_id)
     .fetch_one(&f.pool)
@@ -289,7 +287,7 @@ async fn returned_to_the_asking_session(f: &Fixture) {
         (7, OPERATOR, OPERATOR)
     );
     let owner: String =
-        sqlx::query_scalar("SELECT owner FROM supertag_v2_task_audience WHERE task_id=$1")
+        sqlx::query_scalar("SELECT owner FROM supertag_v2_run_audience WHERE run_id=$1")
             .bind(&turn_id)
             .fetch_one(&f.pool)
             .await
@@ -310,7 +308,7 @@ async fn returned_to_the_asking_session(f: &Fixture) {
         .message
         .unwrap();
     assert_eq!(again.hops, 2);
-    assert_eq!(f.mutual(&asking.task_id).await, 4);
+    assert_eq!(f.mutual(&asking.run_id).await, 4);
     assert_eq!(f.answer(&again.message_id).await, None);
     assert_eq!(
         f.mailbox("asker", &reply.message_id).await.state(),
@@ -319,17 +317,17 @@ async fn returned_to_the_asking_session(f: &Fixture) {
     f.finish(&turn).await;
     let handled = f.mailbox("asker", &reply.message_id).await;
     assert_eq!(handled.state(), TagMessageState::Handled);
-    assert_eq!(handled.task_id, Some(turn_id));
+    assert_eq!(handled.run_id, Some(turn_id));
 
     // The second reply and the helper's question reach their inboxes as usual.
     f.settle(DEBOUNCE_MS).await;
     let asker_inbox = f.claim("asker").await;
-    let task = f.task(&asker_inbox).await;
-    assert_eq!(task.session_id, "inbox:asker");
-    assert!(task.prompt.contains("And dev ships Friday"));
+    let run = f.run(&asker_inbox).await;
+    assert_eq!(run.session_id, "inbox:asker");
+    assert!(run.prompt.contains("And dev ships Friday"));
     f.finish(&asker_inbox).await;
     let helper_inbox = f.claim("helper").await;
-    // The pair already woke each other four times for the asking Task, the Team's limit: one
+    // The pair already woke each other four times for the asking Run, the Team's limit: one
     // more wake, a reply included, is deferred to the inbox and leaves the ask open.
     let late = f
         .send(&helper_inbox, "asker", "abc123", &again.message_id)
@@ -346,7 +344,7 @@ async fn returned_to_the_asking_session(f: &Fixture) {
     f.finish(&helper_inbox).await;
     f.settle(HOUR_MS).await;
     let deferred = f.claim("asker").await;
-    assert_eq!(f.task(&deferred).await.session_id, "inbox:asker");
+    assert_eq!(f.run(&deferred).await.session_id, "inbox:asker");
     f.finish(&deferred).await;
 }
 
@@ -387,7 +385,7 @@ async fn hourly_limit(f: &Fixture) {
     f.set_limits("default", TeamWakeLimits::default()).await;
     f.settle(HOUR_MS).await;
     let deferred = f.claim("asker").await;
-    assert!(f.task(&deferred).await.prompt.contains("Ready"));
+    assert!(f.run(&deferred).await.prompt.contains("Ready"));
     f.finish(&deferred).await;
 }
 
@@ -484,8 +482,8 @@ async fn refusals_and_ordinary_messages(f: &Fixture) {
     f.finish(&helper).await;
     f.finish(&other).await;
     let turn = f.claim("asker").await;
-    assert_eq!(f.answer(&ask).await, Some(turn.task_id.clone()));
-    assert!(f.task(&turn).await.session_id.starts_with("conversation/"));
+    assert_eq!(f.answer(&ask).await, Some(turn.run_id.clone()));
+    assert!(f.run(&turn).await.session_id.starts_with("conversation/"));
     f.finish(&turn).await;
     assert!(f.wakes("asker").await.is_empty());
 }

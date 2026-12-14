@@ -383,7 +383,7 @@ mod tests {
         private(&home);
         // The store as the last review left it, and a note an ordinary turn kept since.
         for folder in [work.clone(), work.join(BASELINE)] {
-            write(&folder, "MEMORY.md", "# Task Group: releases\n");
+            write(&folder, "MEMORY.md", "# Run Group: releases\n");
             write(&folder, "memory_summary.md", SUMMARY);
             write(
                 &folder,
@@ -458,7 +458,7 @@ mod tests {
         let (work, home) = (root.path().join("work"), root.path().join("home"));
         private(&work);
         private(&home);
-        write(&work, "MEMORY.md", "# Task Group: releases\n");
+        write(&work, "MEMORY.md", "# Run Group: releases\n");
         write(&work, "memory_summary.md", SUMMARY);
         write(
             &work,
@@ -554,7 +554,7 @@ mod tests {
         policy.memory = true;
         let args = crate::config::arguments(&workspace, Some(&model), Some("low"), &policy)?;
         let prompt = format!(
-            "{}\n\nTask:\nWhich region is staging in? Reply with just the region, or UNKNOWN.",
+            "{}\n\nRequest:\nWhich region is staging in? Reply with just the region, or UNKNOWN.",
             supertag_protocol::memory_context(false, Some(supertag_protocol::HarnessMemory::Codex))
         );
         let output = tokio::process::Command::new(&executable)

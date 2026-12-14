@@ -198,7 +198,7 @@ impl workspace_landings_server::WorkspaceLandings for Api {
     async fn return_conflict(
         &self,
         request: Request<ReturnLandingConflictRequest>,
-    ) -> Result<Response<Task>, Status> {
+    ) -> Result<Response<Run>, Status> {
         self.forward(request, |channel, request| async {
             workspace_landings_client::WorkspaceLandingsClient::new(channel)
                 .return_conflict(request)
@@ -209,7 +209,7 @@ impl workspace_landings_server::WorkspaceLandings for Api {
     async fn return_check_failure(
         &self,
         request: Request<ReturnLandingCheckFailureRequest>,
-    ) -> Result<Response<Task>, Status> {
+    ) -> Result<Response<Run>, Status> {
         self.forward(request, |channel, request| async {
             workspace_landings_client::WorkspaceLandingsClient::new(channel)
                 .return_check_failure(request)

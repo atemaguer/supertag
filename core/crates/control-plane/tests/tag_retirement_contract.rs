@@ -14,8 +14,8 @@ fn tag(id: &str, name: &str) -> PutTagRequest {
     }
 }
 
-fn submission(tag: &str) -> SubmitTaskRequest {
-    SubmitTaskRequest {
+fn submission(tag: &str) -> SubmitRunRequest {
+    SubmitRunRequest {
         tag_id: tag.into(),
         session_id: "project".into(),
         operation_id: "submit".into(),
@@ -118,9 +118,9 @@ async fn exercise(url: &str) {
     store.change_mailbox_grant(OP, &grant).await.unwrap();
 
     let request = submission("first");
-    let task = store.submit_task(OP, &request).await.unwrap();
+    let run = store.submit_run(OP, &request).await.unwrap();
     let blocked = store.retire_tag("first", true).await.unwrap();
-    assert_eq!(blocked.blockers, [format!("open Task {}", task.task_id)]);
+    assert_eq!(blocked.blockers, [format!("open Run {}", run.run_id)]);
     assert_eq!(blocked.mailbox_grants, 1);
     assert_eq!(blocked.host_bindings, 1);
     assert_eq!(blocked.role_assignments, 1);
@@ -129,7 +129,7 @@ async fn exercise(url: &str) {
         store.retire_tag("first", false).await,
         Err(StoreError::FailedPrecondition(_))
     ));
-    store.cancel_task(&task.task_id).await.unwrap();
+    store.cancel_run(&run.run_id).await.unwrap();
 
     let retired = store.retire_tag("first", false).await.unwrap();
     assert_eq!(retired.mailbox_grants, 1);
@@ -151,13 +151,13 @@ async fn exercise(url: &str) {
         store.retire_tag("first", false).await.unwrap().tag.unwrap(),
         retired
     );
-    assert_eq!(store.get_task(&task.task_id).await.unwrap().tag_id, "first");
+    assert_eq!(store.get_run(&run.run_id).await.unwrap().tag_id, "first");
     assert_eq!(
-        store.submit_task(OP, &request).await.unwrap().task_id,
-        task.task_id
+        store.submit_run(OP, &request).await.unwrap().run_id,
+        run.run_id
     );
     assert!(matches!(
-        store.submit_task("operator:bob", &request).await,
+        store.submit_run("operator:bob", &request).await,
         Err(StoreError::FailedPrecondition(_))
     ));
     assert!(matches!(
@@ -273,20 +273,20 @@ async fn exercise(url: &str) {
         .put_tag("racing", "Check for new work", vec![])
         .await
         .unwrap();
-    let request = SubmitTaskRequest {
+    let request = SubmitRunRequest {
         operation_id: "concurrent-admission".into(),
         ..submission("racing")
     };
     let (retirement, admission) = tokio::join!(
         store.retire_tag("racing", false),
-        store.submit_task(OP, &request)
+        store.submit_run(OP, &request)
     );
     match (retirement, admission) {
         (Ok(retirement), Err(StoreError::FailedPrecondition(_))) => {
             assert!(retirement.tag.unwrap().retired_at_ms.is_some());
         }
-        (Err(StoreError::FailedPrecondition(_)), Ok(task)) => {
-            assert_eq!(task.state(), TaskState::Queued);
+        (Err(StoreError::FailedPrecondition(_)), Ok(run)) => {
+            assert_eq!(run.state(), RunState::Queued);
             assert!(
                 store
                     .get_tag("racing")

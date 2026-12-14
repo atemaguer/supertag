@@ -3,7 +3,7 @@ use serde_json::Value;
 
 use crate::v2::{
     AttemptExecutionSelection, HarnessExecutionProfile, HarnessKind, McpResourceRule,
-    McpServerCapability, PermissionSet, PolicyPermission, PolicyPermissionTarget, Task,
+    McpServerCapability, PermissionSet, PolicyPermission, PolicyPermissionTarget, Run,
 };
 
 pub const MAX_SERVERS: usize = 16;
@@ -11,9 +11,9 @@ pub const MAX_TOOLS: usize = 128;
 pub const MAX_ARGUMENT_BYTES: usize = 64 * 1024;
 pub const MAX_RESULT_BYTES: usize = 256 * 1024;
 
-/// The MCP grants frozen when the Control Plane accepted this Task.
-pub fn grants(task: &Task) -> impl Iterator<Item = (&PermissionSet, &PolicyPermission)> {
-    task.policy_snapshot
+/// The MCP grants frozen when the Control Plane accepted this Run.
+pub fn grants(run: &Run) -> impl Iterator<Item = (&PermissionSet, &PolicyPermission)> {
+    run.policy_snapshot
         .iter()
         .flat_map(|snapshot| &snapshot.permission_sets)
         .flat_map(|set| {
@@ -123,13 +123,13 @@ pub fn normalize_capabilities(servers: &mut [McpServerCapability]) -> bool {
     servers.windows(2).all(|pair| pair[0].name != pair[1].name)
 }
 
-/// The granted servers a Task's Workspace provides from its `.mcp.json`, by name. A Worker Host
+/// The granted servers a Run's Workspace provides from its `.mcp.json`, by name. A Worker Host
 /// that serves the Workspace provides them, so no host catalog needs to declare them.
-pub fn workspace_servers(task: &Task) -> std::collections::BTreeSet<&str> {
-    let Some(declared) = task.workspace.as_ref().map(|spec| &spec.mcp_servers) else {
+pub fn workspace_servers(run: &Run) -> std::collections::BTreeSet<&str> {
+    let Some(declared) = run.workspace.as_ref().map(|spec| &spec.mcp_servers) else {
         return Default::default();
     };
-    grants(task)
+    grants(run)
         .filter_map(|(_, grant)| parse_action(&grant.action).map(|(server, _)| server))
         .filter(|server| declared.iter().any(|name| name == server))
         .collect()
@@ -142,12 +142,12 @@ pub fn normalize_workspace_servers(names: &mut Vec<String>) -> bool {
     names.len() <= MAX_SERVERS && names.iter().all(|name| server_name(name))
 }
 
-/// Whether an Attempt's selected execution may use Task MCP tools: a local Claude Code host, or
+/// Whether an Attempt's selected execution may use Run MCP tools: a local Claude Code host, or
 /// a Cursor host whose remote Workspace runs the Workspace's stdio servers in its sandbox.
 pub fn execution_serves_mcp(execution: &AttemptExecutionSelection) -> bool {
     crate::harness::has(
         execution.harness_kind(),
-        crate::harness::MCP_TASK,
+        crate::harness::MCP_RUN,
         crate::harness::Lane {
             remote: execution.remote_file_workspace,
             ..Default::default()
@@ -155,15 +155,15 @@ pub fn execution_serves_mcp(execution: &AttemptExecutionSelection) -> bool {
     )
 }
 
-/// Whether a host can serve each of a Task's MCP grants. A local Claude Code host serves its
+/// Whether a host can serve each of a Run's MCP grants. A local Claude Code host serves its
 /// catalog and the Workspace's servers. A Cursor host with a remote Workspace serves only the
-/// Workspace's servers: its stdio servers run inside the Task's sandbox.
-pub fn supports(task: &Task, harness: HarnessKind, profile: &HarnessExecutionProfile) -> bool {
-    let workspace = workspace_servers(task);
-    let serves = crate::harness::lane_has(harness, crate::harness::MCP_TASK, profile);
+/// Workspace's servers: its stdio servers run inside the Run's sandbox.
+pub fn supports(run: &Run, harness: HarnessKind, profile: &HarnessExecutionProfile) -> bool {
+    let workspace = workspace_servers(run);
+    let serves = crate::harness::lane_has(harness, crate::harness::MCP_RUN, profile);
     // A remote sandbox runs only the Workspace's own stdio servers.
     let sandboxed = serves && profile.remote_file_workspace;
-    grants(task).all(|(_, grant)| {
+    grants(run).all(|(_, grant)| {
         if !serves {
             return false;
         }
@@ -188,17 +188,14 @@ pub fn supports(task: &Task, harness: HarnessKind, profile: &HarnessExecutionPro
     })
 }
 
-pub fn selected_servers(
-    task: &Task,
-    profile: &HarnessExecutionProfile,
-) -> Vec<McpServerCapability> {
-    let workspace = workspace_servers(task);
+pub fn selected_servers(run: &Run, profile: &HarnessExecutionProfile) -> Vec<McpServerCapability> {
+    let workspace = workspace_servers(run);
     profile
         .mcp_servers
         .iter()
         .filter(|server| {
             !workspace.contains(server.name.as_str())
-                && grants(task).any(|(_, grant)| {
+                && grants(run).any(|(_, grant)| {
                     parse_action(&grant.action).is_some_and(|(name, _)| name == server.name)
                 })
         })
@@ -295,7 +292,7 @@ pub struct Authorization<'a> {
 }
 
 pub fn authorize<'a>(
-    task: &'a Task,
+    run: &'a Run,
     server: &str,
     tool: &str,
     mapping: &[McpResourceRule],
@@ -304,7 +301,7 @@ pub fn authorize<'a>(
     let resource = resource(mapping, arguments)?;
     let mut allowed = false;
     let mut gates = Vec::new();
-    for (set, grant) in grants(task) {
+    for (set, grant) in grants(run) {
         let Some((name, pattern)) = parse_action(&grant.action) else {
             continue;
         };

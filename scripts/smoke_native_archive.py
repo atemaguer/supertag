@@ -158,7 +158,7 @@ def smoke(path, fixture, checksum=None, *, validator=validate_archive, extractor
                 reply = run([str(cli), "message", "archive-agent", "Packaged CLI round trip",
                              "--state-directory", str(state)], env, timeout=2 * WAIT_SECONDS)
                 require("Packaged archive fixture: Packaged CLI round trip" in reply,
-                        "packaged CLI message did not print the Task result")
+                        "packaged CLI message did not print the Run result")
                 if SHIP_TUI:
                     # No --binary or SUPERTAG_TUI_BINARY: this proves the CLI finds its sibling.
                     launch = launch_terminal_ui(cli, {**env, "TERM": "xterm-256color", "SUPERTAG_STATE_DIR": str(state)})
@@ -183,7 +183,7 @@ def smoke(path, fixture, checksum=None, *, validator=validate_archive, extractor
     return {"archive_sha256": digest(path), "version": manifest["version"], "platform": manifest["platform"],
             "profile": manifest["profile"], "features": manifest.get("features", []), "source": manifest["source"],
             "fixture_adapter_sha256": digest(fixture), "isolated_home_and_state": True,
-            "real_cli_task_round_trip": True, "clean_service_shutdown": True,
+            "real_cli_run_round_trip": True, "clean_service_shutdown": True,
             "terminal_ui": terminal_ui}
 
 

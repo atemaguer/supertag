@@ -26,7 +26,7 @@ use supertag_protocol::{
     v2::{
         ApprovalState, ConversationMessage, FollowConversationRequest, GetMessageRequest,
         GetQuestionRequest, GetTagRequest, ListApprovalsRequest, ListMessagesResponse,
-        LiveInputState, MarkConversationReadRequest, SendMessageRequest, TaskEventKind, TaskState,
+        LiveInputState, MarkConversationReadRequest, RunEventKind, RunState, SendMessageRequest,
         TurnText, conversations_client::ConversationsClient, inbox_client::InboxClient,
         operator_client::OperatorClient,
     },
@@ -189,9 +189,9 @@ async fn send(rpc: &mut Rpc, tag: &str, text: String) -> Result<ConversationMess
                 let message = response.into_inner();
                 ensure!(
                     message
-                        .task
+                        .run
                         .as_ref()
-                        .is_some_and(|task| !task.task_id.is_empty() && task.tag_id == tag),
+                        .is_some_and(|run| !run.run_id.is_empty() && run.tag_id == tag),
                     "the Gateway returned a message of another conversation"
                 );
                 return Ok(message);
@@ -240,13 +240,13 @@ async fn follow(rpc: &mut Rpc, reply: &mut Reply) -> Result<()> {
 
 /// Reads the followed turns once, and the approvals the answering turn waits for.
 async fn read(rpc: &mut Rpc, reply: &mut Reply, link: &mut Link) -> Result<()> {
-    for task_id in reply.followed() {
+    for run_id in reply.followed() {
         match rpc
             .conversations
             .get_message(request(
                 GetMessageRequest {
                     tag_id: reply.tag.clone(),
-                    task_id,
+                    run_id,
                 },
                 &rpc.token,
             )?)
@@ -278,13 +278,13 @@ struct Resume {
 
 impl Resume {
     fn request(&self, reply: &Reply) -> FollowConversationRequest {
-        let mut refresh_task_ids = reply.followed();
+        let mut refresh_run_ids = reply.followed();
         for id in &self.unfinished {
-            if !refresh_task_ids.contains(id) {
-                refresh_task_ids.push(id.clone());
+            if !refresh_run_ids.contains(id) {
+                refresh_run_ids.push(id.clone());
             }
         }
-        refresh_task_ids.truncate(128);
+        refresh_run_ids.truncate(128);
         FollowConversationRequest {
             tag_id: reply.tag.clone(),
             conversation_id: self.conversation_id.clone(),
@@ -293,7 +293,7 @@ impl Resume {
             } else {
                 self.after
             },
-            refresh_task_ids,
+            refresh_run_ids,
         }
     }
 
@@ -304,15 +304,15 @@ impl Resume {
             self.unfinished.clear();
         }
         for message in &page.messages {
-            let Some(task) = &message.task else { continue };
+            let Some(run) = &message.run else { continue };
             self.after = self.after.max(message.order);
             if matches!(
-                task.state(),
-                TaskState::Succeeded | TaskState::Failed | TaskState::Cancelled
+                run.state(),
+                RunState::Succeeded | RunState::Failed | RunState::Cancelled
             ) {
-                self.unfinished.remove(&task.task_id);
+                self.unfinished.remove(&run.run_id);
             } else {
-                self.unfinished.insert(task.task_id.clone());
+                self.unfinished.insert(run.run_id.clone());
             }
         }
     }
@@ -374,12 +374,12 @@ async fn stream(
 /// Says on standard error, once each, which approvals the answering turn waits for and how to
 /// decide them. Best effort: a caller that may not read approvals still gets the reply.
 async fn approvals(rpc: &mut Rpc, reply: &mut Reply) {
-    let Some(task_id) = reply.answering.clone() else {
+    let Some(run_id) = reply.answering.clone() else {
         return;
     };
     let Ok(request) = request(
         ListApprovalsRequest {
-            task_id,
+            run_id,
             state: ApprovalState::Pending as i32,
             limit: 20,
             ..Default::default()
@@ -407,12 +407,12 @@ async fn approvals(rpc: &mut Rpc, reply: &mut Reply) {
 /// Says on standard error what the finished turn asked, and how to answer. Best effort, as for
 /// approvals.
 async fn question(rpc: &mut Rpc, reply: &Reply) {
-    let Some(task_id) = reply.answering.clone() else {
+    let Some(run_id) = reply.answering.clone() else {
         return;
     };
     let Ok(request) = request(
         GetQuestionRequest {
-            task_id: task_id.clone(),
+            run_id: run_id.clone(),
         },
         &rpc.token,
     ) else {
@@ -422,9 +422,9 @@ async fn question(rpc: &mut Rpc, reply: &Reply) {
         return;
     };
     let question = question.into_inner();
-    if question.published_at_ms.is_some() && question.answer_task_id.is_none() {
+    if question.published_at_ms.is_some() && question.answer_run_id.is_none() {
         errln!(
-            "{} asks: {}\nAnswer with `supertag question answer {task_id} TEXT`.",
+            "{} asks: {}\nAnswer with `supertag question answer {run_id} TEXT`.",
             reply.tag,
             question.text.trim()
         );
@@ -480,9 +480,9 @@ fn transient(status: &tonic::Status) -> bool {
 /// So the latest recorded message is held until something follows it.
 struct Reply {
     tag: String,
-    /// The sent message's Task.
+    /// The sent message's Run.
     own: String,
-    /// The Task whose reply answers the message: its own, or the running turn it joined.
+    /// The Run whose reply answers the message: its own, or the running turn it joined.
     answering: Option<String>,
     /// The latest event of the running turn the message is delivered into, read before the turn
     /// took it: what the turn showed up to there answers earlier messages.
@@ -515,9 +515,9 @@ struct Reply {
 impl Reply {
     fn new(tag: String, sent: ConversationMessage, stream_text: bool) -> Self {
         let own = sent
-            .task
+            .run
             .as_ref()
-            .map(|task| task.task_id.clone())
+            .map(|run| run.run_id.clone())
             .unwrap_or_default();
         let mut reply = Self {
             tag,
@@ -542,15 +542,15 @@ impl Reply {
     }
 
     fn take(&mut self, message: ConversationMessage) {
-        if let Some(task) = &message.task
-            && task.tag_id == self.tag
-            && !task.task_id.is_empty()
+        if let Some(run) = &message.run
+            && run.tag_id == self.tag
+            && !run.run_id.is_empty()
         {
-            self.messages.insert(task.task_id.clone(), message);
+            self.messages.insert(run.run_id.clone(), message);
         }
     }
 
-    /// The Tasks a poll reads: the message's own, the running turn it is delivered into, and the
+    /// The Runs a poll reads: the message's own, the running turn it is delivered into, and the
     /// turn that answers it.
     fn followed(&self) -> Vec<String> {
         let mut ids = vec![self.own.clone()];
@@ -558,7 +558,7 @@ impl Reply {
             .messages
             .get(&self.own)
             .and_then(|message| message.live_input.as_ref())
-            .map(|input| input.task_id.clone())
+            .map(|input| input.run_id.clone())
             .filter(|id| !id.is_empty());
         for id in self.answering.iter().cloned().chain(delivering) {
             if !ids.contains(&id) {
@@ -601,9 +601,9 @@ impl Reply {
         // is answered by that turn's reply, which a client follows from its start.
         let answering = match own.live_input.as_ref() {
             Some(input)
-                if input.state() == LiveInputState::Accepted && !input.task_id.is_empty() =>
+                if input.state() == LiveInputState::Accepted && !input.run_id.is_empty() =>
             {
-                input.task_id.clone()
+                input.run_id.clone()
             }
             Some(input)
                 if matches!(
@@ -612,7 +612,7 @@ impl Reply {
                 ) =>
             {
                 // What the running turn shows before it takes the message answers earlier ones.
-                if let Some(running) = self.messages.get(&input.task_id) {
+                if let Some(running) = self.messages.get(&input.run_id) {
                     let latest = running.events.iter().map(|event| event.sequence).max();
                     self.joined_after = self.joined_after.max(latest.unwrap_or_default());
                 }
@@ -643,10 +643,10 @@ impl Reply {
         let Some(message) = self.messages.get(&answering) else {
             return (output, false);
         };
-        let Some(task) = message.task.clone() else {
+        let Some(run) = message.run.clone() else {
             return (output, false);
         };
-        let mut events: Vec<(u64, TaskEventKind, String)> = message
+        let mut events: Vec<(u64, RunEventKind, String)> = message
             .events
             .iter()
             .map(|event| (event.sequence, event.kind(), event.text.clone()))
@@ -658,7 +658,7 @@ impl Reply {
             }
             self.seen = sequence;
             match kind {
-                TaskEventKind::Message if !text.trim().is_empty() => {
+                RunEventKind::Message if !text.trim().is_empty() => {
                     self.said = sequence;
                     output.push_str(&self.flush());
                     if self
@@ -673,36 +673,36 @@ impl Reply {
                     }
                 }
                 // The Tag kept working after its message, so the message is not its answer.
-                TaskEventKind::Activity | TaskEventKind::Progress => {
+                RunEventKind::Activity | RunEventKind::Progress => {
                     output.push_str(&self.flush());
                 }
                 _ => {}
             }
         }
-        let result = task.result.clone().unwrap_or_default();
-        match task.state() {
-            TaskState::Succeeded => {
+        let result = run.result.clone().unwrap_or_default();
+        match run.state() {
+            RunState::Succeeded => {
                 if !self.replied {
                     output.push_str(&self.reply(&result));
                 }
                 (output, true)
             }
-            TaskState::Running if !result.is_empty() && !self.replied => {
+            RunState::Running if !result.is_empty() && !self.replied => {
                 // The reply shows once the harness finishes, while the Worker Host still
                 // delivers the turn's changes.
                 output.push_str(&self.reply(&result));
                 self.replied = true;
                 (output, false)
             }
-            state @ (TaskState::Failed | TaskState::Cancelled | TaskState::Uncertain) => {
+            state @ (RunState::Failed | RunState::Cancelled | RunState::Uncertain) => {
                 output.push_str(&self.flush());
                 output.push_str(&self.finish(""));
                 let reason = match state {
-                    TaskState::Uncertain => {
+                    RunState::Uncertain => {
                         "execution is uncertain and needs operator recovery".to_owned()
                     }
                     _ if !result.trim().is_empty() => result.trim().to_owned(),
-                    TaskState::Failed => "the turn failed".to_owned(),
+                    RunState::Failed => "the turn failed".to_owned(),
                     _ => "the turn was cancelled".to_owned(),
                 };
                 self.failure = Some(format!("{} could not answer: {reason}", self.tag));
@@ -760,7 +760,7 @@ impl Reply {
     fn text(&mut self, text: &TurnText) -> String {
         if !self.stream_text
             || self.replied
-            || self.answering.as_deref() != Some(text.task_id.as_str())
+            || self.answering.as_deref() != Some(text.run_id.as_str())
             || text.after_sequence < self.said
             || text.text.is_empty()
         {
@@ -796,12 +796,12 @@ impl Reply {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use supertag_protocol::v2::{LiveInput, Task, TaskEvent};
+    use supertag_protocol::v2::{LiveInput, Run, RunEvent};
 
-    fn message(task_id: &str, state: TaskState, result: Option<&str>) -> ConversationMessage {
+    fn message(run_id: &str, state: RunState, result: Option<&str>) -> ConversationMessage {
         ConversationMessage {
-            task: Some(Task {
-                task_id: task_id.into(),
+            run: Some(Run {
+                run_id: run_id.into(),
                 tag_id: "lead".into(),
                 state: state as i32,
                 result: result.map(str::to_owned),
@@ -811,18 +811,18 @@ mod tests {
         }
     }
 
-    fn said(sequence: u64, text: &str) -> TaskEvent {
-        TaskEvent {
+    fn said(sequence: u64, text: &str) -> RunEvent {
+        RunEvent {
             sequence,
             text: text.into(),
-            kind: TaskEventKind::Message as i32,
+            kind: RunEventKind::Message as i32,
             recorded_at_ms: None,
         }
     }
 
-    fn streamed(task_id: &str, after_sequence: u64, text: &str) -> TurnText {
+    fn streamed(run_id: &str, after_sequence: u64, text: &str) -> TurnText {
         TurnText {
-            task_id: task_id.into(),
+            run_id: run_id.into(),
             after_sequence,
             text: text.into(),
         }
@@ -830,28 +830,28 @@ mod tests {
 
     #[test]
     fn a_reopened_stream_resumes_from_what_the_last_one_showed() {
-        let reply = Reply::new("lead".into(), message("t2", TaskState::Queued, None), false);
+        let reply = Reply::new("lead".into(), message("t2", RunState::Queued, None), false);
         let mut resume = Resume::default();
         // The first stream has no copy and opens on the newest page.
         let first = resume.request(&reply);
         assert_eq!((first.conversation_id.as_str(), first.after), ("", 0));
-        assert_eq!(first.refresh_task_ids, ["t2"]);
-        let ordered = |task_id: &str, state, order| ConversationMessage {
+        assert_eq!(first.refresh_run_ids, ["t2"]);
+        let ordered = |run_id: &str, state, order| ConversationMessage {
             order,
-            ..message(task_id, state, None)
+            ..message(run_id, state, None)
         };
         resume.advance(&ListMessagesResponse {
             messages: vec![
-                ordered("t2", TaskState::Queued, 7),
-                ordered("t1", TaskState::Running, 6),
-                ordered("t0", TaskState::Succeeded, 5),
+                ordered("t2", RunState::Queued, 7),
+                ordered("t1", RunState::Running, 6),
+                ordered("t0", RunState::Succeeded, 5),
             ],
             conversation_id: "conversation/lead/alice".into(),
             incremental: false,
             ..Default::default()
         });
         resume.advance(&ListMessagesResponse {
-            messages: vec![ordered("t1", TaskState::Succeeded, 6)],
+            messages: vec![ordered("t1", RunState::Succeeded, 6)],
             conversation_id: "conversation/lead/alice".into(),
             incremental: true,
             ..Default::default()
@@ -860,10 +860,10 @@ mod tests {
         let again = resume.request(&reply);
         assert_eq!(again.conversation_id, "conversation/lead/alice");
         assert_eq!(again.after, 7);
-        assert_eq!(again.refresh_task_ids, ["t2"]);
+        assert_eq!(again.refresh_run_ids, ["t2"]);
         // A page that is not incremental replaces the copy, so the cursor starts again from it.
         resume.advance(&ListMessagesResponse {
-            messages: vec![ordered("t9", TaskState::Running, 3)],
+            messages: vec![ordered("t9", RunState::Running, 3)],
             conversation_id: "conversation/lead/alice-2".into(),
             incremental: false,
             ..Default::default()
@@ -871,21 +871,21 @@ mod tests {
         let resynced = resume.request(&reply);
         assert_eq!(resynced.conversation_id, "conversation/lead/alice-2");
         assert_eq!(resynced.after, 3);
-        assert_eq!(resynced.refresh_task_ids, ["t2", "t9"]);
+        assert_eq!(resynced.refresh_run_ids, ["t2", "t9"]);
     }
 
     #[test]
     fn a_script_reads_the_recorded_messages_and_the_reply_once() {
-        let mut reply = Reply::new("lead".into(), message("t1", TaskState::Queued, None), false);
+        let mut reply = Reply::new("lead".into(), message("t1", RunState::Queued, None), false);
         assert_eq!(reply.advance(), (String::new(), false));
         assert_eq!(reply.text(&streamed("t1", 0, "Look")), "");
-        let mut running = message("t1", TaskState::Running, None);
+        let mut running = message("t1", RunState::Running, None);
         running.events = vec![
             said(1, "  I'll look.  "),
-            TaskEvent {
+            RunEvent {
                 sequence: 2,
                 text: "Reading".into(),
-                kind: TaskEventKind::Activity as i32,
+                kind: RunEventKind::Activity as i32,
                 recorded_at_ms: None,
             },
         ];
@@ -894,7 +894,7 @@ mod tests {
         reply.take(running.clone());
         assert_eq!(reply.advance(), (String::new(), false));
         // The final answer, recorded as a message and as the result, prints once.
-        let mut done = message("t1", TaskState::Succeeded, Some("Done."));
+        let mut done = message("t1", RunState::Succeeded, Some("Done."));
         done.events = running.events;
         done.events.push(said(3, "Done."));
         reply.take(done);
@@ -904,13 +904,13 @@ mod tests {
 
     #[test]
     fn a_terminal_sees_the_text_as_it_is_written() {
-        let mut reply = Reply::new("lead".into(), message("t1", TaskState::Running, None), true);
+        let mut reply = Reply::new("lead".into(), message("t1", RunState::Running, None), true);
         reply.advance();
         assert_eq!(reply.text(&streamed("t1", 0, "Hel")), "Hel");
         assert_eq!(reply.text(&streamed("t1", 0, "Hello wor")), "lo wor");
         // A rewrite waits for the recorded message.
         assert_eq!(reply.text(&streamed("t1", 0, "Hi")), "");
-        let mut running = message("t1", TaskState::Running, None);
+        let mut running = message("t1", RunState::Running, None);
         running.events = vec![said(1, "Hello world.")];
         reply.take(running.clone());
         assert_eq!(reply.advance(), ("ld.\n".into(), false));
@@ -918,7 +918,7 @@ mod tests {
         assert_eq!(reply.text(&streamed("t1", 0, "Hello world.")), "");
         // The answer streams, then its recorded copy replaces it.
         assert_eq!(reply.text(&streamed("t1", 1, "Draft")), "Draft");
-        let mut done = message("t1", TaskState::Succeeded, Some("The answer."));
+        let mut done = message("t1", RunState::Succeeded, Some("The answer."));
         done.events = running.events;
         reply.take(done);
         assert_eq!(reply.advance(), ("\nThe answer.\n".into(), true));
@@ -927,27 +927,23 @@ mod tests {
     #[test]
     fn a_message_joined_to_another_turn_prints_that_turns_reply() {
         // Queued with no delivery yet, then joined when another turn claimed it.
-        let mut reply = Reply::new("lead".into(), message("t2", TaskState::Queued, None), false);
+        let mut reply = Reply::new("lead".into(), message("t2", RunState::Queued, None), false);
         assert_eq!(reply.advance(), (String::new(), false));
-        let mut joined = message(
-            "t2",
-            TaskState::Succeeded,
-            Some("Input accepted by Task t1."),
-        );
+        let mut joined = message("t2", RunState::Succeeded, Some("Input accepted by Run t1."));
         joined.live_input = Some(LiveInput {
-            task_id: "t1".into(),
+            run_id: "t1".into(),
             state: LiveInputState::Accepted as i32,
             ..Default::default()
         });
         reply.take(joined);
         assert_eq!(reply.advance(), (String::new(), false));
         assert_eq!(reply.followed(), ["t2", "t1"]);
-        let mut source = message("t1", TaskState::Running, None);
+        let mut source = message("t1", RunState::Running, None);
         source.events = vec![said(4, "Reading both messages.")];
         reply.take(source.clone());
         // Held until something follows it: it may be the answer.
         assert_eq!(reply.advance(), (String::new(), false));
-        let mut done = message("t1", TaskState::Succeeded, Some("Both done."));
+        let mut done = message("t1", RunState::Succeeded, Some("Both done."));
         done.events = source.events;
         reply.take(done);
         assert_eq!(
@@ -956,41 +952,41 @@ mod tests {
         );
 
         // A delivery into a running turn waits until the harness takes it.
-        let mut sent = message("t3", TaskState::Queued, None);
+        let mut sent = message("t3", RunState::Queued, None);
         sent.live_input = Some(LiveInput {
-            task_id: "t1".into(),
+            run_id: "t1".into(),
             state: LiveInputState::Pending as i32,
             ..Default::default()
         });
         let mut reply = Reply::new("lead".into(), sent, false);
-        reply.take(message("t1", TaskState::Succeeded, Some("Earlier answer.")));
+        reply.take(message("t1", RunState::Succeeded, Some("Earlier answer.")));
         assert_eq!(reply.advance(), (String::new(), false));
     }
 
     #[test]
     fn a_message_taken_by_a_running_turn_prints_only_what_follows_it() {
-        let mut sent = message("t2", TaskState::Queued, None);
+        let mut sent = message("t2", RunState::Queued, None);
         sent.live_input = Some(LiveInput {
-            task_id: "t1".into(),
+            run_id: "t1".into(),
             state: LiveInputState::Pending as i32,
             ..Default::default()
         });
         let mut reply = Reply::new("lead".into(), sent.clone(), false);
         assert_eq!(reply.followed(), ["t2", "t1"]);
-        let mut running = message("t1", TaskState::Running, None);
+        let mut running = message("t1", RunState::Running, None);
         running.events = vec![said(3, "Looking at A.")];
         reply.take(running.clone());
         assert_eq!(reply.advance(), (String::new(), false));
         let mut accepted = sent;
         accepted.live_input.as_mut().unwrap().state = LiveInputState::Accepted as i32;
         reply.take(accepted);
-        let mut done = message("t1", TaskState::Succeeded, Some("A and B done."));
+        let mut done = message("t1", RunState::Succeeded, Some("A and B done."));
         done.events = running.events;
         done.events.push(said(5, "Now B too."));
-        done.events.push(TaskEvent {
+        done.events.push(RunEvent {
             sequence: 6,
             text: "Reading".into(),
-            kind: TaskEventKind::Activity as i32,
+            kind: RunEventKind::Activity as i32,
             recorded_at_ms: None,
         });
         reply.take(done);
@@ -1002,9 +998,9 @@ mod tests {
 
     #[test]
     fn an_uncertain_delivery_is_said_once_and_still_followed() {
-        let mut sent = message("t2", TaskState::Queued, None);
+        let mut sent = message("t2", RunState::Queued, None);
         sent.live_input = Some(LiveInput {
-            task_id: "t1".into(),
+            run_id: "t1".into(),
             state: LiveInputState::Unknown as i32,
             ..Default::default()
         });
@@ -1018,7 +1014,7 @@ mod tests {
         let mut accepted = sent;
         accepted.live_input.as_mut().unwrap().state = LiveInputState::Accepted as i32;
         reply.take(accepted);
-        reply.take(message("t1", TaskState::Succeeded, Some("Done.")));
+        reply.take(message("t1", RunState::Succeeded, Some("Done.")));
         assert_eq!(reply.advance(), ("Done.\n".into(), true));
     }
 
@@ -1026,11 +1022,7 @@ mod tests {
     fn a_failed_turn_is_an_error() {
         let mut reply = Reply::new(
             "lead".into(),
-            message(
-                "t1",
-                TaskState::Failed,
-                Some("No Worker Host may run lead."),
-            ),
+            message("t1", RunState::Failed, Some("No Worker Host may run lead.")),
             false,
         );
         assert_eq!(reply.advance(), (String::new(), true));
@@ -1040,7 +1032,7 @@ mod tests {
         );
         let mut reply = Reply::new(
             "lead".into(),
-            message("t1", TaskState::Cancelled, None),
+            message("t1", RunState::Cancelled, None),
             false,
         );
         reply.advance();
@@ -1054,18 +1046,18 @@ mod tests {
     fn a_reply_shown_while_changes_deliver_is_not_printed_twice() {
         let mut reply = Reply::new(
             "lead".into(),
-            message("t1", TaskState::Running, Some("Here.")),
+            message("t1", RunState::Running, Some("Here.")),
             false,
         );
         assert_eq!(reply.advance(), ("Here.\n".into(), false));
-        reply.take(message("t1", TaskState::Succeeded, Some("Here.")));
+        reply.take(message("t1", RunState::Succeeded, Some("Here.")));
         assert_eq!(reply.advance(), (String::new(), true));
 
         // A streamed message equal to the reply prints once too.
-        let mut reply = Reply::new("lead".into(), message("t1", TaskState::Running, None), true);
+        let mut reply = Reply::new("lead".into(), message("t1", RunState::Running, None), true);
         reply.advance();
         assert_eq!(reply.text(&streamed("t1", 0, "All")), "All");
-        let mut done = message("t1", TaskState::Succeeded, Some("All set."));
+        let mut done = message("t1", RunState::Succeeded, Some("All set."));
         done.events = vec![said(1, "All set.")];
         reply.take(done);
         assert_eq!(reply.advance(), (" set.\n".into(), true));

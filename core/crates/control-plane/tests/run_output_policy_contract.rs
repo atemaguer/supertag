@@ -39,12 +39,12 @@ async fn exercise(url: &str, remote: bool) {
         })
         .await
         .unwrap();
-    let mut request = SubmitTaskRequest {
+    let mut request = SubmitRunRequest {
         tag_id: tag.into(),
         session_id: "reports".into(),
         operation_id: format!("report-{tag}"),
         prompt: "Read and preserve the approved report".into(),
-        output_policy: Some(TaskOutputPolicy {
+        output_policy: Some(RunOutputPolicy {
             required: vec!["reports/**/*.md".into(), "reports/**/*.md".into()],
             exclude: vec!["reports/private/**".into()],
             max_bytes: Some(32),
@@ -52,14 +52,14 @@ async fn exercise(url: &str, remote: bool) {
         }),
         ..Default::default()
     };
-    let task = store.submit_task(OPERATOR, &request).await.unwrap();
-    let policy = task.output_policy.as_ref().unwrap();
+    let run = store.submit_run(OPERATOR, &request).await.unwrap();
+    let policy = run.output_policy.as_ref().unwrap();
     assert_eq!(policy.required, ["reports/**/*.md"]);
     request.output_policy = Some(policy.clone());
-    assert_eq!(store.submit_task(OPERATOR, &request).await.unwrap(), task);
+    assert_eq!(store.submit_run(OPERATOR, &request).await.unwrap(), run);
     request.output_policy.as_mut().unwrap().max_bytes = Some(64);
     assert!(matches!(
-        store.submit_task(OPERATOR, &request).await,
+        store.submit_run(OPERATOR, &request).await,
         Err(StoreError::Conflict(_))
     ));
     let host = support::register_host(&store, tag).await;
@@ -70,7 +70,7 @@ async fn exercise(url: &str, remote: bool) {
     };
     assert!(
         store
-            .claim_task_with_profile(
+            .claim_run_with_profile(
                 &host,
                 "without-policy-capability",
                 &["project".into()],
@@ -82,18 +82,18 @@ async fn exercise(url: &str, remote: bool) {
             .unwrap()
             .is_none()
     );
-    profile.declared_task_outputs = true;
+    profile.declared_run_outputs = true;
     if remote {
         assert!(
             store
-                .claim_task_with_profile(
+                .claim_run_with_profile(
                     &host,
                     "local-cursor-cannot-collect",
                     &["project".into()],
                     harness,
                     &[],
                     Some(&HarnessExecutionProfile {
-                        declared_task_outputs: true,
+                        declared_run_outputs: true,
                         ..Default::default()
                     }),
                 )
@@ -103,7 +103,7 @@ async fn exercise(url: &str, remote: bool) {
         );
     }
     let assignment = store
-        .claim_task_with_profile(
+        .claim_run_with_profile(
             &host,
             "with-policy-capability",
             &["project".into()],
@@ -114,22 +114,22 @@ async fn exercise(url: &str, remote: bool) {
         .await
         .unwrap()
         .unwrap();
-    let assigned = assignment.task.unwrap();
-    assert_eq!(assigned.output_policy, task.output_policy);
+    let assigned = assignment.run.unwrap();
+    assert_eq!(assigned.output_policy, run.output_policy);
     assert_eq!(
         assigned.attempt_execution.unwrap().remote_file_workspace,
         remote
     );
     let attempt = InspectAttemptRequest {
-        task_id: task.task_id.clone(),
+        run_id: run.run_id.clone(),
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     };
     store
-        .start_task(
+        .start_run(
             &host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -144,7 +144,7 @@ async fn exercise(url: &str, remote: bool) {
         workspace_id: "project".into(),
         delivery_id: format!(
             "{:x}",
-            Sha256::digest(serde_json::to_vec(&(&attempt.task_id, &attempt.attempt_id)).unwrap())
+            Sha256::digest(serde_json::to_vec(&(&attempt.run_id, &attempt.attempt_id)).unwrap())
         ),
         base_commit: BASE.into(),
         start_commit: BASE.into(),
@@ -165,8 +165,8 @@ async fn exercise(url: &str, remote: bool) {
         .commit_workspace_delivery(&host, &upload)
         .await
         .unwrap();
-    let mut finish = FinishTaskRequest {
-        task_id: attempt.task_id.clone(),
+    let mut finish = FinishRunRequest {
+        run_id: attempt.run_id.clone(),
         attempt_id: attempt.attempt_id.clone(),
         lease_token: attempt.lease_token.clone(),
         succeeded: true,
@@ -174,7 +174,7 @@ async fn exercise(url: &str, remote: bool) {
         ..Default::default()
     };
     assert!(matches!(
-        store.finish_task(&host, &finish).await,
+        store.finish_run(&host, &finish).await,
         Err(StoreError::InvalidArgument(_))
     ));
     let mut capture = CommitArtifactCaptureRequest {
@@ -182,7 +182,7 @@ async fn exercise(url: &str, remote: bool) {
         operation_id: "output".into(),
         description: Some(ArtifactDescription {
             title: "Report".into(),
-            kind: "task-output".into(),
+            kind: "run-output".into(),
             summary: None,
         }),
         files: vec![ArtifactFile {
@@ -190,7 +190,7 @@ async fn exercise(url: &str, remote: bool) {
             path: "reports/private/report.md".into(),
             blob: Some(blob(b"report")),
         }],
-        declared_task_output: true,
+        declared_run_output: true,
         ..Default::default()
     };
     assert!(matches!(
@@ -241,12 +241,12 @@ async fn exercise(url: &str, remote: bool) {
         artifact_id: committed.summary.unwrap().artifact_id,
         paths: vec!["reports/report.md".into()],
     });
-    let finished = store.finish_task(&host, &finish).await.unwrap();
+    let finished = store.finish_run(&host, &finish).await.unwrap();
     assert_eq!(finished.artifacts, finish.artifacts);
-    assert_eq!(finished.state(), TaskState::Succeeded);
+    assert_eq!(finished.state(), RunState::Succeeded);
     store.close().await;
     let reopened = Store::open(url).await.unwrap();
-    assert_eq!(reopened.get_task(&task.task_id).await.unwrap(), finished);
+    assert_eq!(reopened.get_run(&run.run_id).await.unwrap(), finished);
     reopened.close().await;
 }
 

@@ -39,13 +39,13 @@ use supertag_protocol::{
     v2::{
         AdapterBootstrap, AppendEventRequest, AppliedExecutionLimits, Assignment, AttemptAuthority,
         ConfirmExecutionLimitsResponse, ExecutionLimits, GetAttemptCapabilitiesRequest,
-        GetAttemptHistoryRequest, HarnessAttachRequest, HarnessCompleteRequest,
+        GetAttemptHistoryRequest, HarnessAttachRequest, HarnessAttempt, HarnessCompleteRequest,
         HarnessCompleteResponse, HarnessKind, HarnessPublishRequest, HarnessPublishTextRequest,
-        HarnessPublishTextResponse, HarnessRun, HarnessSettleLiveInputRequest,
-        HarnessTakeLiveInputRequest, HarnessUsageRequest, InspectAttemptRequest, LiveInput,
-        ProjectSignal, ReportAppliedLimitsRequest, ReportAttemptUsageRequest,
-        ReportAttemptUsageResponse, ReportedCostLimit, ResolvedSkill, SessionCheckpoint,
-        TakeInputResponse, Task, TaskEvent, TaskEventKind, TaskState,
+        HarnessPublishTextResponse, HarnessSettleLiveInputRequest, HarnessTakeLiveInputRequest,
+        HarnessUsageRequest, InspectAttemptRequest, LiveInput, ProjectSignal,
+        ReportAppliedLimitsRequest, ReportAttemptUsageRequest, ReportAttemptUsageResponse,
+        ReportedCostLimit, ResolvedSkill, Run, RunEvent, RunEventKind, RunState, SessionCheckpoint,
+        TakeInputResponse,
         harness_server::{Harness, HarnessServer},
     },
     validate_checkpoint_reference,
@@ -61,7 +61,7 @@ use tokio_stream::wrappers::TcpListenerStream;
 use tokio_util::sync::CancellationToken;
 use tonic::{Request, Response, Status, transport::Server};
 
-/// The Worker Host's state directory, for the adapter: a Task's commands never read it.
+/// The Worker Host's state directory, for the adapter: a Run's commands never read it.
 pub(crate) const HOST_STATE_DIRECTORY: &str = "SUPERTAG_HOST_STATE_DIRECTORY";
 use uuid::Uuid;
 
@@ -91,7 +91,7 @@ struct Bridge {
     coordination: AttemptClients,
     /// The host storage the Worklet lends for what the Attempt reads, captures, or reviews.
     storage: HostStorage,
-    state: Arc<Mutex<RunState>>,
+    state: Arc<Mutex<AttemptState>>,
     attached: Arc<AtomicBool>,
     inputs: inputs::InputLane,
     workspace: Option<workspace::RemoteWorkspace>,
@@ -108,7 +108,7 @@ struct Bridge {
     memory_watch: Option<Arc<crate::memory_stats::Watch>>,
     /// The protocol minor the Worklet and its Control Plane both speak.
     protocol_minor: u32,
-    /// What the Worker learned mid-Task that narrows its native tool calls.
+    /// What the Worker learned mid-Run that narrows its native tool calls.
     tool_authority: Arc<std::sync::Mutex<tools::ToolAuthority>>,
     /// The Attempt's checkout is attached to the operator's mascc, whose conflict warnings the
     /// adapter may report.
@@ -116,7 +116,7 @@ struct Bridge {
 }
 
 #[derive(Default)]
-struct RunState {
+struct AttemptState {
     outcome: Option<HarnessCompleteRequest>,
     observed_approvals: HashSet<String>,
     applied_limits: Option<AppliedExecutionLimits>,
@@ -131,7 +131,7 @@ struct RunState {
     measured_cost: Option<ReportedCostLimit>,
 }
 
-impl RunState {
+impl AttemptState {
     /// Records a pending approval the turn will wait for, and who may decide it.
     fn observe_approval(&mut self, approval: &supertag_protocol::v2::Approval) {
         if self.observed_approvals.insert(approval.approval_id.clone())
@@ -210,18 +210,18 @@ impl Bridge {
         Ok(())
     }
 
-    fn task_id(&self) -> &str {
+    fn run_id(&self) -> &str {
         &self
             .assignment
-            .task
+            .run
             .as_ref()
             .expect("validated assignment")
-            .task_id
+            .run_id
     }
 
     fn attempt(&self) -> InspectAttemptRequest {
         InspectAttemptRequest {
-            task_id: self.task_id().into(),
+            run_id: self.run_id().into(),
             attempt_id: self.assignment.attempt_id.clone(),
             lease_token: self.assignment.lease_token.clone(),
         }
@@ -235,7 +235,7 @@ impl Bridge {
     }
 
     fn execution_limits(&self) -> Option<&ExecutionLimits> {
-        self.assignment.task.as_ref()?.execution_limits.as_ref()
+        self.assignment.run.as_ref()?.execution_limits.as_ref()
     }
 }
 
@@ -244,7 +244,7 @@ impl Harness for Bridge {
     async fn attach(
         &self,
         request: Request<HarnessAttachRequest>,
-    ) -> Result<Response<HarnessRun>, Status> {
+    ) -> Result<Response<HarnessAttempt>, Status> {
         self.authenticate(&request)?;
         let capabilities = self
             .retry_upstream(
@@ -267,8 +267,8 @@ impl Harness for Bridge {
                 supertag_protocol::v2::AttemptMilestone::AdapterAttached,
             );
         }
-        Ok(Response::new(HarnessRun {
-            task: self.assignment.task.clone(),
+        Ok(Response::new(HarnessAttempt {
+            run: self.assignment.run.clone(),
             attempt_id: self.assignment.attempt_id.clone(),
             checkpoint: self.checkpoint.clone(),
             may_ask_project_question: capabilities.may_ask_project_question,
@@ -292,7 +292,7 @@ impl Harness for Bridge {
         let applied = request.into_inner();
         // The check runs again after the report, which runs without the bridge lock so other
         // bridge calls never wait on the Control Plane.
-        let check = |state: &RunState| -> Result<bool, Status> {
+        let check = |state: &AttemptState| -> Result<bool, Status> {
             if let Some(previous) = &state.applied_limits {
                 if previous != &applied {
                     return Err(Status::already_exists(
@@ -310,11 +310,11 @@ impl Harness for Bridge {
             return Ok(Response::new(ConfirmExecutionLimitsResponse {}));
         }
         limits::verify_confirmation(self.harness, self.execution_limits(), &applied)?;
-        // The Task execution report shows what the adapter applied. The Control Plane accepts
+        // The Run execution report shows what the adapter applied. The Control Plane accepts
         // a repeated report of the same limits and refuses different ones.
         let report = ReportAppliedLimitsRequest {
             attempt: Some(InspectAttemptRequest {
-                task_id: self.task_id().into(),
+                run_id: self.run_id().into(),
                 attempt_id: self.assignment.attempt_id.clone(),
                 lease_token: self.assignment.lease_token.clone(),
             }),
@@ -335,7 +335,7 @@ impl Harness for Bridge {
     async fn publish(
         &self,
         request: Request<HarnessPublishRequest>,
-    ) -> Result<Response<TaskEvent>, Status> {
+    ) -> Result<Response<RunEvent>, Status> {
         self.authenticate(&request)?;
         let state = self.state.lock().await;
         if !self.attached.load(Ordering::Acquire) || state.outcome.is_some() {
@@ -344,7 +344,7 @@ impl Harness for Bridge {
             ));
         }
         let event = request.into_inner();
-        if event.kind == TaskEventKind::Activity as i32
+        if event.kind == RunEventKind::Activity as i32
             && let Some(watch) = &self.memory_watch
         {
             watch.saw(&event.text);
@@ -363,7 +363,7 @@ impl Harness for Bridge {
             .await?;
         supertag_protocol::crash_point("worker.append-event", "answered");
         drop(state);
-        if event.kind == TaskEventKind::Message as i32 {
+        if event.kind == RunEventKind::Message as i32 {
             // The recorded message replaces the text written so far.
             *self.text.lock().unwrap() = Default::default();
         }
@@ -539,7 +539,7 @@ pub(crate) struct ExecutionInputs<'a> {
     pub processes: crate::worklet::journal::Processes,
     /// When a remote sandbox's harness must stop to leave its cleanup margin.
     pub sandbox_execution_ends: Option<Instant>,
-    /// The Attempt's egress proxy variables for the adapter, when its Task has a network scope,
+    /// The Attempt's egress proxy variables for the adapter, when its Run has a network scope,
     /// and its mascc variables, when its checkout is attached to one.
     pub egress_environment: Vec<(String, std::ffi::OsString)>,
     /// The protocol minor the Worklet and its Control Plane both speak.
@@ -641,7 +641,7 @@ async fn run(
     valid_until: Instant,
     shutdown: &CancellationToken,
 ) -> Result<HarnessCompleteRequest> {
-    ensure!(assignment.task.is_some(), "assignment is missing its Task");
+    ensure!(assignment.run.is_some(), "assignment is missing its Run");
     // Codex on a remote Workspace runs its commands and file operations in the sandbox, through
     // its exec-server there; the bridge lives as long as this run.
     let codex_exec = remote_workspace
@@ -670,16 +670,16 @@ async fn run(
         .native_memory
         .as_ref()
         .is_some_and(|grant| grant.trusted);
-    let shown_proposals = match (&native_memory, assignment.task.as_mut()) {
-        (Some(NativeMemory::Host(prepared)), Some(task))
+    let shown_proposals = match (&native_memory, assignment.run.as_mut()) {
+        (Some(NativeMemory::Host(prepared)), Some(run))
             if trusted
-                && task
+                && run
                     .session_id
                     .starts_with(supertag_protocol::MEMORY_REVIEW_SESSION_PREFIX) =>
         {
             match prepared.review_proposals() {
                 Ok((section, shown)) => {
-                    task.prompt.push_str(&section);
+                    run.prompt.push_str(&section);
                     shown
                 }
                 Err(error) => {
@@ -711,8 +711,8 @@ async fn run(
     };
     let artifact_checkout = workspace
         .filter(|_| {
-            assignment.task.as_ref().is_some_and(|task| {
-                task.allowed_actions
+            assignment.run.as_ref().is_some_and(|run| {
+                run.allowed_actions
                     .iter()
                     .any(|action| action == "files:read")
             })
@@ -861,7 +861,7 @@ async fn run(
     result
 }
 
-/// Gives a Task of a Project the Attempt's copy of the Project's context, and tells the turn
+/// Gives a Run of a Project the Attempt's copy of the Project's context, and tells the turn
 /// where it is or why it cannot reach it ([`crate::worker::project_context`]).
 async fn attach_project_context(
     options: &Settings<'_>,
@@ -869,9 +869,9 @@ async fn attach_project_context(
     storage: Option<&Path>,
     remote: bool,
 ) -> Option<crate::worker::project_context::Prepared> {
-    let mut task = assignment
-        .task
-        .take_if(|task| task.project_context.is_some())?;
+    let mut run = assignment
+        .run
+        .take_if(|run| run.project_context.is_some())?;
     let (storage, state) = (storage.map(Path::to_owned), options.state_directory.clone());
     let attempt = assignment.attempt_id.clone();
     let reads_copies = supertag_protocol::harness::lane_has(
@@ -879,10 +879,10 @@ async fn attach_project_context(
         supertag_protocol::harness::WORKSPACE_MOUNTS,
         &options.execution_profile,
     );
-    let unchanged = task.clone();
+    let unchanged = run.clone();
     let attached = tokio::task::spawn_blocking(move || {
         let prepared = crate::worker::project_context::attach(
-            &mut task,
+            &mut run,
             &crate::worker::project_context::Turn {
                 storage: storage.as_deref(),
                 state: &state,
@@ -891,17 +891,17 @@ async fn attach_project_context(
                 reads_copies,
             },
         );
-        (task, prepared)
+        (run, prepared)
     })
     .await;
     match attached {
-        Ok((task, prepared)) => {
-            assignment.task = Some(task);
+        Ok((run, prepared)) => {
+            assignment.run = Some(run);
             prepared
         }
         Err(error) => {
             crate::failures::note("Project context could not be prepared", &error);
-            assignment.task = Some(unchanged);
+            assignment.run = Some(unchanged);
             None
         }
     }
@@ -935,13 +935,13 @@ async fn prepare_native_memory(
     (coordination, host_storage): (&AttemptClients, &HostStorage),
     attempt_token: &str,
 ) -> Option<NativeMemory> {
-    // A remote Workspace keeps the Task's file and command tools in its sandbox, but the harness
+    // A remote Workspace keeps the Run's file and command tools in its sandbox, but the harness
     // and its memory folder stay on this host: nothing in the sandbox reaches the folder, and the
     // harness keeps its memories there with its own tools, which run here.
     let grant = assignment.native_memory.clone()?;
-    let task = assignment.task.as_ref()?;
+    let run = assignment.run.as_ref()?;
     let harness = crate::worker::native_memory::harness_directory(options.harness)
-        .or_else(|| fixture_memory_harness(options.harness, &task.tag_id))?;
+        .or_else(|| fixture_memory_harness(options.harness, &run.tag_id))?;
     let state = options.state_directory.clone();
     let attempt = assignment.attempt_id.clone();
     if let Some(volume) = assignment.volume.clone() {
@@ -951,7 +951,7 @@ async fn prepare_native_memory(
             memory: coordination.memory.clone(),
             token: attempt_token.to_owned(),
             attempt: InspectAttemptRequest {
-                task_id: task.task_id.clone(),
+                run_id: run.run_id.clone(),
                 attempt_id: attempt.clone(),
                 lease_token: assignment.lease_token.clone(),
             },
@@ -979,7 +979,7 @@ async fn prepare_native_memory(
             }
         };
     }
-    let tag = task.tag_id.clone();
+    let tag = run.tag_id.clone();
     // The store lives in the host's artifact storage, which every lane shares, so any lane of
     // the host finds the Tag's memory; the Attempt's copy stays in this lane's state directory.
     // The live storage the host serves from, which `run` opened from `--artifact-directory`;
@@ -1107,11 +1107,11 @@ async fn finish_native_memory(bridge: &Bridge, memory: NativeMemory, shown_propo
     };
     let writer = bridge
         .assignment
-        .task
+        .run
         .as_ref()
-        .map(|task| crate::memory::Writer {
-            task_id: task.task_id.clone(),
-            session_id: task.session_id.clone(),
+        .map(|run| crate::memory::Writer {
+            run_id: run.run_id.clone(),
+            session_id: run.session_id.clone(),
             attempt_id: bridge.assignment.attempt_id.clone(),
             trusted,
         });
@@ -1425,7 +1425,7 @@ async fn supervise(
             .env(crate::WORKSPACE_DIRECTORY, workspace);
     }
     if let Some(directory) = output_directory {
-        command.env(crate::worker::task_outputs::OUTPUT_DIRECTORY, directory);
+        command.env(crate::worker::run_outputs::OUTPUT_DIRECTORY, directory);
     }
     command.envs(egress_environment.iter().map(|(name, value)| (name, value)));
     if let Some(directory) = native_memory {
@@ -1438,7 +1438,7 @@ async fn supervise(
         .state_directory
         .canonicalize()
         .context("resolve private Worker Host state")?;
-    // The adapter denies the Task's commands this directory, which holds the host's credential,
+    // The adapter denies the Run's commands this directory, which holds the host's credential,
     // wherever the host keeps it.
     command.env(HOST_STATE_DIRECTORY, state);
     let provider_variables =
@@ -1632,8 +1632,8 @@ fn complete_lines(mut tail: Vec<u8>, cut: bool) -> Vec<u8> {
 fn report_diagnostics(bridge: &Bridge, result: &str, stderr: &[u8]) {
     use supertag_protocol::terminal_text::warn;
     warn(&format!(
-        "Task {} Attempt {} failed: {}",
-        bridge.task_id(),
+        "Run {} Attempt {} failed: {}",
+        bridge.run_id(),
         bridge.assignment.attempt_id,
         bridge.redact(result),
     ));
@@ -1721,8 +1721,8 @@ fn report_mascc(bridge: &Bridge, stderr: &[u8]) {
     let text = bridge.redact(String::from_utf8_lossy(stderr).trim());
     for line in text.lines().filter(|line| line.starts_with("mascc hook")) {
         supertag_protocol::terminal_text::warn(&format!(
-            "Task {} Attempt {}: {line}",
-            bridge.task_id(),
+            "Run {} Attempt {}: {line}",
+            bridge.run_id(),
             bridge.assignment.attempt_id,
         ));
     }
@@ -1731,8 +1731,8 @@ fn report_mascc(bridge: &Bridge, stderr: &[u8]) {
 /// An Attempt whose adapter never ran fails with `reason`, named in the Worker Host log.
 fn not_launched(bridge: &Bridge, reason: &str) -> HarnessCompleteRequest {
     supertag_protocol::terminal_text::warn(&format!(
-        "Task {} Attempt {} failed before its harness adapter ran: {reason}",
-        bridge.task_id(),
+        "Run {} Attempt {} failed before its harness adapter ran: {reason}",
+        bridge.run_id(),
         bridge.assignment.attempt_id,
     ));
     failed(reason)
@@ -1883,10 +1883,10 @@ async fn monitor_authority(bridge: &Bridge, valid_until: &mut Instant) -> Result
         AuthorityCalls {
             renew: || lease.renew(RENEW_TIMEOUT),
             inspect: || lease.inspect(INSPECT_TIMEOUT),
-            renewed: |task: &Task| bridge.revoke_tools(&task.revoked_actions),
+            renewed: |run: &Run| bridge.revoke_tools(&run.revoked_actions),
             observed: |deadline| bridge.inputs.set_deadline(deadline),
         },
-        (bridge.task_id(), bridge.assignment.attempt_id.as_str()),
+        (bridge.run_id(), bridge.assignment.attempt_id.as_str()),
         valid_until,
     )
     .await
@@ -1896,26 +1896,26 @@ async fn monitor_authority(bridge: &Bridge, valid_until: &mut Instant) -> Result
 struct AuthorityCalls<R, I, N, O> {
     renew: R,
     inspect: I,
-    /// A renewal returned the Task: apply the actions it revoked.
+    /// A renewal returned the Run: apply the actions it revoked.
     renewed: N,
     /// The Attempt still holds its lease until this instant.
     observed: O,
 }
 
-/// Keeps the Attempt `(task_id, attempt_id)`'s authority until the Control Plane ends it or it
+/// Keeps the Attempt `(run_id, attempt_id)`'s authority until the Control Plane ends it or it
 /// lapses at `valid_until`, which each renewal moves. While the Control Plane is out of reach,
 /// renewals and checks fail as retryable and are repeated, and the harness keeps running: the
 /// lease the Control Plane granted includes its partition grace. Returns only an error.
 async fn hold_authority<R, RF, I, IF>(
-    calls: AuthorityCalls<R, I, impl Fn(&Task), impl Fn(Instant)>,
-    (task_id, attempt_id): (&str, &str),
+    calls: AuthorityCalls<R, I, impl Fn(&Run), impl Fn(Instant)>,
+    (run_id, attempt_id): (&str, &str),
     valid_until: &mut Instant,
 ) -> Result<()>
 where
     R: Fn() -> RF,
     RF: std::future::Future<Output = Result<AttemptAuthority, Status>>,
     I: Fn() -> IF,
-    IF: std::future::Future<Output = Result<Task, Status>>,
+    IF: std::future::Future<Output = Result<Run, Status>>,
 {
     const POLL: Duration = Duration::from_millis(250);
     let mut poll_at = Instant::now();
@@ -1943,9 +1943,9 @@ where
                     );
                     *valid_until = deadline;
                     renew_at = renewal_time(deadline);
-                    let task = authority.task.context("execution authority has no Task")?;
-                    (calls.renewed)(&task);
-                    Ok(task)
+                    let run = authority.run.context("execution authority has no Run")?;
+                    (calls.renewed)(&run);
+                    Ok(run)
                 }
                 Err(error) => {
                     renew_at = Instant::now() + POLL;
@@ -1958,12 +1958,12 @@ where
                 .context("execution authority expired during inspection")?
         };
         match observed {
-            Ok(task) => {
+            Ok(run) => {
                 ensure!(
-                    task.task_id == task_id
-                        && task.attempt_id.as_deref() == Some(attempt_id)
-                        && task.state() == TaskState::Running,
-                    "Control Plane ended the Task Attempt"
+                    run.run_id == run_id
+                        && run.attempt_id.as_deref() == Some(attempt_id)
+                        && run.state() == RunState::Running,
+                    "Control Plane ended the Attempt"
                 );
                 (calls.observed)(*valid_until);
             }
@@ -2031,12 +2031,12 @@ mod partition_tests {
 
     const GRANTED: Duration = Duration::from_secs(330);
 
-    fn running() -> Task {
-        Task {
-            task_id: "task".into(),
+    fn running() -> Run {
+        Run {
+            run_id: "run".into(),
             attempt_id: Some("attempt".into()),
-            state: TaskState::Running as i32,
-            ..Task::default()
+            state: RunState::Running as i32,
+            ..Run::default()
         }
     }
 
@@ -2068,7 +2068,7 @@ mod partition_tests {
                             return after();
                         }
                         Ok(AttemptAuthority {
-                            task: Some(running()),
+                            run: Some(running()),
                             valid_for_ms: GRANTED.as_millis() as u64,
                         })
                     }
@@ -2080,10 +2080,10 @@ mod partition_tests {
                         Ok(running())
                     }
                 },
-                renewed: |_: &Task| {},
+                renewed: |_: &Run| {},
                 observed: |_| {},
             },
-            ("task", "attempt"),
+            ("run", "attempt"),
             &mut valid_until,
         );
         let ended = tokio::select! {
@@ -2099,7 +2099,7 @@ mod partition_tests {
         let (ended, renewed) = partitioned(
             || {
                 Ok(AttemptAuthority {
-                    task: Some(running()),
+                    run: Some(running()),
                     valid_for_ms: GRANTED.as_millis() as u64,
                 })
             },
@@ -2129,8 +2129,8 @@ mod partition_tests {
         let (ended, _) = partitioned(
             || {
                 Ok(AttemptAuthority {
-                    task: Some(Task {
-                        state: TaskState::Uncertain as i32,
+                    run: Some(Run {
+                        state: RunState::Uncertain as i32,
                         ..running()
                     }),
                     valid_for_ms: 0,
@@ -2237,20 +2237,20 @@ mod waiting_tests {
         );
 
         // The approver is known when every pending approval names the same single operator.
-        let mut state = RunState::default();
+        let mut state = AttemptState::default();
         assert_eq!(state.approver(), None);
         state.observe_approval(&approval("a", &["ada"]));
         state.observe_approval(&approval("a", &["ada"]));
         state.observe_approval(&approval("b", &["ada"]));
         assert_eq!(state.approver(), Some("ada"));
-        let mut several = RunState::default();
+        let mut several = AttemptState::default();
         several.observe_approval(&approval("a", &["ada", "grace"]));
         assert_eq!(several.approver(), None);
         // One that any operator may decide, or that another path recorded by its ID alone,
         // names no one.
         state.observe_approval(&approval("c", &[]));
         assert_eq!(state.approver(), None);
-        let mut untracked = RunState::default();
+        let mut untracked = AttemptState::default();
         untracked.observe_approval(&approval("a", &["ada"]));
         untracked.observed_approvals.insert("tool-gate".into());
         assert_eq!(untracked.approver(), None);

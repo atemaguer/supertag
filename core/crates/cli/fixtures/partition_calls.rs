@@ -13,7 +13,7 @@ use supertag_protocol::{
     v2::{
         AdapterBootstrap, HarnessAskQuestionRequest, HarnessAskTagRequest,
         HarnessSettleLiveInputRequest, HarnessStartWorkSessionRequest, HarnessUsageRequest,
-        LiveInputReceipt, LiveInputState, NativeTokenUsage, Task, harness_client::HarnessClient,
+        LiveInputReceipt, LiveInputState, NativeTokenUsage, Run, harness_client::HarnessClient,
         harness_mailbox_client::HarnessMailboxClient,
         harness_questions_client::HarnessQuestionsClient,
         harness_work_sessions_client::HarnessWorkSessionsClient,
@@ -65,7 +65,7 @@ pub async fn step(base: &Path, name: &str) -> Result<()> {
 pub async fn exercise(
     base: &Path,
     bootstrap: &AdapterBootstrap,
-    task: &Task,
+    run: &Run,
     harness: &mut HarnessClient<Channel>,
 ) -> Result<String> {
     let token = bootstrap.token.as_str();
@@ -125,7 +125,7 @@ pub async fn exercise(
         .await
         .context("question through a Gateway partition")?
         .into_inner();
-    ensure!(asked.task_id == task.task_id, "question staged elsewhere");
+    ensure!(asked.run_id == run.run_id, "question staged elsewhere");
 
     step(base, "work-session-start").await?;
     let started = work
@@ -143,7 +143,7 @@ pub async fn exercise(
         .context("Work Session start through a Gateway partition")?
         .into_inner();
     ensure!(
-        started.starter_task_id == task.task_id && started.tag_id == task.tag_id,
+        started.starter_run_id == run.run_id && started.tag_id == run.tag_id,
         "Work Session provenance differs"
     );
 

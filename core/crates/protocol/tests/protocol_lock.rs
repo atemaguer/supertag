@@ -104,7 +104,7 @@ fn proto_changes_are_paired_with_a_protocol_version_decision() {
          - Breaking, {breaking}: a peer from the last release would misread or refuse the change \
          (a removed, renamed or renumbered field, method or message; a changed type; a new \
          meaning for an old value), or would be less restricted by it, because it ignores a new \
-         field that limits what a Task may do. Set PROTOCOL to {breaking} and \
+         field that limits what a Run may do. Set PROTOCOL to {breaking} and \
          LEGACY_PROTOCOL_MAJOR to {next_legacy} in core/crates/protocol/src/negotiation.rs and \
          in each client copy, and write `legacy {next_legacy}` to proto/protocol.lock.\n\
          - Additive, {additive}: an addition a peer may ignore and stay correct and no less \

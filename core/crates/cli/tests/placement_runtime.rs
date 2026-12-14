@@ -1,6 +1,6 @@
 //! Two labelled Worker Hosts joined with one reusable Auth Key, through real
 //! Control Plane and Worklet processes. Mirrors
-//! tests/label-placement.test.ts "places Session Tasks only on bound Worker
+//! tests/label-placement.test.ts "places Session Runs only on bound Worker
 //! Hosts that carry the Tag's runsOn labels". Host services in supertag.yaml declare labels
 //! the same way, through the local supervisor.
 #[path = "support/children.rs"]
@@ -242,31 +242,20 @@ async fn exercise(database: &str, directory: &Path) -> Result<()> {
 
     let submit = |tag: &str, session: &str| {
         op(
-            &[
-                "task",
-                "submit",
-                "--tag",
-                tag,
-                "--session",
-                session,
-                "Train",
-            ],
+            &["run", "submit", "--tag", tag, "--session", session, "Train"],
             &[],
         )
     };
-    let trainer_task = json(submit("trainer", "train")).await?;
-    let trainer_id = trainer_task["task_id"].as_str().context("missing Task")?;
-    let research_task = json(submit("researcher", "research")).await?;
-    let research_id = research_task["task_id"].as_str().context("missing Task")?;
-    let state = |id: &str| op(&["get", "task", id], &[]);
+    let trainer_run = json(submit("trainer", "train")).await?;
+    let trainer_id = trainer_run["run_id"].as_str().context("missing Run")?;
+    let research_run = json(submit("researcher", "research")).await?;
+    let research_id = research_run["run_id"].as_str().context("missing Run")?;
+    let state = |id: &str| op(&["get", "run", id], &[]);
 
-    // The CPU host carries no gpu label, so both Tasks wait.
+    // The CPU host carries no gpu label, so both Runs wait.
     run_once(&public, &cpu_state, &["cpu"]).await?;
-    assert_eq!(json(state(trainer_id)).await?["state"], "TASK_STATE_QUEUED");
-    assert_eq!(
-        json(state(research_id)).await?["state"],
-        "TASK_STATE_QUEUED"
-    );
+    assert_eq!(json(state(trainer_id)).await?["state"], "RUN_STATE_QUEUED");
+    assert_eq!(json(state(research_id)).await?["state"], "RUN_STATE_QUEUED");
     let cpu = json(op(&["get"], &["host", "cpu-host"])).await?;
     let labels = cpu["labels"].as_array().context("missing labels")?;
     for label in ["cpu", "team:infra"] {
@@ -280,7 +269,7 @@ async fn exercise(database: &str, directory: &Path) -> Result<()> {
     let explained = json(op(&["placement"], &["explain", trainer_id])).await?;
     assert_eq!(explained["requirement"], "labels:gpu");
     assert_eq!(explained["summary"], "No bound Worker Host has labels: gpu");
-    // Reading a queued Task names what it waits for.
+    // Reading a queued Run names what it waits for.
     assert_eq!(
         json(state(trainer_id)).await?["waiting_for"],
         json!({
@@ -289,15 +278,12 @@ async fn exercise(database: &str, directory: &Path) -> Result<()> {
         })
     );
 
-    // The GPU host takes the trainer Task; the researcher Task still needs tpu.
+    // The GPU host takes the trainer Run; the researcher Run still needs tpu.
     run_once(&public, &gpu_state, &["GPU"]).await?;
     let done = json(state(trainer_id)).await?;
-    assert_eq!(done["state"], "TASK_STATE_SUCCEEDED", "{done}");
+    assert_eq!(done["state"], "RUN_STATE_SUCCEEDED", "{done}");
     assert!(done.get("waiting_for").is_none(), "{done}");
-    assert_eq!(
-        json(state(research_id)).await?["state"],
-        "TASK_STATE_QUEUED"
-    );
+    assert_eq!(json(state(research_id)).await?["state"], "RUN_STATE_QUEUED");
     let explained = json(op(&["placement"], &["explain", research_id])).await?;
     assert_eq!(explained["missing_labels"], json!(["tpu"]));
     assert_eq!(explained["summary"], "No bound Worker Host has labels: tpu");
@@ -313,22 +299,16 @@ async fn exercise(database: &str, directory: &Path) -> Result<()> {
         ]
     );
     run_once(&public, &gpu_state, &["gpu"]).await?;
-    assert_eq!(
-        json(state(research_id)).await?["state"],
-        "TASK_STATE_QUEUED"
-    );
+    assert_eq!(json(state(research_id)).await?["state"], "RUN_STATE_QUEUED");
 
-    // Relaxing runsOn re-places the waiting Task, still only on a gpu host.
+    // Relaxing runsOn re-places the waiting Run, still only on a gpu host.
     json(op(&["placement"], &["runs-on", "researcher", "gpu"])).await?;
     run_once(&public, &cpu_state, &["cpu"]).await?;
-    assert_eq!(
-        json(state(research_id)).await?["state"],
-        "TASK_STATE_QUEUED"
-    );
+    assert_eq!(json(state(research_id)).await?["state"], "RUN_STATE_QUEUED");
     run_once(&public, &gpu_state, &["gpu"]).await?;
     assert_eq!(
         json(state(research_id)).await?["state"],
-        "TASK_STATE_SUCCEEDED"
+        "RUN_STATE_SUCCEEDED"
     );
 
     // Revoking the key stops new joins; hosts that joined keep working.
@@ -625,7 +605,7 @@ async fn local_host_services_carry_their_declared_labels(database: String) -> Re
             command.arg("--state-directory").arg(&state);
             command
         };
-        // Both hosts report before any Task is placed.
+        // Both hosts report before any Run is placed.
         let deadline = tokio::time::Instant::now() + WAIT;
         let trainer = loop {
             let listed = json(cli(&["get", "hosts"])).await?;
@@ -672,31 +652,31 @@ async fn local_host_services_carry_their_declared_labels(database: String) -> Re
             .await?;
             json(cli(&["placement", "runs-on", tag, label])).await?;
         }
-        let submit = |tag: &str| cli(&["task", "submit", "--tag", tag, "--session", tag, "Train"]);
+        let submit = |tag: &str| cli(&["run", "submit", "--tag", tag, "--session", tag, "Train"]);
         let trained = json(submit("trainer")).await?;
-        let trained = trained["task_id"]
+        let trained = trained["run_id"]
             .as_str()
-            .context("missing Task")?
+            .context("missing Run")?
             .to_owned();
         let waiting = json(submit("tpu-trainer")).await?;
-        let waiting = waiting["task_id"]
+        let waiting = waiting["run_id"]
             .as_str()
-            .context("missing Task")?
+            .context("missing Run")?
             .to_owned();
         let deadline = tokio::time::Instant::now() + WAIT;
         loop {
-            let task = json(cli(&["get", "task", &trained])).await?;
-            ensure!(task["state"] != "TASK_STATE_FAILED", "{task}");
-            if task["state"] == "TASK_STATE_SUCCEEDED" {
+            let run = json(cli(&["get", "run", &trained])).await?;
+            ensure!(run["state"] != "RUN_STATE_FAILED", "{run}");
+            if run["state"] == "RUN_STATE_SUCCEEDED" {
                 break;
             }
             ensure!(
                 tokio::time::Instant::now() < deadline,
-                "the gpu Task never ran: {task}"
+                "the gpu Run never ran: {run}"
             );
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        // Only the labelled host could take the gpu Task; no host carries tpu.
+        // Only the labelled host could take the gpu Run; no host carries tpu.
         let explained = json(cli(&["placement", "explain", &trained])).await?;
         let hosts = explained["hosts"].as_array().context("missing hosts")?;
         assert_eq!(
@@ -710,8 +690,8 @@ async fn local_host_services_carry_their_declared_labels(database: String) -> Re
             ]
         );
         assert_eq!(
-            json(cli(&["get", "task", &waiting])).await?["state"],
-            "TASK_STATE_QUEUED"
+            json(cli(&["get", "run", &waiting])).await?["state"],
+            "RUN_STATE_QUEUED"
         );
         let explained = json(cli(&["placement", "explain", &waiting])).await?;
         assert_eq!(explained["summary"], "No bound Worker Host has labels: tpu");

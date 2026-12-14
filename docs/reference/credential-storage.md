@@ -4,7 +4,7 @@ If the [organization](glossary.md#autonomous-organization) and execution terms o
 start with [core concepts](../concepts/README.md).
 
 This page uses these SuperTag terms, each defined in the glossary: [Tag](glossary.md#tag),
-[Task](glossary.md#task), [Task Attempt](glossary.md#task-attempt),
+[Run](glossary.md#run), [Attempt](glossary.md#attempt),
 [Permission Set](glossary.md#permission-set), [Control Plane](glossary.md#control-plane),
 [Gateway](glossary.md#gateway), [Surface Account](glossary.md#surface-account),
 [Worker Host](glossary.md#worker-host), [host service](glossary.md#host-service),
@@ -24,7 +24,7 @@ surface secrets, an operator's token, and a Worker Host's keys never share a sto
 | Operator credentials | Operator's CLI and desktop app | The admin token, an [Operator Token](resource-model.md#operator-tokens), or a client device credential | The saved Gateway stores of the CLI and the desktop app, or `SUPERTAG_OPERATOR_TOKEN` |
 | Worker Host enrollment credential | One Worker Host | Its connection to the Control Plane | The host's own state directory, on that host |
 | MCP and git credentials | One Worker Host | MCP server and git credentials | The host's environment, owner-only files, or `~/.supertag/.env`; see [MCP and git credentials](#mcp-and-git-credentials) |
-| Network credentials | One Worker Host | Secrets the egress proxy adds to a Task's web requests, such as a GitHub token | A `secrets` entry in `supertag.yaml`; see [Network credentials](supertag-yaml.md#network-credentials) |
+| Network credentials | One Worker Host | Secrets the egress proxy adds to a Run's web requests, such as a GitHub token | A `secrets` entry in `supertag.yaml`; see [Network credentials](supertag-yaml.md#network-credentials) |
 
 The Control Plane stores only SHA-256 digests of the credentials it issues: Auth Keys, enrolled
 host, Gateway, and client credentials, and Operator Tokens. It never resolves a collaboration
@@ -44,15 +44,15 @@ The local Control Plane that `supertag init` and `supertag up` run uses the same
 | `supertag.yaml` | The services file. It never holds a secret value: keys that take a secret name an entry in `secrets`, whose value comes from an environment variable or a file. |
 | `runtime.sqlite3` | Local SQLite state, owner-only |
 
-`supertag init` and `supertag sign-in` check each harness's credentials as its Task Attempts
+`supertag init` and `supertag sign-in` check each harness's credentials as its Attempts
 will read them. For Claude Code, run `claude` and use `/login`, or set `ANTHROPIC_API_KEY` in the
-host's `env_file` (default `~/.supertag/.env`). Task Attempts read the sign-in store selected by
+host's `env_file` (default `~/.supertag/.env`). Attempts read the sign-in store selected by
 `CLAUDE_SECURESTORAGE_CONFIG_DIR`, otherwise `~/.claude` (macOS Keychain on macOS,
 `.credentials.json` on Linux).
 
-Codex Task Attempts use `CODEX_API_KEY` first, then copy `$CODEX_HOME/auth.json` (default
+Codex Attempts use `CODEX_API_KEY` first, then copy `$CODEX_HOME/auth.json` (default
 `~/.codex/auth.json`), then fall back to `OPENAI_API_KEY` if that file is missing. Set either API
-key in the host's `env_file`, or, for a login that Task Attempts can copy, run
+key in the host's `env_file`, or, for a login that Attempts can copy, run
 `codex -c 'cli_auth_credentials_store="file"' login`; a Keychain-only login is not copied. The
 file-backed sign-in check verifies credential structure without testing account access.
 
@@ -107,14 +107,14 @@ or a Vault path. Moving the values to another backend therefore needs no resourc
 
 ## Worker Host enrollment credential
 
-A Worker Host enrollment credential is distinct from the harness and MCP credentials its Tasks
+A Worker Host enrollment credential is distinct from the harness and MCP credentials its Runs
 use. A host obtains one with a host [Auth Key](resource-model.md#auth-keys); the Control Plane
 stores only a SHA-256 digest of each `stak_` secret and of each enrolled `stcr_` credential, and
 compares them in constant time. Operator Tokens (`stop_`) are stored the same way.
 
 A Worker Host enrolls from its own side and keeps its credential in its owner-only state
 directory, outside any checkout a harness can read. Its Worklet uses that credential, and no
-[Worker](glossary.md#worker), the process that runs one Task Attempt, receives it:
+[Worker](glossary.md#worker), the process that runs one Attempt, receives it:
 
 ```bash
 supertag host enroll build-east-1 --control-plane https://supertag.example.com \
@@ -127,16 +127,16 @@ with `supertag host rotate-credential build-east-1 --out FILE`, and a stopped ho
 credential is rotated with `--host-state-directory`. Rotation replaces the credential at once;
 revocation refuses it at once. `supertag get host` never shows the token or its digest.
 
-### Task Attempt credential
+### Attempt credential
 
-When a Task Attempt starts, the Control Plane returns a Task Attempt credential (`stat_` and 64
-hex digits) for that Task Attempt alone, again storing only its digest. The Worklet passes it to
-the Worker it starts for the Task Attempt over their private channel and keeps no copy; it is never
+When an Attempt starts, the Control Plane returns an Attempt credential (`stat_` and 64
+hex digits) for that Attempt alone, again storing only its digest. The Worklet passes it to
+the Worker it starts for the Attempt over their private channel and keeps no copy; it is never
 written to the state directory. The Worker makes its data calls with it, to the data endpoint the Control Plane named. It works only while the
 Worklet holds the lease. Renewing the
-lease extends it. Finishing or reclaiming the Task Attempt, a lapsed lease, revoking the host, the
+lease extends it. Finishing or reclaiming the Attempt, a lapsed lease, revoking the host, the
 host registering again, or a repeated start ends it. After a cancellation it still records the
-Task Attempt's usage, milestones, and network log until the Worklet reports that execution
+Attempt's usage, milestones, and network log until the Worklet reports that execution
 stopped. A harness adapter never receives it: the
 adapter's bootstrap token works only on its Worker's loopback endpoint.
 
@@ -145,7 +145,7 @@ adapter's bootstrap token works only on its Worker's loopback endpoint.
 | Process | Holds |
 | --- | --- |
 | The Worklet, one per Worker Host | The host credential, the provider and network credentials of every harness it runs, and the credentials of the MCP catalog servers it keeps running |
-| A Worker, one per Task Attempt | Its Task Attempt credential, its own harness's provider credentials, the network credentials its Task may use, and the MCP credentials of the servers its Task was granted, which it only withholds from Task output |
+| A Worker, one per Attempt | Its Attempt credential, its own harness's provider credentials, the network credentials its Run may use, and the MCP credentials of the servers its Run was granted, which it only withholds from Run output |
 | A harness adapter | Its own harness's provider credentials and a bootstrap token for its Worker's loopback endpoint |
 
 A Worker inherits only an allowlist of its Worklet's environment: the process basics, the
@@ -156,7 +156,7 @@ never inherits another harness's variables, the host credential, a provider key 
 provider keys and tokens from the file its supervisor wrote, or else from its own environment,
 and hands a Worker its own harness's in its assignment. A Worker never receives the host
 credential in its arguments or any message. A Worker that needs a call only the host may make asks its Worklet, which makes
-it only for that Worker's own Task Attempt.
+it only for that Worker's own Attempt.
 
 These are boundaries between processes, not between OS users. The state directory's enrollment
 holds the host credential, and on macOS `ps eww` shows the environment the Worklet started with,
@@ -166,16 +166,16 @@ value shaped like an enrolled credential, in any of its encodings, and every sec
 assignment carried, from what the harness sends upstream.
 
 A host credential is never a CLI flag. The Worker's own calls never carry it, and the built-in
-supervisor removes the exact host credential, Task Attempt credential, and bootstrap token values
+supervisor removes the exact host credential, Attempt credential, and bootstrap token values
 from harness events and errors. Local-process execution under the same operating-system account is
 not a filesystem security boundary; production deployments must keep the supervisor credential
-outside the Task Attempt sandbox or run the harness under a separately confined identity.
+outside the Attempt sandbox or run the harness under a separately confined identity.
 
 ## MCP and git credentials
 
 MCP tool credentials, including those for the GitHub, Slack, Linear, Teams, and Lark presets, come
 from references in the Worker Host's MCP catalog. The Worklet resolves them for the servers it
-keeps running, and reads credential files and mints tokens again when each Task Attempt starts.
+keeps running, and reads credential files and mints tokens again when each Attempt starts.
 `supertag mcp login` keeps OAuth tokens in `mcp-logins/` in the state directory
 (`SUPERTAG_STATE_DIR`, else `~/.supertag`). They never enter the Surface Account vault. Git repository
 source and pull-request delivery use a separate host-local `GITHUB_TOKEN`. See
@@ -189,7 +189,7 @@ Who wrote the server's configuration decides which variables it may read:
 | A Workspace repository's `.mcp.json` | Only variables named `SUPERTAG_MCP_*`, such as `${SUPERTAG_MCP_SENTRY_TOKEN}` | A repository must not read the Worker Host's own credentials, such as `GITHUB_TOKEN`, `SUPERTAG_AUTH_KEY`, or a model API key. |
 
 Set `SUPERTAG_MCP_*` values in the host's environment or in `~/.supertag/.env`. A Workspace
-reference to any other variable stops the Task when it starts, with a message that names the
+reference to any other variable stops the Run when it starts, with a message that names the
 variable and this rule. SuperTag never sends the literal `${VAR}` text instead. The rule follows
 GitHub Copilot's `COPILOT_MCP_` prefix. A stdio server starts with only a minimal environment plus
 its resolved `env`, so it never inherits the Worker Host's credentials either. See
@@ -211,7 +211,7 @@ against a deployment's credential file. See
   once; revocation and ordinary reads never return it.
 - Surface Account responses expose configuration and verification status, never credential values
   or physical locations.
-- Tags, Permission Sets, Tasks, Worker Hosts, and harness prompts never contain Gateway
+- Tags, Permission Sets, Runs, Worker Hosts, and harness prompts never contain Gateway
   collaboration surface credentials.
 - MCP and git credential references resolve on the Worker Host itself. A Workspace `.mcp.json` can
   reach only `SUPERTAG_MCP_*` variables. Each Worker holds the process-level secret boundary for

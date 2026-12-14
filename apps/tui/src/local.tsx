@@ -2,7 +2,7 @@
  * The local services panel, as the desktop app's startup shows them: `supertag up` starting the
  * services this machine set up ("Starting SuperTag…", naming each one it starts), what it printed when it could not, how to
  * set SuperTag up when it is not, and the offer to restart a local Gateway of an older release
- * with this one, which asks first because running Tasks are interrupted. It shows over the cached
+ * with this one, which asks first because running Runs are interrupted. It shows over the cached
  * conversations, or in place of them.
  */
 import { useState } from "react";
@@ -90,7 +90,7 @@ export function LocalPanel({
       lines = confirming
         ? [
             {
-              text: `Restart SuperTag with ${safe(status.version)}? Its running Tasks are interrupted.`,
+              text: `Restart SuperTag with ${safe(status.version)}? Its running Runs are interrupted.`,
               fg: color.warning,
             },
             {

@@ -1,5 +1,5 @@
 /**
- * Sealing a sandbox before Capture: every process the Task could have started is stopped, so
+ * Sealing a sandbox before Capture: every process the Run could have started is stopped, so
  * nothing changes the tree while it is read.
  *
  * Right after allocation, the provider records the sandbox's own processes (each as a PID and
@@ -7,14 +7,14 @@
  * recorded them. Sealing stops, then kills, every other process except kernel threads, the seal
  * program itself and its ancestors, repeating until a pass finds none, and confirms none is
  * left; then, in the same process with no gap, it executes Capture. The record stays in the
- * provider's memory, never in the sandbox, where the Task could add itself to it. Every step
+ * provider's memory, never in the sandbox, where the Run could add itself to it. Every step
  * fails closed: `/proc` must be procfs, every process entry must be readable or gone, and PID 1
  * must still be the recorded one.
  *
- * **What this is, and is not.** Where the Task can become root in the sandbox (Modal runs every
- * process as root), the Task can replace the interpreter, the shell's profile, or the dynamic
- * loader before the seal runs, so the seal cannot be a boundary against a hostile Task there. It
- * is a reliability property: an honest Task's leftovers (a dev server, a watcher) never race
+ * **What this is, and is not.** Where the Run can become root in the sandbox (Modal runs every
+ * process as root), the Run can replace the interpreter, the shell's profile, or the dynamic
+ * loader before the seal runs, so the seal cannot be a boundary against a hostile Run there. It
+ * is a reliability property: an honest Run's leftovers (a dev server, a watcher) never race
  * Capture. Nothing the sandbox returns is trusted either way: the Worker Host validates the tree
  * and checks its path scope at delivery, and Stop ends the sandbox and every process in it.
  *
@@ -42,7 +42,7 @@ def check(condition):
     if not condition:
         sys.exit(5)
 def procfs():
-    # A Task that is root could mount over /proc, or over one process's entry, to hide it.
+    # A Run that is root could mount over /proc, or over one process's entry, to hide it.
     buffer = ctypes.create_string_buffer(512)
     libc = ctypes.CDLL(None, use_errno=True)
     check(libc.statfs(b"/proc", buffer) == 0)
@@ -168,7 +168,7 @@ function recordedProcesses(stdout: string): Recorded | undefined {
 }
 
 export interface ProcessSeal {
-  /** Records the sandbox's own processes; call once, before the Task can start any. */
+  /** Records the sandbox's own processes; call once, before the Run can start any. */
   record(signal: AbortSignal): Promise<void>;
   /**
    * Seals the sandbox, then runs a Python program with the recorded interpreter in the same

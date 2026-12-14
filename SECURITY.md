@@ -37,7 +37,7 @@ backport.
 Examples of useful reports include:
 
 - a permission or context boundary bypass;
-- credentials exposed in logs, events, stored Task results, or process arguments;
+- credentials exposed in logs, events, stored Run results, or process arguments;
 - forged collaboration surface events or Worker Host, Gateway, or client identities;
 - unauthorized tool execution or cross-tenant access;
 - unsafe handling of untrusted harness output;

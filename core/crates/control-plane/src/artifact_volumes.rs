@@ -44,7 +44,7 @@ pub(crate) fn native_memory_key(tag_id: &str, harness: &str, scope: &str, sha256
 /// and audience scope come from the Attempt, never the request.
 async fn native_memory_object_in(
     tx: &mut Transaction<'_, Any>,
-    task: &Task,
+    run: &Run,
     input: &VolumeObjectGrantRequest,
 ) -> Result<(String, BlobReference)> {
     let blob = input
@@ -55,10 +55,10 @@ async fn native_memory_object_in(
                 && blob.byte_length <= supertag_protocol::MAX_CHECKPOINT_BYTES as u64
         })
         .ok_or_else(|| invalid("a native memory grant needs a valid blob"))?;
-    let grant = crate::native_memory::grant_in(tx, task)
+    let grant = crate::native_memory::grant_in(tx, run)
         .await?
         .ok_or_else(|| StoreError::FailedPrecondition("this turn keeps no native memory".into()))?;
-    let harness = task
+    let harness = run
         .attempt_execution
         .as_ref()
         .and_then(|execution| supertag_protocol::checkpoint_harness(execution.harness_kind()))
@@ -66,7 +66,7 @@ async fn native_memory_object_in(
             StoreError::FailedPrecondition("this turn's harness keeps no native memory".into())
         })?;
     Ok((
-        native_memory_key(&task.tag_id, harness, &grant.scope, &blob.sha256),
+        native_memory_key(&run.tag_id, harness, &grant.scope, &blob.sha256),
         blob,
     ))
 }
@@ -512,8 +512,8 @@ async fn access(
     principal: &str,
     artifact_id: &str,
 ) -> Result<CapturedArtifact> {
-    let row=sqlx::query("SELECT task_id,payload FROM supertag_v2_artifact_captures WHERE artifact_id=$1 AND committed_order IS NOT NULL").bind(artifact_id).fetch_optional(&mut **tx).await?.ok_or_else(missing)?;
-    if !crate::conversations::task_access_in(tx, principal, &row.try_get::<String, _>("task_id")?)
+    let row=sqlx::query("SELECT run_id,payload FROM supertag_v2_artifact_captures WHERE artifact_id=$1 AND committed_order IS NOT NULL").bind(artifact_id).fetch_optional(&mut **tx).await?.ok_or_else(missing)?;
+    if !crate::conversations::run_access_in(tx, principal, &row.try_get::<String, _>("run_id")?)
         .await?
     {
         return Err(missing());
@@ -564,20 +564,20 @@ impl Store {
         let row = crate::store::owned(
             &mut tx,
             host,
-            &attempt.task_id,
+            &attempt.run_id,
             &attempt.attempt_id,
             &attempt.lease_token,
         )
         .await?;
         crate::artifact_captures::running(&row, self.execution_now_ms())?;
-        let task = crate::store::task_row(&row)?;
+        let run = crate::store::run_row(&row)?;
         if input.purpose() == VolumeObjectPurpose::TraceObject {
             // A trace goes on the Volume the organization keeps traces on, not the Tag's.
             let (id, key, blob) = crate::traces::grant_in(
                 &mut tx,
                 host,
                 &self.trace_store,
-                (&task, &attempt.attempt_id),
+                (&run, &attempt.attempt_id),
                 input,
                 self.execution_now_ms(),
             )
@@ -591,16 +591,16 @@ impl Store {
                 presigned: None,
             });
         }
-        let id = tag_volume_in(&mut tx, &task.tag_id, None)
+        let id = tag_volume_in(&mut tx, &run.tag_id, None)
             .await?
             .ok_or_else(|| StoreError::FailedPrecondition("the Tag names no Volume".into()))?;
         let volume = volume_in(&mut tx, &id).await?;
         if input.purpose() == VolumeObjectPurpose::NativeMemoryBlob {
-            let (key, blob) = native_memory_object_in(&mut tx, &task, input).await?;
+            let (key, blob) = native_memory_object_in(&mut tx, &run, input).await?;
             if access == VolumeAccess::Write {
                 crate::native_memory::pending_in(
                     &mut tx,
-                    (&task.tag_id, &attempt.attempt_id),
+                    (&run.tag_id, &attempt.attempt_id),
                     (&id, &key, &blob),
                     self.execution_now_ms(),
                 )
@@ -626,11 +626,11 @@ impl Store {
             // On the Volume, any host that reaches it resumes the checkpoint: it has no holder to
             // wait for, and no host's reconcile deletes it.
             sqlx::query(
-                "UPDATE supertag_v2_checkpoints SET volume_id=$1, holder_host_id=NULL WHERE attempt_id=$2 AND task_id=$3",
+                "UPDATE supertag_v2_checkpoints SET volume_id=$1, holder_host_id=NULL WHERE attempt_id=$2 AND run_id=$3",
             )
             .bind(&id)
             .bind(&attempt.attempt_id)
-            .bind(&attempt.task_id)
+            .bind(&attempt.run_id)
             .execute(&mut *tx)
             .await?;
             reserved
@@ -654,7 +654,7 @@ impl Store {
         tx.commit().await?;
         Ok(VolumeObjectGrant {
             volume: Some(volume),
-            key: checkpoint_key(&task.tag_id, &task.session_id, &reference.sha256),
+            key: checkpoint_key(&run.tag_id, &run.session_id, &reference.sha256),
             blob: Some(BlobReference {
                 sha256: reference.sha256,
                 byte_length: reference.byte_length,
@@ -676,7 +676,7 @@ impl Store {
         let row = crate::store::owned(
             &mut tx,
             host,
-            &attempt.task_id,
+            &attempt.run_id,
             &attempt.attempt_id,
             &attempt.lease_token,
         )
@@ -832,7 +832,7 @@ impl Store {
         let before =
             i64::try_from(input.before_order).map_err(|_| invalid("invalid copy cursor"))?;
         let mut tx = self.pool.begin().await?;
-        let rows=sqlx::query(&format!("SELECT c.payload,c.created_order FROM supertag_v2_artifact_volume_copies c JOIN supertag_v2_artifact_captures a ON a.artifact_id=c.artifact_id JOIN supertag_v2_task_audience audience ON audience.task_id=a.task_id WHERE (c.principal=$1 OR c.principal=$5) AND {} AND ($2='' OR c.volume_id=$2) AND ($3=0 OR c.created_order<$3) ORDER BY c.created_order DESC LIMIT $4", crate::store::sees_owner_sql("audience.owner", "$1"))).bind(principal).bind(&input.volume_id).bind(before).bind(cap+1).bind(CAPTURE_PRINCIPAL).fetch_all(&mut *tx).await?;
+        let rows=sqlx::query(&format!("SELECT c.payload,c.created_order FROM supertag_v2_artifact_volume_copies c JOIN supertag_v2_artifact_captures a ON a.artifact_id=c.artifact_id JOIN supertag_v2_run_audience audience ON audience.run_id=a.run_id WHERE (c.principal=$1 OR c.principal=$5) AND {} AND ($2='' OR c.volume_id=$2) AND ($3=0 OR c.created_order<$3) ORDER BY c.created_order DESC LIMIT $4", crate::store::sees_owner_sql("audience.owner", "$1"))).bind(principal).bind(&input.volume_id).bind(before).bind(cap+1).bind(CAPTURE_PRINCIPAL).fetch_all(&mut *tx).await?;
         let mut copies = Vec::new();
         let mut bytes = 0usize;
         let mut last = 0u64;

@@ -3,14 +3,17 @@ use supertag_protocol::{
     authenticated_request,
     v2::{harness_artifacts_client::HarnessArtifactsClient, *},
 };
-pub async fn exercise(bootstrap: &AdapterBootstrap, run: &HarnessRun) -> Result<String> {
-    let task = run.task.as_ref().context("missing Task")?;
+pub async fn exercise(
+    bootstrap: &AdapterBootstrap,
+    harness_attempt: &HarnessAttempt,
+) -> Result<String> {
+    let run = harness_attempt.run.as_ref().context("missing Run")?;
     let checkout = std::path::PathBuf::from(
         std::env::var_os(supertag_worker_host::WORKSPACE_DIRECTORY).context("missing checkout")?,
     );
-    ensure!(run.may_acquire_artifacts && run.may_materialize_artifacts);
+    ensure!(harness_attempt.may_acquire_artifacts && harness_attempt.may_materialize_artifacts);
     let mut artifacts = HarnessArtifactsClient::connect(bootstrap.endpoint.clone()).await?;
-    if task.prompt == "produce" {
+    if run.prompt == "produce" {
         std::fs::write(checkout.join("evidence.txt"), "immutable evidence\n")?;
         std::fs::write(checkout.join("not-selected.txt"), "separate private file\n")?;
         let receipt = artifacts
@@ -33,7 +36,7 @@ pub async fn exercise(bootstrap: &AdapterBootstrap, run: &HarnessRun) -> Result<
             .await?
             .into_inner();
         ensure!(receipt.inputs.is_empty());
-        // The capture froze the files; the Session's Workspace keeps no change, so a Task on
+        // The capture froze the files; the Session's Workspace keeps no change, so a Run on
         // another Worker Host may continue it.
         std::fs::remove_file(checkout.join("evidence.txt"))?;
         std::fs::remove_file(checkout.join("not-selected.txt"))?;

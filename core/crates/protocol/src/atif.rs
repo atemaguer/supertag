@@ -1,4 +1,4 @@
-//! ATIF v1.8, Harbor's Agent Trajectory Interchange Format: the normalized form of a Task
+//! ATIF v1.8, Harbor's Agent Trajectory Interchange Format: the normalized form of an
 //! Attempt's trace, which every reader of traces reads. A harness adapter converts its harness's
 //! own transcript into one document (`trace.atif.json` in the Attempt's trace directory, see
 //! [`crate::traces`]), and the Worker stores it only when [`validate`] accepts it.

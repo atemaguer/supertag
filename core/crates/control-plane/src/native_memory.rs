@@ -5,7 +5,7 @@
 //! conversations never feed another person's turns. The Control Plane never holds the files. It
 //! grants a turn its store with the Assignment ([`grant_in`]), records what each host reports
 //! holding afterwards, and keeps a reset generation per Tag: an operator's reset drops the
-//! records, and each host drops its older copies before it next runs one of the Tag's Tasks.
+//! records, and each host drops its older copies before it next runs one of the Tag's Runs.
 //!
 //! A Tag that names a Volume keeps its stores there instead, as immutable blobs: the files and a
 //! manifest naming them. The Control Plane holds only each store's head, the current manifest,
@@ -17,7 +17,7 @@ use supertag_protocol::v2::*;
 
 use crate::{
     Store, StoreError,
-    store::{Result, invalid, lease_is_live, name, owned, task_row},
+    store::{Result, invalid, lease_is_live, name, owned, run_row},
 };
 
 /// The most files and bytes a store may hold; the Worker Host refuses a turn's changes past them.
@@ -39,18 +39,18 @@ async fn generation_in(tx: &mut Transaction<'_, Any>, tag: &str) -> Result<u64> 
 
 /// The turn's audience when it may use native memory: its Tag keeps memory, an outside event
 /// did not start it, and it has an audience. `Some(None)` is the shared store.
-async fn audience_in(tx: &mut Transaction<'_, Any>, task: &Task) -> Result<Option<Option<String>>> {
-    if crate::memories::external_origin(task)
-        || !crate::memories::tag_keeps_memory_in(tx, &task.tag_id).await?
+async fn audience_in(tx: &mut Transaction<'_, Any>, run: &Run) -> Result<Option<Option<String>>> {
+    if crate::memories::external_origin(run)
+        || !crate::memories::tag_keeps_memory_in(tx, &run.tag_id).await?
     {
         return Ok(None);
     }
-    crate::memories::turn_audience_in(tx, task).await
+    crate::memories::turn_audience_in(tx, run).await
 }
 
 /// The harness whose store a turn uses, as its Volume keys name it.
-fn store_harness(task: &Task) -> Option<&'static str> {
-    task.attempt_execution
+fn store_harness(run: &Run) -> Option<&'static str> {
+    run.attempt_execution
         .as_ref()
         .and_then(|execution| supertag_protocol::checkpoint_harness(execution.harness_kind()))
 }
@@ -59,20 +59,20 @@ fn store_harness(task: &Task) -> Option<&'static str> {
 /// has one. `None` when the Tag names no Volume or the turn's harness keeps no native memory.
 async fn volume_store_in(
     tx: &mut Transaction<'_, Any>,
-    task: &Task,
+    run: &Run,
     audience: Option<&str>,
 ) -> Result<Option<(String, Option<NativeMemoryVolumeHead>)>> {
-    let Some(harness) = store_harness(task) else {
+    let Some(harness) = store_harness(run) else {
         return Ok(None);
     };
-    let Some(volume) = crate::artifact_volumes::tag_volume_in(tx, &task.tag_id, None).await? else {
+    let Some(volume) = crate::artifact_volumes::tag_volume_in(tx, &run.tag_id, None).await? else {
         return Ok(None);
     };
     let head = sqlx::query(
         "SELECT revision,manifest_sha256,manifest_bytes FROM supertag_v2_native_memory_volume_heads
          WHERE tag_id=$1 AND harness=$2 AND audience_principal=$3 AND volume_id=$4",
     )
-    .bind(&task.tag_id)
+    .bind(&run.tag_id)
     .bind(harness)
     .bind(audience.unwrap_or(""))
     .bind(&volume)
@@ -94,30 +94,30 @@ async fn volume_store_in(
 /// The native memory store a claimed turn may use, if any.
 pub(crate) async fn grant_in(
     tx: &mut Transaction<'_, Any>,
-    task: &Task,
+    run: &Run,
 ) -> Result<Option<NativeMemoryGrant>> {
-    let Some(audience) = audience_in(tx, task).await? else {
+    let Some(audience) = audience_in(tx, run).await? else {
         return Ok(None);
     };
-    let volume_head = volume_store_in(tx, task, audience.as_deref())
+    let volume_head = volume_store_in(tx, run, audience.as_deref())
         .await?
         .and_then(|(_, head)| head);
-    let trusted = crate::memories::trusted_turn_in(tx, task).await?;
+    let trusted = crate::memories::trusted_turn_in(tx, run).await?;
     // The notes the Tag kept before go into the store of a harness that keeps one (its own
     // memory, or the folder the Worker Host keeps for OpenCode and Cursor), by a turn whose
     // changes are the Tag's own.
     let seeds = if trusted
         && matches!(
-            store_harness(task),
+            store_harness(run),
             Some("claude-code" | "codex" | "opencode" | "cursor")
         ) {
-        crate::memories::seeds_in(tx, task, audience.as_deref()).await?
+        crate::memories::seeds_in(tx, run, audience.as_deref()).await?
     } else {
         vec![]
     };
     Ok(Some(NativeMemoryGrant {
         scope: scope(audience.as_deref()),
-        reset_generation: generation_in(tx, &task.tag_id).await?,
+        reset_generation: generation_in(tx, &run.tag_id).await?,
         volume_head,
         seeds,
         trusted,
@@ -138,7 +138,7 @@ fn store_row(row: &AnyRow) -> Result<NativeMemoryStore> {
         bytes: row.try_get::<i64, _>("bytes")?.max(0) as u64,
         digest: row.try_get("digest")?,
         updated_at_ms: row.try_get("updated_at_ms")?,
-        task_id: row.try_get("task_id")?,
+        run_id: row.try_get("run_id")?,
         volume_id: String::new(),
     })
 }
@@ -157,7 +157,7 @@ fn head_row(row: &AnyRow) -> Result<NativeMemoryStore> {
         bytes: row.try_get::<i64, _>("bytes")?.max(0) as u64,
         digest: row.try_get("manifest_sha256")?,
         updated_at_ms: row.try_get("updated_at_ms")?,
-        task_id: row.try_get("task_id")?,
+        run_id: row.try_get("run_id")?,
         volume_id: row.try_get("volume_id")?,
     })
 }
@@ -419,13 +419,13 @@ impl Store {
                             WHERE o.volume_id=p.volume_id AND o.storage_key=p.storage_key) AS named
              FROM supertag_v2_native_memory_pending_objects p
              WHERE p.granted_at_ms < $1
-               AND NOT EXISTS (SELECT 1 FROM supertag_v2_tasks t
+               AND NOT EXISTS (SELECT 1 FROM supertag_v2_runs t
                                WHERE t.attempt_id=p.attempt_id AND t.state IN ($2,$3))
              ORDER BY p.granted_at_ms LIMIT $4",
         )
         .bind(cutoff)
-        .bind(TaskState::Claimed as i64)
-        .bind(TaskState::Running as i64)
+        .bind(RunState::Claimed as i64)
+        .bind(RunState::Running as i64)
         .bind(PENDING_SWEEP_BATCH)
         .fetch_all(&mut *tx)
         .await?;
@@ -495,28 +495,27 @@ impl Store {
         let row = owned(
             &mut tx,
             host,
-            &attempt.task_id,
+            &attempt.run_id,
             &attempt.attempt_id,
             &attempt.lease_token,
         )
         .await?;
-        if row.try_get::<i64, _>("state")? != TaskState::Running as i64
-            || !lease_is_live(&row, now)?
+        if row.try_get::<i64, _>("state")? != RunState::Running as i64 || !lease_is_live(&row, now)?
         {
             return Err(StoreError::FailedPrecondition(
                 "moving native memory requires a live running Attempt".into(),
             ));
         }
-        let task = task_row(&row)?;
-        let Some(audience) = audience_in(&mut tx, &task).await? else {
+        let run = run_row(&row)?;
+        let Some(audience) = audience_in(&mut tx, &run).await? else {
             return Err(StoreError::PermissionDenied);
         };
-        if generation_in(&mut tx, &task.tag_id).await? != input.reset_generation {
+        if generation_in(&mut tx, &run.tag_id).await? != input.reset_generation {
             return Err(StoreError::FailedPrecondition(
                 "the Tag's native memory was reset during this turn".into(),
             ));
         }
-        let (volume, head) = volume_store_in(&mut tx, &task, audience.as_deref())
+        let (volume, head) = volume_store_in(&mut tx, &run, audience.as_deref())
             .await?
             .ok_or_else(|| {
                 StoreError::FailedPrecondition(
@@ -535,19 +534,19 @@ impl Store {
             .checked_add(1)
             .and_then(|revision| i64::try_from(revision).ok())
             .ok_or_else(|| invalid("native memory revision is out of range"))?;
-        let harness = store_harness(&task).unwrap_or("custom");
+        let harness = store_harness(&run).unwrap_or("custom");
         // A head on another Volume is a store this Tag no longer uses; the new one replaces it.
         sqlx::query(
             "INSERT INTO supertag_v2_native_memory_volume_heads
-               (tag_id,harness,audience_principal,volume_id,revision,manifest_sha256,manifest_bytes,files,bytes,updated_at_ms,task_id)
+               (tag_id,harness,audience_principal,volume_id,revision,manifest_sha256,manifest_bytes,files,bytes,updated_at_ms,run_id)
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
              ON CONFLICT (tag_id,harness,audience_principal) DO UPDATE SET
                volume_id=excluded.volume_id, revision=excluded.revision,
                manifest_sha256=excluded.manifest_sha256, manifest_bytes=excluded.manifest_bytes,
                files=excluded.files, bytes=excluded.bytes, updated_at_ms=excluded.updated_at_ms,
-               task_id=excluded.task_id",
+               run_id=excluded.run_id",
         )
-        .bind(&task.tag_id)
+        .bind(&run.tag_id)
         .bind(harness)
         .bind(audience.as_deref().unwrap_or(""))
         .bind(&volume)
@@ -557,7 +556,7 @@ impl Store {
         .bind(i64::from(input.files))
         .bind(input.bytes as i64)
         .bind(now)
-        .bind(&task.task_id)
+        .bind(&run.run_id)
         .execute(&mut *tx)
         .await?;
         let mut objects = input.objects.clone();
@@ -568,7 +567,7 @@ impl Store {
         name_objects_in(
             &mut tx,
             (
-                &task.tag_id,
+                &run.tag_id,
                 harness,
                 audience_key,
                 &scope(audience.as_deref()),
@@ -609,36 +608,35 @@ impl Store {
         let row = owned(
             &mut tx,
             host,
-            &attempt.task_id,
+            &attempt.run_id,
             &attempt.attempt_id,
             &attempt.lease_token,
         )
         .await?;
-        if row.try_get::<i64, _>("state")? != TaskState::Running as i64
-            || !lease_is_live(&row, now)?
+        if row.try_get::<i64, _>("state")? != RunState::Running as i64 || !lease_is_live(&row, now)?
         {
             return Err(StoreError::FailedPrecondition(
                 "reporting native memory requires a live running Attempt".into(),
             ));
         }
-        let task = task_row(&row)?;
-        let Some(audience) = audience_in(&mut tx, &task).await? else {
+        let run = run_row(&row)?;
+        let Some(audience) = audience_in(&mut tx, &run).await? else {
             return Err(StoreError::PermissionDenied);
         };
-        if generation_in(&mut tx, &task.tag_id).await? != input.reset_generation {
+        if generation_in(&mut tx, &run.tag_id).await? != input.reset_generation {
             tx.commit().await?;
             return Ok(());
         }
-        let harness = crate::policy::harness_wire_name(task.harness_kind()).unwrap_or("custom");
+        let harness = crate::policy::harness_wire_name(run.harness_kind()).unwrap_or("custom");
         sqlx::query(
             "INSERT INTO supertag_v2_native_memory_stores
-               (tag_id,harness,audience_principal,host_id,revision,files,bytes,digest,updated_at_ms,task_id)
+               (tag_id,harness,audience_principal,host_id,revision,files,bytes,digest,updated_at_ms,run_id)
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
              ON CONFLICT (tag_id,harness,audience_principal,host_id) DO UPDATE SET
                revision=excluded.revision, files=excluded.files, bytes=excluded.bytes,
-               digest=excluded.digest, updated_at_ms=excluded.updated_at_ms, task_id=excluded.task_id",
+               digest=excluded.digest, updated_at_ms=excluded.updated_at_ms, run_id=excluded.run_id",
         )
-        .bind(&task.tag_id)
+        .bind(&run.tag_id)
         .bind(harness)
         .bind(audience.as_deref().unwrap_or(""))
         .bind(host.id())
@@ -647,7 +645,7 @@ impl Store {
         .bind(input.bytes as i64)
         .bind(input.digest.to_ascii_lowercase())
         .bind(now)
-        .bind(&task.task_id)
+        .bind(&run.run_id)
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;

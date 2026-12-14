@@ -32,7 +32,7 @@ use serde_json::{Value, json};
 use supertag_protocol::{
     authenticated_request,
     v2::{
-        AcceptSlackEventRequest, GetTaskRequest, PutTagRequest, ReplyState, Task, TaskState,
+        AcceptSlackEventRequest, GetRunRequest, PutTagRequest, ReplyState, Run, RunState,
         connector_client::ConnectorClient, operator_client::OperatorClient,
     },
 };
@@ -324,7 +324,7 @@ impl FakeSlack {
                         });
                     }
                     Some(result) = children.join_next(), if !children.is_empty() => {
-                        result.context("fake Slack task panicked")??;
+                        result.context("fake Slack run panicked")??;
                     }
                 }
             }
@@ -587,8 +587,8 @@ fn payload(id: &str, ts: &str, mention: bool, prompt: &str) -> Value {
             "user": "UALICE1", "text": prompt, "ts": ts, "thread_ts": THREAD}})
 }
 
-/// The Task the Control Plane admitted for `payload`, by an exact private replay.
-async fn receipt(control_plane: &str, credentials: &Credentials, payload: &Value) -> Result<Task> {
+/// The Run the Control Plane admitted for `payload`, by an exact private replay.
+async fn receipt(control_plane: &str, credentials: &Credentials, payload: &Value) -> Result<Run> {
     let event = &payload["event"];
     ConnectorClient::new(protocol::dial(control_plane.to_owned()).await?)
         .accept_slack_event(credentials.connector(AcceptSlackEventRequest {
@@ -604,24 +604,24 @@ async fn receipt(control_plane: &str, credentials: &Credentials, payload: &Value
         })?)
         .await?
         .into_inner()
-        .task
+        .run
         .context("the event was not admitted")
 }
 
-async fn task_count(database: &str) -> Result<i64> {
+async fn run_count(database: &str) -> Result<i64> {
     let mut connection = database::connect(database).await?;
-    Ok(sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_tasks")
+    Ok(sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_runs")
         .fetch_one(&mut connection)
         .await?)
 }
 
-/// Runs `task` on a one-shot Worker Host and waits for its Slack reply to settle as delivered.
+/// Runs `run` on a one-shot Worker Host and waits for its Slack reply to settle as delivered.
 async fn execute(
     credentials: &Credentials,
     directory: &Path,
     control_plane: &str,
     name: &str,
-    task: &Task,
+    run: &Run,
     database: &str,
 ) -> Result<()> {
     let mut command = credentials.command(&[
@@ -636,18 +636,18 @@ async fn execute(
     command.arg(directory.join(name));
     Process::spawn(command, directory, name)?.success().await?;
     let completed = OperatorClient::new(protocol::dial(control_plane.to_owned()).await?)
-        .get_task(credentials.operator(GetTaskRequest {
-            task_id: task.task_id.clone(),
+        .get_run(credentials.operator(GetRunRequest {
+            run_id: run.run_id.clone(),
         })?)
         .await?
         .into_inner();
-    assert_eq!(completed.state(), TaskState::Succeeded);
+    assert_eq!(completed.state(), RunState::Succeeded);
     let mut connection = database::connect(database).await?;
     let deadline = Instant::now() + WAIT;
     loop {
         let state: Option<i64> =
-            sqlx::query_scalar("SELECT state FROM supertag_v2_replies WHERE task_id=$1")
-                .bind(&task.task_id)
+            sqlx::query_scalar("SELECT state FROM supertag_v2_replies WHERE run_id=$1")
+                .bind(&run.run_id)
                 .fetch_optional(&mut connection)
                 .await?;
         if state == Some(ReplyState::Delivered as i64) {
@@ -689,7 +689,7 @@ async fn socket_mode_acknowledges_admitted_events_and_reconnects(database: Strin
         .await?
         .context("slash command was not acknowledged")?;
     ensure!(!ack.is_empty());
-    assert_eq!(task_count(&database).await?, 0);
+    assert_eq!(run_count(&database).await?, 0);
 
     // An event the Control Plane did not admit stays unacknowledged, so Slack redelivers it.
     cp.stop().await?;
@@ -701,12 +701,12 @@ async fn socket_mode_acknowledges_admitted_events_and_reconnects(database: Strin
     connection.acknowledged(mention.clone()).await?;
     // Slack's redelivery of an admitted event is a replay.
     connection.acknowledged(mention.clone()).await?;
-    assert_eq!(task_count(&database).await?, 1);
+    assert_eq!(run_count(&database).await?, 1);
     // A changed event under the same ID can never be admitted: it is acknowledged, not admitted.
     let mut conflict = mention.clone();
     conflict["event"]["text"] = "Changed provider content".into();
     connection.acknowledged(conflict).await?;
-    assert_eq!(task_count(&database).await?, 1);
+    assert_eq!(run_count(&database).await?, 1);
 
     let initial = receipt(&private, &credentials, &mention).await?;
     execute(
@@ -769,7 +769,7 @@ async fn socket_mode_acknowledges_admitted_events_and_reconnects(database: Strin
     // answers them together, with at most one acknowledgement and one reply.
     let third = payload("EvREPLY2", "1794470004.100000", false, "and open a PR");
     reconnected.acknowledged(third).await?;
-    assert_eq!(task_count(&database).await?, 4);
+    assert_eq!(run_count(&database).await?, 4);
     let before = slack.posts.lock().await.len();
     execute(
         &credentials,

@@ -3,7 +3,7 @@ use std::{sync::Arc, time::Duration};
 use supertag_protocol::{
     MAX_MESSAGE_BYTES, MAX_WORKSPACE_TOOL_OUTPUT_BYTES, authenticated_request,
     v2::{
-        HarnessWorkspaceRequest, HarnessWorkspaceResult, TaskState,
+        HarnessWorkspaceRequest, HarnessWorkspaceResult, RunState,
         harness_workspace_client::HarnessWorkspaceClient,
         harness_workspace_server::{HarnessWorkspace, HarnessWorkspaceServer},
     },
@@ -225,11 +225,11 @@ impl HarnessWorkspace for Bridge {
             .as_ref()
             .ok_or_else(|| Status::failed_precondition("execution has no remote workspace"))?;
         let input = request.into_inner();
-        let accepted = self.assignment.task.as_ref().expect("validated assignment");
+        let accepted = self.assignment.run.as_ref().expect("validated assignment");
         validate_workspace_operation(
             &input,
             &accepted.allowed_actions,
-            supertag_protocol::file_scope::of_task(accepted),
+            supertag_protocol::file_scope::of_run(accepted),
         )?;
         let (mut deadline, closed) = self.inputs.authority();
         let tool_deadline = Instant::now() + TOOL_TIMEOUT;
@@ -237,8 +237,8 @@ impl HarnessWorkspace for Bridge {
             // Serialize tools so a command cannot race a scoped file operation.
             let _permit = workspace.operation.lock().await;
             let live = self.lease.inspect(CONTROL_TIMEOUT).await?;
-            if live.state() != TaskState::Running
-                || live.task_id != accepted.task_id
+            if live.state() != RunState::Running
+                || live.run_id != accepted.run_id
                 || live.attempt_id.as_deref() != Some(self.assignment.attempt_id.as_str())
             {
                 return Err(Status::failed_precondition(

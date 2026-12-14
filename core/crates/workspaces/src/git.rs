@@ -258,7 +258,7 @@ impl Repository {
         })
     }
 
-    /// The Git repository a Task's checkout carries in `directory/.git`, which the harness may
+    /// The Git repository a Run's checkout carries in `directory/.git`, which the harness may
     /// write: every command first checks it as [`Self::git`] does, so it runs no hook, filter, or
     /// helper the harness put there.
     pub(crate) fn of_checkout(directory: &Path, oid_length: usize) -> Self {
@@ -2951,11 +2951,9 @@ mod tests {
             .args(["-c", "echo $$ > \"$1\"; exec /bin/sleep 60", "fixture"])
             .arg(&started);
         let token = CancellationToken::new();
-        let task_token = token.clone();
+        let run_token = token.clone();
         let task =
-            tokio::spawn(
-                async move { run(command, &[], &task_token, 1024, COMMAND_TIMEOUT).await },
-            );
+            tokio::spawn(async move { run(command, &[], &run_token, 1024, COMMAND_TIMEOUT).await });
         // The shell's redirect creates the file before `echo` writes the PID and its newline.
         let pid: i32 = tokio::time::timeout(Duration::from_secs(5), async {
             loop {
@@ -3098,9 +3096,9 @@ mod tests {
         let mut second = shell("echo $$ >> \"$1\"; exec /bin/cat");
         second.arg("fixture").arg(&started);
         let token = CancellationToken::new();
-        let task_token = token.clone();
+        let run_token = token.clone();
         let task = tokio::spawn(async move {
-            pipeline(vec![first, second], &[], &task_token, 64, COMMAND_TIMEOUT).await
+            pipeline(vec![first, second], &[], &run_token, 64, COMMAND_TIMEOUT).await
         });
         let pids: Vec<i32> = tokio::time::timeout(Duration::from_secs(5), async {
             loop {

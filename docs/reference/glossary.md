@@ -28,8 +28,9 @@ whole system rather than another first-class resource.
   status. It talks in the thread it was created in, and the work happens in Sessions started
   beneath it. It can carry instructions of its own and name the Workspace its work happens in. Its Sessions share a [context](coordination.md#project-context), a folder of plain files that outlasts a change of harness. Ongoing responsibilities can be declared in a [manifest](#manifest). See
   [the coordination reference](coordination.md#projects).
-- <a id="task"></a>**Task** — one request or assignment accepted for a Tag under a recorded policy. See
-  [the task concepts](../concepts/tasks.md).
+- <a id="run"></a>**Run** — one turn of a Session: the request or assignment SuperTag accepted for a
+  Tag under a recorded policy, which one harness invocation answers. A retry is another
+  [Attempt](#attempt) of the same Run. See [Runs and Sessions](../concepts/runs.md).
 - <a id="memory"></a>**Memory** — what a Tag keeps of what it cannot look up again, such as a
   person's preferences and pointers to where things live: its harness's own memory, such as
   Claude Code's auto-memory, kept on the Worker Host. It is shared or private to one person, and
@@ -42,13 +43,13 @@ whole system rather than another first-class resource.
   prompt and the event, marked as untrusted data. A Trigger that names a Project delivers the
   turn to that Project's conversation. See
   [Wake a Tag from another system](../guides/triggers.md).
-- <a id="session"></a>**Session** — a group of Tasks from the same conversation, with its own harness
+- <a id="session"></a>**Session** — a group of Runs from the same conversation, with its own harness
   session. A Session is shared, such as a channel thread, or private to one person, such as a
   conversation in the desktop app. A work Session is a Session a
   conversation started for longer work; its parent is that conversation, it sees only its own
   work, and its result returns there through the Tag. See
   [across Sessions](../concepts/multiplayer.md#across-sessions-one-tag-many-conversations) and
-  [Session](../concepts/tasks.md#session).
+  [Session](../concepts/runs.md#session).
 - <a id="team"></a>**Team** — a unit of the organization: member Tags, member Users, an optional
   lead, and an optional parent Team. Member Tags message each other and share the Team's
   Workstream from their inbox and their conversations with people. See
@@ -71,7 +72,7 @@ whole system rather than another first-class resource.
   in that turn, and a message counts as seen once a turn takes it. See
   [Mailbox](coordination.md#mailbox).
 - <a id="wake-limit"></a>**wake limit** — a cap on how often Tags wake one another: by default 3
-  wakes between two Tags per originating Task, 20 wakes of one Tag per hour, and 60 per
+  wakes between two Tags per originating Run, 20 wakes of one Tag per hour, and 60 per
   Project per hour. Messages from people never count. Over a limit a message waits and is never
   dropped. A Team overrides the limits in its manifest. See
   [Wake limits](coordination.md#wake-limits).
@@ -81,19 +82,19 @@ whole system rather than another first-class resource.
 - <a id="workspace-credential"></a>**Workspace Credential** — an SSH key, HTTPS token, git credential helper, or GitHub App that
   git delivery uses to read and push a remote Workspace. Its secret stays in the Control Plane machine's
   credential vault. See [Workspace Credentials](resource-model.md#workspace-credentials).
-- <a id="skill"></a>**Skill** — a reusable package of instructions and supporting files: a directory with a `SKILL.md`. A Worker Host offers its user's, the Task repository's, and any configured catalog's; Context Sets select which a Task loads. See [Skills](context-resolution.md#skills).
+- <a id="skill"></a>**Skill** — a reusable package of instructions and supporting files: a directory with a `SKILL.md`. A Worker Host offers its user's, the Run repository's, and any configured catalog's; Context Sets select which a Run loads. See [Skills](context-resolution.md#skills).
 - <a id="resource-set"></a>**Resource Set** — shared limits on concurrent work, starts, tokens or spend.
   See [Resource Sets](resource-sets.md).
-- <a id="context-set"></a>**Context Set** — reusable knowledge, Skills, or captured [artifact](#artifact) selections that may be added to a Task. See
+- <a id="context-set"></a>**Context Set** — reusable knowledge, Skills, or captured [artifact](#artifact) selections that may be added to a Run. See
   [Context and permissions](../concepts/context-and-permissions.md).
-- <a id="permission-set"></a>**Permission Set** — actions that a Task is allowed to perform through external tools or its
+- <a id="permission-set"></a>**Permission Set** — actions that a Run is allowed to perform through external tools or its
   execution system. A Tag gets a Context Set or Permission Set through a Role it holds, by holding
   the set directly, or at a surface location that activates it.
 - <a id="network-scope"></a>**network scope** — the `hosts`, `methods`, `paths`, and `credential` on a
-  Permission Set's `web:fetch` grant: which origins and methods a Task may reach, and which Worker
+  Permission Set's `web:fetch` grant: which origins and methods a Run may reach, and which Worker
   Host credential its requests carry. See [Network scopes](iam.md#network-scopes).
 - <a id="path-scope"></a>**path scope** — the `paths`, `exclude`, and `additionalDirectories`
-  on a Permission Set's `files:write` or `files:read` grant: which Workspace files a Task may
+  on a Permission Set's `files:write` or `files:read` grant: which Workspace files a Run may
   write, which it may not read, and which outside directories it may use. See
   [Path scopes](iam.md#path-scopes).
 - <a id="approval-request"></a>**approval request** — a recorded ask for a person or named approver
@@ -101,7 +102,7 @@ whole system rather than another first-class resource.
   [Approval requests](coordination.md#approval-requests).
 - <a id="context-item"></a>**Context Item** — one named, versioned declaration inside a Context Set.
 - <a id="context-plan"></a>**Context Plan** — the versioned Context Items, Skills, and artifact selections that SuperTag
-  captures when it accepts a Task. See [Stored Task inputs](context-resolution.md#stored-task-inputs).
+  captures when it accepts a Run. See [Stored Run inputs](context-resolution.md#stored-run-inputs).
 - <a id="manifest"></a>A **manifest** is a YAML file of resources in the common resource envelope, which
   `supertag apply -f` creates or updates. See [Resource envelope](resource-model.md#resource-envelope).
 - <a id="resource-id"></a>A **resource ID** names one resource of a kind, such as a Tag or Role:
@@ -114,8 +115,8 @@ whole system rather than another first-class resource.
   [Field managers and apply sets](resource-model.md#field-managers-and-apply-sets).
 - <a id="retired"></a>A **retired** Tag or Role was deleted but keeps its record, so history still names it. A retired
   Tag receives no work, and a new Tag may reuse its name. See [Deletion](resource-model.md#deletion).
-- <a id="artifact"></a>An **artifact** is captured reusable work whose catalog entry identifies the producing Task and
-  [Task Attempt](#task-attempt) and whose bytes stay on Worker Hosts or mapped Volumes. See [artifacts](artifacts.md).
+- <a id="artifact"></a>An **artifact** is captured reusable work whose catalog entry identifies the producing Run and
+  [Attempt](#attempt) and whose bytes stay on Worker Hosts or mapped Volumes. See [artifacts](artifacts.md).
 
 ## Runtime
 
@@ -130,23 +131,23 @@ whole system rather than another first-class resource.
 - <a id="surface-account"></a>**Surface Account** — one connected external workspace or account and the Gateway that serves
   it. Its credentials stay with that Gateway, in a credential vault.
 - <a id="gateway"></a>**Gateway** — the service clients connect to: the CLI, the desktop app, and SDK
-  applications. It forwards their calls to the Control Plane, carries running Task Attempts' data calls under their Task Attempt credentials when the Control Plane names it as the data endpoint, and carries collaboration surface
+  applications. It forwards their calls to the Control Plane, carries running Attempts' data calls under their Attempt credentials when the Control Plane names it as the data endpoint, and carries collaboration surface
   traffic and operator notifications as a client with its own credential, `gateway:NAME`.
 - <a id="worker-host"></a>**Worker Host** — a machine, container, VM, or sandbox that provides execution capacity,
   enrolled under a name, `host:NAME`. Its Worklet connects it outbound to the Control Plane. See
   [Run Worker Hosts](../guides/workers.md).
 - <a id="worklet"></a>**Worklet** — the program that runs on a Worker Host and connects it to the Control Plane:
   `supertag worklet`, or a host service under `supertag up`. It reports the host's capacity,
-  claims Tasks, holds their leases, starts a Worker process for each Task Attempt, and reports
+  claims Runs, holds their leases, starts a Worker process for each Attempt, and reports
   the results. It keeps one execution journal for all of them. See [Worker Hosts, Worklets, Workers, and harnesses](../concepts/workers.md).
-- <a id="worker"></a>**Worker** — the process that runs one [Task Attempt](#task-attempt). The Worklet starts it once
-  the Task Attempt has started, and it runs a harness adapter and the harness it drives in their
-  own process group, with a scratch directory and a token that last only for that Task Attempt.
+- <a id="worker"></a>**Worker** — the process that runs one [Attempt](#attempt). The Worklet starts it once
+  the Attempt has started, and it runs a harness adapter and the harness it drives in their
+  own process group, with a scratch directory and a token that last only for that Attempt.
   A Worker never holds its Worker Host's credential: its calls carry a
-  [Task Attempt credential](#task-attempt-credential) and go to the data endpoint the Control
+  [Attempt credential](#attempt-credential) and go to the data endpoint the Control
   Plane names, usually a Gateway, and its Worklet takes every lease action for it. It dies with its Worklet.
-- <a id="task-attempt-credential"></a>**Task Attempt credential** — the secret (`stat_…`) the Control Plane returns when a Task
-  Attempt starts. It authorizes only that Task Attempt's data calls, such as its events, questions,
+- <a id="attempt-credential"></a>**Attempt credential** — the secret (`stat_…`) the Control Plane returns when an
+  Attempt starts. It authorizes only that Attempt's data calls, such as its events, questions,
   and Mailbox messages, and only while its Worklet holds the lease. It never claims, starts, renews,
   or finishes work. See [Enrollment and credentials](worker.md#enrollment-and-credentials).
 - <a id="host-service"></a>**host service** — a `host` entry in `supertag.yaml` that connects its machine as a
@@ -170,51 +171,51 @@ whole system rather than another first-class resource.
 - <a id="operator-token"></a>**Operator Token** — a named credential the admin issues to one teammate or automation. SuperTag
   records its changes as `token:NAME`. See [Operator Tokens](resource-model.md#operator-tokens).
 - <a id="label"></a>**label** — a short placement hint on a Worker Host, such as `gpu`. A Tag's `runsOn` labels keep
-  its Tasks on hosts that carry all of them. Labels choose among hosts; they never grant access.
+  its Runs on hosts that carry all of them. Labels choose among hosts; they never grant access.
   See [Worker Host labels](resource-model.md#worker-host-labels).
 - <a id="volume"></a>**Volume** — a named storage location: a directory (`file://`) or an S3 bucket prefix
   (`s3://`). It never holds a secret. See [Volumes](resource-model.md#volumes).
-- <a id="workspace"></a>**Workspace** — a named repository that a Tag's Tasks work in. Each Task Attempt gets its own
+- <a id="workspace"></a>**Workspace** — a named repository that a Tag's Runs work in. Each Attempt gets its own
   pinned checkout on a Worker Host, and its commits come back as a `supertag/session/...` branch.
   A remote Workspace keeps the repository on any git server. See
   [Work in a repository with Workspaces](../guides/workspaces.md).
-- <a id="workspace-reference"></a>**Workspace reference** — another Workspace a Tag's Tasks read beside their own.
-  Each Task Attempt gets a read-only copy of its files outside the checkout, and never delivers it.
+- <a id="workspace-reference"></a>**Workspace reference** — another Workspace a Tag's Runs read beside their own.
+  Each Attempt gets a read-only copy of its files outside the checkout, and never delivers it.
   See [Read other repositories](../guides/workspaces.md#read-other-repositories).
-- <a id="harness"></a>**harness** — the agent system a Task runs on, such as Codex, Claude Code, Cursor, OpenCode, or
+- <a id="harness"></a>**harness** — the agent system a Run executes on, such as Codex, Claude Code, Cursor, OpenCode, or
   OpenAI Agents. See [Worker Hosts, Worklets, Workers, and harnesses](../concepts/workers.md).
-- <a id="harness-adapter"></a>**harness adapter** — the process a Worker starts for its Task Attempt to drive a
+- <a id="harness-adapter"></a>**harness adapter** — the process a Worker starts for its Attempt to drive a
   harness through the harness protocol. See [Write a harness adapter](../guides/harness-adapters.md).
 - <a id="harness-capability"></a>**harness capability** — a named thing a harness supports, such as
   `network-scope` or `live-input`. A Tag reports the ones its harness lacks for its settings as
   gaps. See [Harness capabilities](harnesses.md).
-- <a id="execution-environment"></a>**execution environment** — where a Task's files and commands live: a local checkout, a
+- <a id="execution-environment"></a>**execution environment** — where a Run's files and commands live: a local checkout, a
   local-vm container, or a Modal or your own provider's sandbox.
-- <a id="local-vm"></a>**local-vm** — a Worker Host `environment` that keeps each Task Attempt's Workspace in a
+- <a id="local-vm"></a>**local-vm** — a Worker Host `environment` that keeps each Attempt's Workspace in a
   container on the host's own Docker, with no network. See
   [local-vm containers](supertag-yaml.md#local-vm-containers).
-- <a id="unsandboxed-harness"></a>**unsandboxed harness** — a harness that runs a Task's commands as the Worker Host's user,
-  without an operating-system sandbox: Claude Code, Cursor, or OpenCode on a local host. A host runs their Tasks
+- <a id="unsandboxed-harness"></a>**unsandboxed harness** — a harness that runs a Run's commands as the Worker Host's user,
+  without an operating-system sandbox: Claude Code, Cursor, or OpenCode on a local host. A host runs their Runs
   that may run commands only after `allow-unsandboxed-commands` opts in; a local-vm host runs
   their commands in containers instead, and a host with `sandbox-commands` runs Claude Code's in
   Claude Code's own sandbox. See
   [Unsandboxed harnesses](supertag-yaml.md#unsandboxed-harnesses).
-- <a id="task-attempt"></a>**Task Attempt** — one execution of a Task on a Worker Host; a retry is another Task Attempt.
+- <a id="attempt"></a>**Attempt** — one execution of a Run on a Worker Host; a retry is another Attempt.
   See [Scheduling and interrupted execution](scheduling-and-recovery.md).
 
 ## Execution and recovery terms
 
-- <a id="connection-generation"></a>**Task Attempt generation** — an increasing number that fences a Task Attempt's lease.
+- <a id="connection-generation"></a>**Attempt generation** — an increasing number that fences an Attempt's lease.
   SuperTag rejects reports from a Worklet that lost the lease. See
   [Leases and unknown outcomes](scheduling-and-recovery.md#leases-and-unknown-outcomes).
-- <a id="redelivery"></a>**redelivery** — running a Task again as a new Task Attempt after its host reclaimed a lost one,
-  when repeating it is safe; at most three Task Attempts per Task. See
+- <a id="redelivery"></a>**redelivery** — running a Run again as a new Attempt after its host reclaimed a lost one,
+  when repeating it is safe; at most three Attempts per Run. See
   [Redelivery](scheduling-and-recovery.md#redelivery).
-- <a id="trace"></a>**trace** — the detailed account of one Task Attempt: the harness's reasoning and each tool call with
+- <a id="trace"></a>**trace** — the detailed account of one Attempt: the harness's reasoning and each tool call with
   its input and output, stored outside the harness as its own records and as one ATIF document.
   The organization keeps traces in the Control Plane's database, on a Volume, or on Worker Hosts.
-  Operators print one with `supertag task trace`, and a Tag reads one with `read_trace`. The
-  Control Plane indexes each trace's steps, so `supertag task search` and a Tag's `search_traces`
+  Operators print one with `supertag run trace`, and a Tag reads one with `read_trace`. The
+  Control Plane indexes each trace's steps, so `supertag run search` and a Tag's `search_traces`
   find a step by its words. See [Turn traces](control-plane.md#turn-traces).
 - <a id="git-delivery"></a>**git delivery** — the part of the Control Plane that talks to remote Workspaces' git servers: it
   reads each Session's source and opens review pull requests. Worklets push the changes. See

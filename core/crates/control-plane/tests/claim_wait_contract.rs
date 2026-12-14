@@ -7,8 +7,8 @@ use supertag_control_plane::Store;
 use supertag_protocol::v2::*;
 use uuid::Uuid;
 
-fn claim(operation: &str, wait_ms: u32) -> ClaimTaskRequest {
-    ClaimTaskRequest {
+fn claim(operation: &str, wait_ms: u32) -> ClaimRunRequest {
+    ClaimRunRequest {
         operation_id: operation.into(),
         wait_ms,
         ..Default::default()
@@ -40,16 +40,16 @@ async fn exercise(database: &str) {
     let at = Instant::now();
     assert!(
         store
-            .claim_task_waiting(&host, &claim("now", 0), Duration::ZERO)
+            .claim_run_waiting(&host, &claim("now", 0), Duration::ZERO)
             .await
             .unwrap()
             .is_none()
     );
     assert!(at.elapsed() < Duration::from_secs(1));
 
-    // A held claim takes a Task as soon as one is sent.
+    // A held claim takes a Run as soon as one is sent.
     let waiting = claim("held", 6_000);
-    let held = store.claim_task_waiting(&host, &waiting, Duration::from_secs(6));
+    let held = store.claim_run_waiting(&host, &waiting, Duration::from_secs(6));
     let send = async {
         until_waiting(&store, &host, 1).await;
         let sent = Instant::now();
@@ -65,11 +65,11 @@ async fn exercise(database: &str) {
             )
             .await
             .unwrap();
-        (sent, message.task.unwrap().task_id)
+        (sent, message.run.unwrap().run_id)
     };
-    let (assignment, (sent, task_id)) = tokio::join!(held, send);
-    let assignment = assignment.unwrap().expect("the held claim took the Task");
-    assert_eq!(assignment.task.unwrap().task_id, task_id);
+    let (assignment, (sent, run_id)) = tokio::join!(held, send);
+    let assignment = assignment.unwrap().expect("the held claim took the Run");
+    assert_eq!(assignment.run.unwrap().run_id, run_id);
     assert!(
         sent.elapsed() < Duration::from_millis(900),
         "{:?}",
@@ -80,7 +80,7 @@ async fn exercise(database: &str) {
     let at = Instant::now();
     assert!(
         store
-            .claim_task_waiting(&host, &claim("empty", 700), Duration::from_millis(700))
+            .claim_run_waiting(&host, &claim("empty", 700), Duration::from_millis(700))
             .await
             .unwrap()
             .is_none()
@@ -95,7 +95,7 @@ async fn exercise(database: &str) {
             let host = host.clone();
             tokio::task::spawn_local(async move {
                 store
-                    .claim_task_waiting(
+                    .claim_run_waiting(
                         &host,
                         &claim(&format!("cap-{index}"), 8_000),
                         Duration::from_secs(8),
@@ -108,7 +108,7 @@ async fn exercise(database: &str) {
     let at = Instant::now();
     assert!(
         store
-            .claim_task_waiting(&host, &claim("seventeenth", 3_000), Duration::from_secs(3))
+            .claim_run_waiting(&host, &claim("seventeenth", 3_000), Duration::from_secs(3))
             .await
             .unwrap()
             .is_none()
@@ -142,19 +142,19 @@ async fn send_to(store: &Store, tag: &str, text: &str) -> String {
         )
         .await
         .unwrap()
-        .task
+        .run
         .unwrap()
-        .task_id
+        .run_id
 }
 
-fn codex(operation: &str, wait_ms: u32, harness: HarnessKind) -> ClaimTaskRequest {
-    ClaimTaskRequest {
+fn codex(operation: &str, wait_ms: u32, harness: HarnessKind) -> ClaimRunRequest {
+    ClaimRunRequest {
         harness_kind: harness as i32,
         ..claim(operation, wait_ms)
     }
 }
 
-/// A Session's next Task goes first to the host its last Task finished on, while that host is
+/// A Session's next Run goes first to the host its last Run finished on, while that host is
 /// waiting and may run it; otherwise any host takes it at once.
 async fn exercise_sticky(database: &str) {
     let store = Store::open(database).await.unwrap();
@@ -166,7 +166,7 @@ async fn exercise_sticky(database: &str) {
     let other = support::register_host(&store, "other-host").await;
     let first = send(&store, "First turn").await;
     let assignment = store
-        .claim_task_waiting(
+        .claim_run_waiting(
             &warm,
             &codex("warm-1", 0, HarnessKind::Codex),
             Duration::ZERO,
@@ -174,12 +174,12 @@ async fn exercise_sticky(database: &str) {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(assignment.task.as_ref().unwrap().task_id, first);
+    assert_eq!(assignment.run.as_ref().unwrap().run_id, first);
     store
-        .start_task(
+        .start_run(
             &warm,
-            &StartTaskRequest {
-                task_id: first.clone(),
+            &StartRunRequest {
+                run_id: first.clone(),
                 attempt_id: assignment.attempt_id.clone(),
                 lease_token: assignment.lease_token.clone(),
             },
@@ -187,10 +187,10 @@ async fn exercise_sticky(database: &str) {
         .await
         .unwrap();
     store
-        .finish_task(
+        .finish_run(
             &warm,
-            &FinishTaskRequest {
-                task_id: first.clone(),
+            &FinishRunRequest {
+                run_id: first.clone(),
                 attempt_id: assignment.attempt_id.clone(),
                 lease_token: assignment.lease_token.clone(),
                 result: "Done".into(),
@@ -201,14 +201,14 @@ async fn exercise_sticky(database: &str) {
         .await
         .unwrap();
 
-    // The warm host waits to claim; the other host is left without the Session's next Task.
+    // The warm host waits to claim; the other host is left without the Session's next Run.
     let waiting = codex("warm-2", 6_000, HarnessKind::Codex);
-    let held = store.claim_task_waiting(&warm, &waiting, Duration::from_secs(6));
+    let held = store.claim_run_waiting(&warm, &waiting, Duration::from_secs(6));
     let race = async {
         until_waiting(&store, &warm, 1).await;
         let second = send(&store, "Second turn").await;
         let taken = store
-            .claim_task_waiting(
+            .claim_run_waiting(
                 &other,
                 &codex("other-1", 0, HarnessKind::Codex),
                 Duration::ZERO,
@@ -218,13 +218,13 @@ async fn exercise_sticky(database: &str) {
         (second, taken)
     };
     let (assignment, (second, taken)) = tokio::join!(held, race);
-    assert!(taken.is_none(), "another host took the warm Session's Task");
+    assert!(taken.is_none(), "another host took the warm Session's Run");
     let assignment = assignment
         .unwrap()
-        .expect("the warm host took its Session's Task");
-    assert_eq!(assignment.task.as_ref().unwrap().task_id, second);
-    let finish = FinishTaskRequest {
-        task_id: second.clone(),
+        .expect("the warm host took its Session's Run");
+    assert_eq!(assignment.run.as_ref().unwrap().run_id, second);
+    let finish = FinishRunRequest {
+        run_id: second.clone(),
         attempt_id: assignment.attempt_id.clone(),
         lease_token: assignment.lease_token.clone(),
         result: "Done".into(),
@@ -232,26 +232,26 @@ async fn exercise_sticky(database: &str) {
         ..Default::default()
     };
     store
-        .start_task(
+        .start_run(
             &warm,
-            &StartTaskRequest {
-                task_id: second.clone(),
+            &StartRunRequest {
+                run_id: second.clone(),
                 attempt_id: assignment.attempt_id.clone(),
                 lease_token: assignment.lease_token.clone(),
             },
         )
         .await
         .unwrap();
-    store.finish_task(&warm, &finish).await.unwrap();
+    store.finish_run(&warm, &finish).await.unwrap();
 
-    // A warm host whose claim can no longer run the Task is not waited for.
+    // A warm host whose claim can no longer run the Run is not waited for.
     let waiting = codex("warm-3", 6_000, HarnessKind::Cursor);
-    let held = store.claim_task_waiting(&warm, &waiting, Duration::from_millis(1_500));
+    let held = store.claim_run_waiting(&warm, &waiting, Duration::from_millis(1_500));
     let race = async {
         until_waiting(&store, &warm, 1).await;
         let third = send(&store, "Third turn").await;
         let taken = store
-            .claim_task_waiting(
+            .claim_run_waiting(
                 &other,
                 &codex("other-2", 0, HarnessKind::Codex),
                 Duration::ZERO,
@@ -262,12 +262,12 @@ async fn exercise_sticky(database: &str) {
     };
     let (held, (third, taken)) = tokio::join!(held, race);
     assert!(held.unwrap().is_none());
-    assert_eq!(taken.unwrap().task.unwrap().task_id, third);
+    assert_eq!(taken.unwrap().run.unwrap().run_id, third);
     store.close().await;
 }
 
-fn lane(operation: &str, wait_ms: u32, profile: HarnessExecutionProfile) -> ClaimTaskRequest {
-    ClaimTaskRequest {
+fn lane(operation: &str, wait_ms: u32, profile: HarnessExecutionProfile) -> ClaimRunRequest {
+    ClaimRunRequest {
         harness_kind: HarnessKind::ClaudeCode as i32,
         workspace_ids: vec!["repo".into()],
         execution_profile: Some(profile),
@@ -292,9 +292,9 @@ fn sandboxed_lanes() -> [HarnessExecutionProfile; 2] {
 
 async fn submit(store: &Store, operation: &str) -> String {
     store
-        .submit_task(
+        .submit_run(
             "operator:alice",
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 tag_id: "builder".into(),
                 session_id: operation.into(),
                 operation_id: operation.into(),
@@ -304,10 +304,10 @@ async fn submit(store: &Store, operation: &str) -> String {
         )
         .await
         .unwrap()
-        .task_id
+        .run_id
 }
 
-/// A Task that runs commands goes to a sandboxed lane, such as a local-vm one or one that runs
+/// A Run that runs commands goes to a sandboxed lane, such as a local-vm one or one that runs
 /// commands in Claude Code's own sandbox (`command_sandbox`), waiting to claim
 /// rather than to a lane that runs commands unsandboxed; a busy sandboxed lane leaves it to them.
 async fn exercise_sandboxed(database: &str, sandboxed: HarnessExecutionProfile) {
@@ -344,36 +344,36 @@ async fn exercise_sandboxed(database: &str, sandboxed: HarnessExecutionProfile) 
     let laptop = support::register_host(&store, &format!("{kind}-unsandboxed-host")).await;
 
     let waiting = lane(&format!("{kind}-1"), 6_000, sandboxed.clone());
-    let held = store.claim_task_waiting(&vm, &waiting, Duration::from_secs(6));
+    let held = store.claim_run_waiting(&vm, &waiting, Duration::from_secs(6));
     let race = async {
         until_waiting(&store, &vm, 1).await;
-        let task = submit(&store, &format!("{kind}-first")).await;
+        let run = submit(&store, &format!("{kind}-first")).await;
         let taken = store
-            .claim_task_waiting(
+            .claim_run_waiting(
                 &laptop,
                 &lane(&format!("{kind}-laptop-1"), 0, unsandboxed.clone()),
                 Duration::ZERO,
             )
             .await
             .unwrap();
-        (task, taken)
+        (run, taken)
     };
-    let (assignment, (task, taken)) = tokio::join!(held, race);
-    assert!(taken.is_none(), "the unsandboxed lane took a command Task");
+    let (assignment, (run, taken)) = tokio::join!(held, race);
+    assert!(taken.is_none(), "the unsandboxed lane took a command Run");
     let assignment = assignment.unwrap().expect("the sandboxed lane took it");
-    assert_eq!(assignment.task.unwrap().task_id, task);
+    assert_eq!(assignment.run.unwrap().run_id, run);
 
     // With no sandboxed lane waiting, the unsandboxed lane runs it at once.
-    let task = submit(&store, &format!("{kind}-second")).await;
+    let run = submit(&store, &format!("{kind}-second")).await;
     let taken = store
-        .claim_task_waiting(
+        .claim_run_waiting(
             &laptop,
             &lane(&format!("{kind}-laptop-2"), 0, unsandboxed.clone()),
             Duration::ZERO,
         )
         .await
         .unwrap();
-    assert_eq!(taken.unwrap().task.unwrap().task_id, task);
+    assert_eq!(taken.unwrap().run.unwrap().run_id, run);
     store.close().await;
 }
 
@@ -400,27 +400,27 @@ async fn ready(
         .unwrap();
 }
 
-/// Claims and runs the next Task with no wait, on `store`, and finishes it there.
+/// Claims and runs the next Run with no wait, on `store`, and finishes it there.
 async fn run_one(
     store: &Store,
     host: &supertag_control_plane::HostAuthority,
     operation: &str,
 ) -> String {
     let assignment = store
-        .claim_task_waiting(
+        .claim_run_waiting(
             host,
             &codex(operation, 0, HarnessKind::Codex),
             Duration::ZERO,
         )
         .await
         .unwrap()
-        .unwrap_or_else(|| panic!("{operation} claimed no Task"));
-    let task = assignment.task.as_ref().unwrap().task_id.clone();
+        .unwrap_or_else(|| panic!("{operation} claimed no Run"));
+    let run = assignment.run.as_ref().unwrap().run_id.clone();
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: task.clone(),
+            &StartRunRequest {
+                run_id: run.clone(),
                 attempt_id: assignment.attempt_id.clone(),
                 lease_token: assignment.lease_token.clone(),
             },
@@ -428,10 +428,10 @@ async fn run_one(
         .await
         .unwrap();
     store
-        .finish_task(
+        .finish_run(
             host,
-            &FinishTaskRequest {
-                task_id: task.clone(),
+            &FinishRunRequest {
+                run_id: run.clone(),
                 attempt_id: assignment.attempt_id.clone(),
                 lease_token: assignment.lease_token.clone(),
                 result: "Done".into(),
@@ -441,19 +441,19 @@ async fn run_one(
         )
         .await
         .unwrap();
-    task
+    run
 }
 
 /// Warm leases are in the database, so every Control Plane replica honours them and they survive
 /// a restart. A replica that does not hold the warm host's waiting claim judges it by its
-/// recorded readiness: a ready warm host gets its Session's next Task first for 2 s; a busy one
+/// recorded readiness: a ready warm host gets its Session's next Run first for 2 s; a busy one
 /// is not waited for; after 5 minutes the Session is no longer warm.
 async fn exercise_replicas(database: &str) {
     use std::sync::{
         Arc,
         atomic::{AtomicI64, Ordering},
     };
-    // Task acceptance is stamped by the wall clock, so the stores' clock runs at wall time plus
+    // Run acceptance is stamped by the wall clock, so the stores' clock runs at wall time plus
     // an offset the test moves.
     let offset = Arc::new(AtomicI64::new(0));
     let clock = |offset: &Arc<AtomicI64>| {
@@ -501,11 +501,11 @@ async fn exercise_replicas(database: &str) {
     run_one(&first, &warm, "replica-warm-1").await;
 
     // Through the second replica, which holds no claim of the warm host, a ready warm host still
-    // gets the next Task first; 2 s after the Task was sent, another host takes it.
+    // gets the next Run first; 2 s after the Run was sent, another host takes it.
     let turn = send_to(&second, "replica-coder", "Replica turn two").await;
     assert!(
         second
-            .claim_task_waiting(
+            .claim_run_waiting(
                 &other,
                 &codex("replica-other-1", 0, HarnessKind::Codex),
                 Duration::ZERO
@@ -513,7 +513,7 @@ async fn exercise_replicas(database: &str) {
             .await
             .unwrap()
             .is_none(),
-        "another replica gave a warm Session's Task away at once"
+        "another replica gave a warm Session's Run away at once"
     );
     offset.store(2_001, Ordering::SeqCst);
     assert_eq!(run_one(&second, &other, "replica-other-2").await, turn);
@@ -536,7 +536,7 @@ async fn exercise_replicas(database: &str) {
     send_to(&restarted, "replica-coder", "Replica turn four").await;
     assert!(
         restarted
-            .claim_task_waiting(
+            .claim_run_waiting(
                 &other,
                 &codex("replica-other-3", 0, HarnessKind::Codex),
                 Duration::ZERO

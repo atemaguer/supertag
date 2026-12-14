@@ -17,14 +17,14 @@ message MetricSnapshot {
   // When the Control Plane read the records.
   int64 captured_at_ms = 1;
   MetricResources resources = 2;
-  MetricTaskCounts tasks = 3;
+  MetricRunCounts runs = 3;
   MetricUsage usage = 4;
   MetricScheduling scheduling = 5;
   // Wakes no inbox turn has taken yet: one per Tag and conversation with waiting messages.
   MetricBacklog mailbox = 6;
   // Replies waiting to reach collaboration surfaces.
   MetricReplyDelivery reply_delivery = 7;
-  // Task Attempts that may have executed and the operator decisions recorded for them.
+  // Attempts that may have executed and the operator decisions recorded for them.
   MetricRecovery recovery = 5400;
   // How long this Control Plane process took to admit collaboration surface events.
   MetricAdmission admission = 8;
@@ -57,10 +57,10 @@ message MetricRecovery {
   int64 awaiting_decision = 1;
   // Cancelled Attempts whose execution cleanup the host has not confirmed yet.
   int64 cleanup_unconfirmed = 2;
-  // Recorded `supertag task resolve-attempt` decisions.
+  // Recorded `supertag run resolve-attempt` decisions.
   int64 resolved_failed = 3;
   int64 resolved_retried = 4;
-  // Sessions whose queued Task waits behind another of their Tasks that is claimed, running,
+  // Sessions whose queued Run waits behind another of their Runs that is claimed, running,
   // uncertain, or not yet cleaned up.
   int64 blocked_sessions = 5;
   // Live inputs whose delivery into a running Attempt is unknown.
@@ -75,12 +75,12 @@ message MetricResources {
   int64 surface_accounts = 4;
   int64 permission_sets = 5;
   int64 context_sets = 6;
-  // Distinct Sessions that have received a Task.
+  // Distinct Sessions that have received a Run.
   int64 sessions = 7;
 }
 
-// Tasks by state.
-message MetricTaskCounts {
+// Runs by state.
+message MetricRunCounts {
   int64 total = 1;
   int64 queued = 2;
   int64 claimed = 3;
@@ -105,14 +105,14 @@ message MetricUsage {
 }
 
 message MetricScheduling {
-  // Tasks waiting for a Worker Host.
+  // Runs waiting for a Worker Host.
   int64 queued = 1;
   // Every Worker Host that is not removed, by ID.
   repeated MetricWorkerHost worker_hosts = 2;
-  // When the longest-waiting queued Task was accepted. Absent when none waits.
+  // When the longest-waiting queued Run was accepted. Absent when none waits.
   optional int64 oldest_queued_at_ms = 5400;
-  // Tasks a Worker Host claimed at least once, measured from acceptance to first claim.
-  int64 placed_tasks = 5401;
+  // Runs a Worker Host claimed at least once, measured from acceptance to first claim.
+  int64 placed_runs = 5401;
   int64 average_queue_wait_ms = 5402;
   int64 maximum_queue_wait_ms = 5403;
   // Claimed Attempts that started, measured from claim to start.

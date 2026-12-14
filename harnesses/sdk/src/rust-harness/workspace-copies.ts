@@ -7,7 +7,7 @@ export interface WorkspaceCopy {
 }
 
 /**
- * The directories beside a local Task's checkout: the Workspace Volume copies the Worker Host
+ * The directories beside a local Run's checkout: the Workspace Volume copies the Worker Host
  * staged, and its Workspace references, which are always read-only. A reference the Worker Host
  * did not check out has no destination and is left out.
  */

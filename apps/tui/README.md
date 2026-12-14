@@ -46,7 +46,7 @@ client, transcript rules and React hooks with the desktop app through `@supertag
 - **A Team**: its members, how many of their turns may run at once, and its newest Workstream
   posts, kept current.
 - **Work Sessions**: the longer work the conversation's turns started, each with its state.
-  Enter expands one (its Session, latest Task, the commands and tools it ran, its report, what it
+  Enter expands one (its Session, latest Run, the commands and tools it ran, its report, what it
   delivered). `d` shows its branch's `git diff BASE...BRANCH`, computed in the directory the
   terminal UI started in (the Gateway keeps no repository contents; a missing branch is fetched
   from `origin`, never with a prompt, and the pane says why when it cannot diff). `o` opens its
@@ -120,7 +120,7 @@ stopped start with `supertag up --state-directory DIR` under "Starting SuperTagâ
 names the services it starts from supertag.yaml (`__local-gateway` lists them), and a failed
 start shows what `up` printed (`r` tries again); a local Gateway of an older release is offered
 "Restart SuperTag with VERSION" (`supertag down`, then `supertag up`), confirmed first because
-its running Tasks are interrupted; when SuperTag is not set up, it says to run `supertag init` in
+its running Runs are interrupted; when SuperTag is not set up, it says to run `supertag init` in
 a repository, and connects once Local runs. The chooser opens a stopped Local by starting it.
 `--gateway local` never starts the services.
 

@@ -278,7 +278,7 @@ async fn audit_entry_commits_with_the_change_it_records(database: String) -> Res
         WAIT,
         services
             .operator(&[
-                "task",
+                "run",
                 "submit",
                 "--tag",
                 "reviewer",
@@ -300,7 +300,7 @@ async fn audit_entry_commits_with_the_change_it_records(database: String) -> Res
         Services::start_with(&database, gateway_token, operator_token, None, None).await?;
     let mut connection = database::connect(&database).await?;
     let accepted: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_tasks WHERE tag_id='reviewer'")
+        sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_runs WHERE tag_id='reviewer'")
             .fetch_one(&mut connection)
             .await?;
     assert_eq!(accepted, 1, "the change committed");
@@ -1085,7 +1085,7 @@ async fn connect_saves_a_proven_token_for_later_commands(database: String) -> Re
         "{}",
         String::from_utf8_lossy(&sent.stderr)
     );
-    let mut from_desktop = binary(&["get", "tasks", "--tag", "allowed", "--gateway", "work"]);
+    let mut from_desktop = binary(&["get", "runs", "--tag", "allowed", "--gateway", "work"]);
     from_desktop.env("HOME", desktop_home.path());
     let seen = timeout(WAIT, from_desktop.output()).await??;
     ensure!(
@@ -1095,16 +1095,16 @@ async fn connect_saves_a_proven_token_for_later_commands(database: String) -> Re
     );
     let turns = |output: &[u8]| -> Result<Vec<String>> {
         let page: Value = serde_json::from_slice(output)?;
-        Ok(page["tasks"]
+        Ok(page["runs"]
             .as_array()
-            .context("tasks")?
+            .context("runs")?
             .iter()
-            .filter_map(|task| task["task_id"].as_str().map(str::to_owned))
+            .filter_map(|run| run["run_id"].as_str().map(str::to_owned))
             .collect())
     };
     let on_laptop = timeout(
         WAIT,
-        as_client(&["get", "tasks", "--tag", "allowed"]).output(),
+        as_client(&["get", "runs", "--tag", "allowed"]).output(),
     )
     .await??;
     let on_laptop = turns(&on_laptop.stdout)?;

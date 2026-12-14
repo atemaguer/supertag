@@ -17,9 +17,9 @@ use supertag_protocol::{
         attempt_effects_client::AttemptEffectsClient, attempt_mailbox_client::AttemptMailboxClient,
         attempt_mcp_effects_client::AttemptMcpEffectsClient,
         attempt_memory_client::AttemptMemoryClient,
+        attempt_run_files_client::AttemptRunFilesClient,
         attempt_schedules_client::AttemptSchedulesClient,
         attempt_tag_sessions_client::AttemptTagSessionsClient,
-        attempt_task_files_client::AttemptTaskFilesClient,
         attempt_work_sessions_client::AttemptWorkSessionsClient,
         attempt_workspace_mounts_client::AttemptWorkspaceMountsClient,
         attempt_workstreams_client::AttemptWorkstreamsClient, worker_host_client::WorkerHostClient,
@@ -148,7 +148,7 @@ fn log_failure(previous: &mut HashSet<String>, url: &str, cause: &str) {
     supertag_protocol::terminal_text::warn(&format!("Error: Control Plane {url}: {cause}{hint}"));
 }
 
-/// Where this Worklet's Workers send their Task Attempts' data calls: the data endpoint the
+/// Where this Worklet's Workers send their Attempts' data calls: the data endpoint the
 /// Control Plane named when this incarnation registered, or, when it named none, the Control
 /// Plane itself at `control_plane`, the URL the Worklet dials.
 pub(crate) fn data_endpoint(registration: &HostRecord, control_plane: &str) -> String {
@@ -242,7 +242,7 @@ pub(crate) fn attempt_clients(channel: &Channel, headers: &HostHeaders) -> Attem
         )
         .max_decoding_message_size(MAX_MESSAGE_BYTES)
         .max_encoding_message_size(MAX_MESSAGE_BYTES),
-        task_files: AttemptTaskFilesClient::with_interceptor(channel.clone(), headers.clone())
+        run_files: AttemptRunFilesClient::with_interceptor(channel.clone(), headers.clone())
             .max_decoding_message_size(MAX_MESSAGE_BYTES)
             .max_encoding_message_size(MAX_MESSAGE_BYTES),
         effects: AttemptEffectsClient::with_interceptor(channel.clone(), headers.clone())

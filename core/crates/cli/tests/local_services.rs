@@ -31,9 +31,9 @@ use tonic::transport::Channel;
 use uuid::Uuid;
 const BIN: &str = env!("CARGO_BIN_EXE_supertag");
 const ADAPTER: &str = env!("CARGO_BIN_EXE_supertag-fixture-adapter");
-/// Bounds one test wait for the supervisor, a service, or a Task. Only the test waits this long;
+/// Bounds one test wait for the supervisor, a service, or a Run. Only the test waits this long;
 /// the product's own deadlines are unchanged. Parallel cases on a loaded machine have stretched
-/// startup and Task settlement past 25 seconds.
+/// startup and Run settlement past 25 seconds.
 const WAIT: Duration = Duration::from_secs(60);
 struct Process {
     child: Child,
@@ -218,9 +218,9 @@ async fn run_work(
             None,
         )?)
         .await?;
-    let task = client
-        .submit_task(authenticated_request(
-            SubmitTaskRequest {
+    let run = client
+        .submit_run(authenticated_request(
+            SubmitRunRequest {
                 tag_id: "engineer".into(),
                 session_id: session.into(),
                 operation_id: Uuid::new_v4().to_string(),
@@ -235,16 +235,16 @@ async fn run_work(
     timeout(WAIT, async {
         loop {
             let current = client
-                .get_task(authenticated_request(
-                    GetTaskRequest {
-                        task_id: task.task_id.clone(),
+                .get_run(authenticated_request(
+                    GetRunRequest {
+                        run_id: run.run_id.clone(),
                     },
                     token,
                     None,
                 )?)
                 .await?
                 .into_inner();
-            if current.state() == TaskState::Succeeded {
+            if current.state() == RunState::Succeeded {
                 ensure!(
                     current
                         .result
@@ -254,7 +254,7 @@ async fn run_work(
                 break Ok::<_, anyhow::Error>(());
             }
             ensure!(
-                current.state() != TaskState::Failed,
+                current.state() != RunState::Failed,
                 "configured execution failed: {:?}",
                 current.result
             );
@@ -363,9 +363,9 @@ async fn configured_local_hosts_restart_and_reap_with_stable_private_state(
     // SIGKILL cannot remove the endpoint; the supervisor lock is still the liveness authority.
     assert!(state.join("endpoint").exists());
     let rejected = reaped(Command::new(BIN))
-        .args(["get", "task", "--state-directory"])
+        .args(["get", "run", "--state-directory"])
         .arg(&state)
-        .arg("no-task")
+        .arg("no-run")
         .env_clear()
         .output()?;
     assert!(!rejected.status.success());
@@ -569,19 +569,19 @@ spec: {permissions: [{target: runtime, action: 'files:read'}]}
         )?)
         .await?
         .into_inner();
-    let task = operator
-        .get_task(authenticated_request(
-            GetTaskRequest {
-                task_id: project.starting_task_id.clone(),
+    let run = operator
+        .get_run(authenticated_request(
+            GetRunRequest {
+                run_id: project.starting_run_id.clone(),
             },
             &credential,
             None,
         )?)
         .await?
         .into_inner();
-    assert!(task.allowed_actions.iter().any(|a| a == "files:read"));
+    assert!(run.allowed_actions.iter().any(|a| a == "files:read"));
     assert_eq!(
-        task.policy_snapshot
+        run.policy_snapshot
             .as_ref()
             .context("initial policy snapshot missing")?
             .roles
@@ -591,19 +591,19 @@ spec: {permissions: [{target: runtime, action: 'files:read'}]}
     timeout(WAIT, async {
         loop {
             let current = operator
-                .get_task(authenticated_request(
-                    GetTaskRequest {
-                        task_id: task.task_id.clone(),
+                .get_run(authenticated_request(
+                    GetRunRequest {
+                        run_id: run.run_id.clone(),
                     },
                     &credential,
                     None,
                 )?)
                 .await?
                 .into_inner();
-            if current.state() == TaskState::Succeeded {
+            if current.state() == RunState::Succeeded {
                 break Ok::<_, anyhow::Error>(());
             }
-            ensure!(current.state() != TaskState::Failed);
+            ensure!(current.state() != RunState::Failed);
             sleep(Duration::from_millis(50)).await;
         }
     })
@@ -720,7 +720,7 @@ spec: {permissions: [{target: runtime, action: 'files:read'}]}
         )?)
         .await?
         .into_inner();
-    assert_eq!(project_again.starting_task_id, project.starting_task_id);
+    assert_eq!(project_again.starting_run_id, project.starting_run_id);
     let assignments = policy_catalog_client::PolicyCatalogClient::new(channel)
         .list_role_assignments(authenticated_request(
             ListRoleAssignmentsRequest {
@@ -1092,9 +1092,9 @@ async fn env_file_credentials_reach_only_the_services_and_harnesses_that_need_th
             None,
         )?)
         .await?;
-    let task = operator
-        .submit_task(authenticated_request(
-            SubmitTaskRequest {
+    let run = operator
+        .submit_run(authenticated_request(
+            SubmitRunRequest {
                 tag_id: "engineer".into(),
                 session_id: "environment".into(),
                 operation_id: Uuid::new_v4().to_string(),
@@ -1109,21 +1109,21 @@ async fn env_file_credentials_reach_only_the_services_and_harnesses_that_need_th
     let result = timeout(WAIT, async {
         loop {
             let current = operator
-                .get_task(authenticated_request(
-                    GetTaskRequest {
-                        task_id: task.task_id.clone(),
+                .get_run(authenticated_request(
+                    GetRunRequest {
+                        run_id: run.run_id.clone(),
                     },
                     &credential,
                     None,
                 )?)
                 .await?
                 .into_inner();
-            if current.state() == TaskState::Succeeded {
+            if current.state() == RunState::Succeeded {
                 break Ok::<_, anyhow::Error>(current.result.unwrap_or_default());
             }
             ensure!(
-                current.state() != TaskState::Failed,
-                "reporter Task failed: {:?}",
+                current.state() != RunState::Failed,
+                "reporter Run failed: {:?}",
                 current.result
             );
             sleep(Duration::from_millis(50)).await;
@@ -1144,9 +1144,9 @@ async fn env_file_credentials_reach_only_the_services_and_harnesses_that_need_th
     }
     expected.extend([
         "SUPERTAG_ADAPTER_STATE_DIRECTORY",
-        // A path, no secret: the adapter denies the Task's commands the host's state.
+        // A path, no secret: the adapter denies the Run's commands the host's state.
         "SUPERTAG_HOST_STATE_DIRECTORY",
-        // A path, no secret: where the adapter leaves the Task Attempt's trace.
+        // A path, no secret: where the adapter leaves the Attempt's trace.
         "SUPERTAG_TRACE_DIRECTORY",
         "SUPERTAG_WORKSPACE_DIRECTORY",
         "TMPDIR",
@@ -1455,7 +1455,7 @@ impl SharedHost {
         Ok(worklets.remove(0))
     }
 
-    /// The Worker processes the Worklet runs, one per running Task Attempt.
+    /// The Worker processes the Worklet runs, one per running Attempt.
     fn workers(&self) -> Result<Vec<(i32, String)>> {
         let (worklet, _) = self.worklet()?;
         Ok(children(worklet as u32)?
@@ -1578,8 +1578,8 @@ async fn submit(
     marker: &str,
 ) -> Result<String> {
     Ok(operator
-        .submit_task(authenticated_request(
-            SubmitTaskRequest {
+        .submit_run(authenticated_request(
+            SubmitRunRequest {
                 tag_id: tag.into(),
                 session_id: marker.to_lowercase(),
                 operation_id: Uuid::new_v4().to_string(),
@@ -1591,17 +1591,17 @@ async fn submit(
         )?)
         .await?
         .into_inner()
-        .task_id)
+        .run_id)
 }
 
-async fn task(
+async fn run(
     operator: &mut operator_client::OperatorClient<ProtocolChannel>,
     token: &str,
     id: &str,
-) -> Result<Task> {
+) -> Result<Run> {
     Ok(operator
-        .get_task(authenticated_request(
-            GetTaskRequest { task_id: id.into() },
+        .get_run(authenticated_request(
+            GetRunRequest { run_id: id.into() },
             token,
             None,
         )?)
@@ -1613,20 +1613,20 @@ async fn settled(
     operator: &mut operator_client::OperatorClient<ProtocolChannel>,
     token: &str,
     id: &str,
-    wanted: TaskState,
-) -> Result<Task> {
+    wanted: RunState,
+) -> Result<Run> {
     timeout(WAIT, async {
         loop {
-            let current = task(operator, token, id).await?;
+            let current = run(operator, token, id).await?;
             if current.state() == wanted {
                 break Ok::<_, anyhow::Error>(current);
             }
             ensure!(
                 !matches!(
                     current.state(),
-                    TaskState::Succeeded | TaskState::Failed | TaskState::Cancelled
+                    RunState::Succeeded | RunState::Failed | RunState::Cancelled
                 ),
-                "Task {id} settled as {:?}: {:?}",
+                "Run {id} settled as {:?}: {:?}",
                 current.state(),
                 current.result
             );
@@ -1634,7 +1634,7 @@ async fn settled(
         }
     })
     .await
-    .with_context(|| format!("Task {id} did not reach {wanted:?}"))?
+    .with_context(|| format!("Run {id} did not reach {wanted:?}"))?
 }
 
 async fn host_until(
@@ -1715,11 +1715,11 @@ async fn shared_host_runs_harnesses_concurrently(database: String) -> Result<()>
     tag(&mut operator, &token, "coder", HarnessKind::Codex).await?;
     tag(&mut operator, &token, "agent", HarnessKind::OpenaiAgents).await?;
     let mut codex = Vec::new();
-    for marker in ["Task-c1", "Task-c2", "Task-c3"] {
+    for marker in ["Run-c1", "Run-c2", "Run-c3"] {
         codex.push(submit(&mut operator, &token, "coder", marker).await?);
     }
     let mut agents = Vec::new();
-    for marker in ["Task-a1", "Task-a2"] {
+    for marker in ["Run-a1", "Run-a2"] {
         agents.push(submit(&mut operator, &token, "agent", marker).await?);
     }
     // Two harnesses run at once in the pool's four slots, and Codex runs only its limit of two.
@@ -1728,11 +1728,11 @@ async fn shared_host_runs_harnesses_concurrently(database: String) -> Result<()>
         Err(error) => {
             let mut states = Vec::new();
             for id in codex.iter().chain(&agents) {
-                let current = task(&mut operator, &token, id).await?;
+                let current = run(&mut operator, &token, id).await?;
                 states.push(format!("{:?} {:?}", current.state(), current.result));
             }
             return Err(error.context(format!(
-                "Task states: {states:?}; started: {:?}",
+                "Run states: {states:?}; started: {:?}",
                 shared.started()?
             )));
         }
@@ -1741,13 +1741,13 @@ async fn shared_host_runs_harnesses_concurrently(database: String) -> Result<()>
     assert_eq!(shared.started()?, started, "capacity was exceeded");
     let mut queued = 0;
     for id in &codex {
-        if task(&mut operator, &token, id).await?.state() == TaskState::Queued {
+        if run(&mut operator, &token, id).await?.state() == RunState::Queued {
             queued += 1;
         }
     }
     assert_eq!(
         queued, 1,
-        "the third Codex Task must wait below the Codex limit"
+        "the third Codex Run must wait below the Codex limit"
     );
     let busy = host_until(&mut operator, &token, |status| {
         status.phase() == HostPhase::Busy && status.active_attempts == 4
@@ -1789,7 +1789,7 @@ async fn shared_host_runs_harnesses_concurrently(database: String) -> Result<()>
     timeout(WAIT, async {
         loop {
             for id in &agents {
-                if task(&mut operator, &token, id).await?.state() == TaskState::Failed {
+                if run(&mut operator, &token, id).await?.state() == RunState::Failed {
                     failed = Some(id.clone());
                 }
             }
@@ -1812,9 +1812,9 @@ async fn shared_host_runs_harnesses_concurrently(database: String) -> Result<()>
         .take(2)
         .chain(agents.iter().filter(|id| **id != failed))
     {
-        let current = task(&mut operator, &token, id).await?;
+        let current = run(&mut operator, &token, id).await?;
         assert!(
-            matches!(current.state(), TaskState::Running | TaskState::Queued),
+            matches!(current.state(), RunState::Running | RunState::Queued),
             "a sibling Attempt was disturbed: {:?}",
             current.state()
         );
@@ -1842,18 +1842,18 @@ async fn shared_host_runs_harnesses_concurrently(database: String) -> Result<()>
     );
 
     fs::write(shared.gate.join("release"), "")?;
-    for (id, marker) in codex.iter().zip(["Task-c1", "Task-c2", "Task-c3"]) {
-        let done = settled(&mut operator, &token, id, TaskState::Succeeded).await?;
+    for (id, marker) in codex.iter().zip(["Run-c1", "Run-c2", "Run-c3"]) {
+        let done = settled(&mut operator, &token, id, RunState::Succeeded).await?;
         assert_eq!(
             done.result.as_deref(),
             Some(format!("codex finished {marker}").as_str())
         );
     }
-    for (id, marker) in agents.iter().zip(["Task-a1", "Task-a2"]) {
+    for (id, marker) in agents.iter().zip(["Run-a1", "Run-a2"]) {
         if *id == failed {
             continue;
         }
-        let done = settled(&mut operator, &token, id, TaskState::Succeeded).await?;
+        let done = settled(&mut operator, &token, id, RunState::Succeeded).await?;
         assert!(done.result.unwrap_or_default().contains(marker));
     }
     let idle = host_until(&mut operator, &token, |status| {
@@ -1888,9 +1888,9 @@ async fn shared_host_runs_a_work_session_on_another_harness(database: String) ->
     )?;
     fs::write(shared.gate.join("release"), "")?;
     tag(&mut operator, &token, "lead", HarnessKind::OpenaiAgents).await?;
-    let parent = submit(&mut operator, &token, "lead", "Task-a1").await?;
+    let parent = submit(&mut operator, &token, "lead", "Run-a1").await?;
     let log = |shared: &SharedHost| fs::read_to_string(&shared.supervisor.log).unwrap_or_default();
-    let done = settled(&mut operator, &token, &parent, TaskState::Succeeded)
+    let done = settled(&mut operator, &token, &parent, RunState::Succeeded)
         .await
         .with_context(|| format!("lead turn: {}", log(&shared)))?;
     assert_eq!(done.harness_kind(), HarnessKind::OpenaiAgents);
@@ -1901,7 +1901,7 @@ async fn shared_host_runs_a_work_session_on_another_harness(database: String) ->
         .list(authenticated_request(
             ListWorkSessionsRequest {
                 parent_tag_id: "lead".into(),
-                parent_session_id: "task-a1".into(),
+                parent_session_id: "run-a1".into(),
                 ..Default::default()
             },
             &token,
@@ -1910,16 +1910,13 @@ async fn shared_host_runs_a_work_session_on_another_harness(database: String) ->
         .await?
         .into_inner();
     ensure!(listed.work_sessions.len() == 1, "{listed:?}");
-    let child = &listed.work_sessions[0].latest_task_id;
-    let finished = settled(&mut operator, &token, child, TaskState::Succeeded)
+    let child = &listed.work_sessions[0].latest_run_id;
+    let finished = settled(&mut operator, &token, child, RunState::Succeeded)
         .await
         .with_context(|| format!("Work Session turn: {}", log(&shared)))?;
     assert_eq!(finished.harness_kind(), HarnessKind::Codex);
     assert_eq!(finished.tag_id, "lead");
-    assert_eq!(
-        finished.result.as_deref(),
-        Some("codex finished Task-child")
-    );
+    assert_eq!(finished.result.as_deref(), Some("codex finished Run-child"));
     let started = shared.started()?;
     ensure!(
         started.iter().any(|(harness, _)| harness == "codex"),
@@ -1942,19 +1939,19 @@ async fn replaced_shared_host_fences_every_slot(database: String) -> Result<()> 
     tag(&mut operator, &token, "coder", HarnessKind::Codex).await?;
     tag(&mut operator, &token, "agent", HarnessKind::OpenaiAgents).await?;
     let ids = [
-        submit(&mut operator, &token, "coder", "Task-c1").await?,
-        submit(&mut operator, &token, "agent", "Task-a1").await?,
+        submit(&mut operator, &token, "coder", "Run-c1").await?,
+        submit(&mut operator, &token, "agent", "Run-a1").await?,
     ];
     for id in &ids {
-        settled(&mut operator, &token, id, TaskState::Running).await?;
+        settled(&mut operator, &token, id, RunState::Running).await?;
     }
     if let Err(error) = shared.wait_started(1, 1).await {
         let mut states = Vec::new();
         for id in &ids {
-            let current = task(&mut operator, &token, id).await?;
+            let current = run(&mut operator, &token, id).await?;
             states.push(format!("{:?} {:?}", current.state(), current.result));
         }
-        return Err(error.context(format!("Task states: {states:?}")));
+        return Err(error.context(format!("Run states: {states:?}")));
     }
     let mut processes = shared
         .workers()?
@@ -1982,8 +1979,8 @@ async fn replaced_shared_host_fences_every_slot(database: String) -> Result<()> 
     assert!(replaced.generation > ready.generation);
     // Both slots' Attempts belong to the replaced generation and are fenced together.
     for id in &ids {
-        let fenced = task(&mut operator, &token, id).await?;
-        assert_eq!(fenced.state(), TaskState::Uncertain);
+        let fenced = run(&mut operator, &token, id).await?;
+        assert_eq!(fenced.state(), RunState::Uncertain);
     }
     // The stale registration can no longer report presence or run work: its Worklet stops, and
     // only it. The supervisor runs on and does not start it again, which would fence the
@@ -2034,8 +2031,8 @@ async fn replaced_shared_host_fences_every_slot(database: String) -> Result<()> 
     // No stale Worker completed or renewed its Attempt under the old generation.
     for id in &ids {
         assert_eq!(
-            task(&mut operator, &token, id).await?.state(),
-            TaskState::Uncertain
+            run(&mut operator, &token, id).await?.state(),
+            RunState::Uncertain
         );
     }
     // The supervisor still stops cleanly.
@@ -2243,8 +2240,8 @@ async fn shared_host_slots_use_separate_workspace_checkouts(database: String) ->
             None,
         )?)
         .await?;
-    let first = submit(&mut operator, &token, "coder", "Task-w1").await?;
-    let second = submit(&mut operator, &token, "coder", "Task-w2").await?;
+    let first = submit(&mut operator, &token, "coder", "Run-w1").await?;
+    let second = submit(&mut operator, &token, "coder", "Run-w2").await?;
     // Both Attempts run at once from the one configured source, each in its own checkout: Codex
     // takes both slots of the pool while OpenAI Agents has no work.
     let started = shared.wait_started(2, 0).await?;
@@ -2272,7 +2269,7 @@ async fn shared_host_slots_use_separate_workspace_checkouts(database: String) ->
         );
         owners.push(slot);
         assert_eq!(fs::read_to_string(checkout.join("README.md"))?, "base\n");
-        let others = ["Task-w1", "Task-w2"]
+        let others = ["Run-w1", "Run-w2"]
             .into_iter()
             .filter(|other| other != marker)
             .collect::<Vec<_>>();
@@ -2287,8 +2284,8 @@ async fn shared_host_slots_use_separate_workspace_checkouts(database: String) ->
     assert_ne!(owners[0], owners[1], "both Attempts ran in one slot");
 
     // The first Attempt delivers while its sibling still runs in the same Workspace.
-    fs::write(shared.gate.join("release-Task-w1"), "")?;
-    let done = settled(&mut operator, &token, &first, TaskState::Succeeded).await?;
+    fs::write(shared.gate.join("release-Run-w1"), "")?;
+    let done = settled(&mut operator, &token, &first, RunState::Succeeded).await?;
     let delivery = done.workspace_delivery.context("first delivery")?;
     assert_eq!(
         (
@@ -2300,12 +2297,12 @@ async fn shared_host_slots_use_separate_workspace_checkouts(database: String) ->
     assert!(delivery.committed);
     assert_eq!(delivery.changed_files, 1);
     assert_eq!(
-        task(&mut operator, &token, &second).await?.state(),
-        TaskState::Running
+        run(&mut operator, &token, &second).await?.state(),
+        RunState::Running
     );
-    assert!(checkouts[1].1.join("Task-w2.txt").exists());
-    fs::write(shared.gate.join("release-Task-w2"), "")?;
-    let done = settled(&mut operator, &token, &second, TaskState::Succeeded).await?;
+    assert!(checkouts[1].1.join("Run-w2.txt").exists());
+    fs::write(shared.gate.join("release-Run-w2"), "")?;
+    let done = settled(&mut operator, &token, &second, RunState::Succeeded).await?;
     let sibling = done.workspace_delivery.context("second delivery")?;
     assert!(sibling.committed);
     assert_eq!(sibling.changed_files, 1);
@@ -2329,8 +2326,8 @@ async fn stranded_slot_attempts_are_fenced_on_restart(database: String) -> Resul
     })
     .await?;
     tag(&mut operator, &token, "coder", HarnessKind::Codex).await?;
-    let id = submit(&mut operator, &token, "coder", "Task-c1").await?;
-    settled(&mut operator, &token, &id, TaskState::Running).await?;
+    let id = submit(&mut operator, &token, "coder", "Run-c1").await?;
+    settled(&mut operator, &token, &id, RunState::Running).await?;
     let started = shared.wait_started(1, 0).await?;
     let generation = host(&mut operator, &token, "shared").await?.generation;
     // The machine stops abruptly: the slot's journal entry still holds its running Codex Attempt.
@@ -2353,8 +2350,8 @@ async fn stranded_slot_attempts_are_fenced_on_restart(database: String) -> Resul
     assert!(slot.join("attempt.json").exists());
     assert_eq!(fs::read_to_string(slot.join("harness"))?, "codex");
     assert_eq!(
-        task(&mut operator, &token, &id).await?.state(),
-        TaskState::Running
+        run(&mut operator, &token, &id).await?.state(),
+        RunState::Running
     );
 
     // The Host comes back without Codex. No harness will read that entry, so the Worklet retires
@@ -2364,8 +2361,8 @@ async fn stranded_slot_attempts_are_fenced_on_restart(database: String) -> Resul
         "models": {"openai-agents": "fixture-model"},
     });
     shared.relaunch(&agents_only)?;
-    let fenced = task(&mut operator, &token, &id).await?;
-    assert_eq!(fenced.state(), TaskState::Uncertain);
+    let fenced = run(&mut operator, &token, &id).await?;
+    assert_eq!(fenced.state(), RunState::Uncertain);
     let replaced = host(&mut operator, &token, "shared").await?;
     assert!(replaced.generation > generation);
     // As for any Host whose journal is gone, the fenced Attempt holds a slot until the operator
@@ -2377,7 +2374,7 @@ async fn stranded_slot_attempts_are_fenced_on_restart(database: String) -> Resul
     operator
         .resolve_attempt(authenticated_request(
             ResolveAttemptRequest {
-                task_id: id.clone(),
+                run_id: id.clone(),
                 attempt_id: fenced.attempt_id.clone().context("fenced Attempt")?,
                 operation_id: Uuid::new_v4().to_string(),
                 decision: AttemptDecision::Failed as i32,
@@ -2429,35 +2426,35 @@ async fn concurrency_changes_without_a_restart(database: String) -> Result<()> {
     })
     .await?;
     tag(&mut operator, &token, "coder", HarnessKind::Codex).await?;
-    let first = submit(&mut operator, &token, "coder", "Task-c1").await?;
-    settled(&mut operator, &token, &first, TaskState::Running).await?;
+    let first = submit(&mut operator, &token, "coder", "Run-c1").await?;
+    settled(&mut operator, &token, &first, RunState::Running).await?;
     shared.wait_started(1, 0).await?;
-    let second = submit(&mut operator, &token, "coder", "Task-c2").await?;
+    let second = submit(&mut operator, &token, "coder", "Run-c2").await?;
     sleep(Duration::from_millis(500)).await;
     assert_eq!(
-        task(&mut operator, &token, &second).await?.state(),
-        TaskState::Queued,
+        run(&mut operator, &token, &second).await?.state(),
+        RunState::Queued,
         "the pool's one slot runs one Attempt"
     );
     let supervisor = shared.supervisor.child.id();
     let (worklet, _) = shared.worklet()?;
 
-    // Raised: a second slot starts under the same registration and takes the queued Task while
+    // Raised: a second slot starts under the same registration and takes the queued Run while
     // the first keeps running.
     let printed = shared.up(&serde_json::json!({"concurrency": 2}))?;
     ensure!(
         printed.contains(
-            "Worker Host shared runs up to 2 Task Attempts at once, changed from 1 without a restart."
+            "Worker Host shared runs up to 2 Attempts at once, changed from 1 without a restart."
         ),
         "{printed}"
     );
-    settled(&mut operator, &token, &second, TaskState::Running).await?;
+    settled(&mut operator, &token, &second, RunState::Running).await?;
     shared.wait_started(2, 0).await?;
     let raised = host_until(&mut operator, &token, |status| status.capacity == 2).await?;
     assert_eq!(raised.generation, ready.generation);
     assert_eq!(
-        task(&mut operator, &token, &first).await?.state(),
-        TaskState::Running
+        run(&mut operator, &token, &first).await?.state(),
+        RunState::Running
     );
     // An unchanged file leaves everything alone.
     let printed = shared.up(&serde_json::json!({"concurrency": 2}))?;
@@ -2471,13 +2468,13 @@ async fn concurrency_changes_without_a_restart(database: String) -> Result<()> {
     );
     host_until(&mut operator, &token, |status| status.capacity == 1).await?;
     assert_eq!(
-        task(&mut operator, &token, &second).await?.state(),
-        TaskState::Running,
+        run(&mut operator, &token, &second).await?.state(),
+        RunState::Running,
         "a lowered slot keeps its running Attempt"
     );
     fs::write(shared.gate.join("release"), "")?;
-    settled(&mut operator, &token, &first, TaskState::Succeeded).await?;
-    settled(&mut operator, &token, &second, TaskState::Succeeded).await?;
+    settled(&mut operator, &token, &first, RunState::Succeeded).await?;
+    settled(&mut operator, &token, &second, RunState::Succeeded).await?;
     timeout(WAIT, async {
         loop {
             let entry = ["attempt.json", "claim.json"].iter().any(|name| {
@@ -2496,8 +2493,8 @@ async fn concurrency_changes_without_a_restart(database: String) -> Result<()> {
     .await
     .context("the lowered slot did not retire")??;
     assert_eq!(shared.worklet()?.0, worklet, "a resize keeps the Worklet");
-    let third = submit(&mut operator, &token, "coder", "Task-c3").await?;
-    settled(&mut operator, &token, &third, TaskState::Succeeded).await?;
+    let third = submit(&mut operator, &token, "coder", "Run-c3").await?;
+    settled(&mut operator, &token, &third, RunState::Succeeded).await?;
     assert_eq!(shared.supervisor.child.id(), supervisor);
     let lowered = host(&mut operator, &token, "shared").await?;
     assert_eq!(lowered.generation, ready.generation);
@@ -2532,12 +2529,12 @@ async fn concurrency_changes_without_a_restart(database: String) -> Result<()> {
         "{}",
         fs::read_to_string(shared.state.join("logs/hosts/shared.log")).unwrap_or_default()
     );
-    let fourth = submit(&mut operator, &token, "coder", "Task-c4").await?;
-    settled(&mut operator, &token, &fourth, TaskState::Succeeded).await?;
+    let fourth = submit(&mut operator, &token, "coder", "Run-c4").await?;
+    settled(&mut operator, &token, &fourth, RunState::Succeeded).await?;
     assert_eq!(shared.supervisor.child.id(), supervisor);
     fs::remove_file(&blocked)?;
     assert_eq!(shared.worklet()?.0, worklet);
-    // The slot that ran it clears its journal entry after the Task settles.
+    // The slot that ran it clears its journal entry after the Run settles.
     timeout(WAIT, async {
         while ["0", "1"].iter().any(|slot| {
             shared
@@ -3163,7 +3160,7 @@ async fn local_hosts_serve_harness_memory_to_the_cli(database: String) -> Result
                 "memory_summary.md",
                 "v1\n\n## User preferences\n\n- Prefers small pull requests.\n",
             ),
-            ("MEMORY.md", "# Task Group: payments\n"),
+            ("MEMORY.md", "# Run Group: payments\n"),
         ],
     )?;
     let cli = |args: &[&str]| -> Result<Value> {
@@ -3379,8 +3376,8 @@ async fn a_projects_conversation_keeps_context_its_next_turn_reads(database: Str
     assert_eq!(none["files"], serde_json::json!([]), "{none}");
 
     // The first turn of the conversation is told about the context and starts it, empty.
-    let starting = project["starting_task_id"].as_str().context("first turn")?;
-    let first = settled(&mut operator, &credential, starting, TaskState::Succeeded).await?;
+    let starting = project["starting_run_id"].as_str().context("first turn")?;
+    let first = settled(&mut operator, &credential, starting, RunState::Succeeded).await?;
     assert_eq!(
         first.result.as_deref(),
         Some("told=true instructed=true read_write=true context:\n")
@@ -3410,8 +3407,8 @@ async fn a_projects_conversation_keeps_context_its_next_turn_reads(database: Str
     // The next turn of the conversation reads what the first left, and adds to it.
     let session = project["session_id"].as_str().context("conversation")?;
     let next = operator
-        .submit_task(authenticated_request(
-            SubmitTaskRequest {
+        .submit_run(authenticated_request(
+            SubmitRunRequest {
                 tag_id: "lead".into(),
                 session_id: session.into(),
                 operation_id: Uuid::new_v4().to_string(),
@@ -3423,8 +3420,8 @@ async fn a_projects_conversation_keeps_context_its_next_turn_reads(database: Str
         )?)
         .await?
         .into_inner()
-        .task_id;
-    let second = settled(&mut operator, &credential, &next, TaskState::Succeeded).await?;
+        .run_id;
+    let second = settled(&mut operator, &credential, &next, RunState::Succeeded).await?;
     let read = second
         .result
         .as_deref()
@@ -3468,10 +3465,10 @@ async fn a_projects_conversation_keeps_context_its_next_turn_reads(database: Str
     let posted = cli(&["trigger", "test", "releases", "--body", event])?;
     assert_eq!(posted["delivery"], "accepted", "{posted}");
     let delivered = cli(&["trigger", "deliveries", "releases"])?;
-    let woken = delivered["deliveries"][0]["task_id"]
+    let woken = delivered["deliveries"][0]["run_id"]
         .as_str()
         .with_context(|| delivered.to_string())?;
-    let event_turn = settled(&mut operator, &credential, woken, TaskState::Succeeded).await?;
+    let event_turn = settled(&mut operator, &credential, woken, RunState::Succeeded).await?;
     assert_eq!(event_turn.session_id, session);
     assert!(
         event_turn.prompt.starts_with("A release was cut: ")
@@ -3489,8 +3486,8 @@ async fn a_projects_conversation_keeps_context_its_next_turn_reads(database: Str
     assert!(noted(seen) >= 2, "{seen}");
 
     // A turn of the Tag outside the Project is told nothing and handed no copy.
-    let chat = submit(&mut operator, &credential, "lead", "Task-chat").await?;
-    let outside = settled(&mut operator, &credential, &chat, TaskState::Succeeded).await?;
+    let chat = submit(&mut operator, &credential, "lead", "Run-chat").await?;
+    let outside = settled(&mut operator, &credential, &chat, RunState::Succeeded).await?;
     assert_eq!(
         outside.result.as_deref(),
         Some("told=false instructed=false no copy")
@@ -3522,7 +3519,7 @@ async fn a_projects_conversation_keeps_context_its_next_turn_reads(database: Str
     let last = &cli(&["trigger", "deliveries", "releases"])?["deliveries"][0];
     assert_eq!(last["outcome"], "refused", "{last}");
     assert_eq!(last["reason"], "Project handbook is cancelled", "{last}");
-    assert_eq!(last["task_id"], Value::Null, "{last}");
+    assert_eq!(last["run_id"], Value::Null, "{last}");
     supervisor.stop().await?;
     Ok(())
 }
@@ -3741,9 +3738,9 @@ async fn init_role_renamed_to_follow_the_resource_id_rule(database: String) -> R
     let mut expected = vec!["lead".to_owned(), old.role_id.clone()];
     expected.sort();
     assert_eq!(held, expected);
-    let task = operator
-        .submit_task(authenticated_request(
-            SubmitTaskRequest {
+    let run = operator
+        .submit_run(authenticated_request(
+            SubmitRunRequest {
                 tag_id: "lead".into(),
                 session_id: "renamed".into(),
                 operation_id: Uuid::new_v4().to_string(),
@@ -3755,7 +3752,7 @@ async fn init_role_renamed_to_follow_the_resource_id_rule(database: String) -> R
         )?)
         .await?
         .into_inner();
-    let roles: Vec<_> = task
+    let roles: Vec<_> = run
         .policy_snapshot
         .as_ref()
         .context("policy snapshot missing")?
@@ -3768,19 +3765,19 @@ async fn init_role_renamed_to_follow_the_resource_id_rule(database: String) -> R
     timeout(WAIT, async {
         loop {
             let current = operator
-                .get_task(authenticated_request(
-                    GetTaskRequest {
-                        task_id: task.task_id.clone(),
+                .get_run(authenticated_request(
+                    GetRunRequest {
+                        run_id: run.run_id.clone(),
                     },
                     &credential,
                     None,
                 )?)
                 .await?
                 .into_inner();
-            if current.state() == TaskState::Succeeded {
+            if current.state() == RunState::Succeeded {
                 break Ok::<_, anyhow::Error>(());
             }
-            ensure!(current.state() != TaskState::Failed, "{:?}", current.result);
+            ensure!(current.state() != RunState::Failed, "{:?}", current.result);
             sleep(Duration::from_millis(50)).await;
         }
     })
@@ -3801,7 +3798,7 @@ async fn postgres_init_role_renamed_to_follow_the_resource_id_rule() -> Result<(
 }
 
 /// A Role provisioning created earlier gains the Sets its manifest now lists, as when a later
-/// `supertag init` adds the `skills` Context Set, and loses none. Accepted Tasks keep the policy
+/// `supertag init` adds the `skills` Context Set, and loses none. Accepted Runs keep the policy
 /// they were admitted with.
 async fn provisioning_adds_listed_sets_to_an_existing_role(database: String) -> Result<()> {
     let temp = tempfile::tempdir()?;
@@ -3827,7 +3824,7 @@ async fn provisioning_adds_listed_sets_to_an_existing_role(database: String) -> 
                   credential: &str,
                   session: &str| {
         let request = authenticated_request(
-            SubmitTaskRequest {
+            SubmitRunRequest {
                 tag_id: "lead".into(),
                 session_id: session.into(),
                 operation_id: Uuid::new_v4().to_string(),
@@ -3838,10 +3835,10 @@ async fn provisioning_adds_listed_sets_to_an_existing_role(database: String) -> 
             None,
         );
         let mut operator = operator.clone();
-        async move { Ok::<_, anyhow::Error>(operator.submit_task(request?).await?.into_inner()) }
+        async move { Ok::<_, anyhow::Error>(operator.submit_run(request?).await?.into_inner()) }
     };
-    let context_sets = |task: &Task| -> Vec<String> {
-        task.policy_snapshot
+    let context_sets = |run: &Run| -> Vec<String> {
+        run.policy_snapshot
             .as_ref()
             .map(|snapshot| {
                 snapshot
@@ -3898,24 +3895,24 @@ async fn provisioning_adds_listed_sets_to_an_existing_role(database: String) -> 
         (&before.purpose, &before.name, before.status)
     );
     assert!(after.revision > before.revision);
-    let task = submit(&mut operator, &credential, "after").await?;
-    let snapshot = task.policy_snapshot.clone().context("policy snapshot")?;
+    let run = submit(&mut operator, &credential, "after").await?;
+    let snapshot = run.policy_snapshot.clone().context("policy snapshot")?;
     let set = snapshot
         .context_sets
         .iter()
         .find(|set| set.set_id == "skills")
-        .context("skills Context Set missing from the new Task's policy")?;
+        .context("skills Context Set missing from the new Run's policy")?;
     assert!(
         set.items
             .iter()
             .any(|item| item.r#type == "supertag/skill" && item.config_json.contains("\"*\"")),
         "{set:?}"
     );
-    // The Task accepted earlier keeps the policy it was admitted with.
+    // The Run accepted earlier keeps the policy it was admitted with.
     let kept = operator
-        .get_task(authenticated_request(
-            GetTaskRequest {
-                task_id: accepted.task_id.clone(),
+        .get_run(authenticated_request(
+            GetRunRequest {
+                run_id: accepted.run_id.clone(),
             },
             &credential,
             None,

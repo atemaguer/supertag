@@ -7,11 +7,11 @@ use uuid::Uuid;
 
 const OPERATOR: &str = "operator:mcp-placement";
 
-async fn submit(store: &Store, session: &str) -> Task {
+async fn submit(store: &Store, session: &str) -> Run {
     store
-        .submit_task(
+        .submit_run(
             OPERATOR,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 tag_id: "mcp-tag".into(),
                 session_id: session.into(),
                 operation_id: format!("submit-{session}"),
@@ -126,7 +126,7 @@ async fn contract(url: &str) {
         let host = support::register_host(&store, host_id).await;
         assert!(
             store
-                .claim_task_with_profile(
+                .claim_run_with_profile(
                     &host,
                     "without-mcp",
                     &["repo".into()],
@@ -162,7 +162,7 @@ async fn contract(url: &str) {
     let ordinary = submit(&store, "accepted-runtime-only").await;
     let host = support::register_host(&store, "plain").await;
     let assignment = store
-        .claim_task_with_profile(
+        .claim_run_with_profile(
             &host,
             "ordinary",
             &["repo".into()],
@@ -173,9 +173,9 @@ async fn contract(url: &str) {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(assignment.task.unwrap().task_id, ordinary.task_id);
-    let current = store.get_task(&blocked.task_id).await.unwrap();
-    assert_eq!(current.state(), TaskState::Queued);
+    assert_eq!(assignment.run.unwrap().run_id, ordinary.run_id);
+    let current = store.get_run(&blocked.run_id).await.unwrap();
+    assert_eq!(current.state(), RunState::Queued);
     assert!(current.attempt_id.is_none());
     assert_eq!(current.policy_snapshot, blocked.policy_snapshot);
     let mut profile = HarnessExecutionProfile {
@@ -192,7 +192,7 @@ async fn contract(url: &str) {
     };
     assert!(
         store
-            .claim_task_with_profile(
+            .claim_run_with_profile(
                 &host,
                 "wrong-mapping",
                 &["repo".into()],
@@ -209,7 +209,7 @@ async fn contract(url: &str) {
         .resource_bindings
         .push(mapping("list_docs"));
     let selected = store
-        .claim_task_with_profile(
+        .claim_run_with_profile(
             &host,
             "right-mapping",
             &["repo".into()],
@@ -220,9 +220,9 @@ async fn contract(url: &str) {
         .await
         .unwrap()
         .unwrap();
-    let task = selected.task.unwrap();
-    assert_eq!(task.task_id, blocked.task_id);
-    assert_eq!(task.policy_snapshot, blocked.policy_snapshot);
+    let run = selected.run.unwrap();
+    assert_eq!(run.run_id, blocked.run_id);
+    assert_eq!(run.policy_snapshot, blocked.policy_snapshot);
     store.close().await;
 }
 

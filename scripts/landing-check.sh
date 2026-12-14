@@ -63,7 +63,7 @@ done
 
 # A change to a harness or to the Worker that drives it runs the CLI's process tests of every
 # harness with a Node.js bridge, which skip themselves without SUPERTAG_RUST_TEST_NODE. Without
-# this, a Worker change that stopped every Claude Code Task landed (efc09bb58).
+# this, a Worker change that stopped every Claude Code Run landed (efc09bb58).
 if printf '%s\n' "$changed" | grep -q -E '^(harnesses/|core/crates/worker-host/|proto/)'; then
   step "harness process tests"
   SUPERTAG_RUST_TEST_NODE="$(command -v node)" SUPERTAG_RUST_TEST_REQUIRE=node \

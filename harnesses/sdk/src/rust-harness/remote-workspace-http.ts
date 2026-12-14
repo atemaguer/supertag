@@ -43,7 +43,7 @@ async function requestBody(request: IncomingMessage): Promise<unknown> {
 /**
  * A remote Workspace's tools for a native harness that speaks HTTP MCP, such as OpenCode, on one
  * authenticated loopback endpoint. Each call goes to the Worker Host's Harness.Workspace, which
- * forwards it to the Task's sandbox; nothing runs on this host, and an unreachable sandbox is a
+ * forwards it to the Run's sandbox; nothing runs on this host, and an unreachable sandbox is a
  * tool error.
  */
 export async function startRemoteWorkspaceHttp(
@@ -90,7 +90,7 @@ export async function startRemoteWorkspaceHttp(
       };
     }
   });
-  // A native process owns one client for this Task Attempt.
+  // A native process owns one client for this Attempt.
   const transport = new StreamableHTTPServerTransport({
     sessionIdGenerator: randomUUID,
     enableJsonResponse: true,

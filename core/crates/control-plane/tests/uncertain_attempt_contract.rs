@@ -1,4 +1,4 @@
-//! An uncertain Task Attempt of any Task blocks its Session's later turns, so the operator Inbox
+//! An uncertain Attempt of any Run blocks its Session's later turns, so the operator Inbox
 //! shows it, a conversation turn included, with what it blocks and what its host confirmed. Its
 //! owner may decide about it once the host confirmed execution stopped, and SuperTag runs it
 //! again on its own when the host confirmed it stopped and it recorded no effect, so a Control
@@ -83,8 +83,8 @@ impl Fixture {
         self.clock.store(BASE + ms, Ordering::SeqCst);
     }
 
-    /// `principal` writes `text` to `tag`; returns the turn's Task.
-    async fn say_to(&self, principal: &str, tag: &str, text: &str) -> Task {
+    /// `principal` writes `text` to `tag`; returns the turn's Run.
+    async fn say_to(&self, principal: &str, tag: &str, text: &str) -> Run {
         self.store
             .send_message(
                 principal,
@@ -97,31 +97,31 @@ impl Fixture {
             )
             .await
             .unwrap()
-            .task
+            .run
             .unwrap()
     }
 
     async fn claim(&self) -> Option<Assignment> {
         self.store
-            .claim_task(&self.host, &Uuid::new_v4().to_string())
+            .claim_run(&self.host, &Uuid::new_v4().to_string())
             .await
             .unwrap()
     }
 
-    /// Claims `task_id` and starts its harness.
-    async fn running(&self, task_id: &str) -> InspectAttemptRequest {
-        let claimed = self.claim().await.expect("a claimable Task");
-        assert_eq!(claimed.task.as_ref().unwrap().task_id, task_id);
+    /// Claims `run_id` and starts its harness.
+    async fn running(&self, run_id: &str) -> InspectAttemptRequest {
+        let claimed = self.claim().await.expect("a claimable Run");
+        assert_eq!(claimed.run.as_ref().unwrap().run_id, run_id);
         let attempt = InspectAttemptRequest {
-            task_id: task_id.into(),
+            run_id: run_id.into(),
             attempt_id: claimed.attempt_id,
             lease_token: claimed.lease_token,
         };
         self.store
-            .start_task(
+            .start_run(
                 &self.host,
-                &StartTaskRequest {
-                    task_id: attempt.task_id.clone(),
+                &StartRunRequest {
+                    run_id: attempt.run_id.clone(),
                     attempt_id: attempt.attempt_id.clone(),
                     lease_token: attempt.lease_token.clone(),
                 },
@@ -133,12 +133,12 @@ impl Fixture {
 
     /// The host's Finish, after the lease lapsed: its receipt that execution stopped.
     async fn finish_late(&self, attempt: &InspectAttemptRequest) {
-        let task = self
+        let run = self
             .store
-            .finish_task(
+            .finish_run(
                 &self.host,
-                &FinishTaskRequest {
-                    task_id: attempt.task_id.clone(),
+                &FinishRunRequest {
+                    run_id: attempt.run_id.clone(),
                     attempt_id: attempt.attempt_id.clone(),
                     lease_token: attempt.lease_token.clone(),
                     succeeded: true,
@@ -148,7 +148,7 @@ impl Fixture {
             )
             .await
             .unwrap();
-        assert_eq!(task.state(), TaskState::Uncertain, "{task:?}");
+        assert_eq!(run.state(), RunState::Uncertain, "{run:?}");
     }
 
     async fn items(&self, principal: &str) -> Vec<InboxItem> {
@@ -156,7 +156,7 @@ impl Fixture {
             .list_inbox_items(
                 principal,
                 &ListInboxItemsRequest {
-                    kind: InboxItemKind::TaskAttention as i32,
+                    kind: InboxItemKind::RunAttention as i32,
                     page_size: 100,
                     ..Default::default()
                 },
@@ -165,16 +165,16 @@ impl Fixture {
             .unwrap()
             .items
             .into_iter()
-            .filter(|item| item.key.starts_with("task_attention:"))
+            .filter(|item| item.key.starts_with("run_attention:"))
             .collect()
     }
 
-    async fn item(&self, principal: &str, task_id: &str) -> InboxItem {
+    async fn item(&self, principal: &str, run_id: &str) -> InboxItem {
         let items: Vec<_> = self
             .items(principal)
             .await
             .into_iter()
-            .filter(|item| item.task_id == task_id)
+            .filter(|item| item.run_id == run_id)
             .collect();
         assert_eq!(items.len(), 1, "{items:?}");
         items.into_iter().next().unwrap()
@@ -191,7 +191,7 @@ impl Fixture {
             .resolve_attempt(
                 principal,
                 &ResolveAttemptRequest {
-                    task_id: attempt.task_id.clone(),
+                    run_id: attempt.run_id.clone(),
                     attempt_id: attempt.attempt_id.clone(),
                     operation_id: Uuid::new_v4().to_string(),
                     decision: decision as i32,
@@ -204,8 +204,8 @@ impl Fixture {
             .await
     }
 
-    async fn state(&self, task_id: &str) -> TaskState {
-        self.store.get_task(task_id).await.unwrap().state()
+    async fn state(&self, run_id: &str) -> RunState {
+        self.store.get_run(run_id).await.unwrap().state()
     }
 }
 
@@ -230,18 +230,18 @@ async fn contract(url: &str) {
     // The Control Plane restarts mid-Attempt, so it never hears how the turn ended: once its
     // lease lapsed it is uncertain, and the person's next message waits.
     let first = f.say_to(ADA, "worker", "Check CI").await;
-    let attempt = f.running(&first.task_id).await;
+    let attempt = f.running(&first.run_id).await;
     f.restart(url).await;
     f.at(LEASE);
     assert_eq!(f.store.sweep_expired_attempts().await.unwrap(), 1);
-    assert_eq!(f.state(&first.task_id).await, TaskState::Uncertain);
+    assert_eq!(f.state(&first.run_id).await, RunState::Uncertain);
     let next = f.say_to(ADA, "worker", "Any news?").await;
-    assert_eq!(next.state(), TaskState::Queued);
+    assert_eq!(next.state(), RunState::Queued);
     assert!(f.claim().await.is_none(), "the next turn waits");
 
-    // The operator Inbox shows it, though it is no Project's Task, and so does its owner's.
-    let item = f.item(OPERATOR, &first.task_id).await;
-    assert_eq!(item.kind(), InboxItemKind::TaskAttention);
+    // The operator Inbox shows it, though it is no Project's Run, and so does its owner's.
+    let item = f.item(OPERATOR, &first.run_id).await;
+    assert_eq!(item.kind(), InboxItemKind::RunAttention);
     assert_eq!(
         item.attempt_id.as_deref(),
         Some(attempt.attempt_id.as_str())
@@ -250,7 +250,7 @@ async fn contract(url: &str) {
     let uncertain = item.uncertain_attempt.clone().unwrap();
     assert_eq!(uncertain.tag_id, "worker");
     assert_eq!(uncertain.session_id, first.session_id);
-    assert_eq!(uncertain.blocked_tasks, 1);
+    assert_eq!(uncertain.blocked_runs, 1);
     let report = uncertain.execution_report.clone().unwrap();
     assert_eq!(report.cleanup(), AttemptCleanup::Unknown);
     assert_eq!(uncertain.auto_resolve_at_ms, 0);
@@ -260,7 +260,7 @@ async fn contract(url: &str) {
     );
     assert!(item.reason.contains("1 later turn") || item.reason.contains("One later turn"));
     assert!(!item.reason.contains("Check CI"), "no conversation text");
-    f.item(ADA, &first.task_id).await;
+    f.item(ADA, &first.run_id).await;
     assert!(
         f.items(MALLORY).await.is_empty(),
         "another client sees nothing"
@@ -282,7 +282,7 @@ async fn contract(url: &str) {
     // again as a new Attempt once the grace period after the lease passed.
     f.finish_late(&attempt).await;
     let uncertain = f
-        .item(OPERATOR, &first.task_id)
+        .item(OPERATOR, &first.run_id)
         .await
         .uncertain_attempt
         .unwrap();
@@ -293,11 +293,11 @@ async fn contract(url: &str) {
     assert!(uncertain.held_reason.is_empty());
     f.at(LEASE + GRACE - 1);
     assert_eq!(f.store.sweep_expired_attempts().await.unwrap(), 0);
-    assert_eq!(f.state(&first.task_id).await, TaskState::Uncertain);
+    assert_eq!(f.state(&first.run_id).await, RunState::Uncertain);
     f.at(LEASE + GRACE);
     assert_eq!(f.store.sweep_expired_attempts().await.unwrap(), 1);
-    let requeued = f.store.get_task(&first.task_id).await.unwrap();
-    assert_eq!(requeued.state(), TaskState::Queued, "{requeued:?}");
+    let requeued = f.store.get_run(&first.run_id).await.unwrap();
+    assert_eq!(requeued.state(), RunState::Queued, "{requeued:?}");
     assert!(requeued.result.is_none(), "{requeued:?}");
     let resolution = f
         .store
@@ -309,7 +309,7 @@ async fn contract(url: &str) {
     assert_eq!(resolution.decision(), AttemptDecision::Retry);
     let audited =
         sqlx::query("SELECT actor, action FROM supertag_v2_audit_entries WHERE target=$1")
-            .bind(format!("Task/{}", first.task_id))
+            .bind(format!("Run/{}", first.run_id))
             .fetch_all(&f.pool)
             .await
             .unwrap();
@@ -322,17 +322,17 @@ async fn contract(url: &str) {
             .await,
         Err(StoreError::Conflict(_))
     ));
-    // After the redelivery backoff the same Task runs again, as a new Attempt, and completes;
+    // After the redelivery backoff the same Run executes again, as a new Attempt, and completes;
     // then the queue moves on.
     f.at(LEASE + GRACE + 5_000);
-    let again = f.running(&first.task_id).await;
+    let again = f.running(&first.run_id).await;
     assert_ne!(again.attempt_id, attempt.attempt_id);
     let done = f
         .store
-        .finish_task(
+        .finish_run(
             &f.host,
-            &FinishTaskRequest {
-                task_id: again.task_id.clone(),
+            &FinishRunRequest {
+                run_id: again.run_id.clone(),
                 attempt_id: again.attempt_id.clone(),
                 lease_token: again.lease_token.clone(),
                 succeeded: true,
@@ -342,23 +342,23 @@ async fn contract(url: &str) {
         )
         .await
         .unwrap();
-    assert_eq!(done.state(), TaskState::Succeeded, "{done:?}");
+    assert_eq!(done.state(), RunState::Succeeded, "{done:?}");
     let claimed = f.claim().await.unwrap();
-    assert_eq!(claimed.task.unwrap().task_id, next.task_id);
-    f.store.cancel_task(&next.task_id).await.unwrap();
+    assert_eq!(claimed.run.unwrap().run_id, next.run_id);
+    f.store.cancel_run(&next.run_id).await.unwrap();
 
     // An Attempt that already said something to the person waits for a person, however long.
     let at = 10 * GRACE;
     f.at(at);
     let said = f.say_to(ADA, "helper", "Deploy it").await;
-    let attempt = f.running(&said.task_id).await;
+    let attempt = f.running(&said.run_id).await;
     f.store
         .append_event(
             &AttemptAccess::new(&f.host, &attempt),
             &AppendEventRequest {
                 sequence: 1,
                 text: "Deploying now.".into(),
-                kind: TaskEventKind::Message as i32,
+                kind: RunEventKind::Message as i32,
             },
         )
         .await
@@ -370,9 +370,9 @@ async fn contract(url: &str) {
     f.finish_late(&attempt).await;
     f.at(at + LEASE + 100 * GRACE);
     assert_eq!(f.store.sweep_expired_attempts().await.unwrap(), 0);
-    assert_eq!(f.state(&said.task_id).await, TaskState::Uncertain);
+    assert_eq!(f.state(&said.run_id).await, RunState::Uncertain);
     let uncertain = f
-        .item(OPERATOR, &said.task_id)
+        .item(OPERATOR, &said.run_id)
         .await
         .uncertain_attempt
         .unwrap();
@@ -401,21 +401,21 @@ async fn contract(url: &str) {
         .unwrap();
     assert_eq!(resolution.client_id, "ada");
     assert!(resolution.operator_id.is_empty() && !resolution.automatic);
-    assert_eq!(f.state(&said.task_id).await, TaskState::Failed);
+    assert_eq!(f.state(&said.run_id).await, RunState::Failed);
     assert!(f.items(ADA).await.is_empty());
     let claimed = f.claim().await.unwrap();
-    assert_eq!(claimed.task.unwrap().task_id, after.task_id);
-    f.store.cancel_task(&after.task_id).await.unwrap();
+    assert_eq!(claimed.run.unwrap().run_id, after.run_id);
+    f.store.cancel_run(&after.run_id).await.unwrap();
 
-    // A Task an operator submitted, outside any conversation or Project, is shown too, and an
+    // A Run an operator submitted, outside any conversation or Project, is shown too, and an
     // operator who confirmed it stopped may run it again.
     let at = at + 200 * GRACE;
     f.at(at);
     let submitted = f
         .store
-        .submit_task(
+        .submit_run(
             OPERATOR,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 tag_id: "runner".into(),
                 session_id: "manual".into(),
                 operation_id: "manual".into(),
@@ -425,11 +425,11 @@ async fn contract(url: &str) {
         )
         .await
         .unwrap();
-    let attempt = f.running(&submitted.task_id).await;
+    let attempt = f.running(&submitted.run_id).await;
     f.at(at + LEASE);
     f.store.sweep_expired_attempts().await.unwrap();
-    let item = f.item(OPERATOR, &submitted.task_id).await;
-    assert_eq!(item.uncertain_attempt.unwrap().blocked_tasks, 0);
+    let item = f.item(OPERATOR, &submitted.run_id).await;
+    assert_eq!(item.uncertain_attempt.unwrap().blocked_runs, 0);
     assert!(f.items(ADA).await.is_empty(), "a client sees only its own");
     assert!(matches!(
         f.resolve(ADA, &attempt, AttemptDecision::Failed, false)
@@ -441,7 +441,7 @@ async fn contract(url: &str) {
         .await
         .unwrap();
     assert_eq!(resolution.operator_id, "alice");
-    assert_eq!(f.state(&submitted.task_id).await, TaskState::Queued);
+    assert_eq!(f.state(&submitted.run_id).await, RunState::Queued);
     assert!(f.items(OPERATOR).await.is_empty());
 
     f.pool.close().await;

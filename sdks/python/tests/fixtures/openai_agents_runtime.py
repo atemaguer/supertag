@@ -20,7 +20,7 @@ from openai.types.responses.response_usage import InputTokensDetails, OutputToke
 
 from supertag.openai_agents_adapter import main
 
-FIRST_RESULT = "SDK fixture completed first Task."
+FIRST_RESULT = "SDK fixture completed first Run."
 RESUMED_RESULT = "SDK fixture resumed the Session."
 
 

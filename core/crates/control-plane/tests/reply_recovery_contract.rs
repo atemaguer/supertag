@@ -27,7 +27,7 @@ async fn reply(store: &Store, id: &str) -> String {
 
 async fn reply_with_result(store: &Store, id: &str, result: &str) -> String {
     store.put_tag("reviewer", "Review", vec![]).await.unwrap();
-    let task = store
+    let run = store
         .accept_event(
             "connector:acme",
             &AcceptEventRequest {
@@ -46,13 +46,13 @@ async fn reply_with_result(store: &Store, id: &str, result: &str) -> String {
         .await
         .unwrap();
     let host = support::register_host(store, "worker").await;
-    let assignment = store.claim_task(&host, id).await.unwrap().unwrap();
-    assert_eq!(assignment.task.as_ref().unwrap().task_id, task.task_id);
+    let assignment = store.claim_run(&host, id).await.unwrap().unwrap();
+    assert_eq!(assignment.run.as_ref().unwrap().run_id, run.run_id);
     store
-        .start_task(
+        .start_run(
             &host,
-            &StartTaskRequest {
-                task_id: task.task_id.clone(),
+            &StartRunRequest {
+                run_id: run.run_id.clone(),
                 attempt_id: assignment.attempt_id.clone(),
                 lease_token: assignment.lease_token.clone(),
             },
@@ -60,11 +60,11 @@ async fn reply_with_result(store: &Store, id: &str, result: &str) -> String {
         .await
         .unwrap();
     store
-        .finish_task(
+        .finish_run(
             &host,
-            &FinishTaskRequest {
+            &FinishRunRequest {
                 failure_detail: vec![],
-                task_id: task.task_id.clone(),
+                run_id: run.run_id.clone(),
                 attempt_id: assignment.attempt_id,
                 lease_token: assignment.lease_token,
                 result: result.into(),
@@ -79,7 +79,7 @@ async fn reply_with_result(store: &Store, id: &str, result: &str) -> String {
         )
         .await
         .unwrap();
-    task.task_id
+    run.run_id
 }
 
 async fn contract(url: String) {
@@ -335,7 +335,7 @@ async fn contract(url: String) {
         .unwrap();
     assert_eq!(next.deliveries[0].reply.as_ref().unwrap().reply_id, id);
     assert_eq!(next.next_before_order, 0);
-    // A valid single Task result must remain readable when a count-only page
+    // A valid single Run result must remain readable when a count-only page
     // would exceed the Gateway's 1 MiB message bound. Follow every cursor once.
     for id in ["large-a", "large-b", "large-c", "large-d"] {
         reply_with_result(&store, id, &"🦀".repeat(60_000)).await;

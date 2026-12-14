@@ -45,24 +45,24 @@ async fn project(store: &Store, id: &str, owner: &str) {
         .unwrap();
 }
 
-/// Claims and starts the next queued Task on a fresh Worker Host.
+/// Claims and starts the next queued Run on a fresh Worker Host.
 async fn run(store: &Store, host: &str) -> (HostAuthority, InspectAttemptRequest) {
     let authority = support::register_host(store, host).await;
     let assignment = store
-        .claim_task_with_workspaces(&authority, host, &["project".into()])
+        .claim_run_with_workspaces(&authority, host, &["project".into()])
         .await
         .unwrap()
         .unwrap();
     let attempt = InspectAttemptRequest {
-        task_id: assignment.task.unwrap().task_id,
+        run_id: assignment.run.unwrap().run_id,
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     };
     store
-        .start_task(
+        .start_run(
             &authority,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -90,7 +90,7 @@ async fn report(
 }
 
 async fn notices(pool: &sqlx::AnyPool) -> Vec<String> {
-    sqlx::query_scalar("SELECT t.prompt FROM supertag_v2_project_notices n JOIN supertag_v2_tasks t ON t.task_id=n.task_id WHERE n.project_id='release' AND n.notice_key LIKE 'overlap:%' ORDER BY t.accepted_order")
+    sqlx::query_scalar("SELECT t.prompt FROM supertag_v2_project_notices n JOIN supertag_v2_runs t ON t.run_id=n.run_id WHERE n.project_id='release' AND n.notice_key LIKE 'overlap:%' ORDER BY t.accepted_order")
         .fetch_all(pool)
         .await
         .unwrap()
@@ -156,8 +156,8 @@ async fn overlap(url: &str) {
     assert_eq!(
         told,
         [format!(
-            "Tasks {} and {} of this Project are both changing src/a.ts in Workspace project. Coordinate them before their changes conflict: continue one work Session with what the other changes, or let one finish first.",
-            b.1.task_id, a.1.task_id
+            "Runs {} and {} of this Project are both changing src/a.ts in Workspace project. Coordinate them before their changes conflict: continue one work Session with what the other changes, or let one finish first.",
+            b.1.run_id, a.1.run_id
         )]
     );
     // A newly shared path of the same pair is told again, without the earlier one.
@@ -199,10 +199,10 @@ async fn overlap(url: &str) {
 
     // A finished Attempt is no longer compared.
     store
-        .finish_task(
+        .finish_run(
             &a.0,
-            &FinishTaskRequest {
-                task_id: a.1.task_id.clone(),
+            &FinishRunRequest {
+                run_id: a.1.run_id.clone(),
                 attempt_id: a.1.attempt_id.clone(),
                 lease_token: a.1.lease_token.clone(),
                 result: "Stopped".into(),
@@ -228,8 +228,8 @@ async fn overlap(url: &str) {
     // A running Attempt whose lease renewal is late is still compared: its host does not resend
     // an unchanged scan, so skipping it would lose the warning for good.
     report(&store, &c, &["src/z.ts"], false).await.unwrap();
-    sqlx::query("UPDATE supertag_v2_tasks SET lease_expires_at_ms=1 WHERE task_id=$1")
-        .bind(&c.1.task_id)
+    sqlx::query("UPDATE supertag_v2_runs SET lease_expires_at_ms=1 WHERE run_id=$1")
+        .bind(&c.1.run_id)
         .execute(&pool)
         .await
         .unwrap();
@@ -246,9 +246,9 @@ async fn overlap(url: &str) {
 
     // An Attempt without a Project is not compared, so its host stops reporting.
     store
-        .submit_task(
+        .submit_run(
             OPERATOR,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 tag_id: "owner".into(),
                 session_id: "plain".into(),
                 operation_id: "plain".into(),
@@ -311,7 +311,7 @@ async fn effects(url: &str) {
         .put_tag("auditor", "Separate effects", vec![])
         .await
         .unwrap();
-    let submit = |tag: &str, operation: &str| SubmitTaskRequest {
+    let submit = |tag: &str, operation: &str| SubmitRunRequest {
         tag_id: tag.into(),
         session_id: operation.into(),
         operation_id: operation.into(),
@@ -319,7 +319,7 @@ async fn effects(url: &str) {
         ..Default::default()
     };
     store
-        .submit_task(OPERATOR, &submit("integrator", "first"))
+        .submit_run(OPERATOR, &submit("integrator", "first"))
         .await
         .unwrap();
     let host = support::register_host(&store, "worker").await;
@@ -327,17 +327,17 @@ async fn effects(url: &str) {
         let store = &store;
         let host = &host;
         async move {
-            let assignment = store.claim_task(host, operation).await.unwrap().unwrap();
+            let assignment = store.claim_run(host, operation).await.unwrap().unwrap();
             let attempt = InspectAttemptRequest {
-                task_id: assignment.task.unwrap().task_id,
+                run_id: assignment.run.unwrap().run_id,
                 attempt_id: assignment.attempt_id,
                 lease_token: assignment.lease_token,
             };
             store
-                .start_task(
+                .start_run(
                     host,
-                    &StartTaskRequest {
-                        task_id: attempt.task_id.clone(),
+                    &StartRunRequest {
+                        run_id: attempt.run_id.clone(),
                         attempt_id: attempt.attempt_id.clone(),
                         lease_token: attempt.lease_token.clone(),
                     },
@@ -353,15 +353,15 @@ async fn effects(url: &str) {
     let acquired = store
         .begin_effect(
             &supertag_control_plane::AttemptAccess::new(&host, &first),
-            &begin("task-1/comment/final", COMMENT),
+            &begin("run-1/comment/final", COMMENT),
         )
         .await
         .unwrap();
     assert_eq!(acquired.state(), EffectReceiptState::Acquired);
     assert!(!acquired.replayed);
-    assert_eq!(acquired.task_id, first.task_id);
+    assert_eq!(acquired.run_id, first.run_id);
     // Completing requires the same effect identity.
-    let mut other = complete("task-1/comment/final", r#"{"commentId":"42"}"#);
+    let mut other = complete("run-1/comment/final", r#"{"commentId":"42"}"#);
     other.effect.as_mut().unwrap().arguments_json = r#"{"issue_number":4}"#.into();
     assert!(matches!(
         store
@@ -375,7 +375,7 @@ async fn effects(url: &str) {
     let completed = store
         .complete_effect(
             &supertag_control_plane::AttemptAccess::new(&host, &first),
-            &complete("task-1/comment/final", r#"{"commentId":"42"}"#),
+            &complete("run-1/comment/final", r#"{"commentId":"42"}"#),
         )
         .await
         .unwrap();
@@ -385,7 +385,7 @@ async fn effects(url: &str) {
         store
             .complete_effect(
                 &supertag_control_plane::AttemptAccess::new(&host, &first),
-                &complete("task-1/comment/final", r#"{"commentId":"42"}"#),
+                &complete("run-1/comment/final", r#"{"commentId":"42"}"#),
             )
             .await
             .unwrap(),
@@ -395,7 +395,7 @@ async fn effects(url: &str) {
         store
             .complete_effect(
                 &supertag_control_plane::AttemptAccess::new(&host, &first),
-                &complete("task-1/comment/final", r#"{"commentId":"43"}"#),
+                &complete("run-1/comment/final", r#"{"commentId":"43"}"#),
             )
             .await,
         Err(StoreError::Conflict(_))
@@ -403,10 +403,7 @@ async fn effects(url: &str) {
     let replay = store
         .begin_effect(
             &supertag_control_plane::AttemptAccess::new(&host, &first),
-            &begin(
-                "task-1/comment/final",
-                r#"{"body":"Done","issue_number":3}"#,
-            ),
+            &begin("run-1/comment/final", r#"{"body":"Done","issue_number":3}"#),
         )
         .await
         .unwrap();
@@ -418,7 +415,7 @@ async fn effects(url: &str) {
         store
             .begin_effect(
                 &supertag_control_plane::AttemptAccess::new(&host, &first),
-                &begin("task-1/comment/final", r#"{"issue_number":4}"#)
+                &begin("run-1/comment/final", r#"{"issue_number":4}"#)
             )
             .await,
         Err(StoreError::Conflict(_))
@@ -427,14 +424,14 @@ async fn effects(url: &str) {
     store
         .begin_effect(
             &supertag_control_plane::AttemptAccess::new(&host, &first),
-            &begin("task-1/comment/ambiguous", COMMENT),
+            &begin("run-1/comment/ambiguous", COMMENT),
         )
         .await
         .unwrap();
     let doubt = store
         .begin_effect(
             &supertag_control_plane::AttemptAccess::new(&host, &first),
-            &begin("task-1/comment/ambiguous", COMMENT),
+            &begin("run-1/comment/ambiguous", COMMENT),
         )
         .await
         .unwrap();
@@ -443,14 +440,14 @@ async fn effects(url: &str) {
     store
         .begin_effect(
             &supertag_control_plane::AttemptAccess::new(&host, &first),
-            &begin("task-1/comment/failed", COMMENT),
+            &begin("run-1/comment/failed", COMMENT),
         )
         .await
         .unwrap();
     let failed = store
         .fail_effect(
             &supertag_control_plane::AttemptAccess::new(&host, &first),
-            &fail("task-1/comment/failed", "rate limited"),
+            &fail("run-1/comment/failed", "rate limited"),
         )
         .await
         .unwrap();
@@ -459,7 +456,7 @@ async fn effects(url: &str) {
         store
             .complete_effect(
                 &supertag_control_plane::AttemptAccess::new(&host, &first),
-                &complete("task-1/comment/failed", "{}")
+                &complete("run-1/comment/failed", "{}")
             )
             .await,
         Err(StoreError::Conflict(_))
@@ -467,7 +464,7 @@ async fn effects(url: &str) {
     let retried = store
         .begin_effect(
             &supertag_control_plane::AttemptAccess::new(&host, &first),
-            &begin("task-1/comment/failed", COMMENT),
+            &begin("run-1/comment/failed", COMMENT),
         )
         .await
         .unwrap();
@@ -503,7 +500,7 @@ async fn effects(url: &str) {
         store
             .complete_effect(
                 &supertag_control_plane::AttemptAccess::new(&host, &first),
-                &complete("task-1/comment/failed", "not json")
+                &complete("run-1/comment/failed", "not json")
             )
             .await,
         Err(StoreError::InvalidArgument(_))
@@ -514,24 +511,24 @@ async fn effects(url: &str) {
         store
             .begin_effect(
                 &supertag_control_plane::AttemptAccess::new(&host, &stale),
-                &begin("task-1/comment/stale", COMMENT)
+                &begin("run-1/comment/stale", COMMENT)
             )
             .await
             .is_err()
     );
 
-    // While the Attempt that began an effect still runs, a parallel Task of the same Tag sees it
+    // While the Attempt that began an effect still runs, a parallel Run of the same Tag sees it
     // in flight rather than in doubt and cannot settle it, so it cannot fail the receipt and
     // call the provider a second time.
     store
-        .submit_task(OPERATOR, &submit("integrator", "parallel"))
+        .submit_run(OPERATOR, &submit("integrator", "parallel"))
         .await
         .unwrap();
     let parallel = claim("parallel").await;
     let busy = store
         .begin_effect(
             &supertag_control_plane::AttemptAccess::new(&host, &parallel),
-            &begin("task-1/comment/ambiguous", COMMENT),
+            &begin("run-1/comment/ambiguous", COMMENT),
         )
         .await
         .unwrap();
@@ -541,7 +538,7 @@ async fn effects(url: &str) {
         store
             .fail_effect(
                 &supertag_control_plane::AttemptAccess::new(&host, &parallel),
-                &fail("task-1/comment/ambiguous", "not found")
+                &fail("run-1/comment/ambiguous", "not found")
             )
             .await,
         Err(StoreError::FailedPrecondition(_))
@@ -550,19 +547,19 @@ async fn effects(url: &str) {
         store
             .complete_effect(
                 &supertag_control_plane::AttemptAccess::new(&host, &parallel),
-                &complete("task-1/comment/ambiguous", "{}")
+                &complete("run-1/comment/ambiguous", "{}")
             )
             .await,
         Err(StoreError::FailedPrecondition(_))
     ));
 
-    // After the Attempt ends, a later Task of the same Tag sees the same receipts and may
+    // After the Attempt ends, a later Run of the same Tag sees the same receipts and may
     // settle the in-doubt one after reconciling it with the provider.
     store
-        .finish_task(
+        .finish_run(
             &host,
-            &FinishTaskRequest {
-                task_id: first.task_id.clone(),
+            &FinishRunRequest {
+                run_id: first.run_id.clone(),
                 attempt_id: first.attempt_id.clone(),
                 lease_token: first.lease_token.clone(),
                 result: "Interrupted".into(),
@@ -576,20 +573,20 @@ async fn effects(url: &str) {
         store
             .begin_effect(
                 &supertag_control_plane::AttemptAccess::new(&host, &first),
-                &begin("task-1/comment/late", COMMENT)
+                &begin("run-1/comment/late", COMMENT)
             )
             .await,
         Err(StoreError::FailedPrecondition(_))
     ));
     store
-        .submit_task(OPERATOR, &submit("integrator", "second"))
+        .submit_run(OPERATOR, &submit("integrator", "second"))
         .await
         .unwrap();
     let second = claim("second").await;
     let still = store
         .begin_effect(
             &supertag_control_plane::AttemptAccess::new(&host, &second),
-            &begin("task-1/comment/ambiguous", COMMENT),
+            &begin("run-1/comment/ambiguous", COMMENT),
         )
         .await
         .unwrap();
@@ -599,7 +596,7 @@ async fn effects(url: &str) {
         store
             .begin_effect(
                 &supertag_control_plane::AttemptAccess::new(&host, &parallel),
-                &begin("task-1/comment/ambiguous", COMMENT)
+                &begin("run-1/comment/ambiguous", COMMENT)
             )
             .await
             .unwrap()
@@ -609,7 +606,7 @@ async fn effects(url: &str) {
     let reconciled = store
         .complete_effect(
             &supertag_control_plane::AttemptAccess::new(&host, &second),
-            &complete("task-1/comment/ambiguous", r#"{"commentId":"7"}"#),
+            &complete("run-1/comment/ambiguous", r#"{"commentId":"7"}"#),
         )
         .await
         .unwrap();
@@ -618,7 +615,7 @@ async fn effects(url: &str) {
         store
             .begin_effect(
                 &supertag_control_plane::AttemptAccess::new(&host, &second),
-                &begin("task-1/comment/final", COMMENT)
+                &begin("run-1/comment/final", COMMENT)
             )
             .await
             .unwrap()
@@ -626,7 +623,7 @@ async fn effects(url: &str) {
     );
     // Another Tag's receipts are separate.
     store
-        .submit_task(OPERATOR, &submit("auditor", "third"))
+        .submit_run(OPERATOR, &submit("auditor", "third"))
         .await
         .unwrap();
     let third = claim("third").await;
@@ -634,7 +631,7 @@ async fn effects(url: &str) {
         store
             .begin_effect(
                 &supertag_control_plane::AttemptAccess::new(&host, &third),
-                &begin("task-1/comment/final", COMMENT)
+                &begin("run-1/comment/final", COMMENT)
             )
             .await
             .unwrap()

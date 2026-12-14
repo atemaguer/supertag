@@ -10,62 +10,62 @@ use crate::{
 };
 
 impl Store {
-    /// Records the commit the running Attempt's Worker Host resolved for its Task's Workspace
-    /// branch. The first resolution in a Session wins: it is recorded on every unresolved Task of
+    /// Records the commit the running Attempt's Worker Host resolved for its Run's Workspace
+    /// branch. The first resolution in a Session wins: it is recorded on every unresolved Run of
     /// the Session that follows the same branch, and a later or repeated report returns the
     /// recorded commit unchanged.
     pub async fn resolve_workspace_ref(
         &self,
         host: &HostAuthority,
         input: &ResolveWorkspaceRefRequest,
-    ) -> Result<Task> {
+    ) -> Result<Run> {
         let attempt = input
             .attempt
             .as_ref()
-            .ok_or_else(|| invalid("Task Attempt is required"))?;
+            .ok_or_else(|| invalid("Attempt is required"))?;
         if !supertag_protocol::valid_git_commit(&input.base_commit) {
             return Err(invalid("full Git base commit required"));
         }
         let (mut tx, _) = self.write().await?;
-        let task = owned(
+        let run = owned(
             &mut tx,
             host,
-            &attempt.task_id,
+            &attempt.run_id,
             &attempt.attempt_id,
             &attempt.lease_token,
         )
         .await?;
-        require_running(&task, self.execution_now_ms())?;
-        let spec = workspace_from_row(&task)?.ok_or_else(|| invalid("Attempt has no workspace"))?;
+        require_running(&run, self.execution_now_ms())?;
+        let spec = workspace_from_row(&run)?.ok_or_else(|| invalid("Attempt has no workspace"))?;
         if spec.base_ref.is_empty() {
             return Err(StoreError::FailedPrecondition(
-                "Task Workspace does not follow a branch".into(),
+                "Run Workspace does not follow a branch".into(),
             ));
         }
         if spec.base_commit.is_empty() {
             sqlx::query(
-                "UPDATE supertag_v2_tasks SET workspace_base_commit=$1
+                "UPDATE supertag_v2_runs SET workspace_base_commit=$1
                  WHERE tag_id=$2 AND session_id=$3 AND workspace_id=$4 AND workspace_base_ref=$5
                    AND workspace_base_commit='' AND state IN ($6,$7,$8)",
             )
             .bind(&input.base_commit)
-            .bind(task.try_get::<String, _>("tag_id")?)
-            .bind(task.try_get::<String, _>("session_id")?)
+            .bind(run.try_get::<String, _>("tag_id")?)
+            .bind(run.try_get::<String, _>("session_id")?)
             .bind(&spec.workspace_id)
             .bind(&spec.base_ref)
-            // A Task that ended unresolved never started from any commit, so it stays unresolved.
-            .bind(TaskState::Queued as i64)
-            .bind(TaskState::Claimed as i64)
-            .bind(TaskState::Running as i64)
+            // A Run that ended unresolved never started from any commit, so it stays unresolved.
+            .bind(RunState::Queued as i64)
+            .bind(RunState::Claimed as i64)
+            .bind(RunState::Running as i64)
             .execute(&mut *tx)
             .await?;
         }
-        let mut task = crate::store::task_in(&mut tx, &attempt.task_id).await?;
+        let mut run = crate::store::run_in(&mut tx, &attempt.run_id).await?;
         // The host commits from this copy, so it carries the Tag's authorship like every other.
-        crate::workspace_landings::with_author_in(&mut tx, &mut task).await?;
-        crate::projects::hand_over_in(&mut tx, &mut task, host.id()).await?;
+        crate::workspace_landings::with_author_in(&mut tx, &mut run).await?;
+        crate::projects::hand_over_in(&mut tx, &mut run, host.id()).await?;
         tx.commit().await?;
-        Ok(task)
+        Ok(run)
     }
 
     pub async fn get_workspace_continuation(
@@ -74,60 +74,60 @@ impl Store {
         attempt: &InspectAttemptRequest,
     ) -> Result<Option<WorkspaceDeliveryReference>> {
         let mut tx = self.pool.begin().await?;
-        let task = owned(
+        let run = owned(
             &mut tx,
             host,
-            &attempt.task_id,
+            &attempt.run_id,
             &attempt.attempt_id,
             &attempt.lease_token,
         )
         .await?;
-        require_running(&task, self.execution_now_ms())?;
-        workspace_from_row(&task)?.ok_or_else(|| invalid("Attempt has no workspace"))?;
-        let delivery = continuation_in(&mut tx, &task).await?;
+        require_running(&run, self.execution_now_ms())?;
+        workspace_from_row(&run)?.ok_or_else(|| invalid("Attempt has no workspace"))?;
+        let delivery = continuation_in(&mut tx, &run).await?;
         tx.commit().await?;
         Ok(delivery)
     }
 
     /// The running Attempt waits for the Worker Host holding its Session's last delivery, which is
-    /// not connected, or no longer waits. The Task then names that host, taken from the delivery,
-    /// so `describe task`, `placement explain` and its conversation say what it waits for.
+    /// not connected, or no longer waits. The Run then names that host, taken from the delivery,
+    /// so `describe run`, `placement explain` and its conversation say what it waits for.
     pub async fn report_waiting_for_holder(
         &self,
         host: &HostAuthority,
         input: &ReportWaitingForHolderRequest,
-    ) -> Result<Task> {
+    ) -> Result<Run> {
         let _wake = self.hint_after_commit();
         let attempt = input
             .attempt
             .as_ref()
             .ok_or_else(|| invalid("Attempt is required"))?;
         let (mut tx, _) = self.write().await?;
-        let task = owned(
+        let run = owned(
             &mut tx,
             host,
-            &attempt.task_id,
+            &attempt.run_id,
             &attempt.attempt_id,
             &attempt.lease_token,
         )
         .await?;
-        require_running(&task, self.execution_now_ms())?;
+        require_running(&run, self.execution_now_ms())?;
         let holder = if input.waiting {
-            let delivery = continuation_in(&mut tx, &task)
+            let delivery = continuation_in(&mut tx, &run)
                 .await?
                 .ok_or_else(|| invalid("Attempt has no Session continuation to wait for"))?;
             Some(delivery_holder_in(&mut tx, &delivery).await?.host_id)
         } else {
             None
         };
-        sqlx::query("UPDATE supertag_v2_tasks SET waiting_holder=$1 WHERE task_id=$2")
+        sqlx::query("UPDATE supertag_v2_runs SET waiting_holder=$1 WHERE run_id=$2")
             .bind(&holder)
-            .bind(&attempt.task_id)
+            .bind(&attempt.run_id)
             .execute(&mut *tx)
             .await?;
-        let task = crate::store::task_in(&mut tx, &attempt.task_id).await?;
+        let run = crate::store::run_in(&mut tx, &attempt.run_id).await?;
         tx.commit().await?;
-        Ok(task)
+        Ok(run)
     }
 
     pub async fn reserve_workspace_delivery(
@@ -163,26 +163,23 @@ impl Store {
         validate_workspace_delivery(reference).map_err(|error| invalid(error.message()))?;
         let delivery_id = format!(
             "{:x}",
-            Sha256::digest(serde_json::to_vec(&(
-                &attempt.task_id,
-                &attempt.attempt_id
-            ))?)
+            Sha256::digest(serde_json::to_vec(&(&attempt.run_id, &attempt.attempt_id))?)
         );
         if reference.delivery_id != delivery_id {
             return Err(invalid("workspace delivery does not identify this Attempt"));
         }
 
         let (mut tx, _) = self.write().await?;
-        let task = owned(
+        let run = owned(
             &mut tx,
             host,
-            &attempt.task_id,
+            &attempt.run_id,
             &attempt.attempt_id,
             &attempt.lease_token,
         )
         .await?;
-        let prior = sqlx::query("SELECT reference,committed_at_ms FROM supertag_v2_workspace_deliveries WHERE attempt_id=$1 AND task_id=$2")
-            .bind(&attempt.attempt_id).bind(&attempt.task_id).fetch_optional(&mut *tx).await?;
+        let prior = sqlx::query("SELECT reference,committed_at_ms FROM supertag_v2_workspace_deliveries WHERE attempt_id=$1 AND run_id=$2")
+            .bind(&attempt.attempt_id).bind(&attempt.run_id).fetch_optional(&mut *tx).await?;
         let now = self.execution_now_ms();
         if let Some(prior) = prior {
             if &decode_delivery(prior.try_get("reference")?)? != reference {
@@ -195,22 +192,22 @@ impl Store {
                     .try_get::<Option<i64>, _>("committed_at_ms")?
                     .is_none()
             {
-                require_running(&task, now)?;
+                require_running(&run, now)?;
                 sqlx::query("UPDATE supertag_v2_workspace_deliveries SET committed_at_ms=$1 WHERE attempt_id=$2")
                     .bind(now).bind(&attempt.attempt_id).execute(&mut *tx).await?;
             } else if !commit {
-                require_running(&task, now)?;
+                require_running(&run, now)?;
             }
         } else {
-            require_running(&task, now)?;
+            require_running(&run, now)?;
             if commit {
                 return Err(StoreError::FailedPrecondition(
                     "workspace delivery must be reserved first".into(),
                 ));
             }
             let spec =
-                workspace_from_row(&task)?.ok_or_else(|| invalid("Attempt has no workspace"))?;
-            let previous = continuation_in(&mut tx, &task).await?;
+                workspace_from_row(&run)?.ok_or_else(|| invalid("Attempt has no workspace"))?;
+            let previous = continuation_in(&mut tx, &run).await?;
             let start = previous
                 .as_ref()
                 .map_or(&spec.base_commit, |value| &value.head_commit);
@@ -223,8 +220,8 @@ impl Store {
                 ));
             }
             // The reporting host holds the patch and bundle; the Control Plane stores neither.
-            sqlx::query("INSERT INTO supertag_v2_workspace_deliveries (attempt_id,task_id,reference,holder_host_id) VALUES ($1,$2,$3,$4)")
-                .bind(&attempt.attempt_id).bind(&attempt.task_id).bind(reference.encode_to_vec()).bind(host.id()).execute(&mut *tx).await?;
+            sqlx::query("INSERT INTO supertag_v2_workspace_deliveries (attempt_id,run_id,reference,holder_host_id) VALUES ($1,$2,$3,$4)")
+                .bind(&attempt.attempt_id).bind(&attempt.run_id).bind(reference.encode_to_vec()).bind(host.id()).execute(&mut *tx).await?;
         }
         tx.commit().await?;
         Ok(reference.clone())
@@ -242,17 +239,17 @@ impl Store {
             name("Tag ID", &input.tag_id)?;
         }
         let mut tx = self.pool.begin().await?;
-        let rows = sqlx::query("SELECT h.tag_id,d.task_id,d.reference FROM supertag_v2_workspace_heads h JOIN supertag_v2_workspace_deliveries d ON d.attempt_id=h.attempt_id WHERE h.session_id=$1 AND ($2='' OR h.tag_id=$2) AND d.committed_at_ms IS NOT NULL ORDER BY h.tag_id")
+        let rows = sqlx::query("SELECT h.tag_id,d.run_id,d.reference FROM supertag_v2_workspace_heads h JOIN supertag_v2_workspace_deliveries d ON d.attempt_id=h.attempt_id WHERE h.session_id=$1 AND ($2='' OR h.tag_id=$2) AND d.committed_at_ms IS NOT NULL ORDER BY h.tag_id")
             .bind(&input.session_id)
             .bind(&input.tag_id)
             .fetch_all(&mut *tx)
             .await?;
         let mut found = Vec::new();
         for row in rows {
-            let task_id: String = row.try_get("task_id")?;
-            if crate::conversations::task_access_in(&mut tx, principal, &task_id).await? {
+            let run_id: String = row.try_get("run_id")?;
+            if crate::conversations::run_access_in(&mut tx, principal, &run_id).await? {
                 found.push(SessionDelivery {
-                    task_id,
+                    run_id,
                     tag_id: row.try_get("tag_id")?,
                     session_id: input.session_id.clone(),
                     delivery: Some(decode_delivery(row.try_get("reference")?)?),
@@ -310,47 +307,47 @@ impl Store {
         Ok(holder)
     }
 
-    /// Where a delivered Attempt's commits are besides its holding host: the delivering Task's
+    /// Where a delivered Attempt's commits are besides its holding host: the delivering Run's
     /// remote Workspace, if it has one, and its Session branch.
     pub async fn delivery_source(
         &self,
         holder: &BlobHolder,
     ) -> Result<(Option<supertag_protocol::v2::Workspace>, String)> {
         let mut tx = self.pool.begin().await?;
-        let task_id: String = sqlx::query_scalar(
-            "SELECT task_id FROM supertag_v2_workspace_deliveries WHERE attempt_id=$1",
+        let run_id: String = sqlx::query_scalar(
+            "SELECT run_id FROM supertag_v2_workspace_deliveries WHERE attempt_id=$1",
         )
         .bind(&holder.attempt_id)
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(|| StoreError::NotFound("Workspace delivery was not recorded".into()))?;
-        let task = crate::store::task_in(&mut tx, &task_id).await?;
+        let run = crate::store::run_in(&mut tx, &run_id).await?;
         tx.commit().await?;
-        let branch = supertag_protocol::session_branch(&task.tag_id, &task.session_id);
-        Ok((task.workspace.and_then(|spec| spec.remote), branch))
+        let branch = supertag_protocol::session_branch(&run.tag_id, &run.session_id);
+        Ok((run.workspace.and_then(|spec| spec.remote), branch))
     }
 }
 
 pub(crate) async fn finish_in(
     tx: &mut Transaction<'_, Any>,
-    task: &AnyRow,
-    input: &FinishTaskRequest,
+    run: &AnyRow,
+    input: &FinishRunRequest,
 ) -> Result<()> {
-    let spec = workspace_from_row(task)?;
+    let spec = workspace_from_row(run)?;
     let Some(reference) = input.workspace_delivery.as_ref() else {
         return if spec.is_some() {
             Err(StoreError::FailedPrecondition(
-                "successful workspace Task requires durable delivery".into(),
+                "successful workspace Run requires durable delivery".into(),
             ))
         } else {
             Ok(())
         };
     };
     if spec.is_none() {
-        return Err(invalid("Task has no workspace"));
+        return Err(invalid("Run has no workspace"));
     }
-    let bytes: Option<Vec<u8>> = sqlx::query_scalar("SELECT reference FROM supertag_v2_workspace_deliveries WHERE attempt_id=$1 AND task_id=$2 AND committed_at_ms IS NOT NULL")
-        .bind(&input.attempt_id).bind(&input.task_id).fetch_optional(&mut **tx).await?;
+    let bytes: Option<Vec<u8>> = sqlx::query_scalar("SELECT reference FROM supertag_v2_workspace_deliveries WHERE attempt_id=$1 AND run_id=$2 AND committed_at_ms IS NOT NULL")
+        .bind(&input.attempt_id).bind(&input.run_id).fetch_optional(&mut **tx).await?;
     let accepted = bytes.ok_or_else(|| {
         StoreError::FailedPrecondition("workspace delivery has not been committed".into())
     })?;
@@ -359,29 +356,29 @@ pub(crate) async fn finish_in(
             "Finish named a different workspace delivery".into(),
         ));
     }
-    sqlx::query("UPDATE supertag_v2_tasks SET workspace_delivery=$1 WHERE task_id=$2")
+    sqlx::query("UPDATE supertag_v2_runs SET workspace_delivery=$1 WHERE run_id=$2")
         .bind(reference.encode_to_vec())
-        .bind(&input.task_id)
+        .bind(&input.run_id)
         .execute(&mut **tx)
         .await?;
     sqlx::query("INSERT INTO supertag_v2_workspace_heads (tag_id,session_id,attempt_id) VALUES ($1,$2,$3) ON CONFLICT(tag_id,session_id) DO UPDATE SET attempt_id=excluded.attempt_id")
-        .bind(task.try_get::<String,_>("tag_id")?)
-        .bind(task.try_get::<String,_>("session_id")?)
+        .bind(run.try_get::<String,_>("tag_id")?)
+        .bind(run.try_get::<String,_>("session_id")?)
         .bind(&input.attempt_id)
         .execute(&mut **tx).await?;
     Ok(())
 }
 
-/// The Worker Host a queued Task of a local Workspace waits for: the host holding its Session's
+/// The Worker Host a queued Run of a local Workspace waits for: the host holding its Session's
 /// last delivery, since a local Workspace's Session continues only where its commits are. `None`
-/// when `claimer` is that host, the Task's Workspace is remote (any host reads its Session branch
+/// when `claimer` is that host, the Run's Workspace is remote (any host reads its Session branch
 /// from the remote), or the Session has no delivery yet.
 pub(crate) async fn local_holder_wait_in(
     tx: &mut Transaction<'_, Any>,
-    task: &Task,
+    run: &Run,
     claimer: Option<&str>,
 ) -> Result<Option<String>> {
-    if task
+    if run
         .workspace
         .as_ref()
         .is_none_or(|spec| spec.remote.is_some())
@@ -393,8 +390,8 @@ pub(crate) async fn local_holder_wait_in(
          JOIN supertag_v2_workspace_deliveries d ON h.attempt_id=d.attempt_id
          WHERE h.tag_id=$1 AND h.session_id=$2 AND d.committed_at_ms IS NOT NULL",
     )
-    .bind(&task.tag_id)
-    .bind(&task.session_id)
+    .bind(&run.tag_id)
+    .bind(&run.session_id)
     .fetch_optional(&mut **tx)
     .await?
     else {
@@ -411,19 +408,19 @@ pub(crate) async fn local_holder_wait_in(
 
 pub(crate) async fn continuation_in(
     tx: &mut Transaction<'_, Any>,
-    task: &AnyRow,
+    run: &AnyRow,
 ) -> Result<Option<WorkspaceDeliveryReference>> {
     let bytes: Option<Vec<u8>> = sqlx::query_scalar("SELECT d.reference FROM supertag_v2_workspace_heads h JOIN supertag_v2_workspace_deliveries d ON h.attempt_id=d.attempt_id WHERE h.tag_id=$1 AND h.session_id=$2 AND d.committed_at_ms IS NOT NULL")
-        .bind(task.try_get::<String,_>("tag_id")?)
-        .bind(task.try_get::<String,_>("session_id")?)
+        .bind(run.try_get::<String,_>("tag_id")?)
+        .bind(run.try_get::<String,_>("session_id")?)
         .fetch_optional(&mut **tx).await?;
     let Some(delivery) = bytes.map(decode_delivery).transpose()? else {
         return Ok(None);
     };
     // A delivery that changed nothing holds no work to continue. A Session that has delivered
-    // none follows its branch anew for each Task (see `bind_session_ref_in`), so such a delivery
-    // from an older commit of the branch is no starting point: the Task starts from its own.
-    let base: String = task.try_get("workspace_base_commit")?;
+    // none follows its branch anew for each Run (see `bind_session_ref_in`), so such a delivery
+    // from an older commit of the branch is no starting point: the Run starts from its own.
+    let base: String = run.try_get("workspace_base_commit")?;
     if delivery.head_commit == delivery.base_commit && delivery.base_commit != base {
         return Ok(None);
     }
@@ -437,7 +434,7 @@ pub(crate) fn encode_base_ref(workspace: Option<&WorkspaceSpec>) -> Option<&str>
         .map(|spec| spec.base_ref.as_str())
 }
 
-/// A Task of a Tag that follows a branch, in a Session that delivered a commit, works on the base
+/// A Run of a Tag that follows a branch, in a Session that delivered a commit, works on the base
 /// that delivery was made on, so the Session continues its own work and never moves under it.
 pub(crate) async fn bind_session_ref_in(
     tx: &mut Transaction<'_, Any>,
@@ -451,7 +448,7 @@ pub(crate) async fn bind_session_ref_in(
         return Ok(());
     };
     // A Session that delivered no commit of its own has nothing to continue from, so its next
-    // Task follows the branch where it is now instead of where the Session first found it: a
+    // Run follows the branch where it is now instead of where the Session first found it: a
     // long-lived conversation or Project would otherwise work on its first day's code forever.
     let head: Option<Vec<u8>> = sqlx::query_scalar(
         "SELECT d.reference FROM supertag_v2_workspace_heads h
@@ -462,7 +459,7 @@ pub(crate) async fn bind_session_ref_in(
     .bind(session_id)
     .fetch_optional(&mut **tx)
     .await?;
-    // A Session that delivered a commit continues from that delivery, so its next Task works on
+    // A Session that delivered a commit continues from that delivery, so its next Run works on
     // the base that delivery was made on. That is not always the Session's first base: before its
     // first commit the Session followed the branch, so the delivery may sit on a later commit.
     let Some(head) = head.map(decode_delivery).transpose()? else {
@@ -475,7 +472,7 @@ pub(crate) async fn bind_session_ref_in(
     Ok(())
 }
 
-/// Current policy compared with a Task that already resolved the branch it follows: the same
+/// Current policy compared with a Run that already resolved the branch it follows: the same
 /// Workspace and branch keep that commit.
 pub(crate) fn inherit_resolved_ref(
     current: &mut Option<WorkspaceSpec>,
@@ -491,13 +488,13 @@ pub(crate) fn inherit_resolved_ref(
     }
 }
 
-/// Whether a Task keeps its Session's Workspace. Two Tasks that follow the same branch match even
+/// Whether a Run keeps its Session's Workspace. Two Runs that follow the same branch match even
 /// when only one has resolved it yet; the Session's resolution then applies to both.
 pub(crate) fn same_session_workspace(
     previous: Option<&WorkspaceSpec>,
     next: Option<&WorkspaceSpec>,
 ) -> bool {
-    // A merge follow-up's commit and the commit authorship belong to one Task, not the Session.
+    // A merge follow-up's commit and the commit authorship belong to one Run, not the Session.
     let session = |spec: &WorkspaceSpec| WorkspaceSpec {
         merge_commit: String::new(),
         author_name: String::new(),
@@ -606,7 +603,7 @@ fn decode_delivery(bytes: Vec<u8>) -> Result<WorkspaceDeliveryReference> {
 }
 
 fn require_running(row: &AnyRow, now: i64) -> Result<()> {
-    if row.try_get::<i64, _>("state")? != TaskState::Running as i64 || !lease_is_live(row, now)? {
+    if row.try_get::<i64, _>("state")? != RunState::Running as i64 || !lease_is_live(row, now)? {
         return Err(StoreError::FailedPrecondition(
             "Attempt is not running with current authority".into(),
         ));
@@ -643,7 +640,7 @@ impl workspace_directory_server::WorkspaceDirectory for ControlPlane {
                     .attempt
                     .as_ref()
                     .ok_or_else(|| Status::invalid_argument("Attempt is required"))?
-                    .task_id,
+                    .run_id,
             )
             .await?;
         let holder = self.store.workspace_delivery_holder(&delivery).await?;

@@ -11,14 +11,14 @@ import {
   tail,
 } from "./history";
 
-function message(taskId: string, order: number, state = "succeeded"): Message {
+function message(runId: string, order: number, state = "succeeded"): Message {
   return {
     order,
-    task: { taskId, sessionId: "conversation/one", tagId: "lead", prompt: taskId, state },
+    run: { runId, sessionId: "conversation/one", tagId: "lead", prompt: runId, state },
   };
 }
 
-const ids = (messages: readonly Message[]) => messages.map(({ task }) => task.taskId);
+const ids = (messages: readonly Message[]) => messages.map(({ run }) => run.runId);
 
 describe("conversation history", () => {
   it("asks only for what changed once it holds a copy, and merges the changes", () => {
@@ -34,7 +34,7 @@ describe("conversation history", () => {
       tagId: "lead",
       after: 3,
       conversationId: "c1",
-      refreshTaskIds: ["three"],
+      refreshRunIds: ["three"],
     });
     // The running turn finished and a new message arrived; earlier messages stay.
     history = latestHistory(history, {
@@ -43,7 +43,7 @@ describe("conversation history", () => {
       messages: [message("four", 4), message("three", 3)],
     });
     expect(ids(history.messages)).toEqual(["two", "three", "four"]);
-    expect(history.messages[1]?.task.state).toBe("succeeded");
+    expect(history.messages[1]?.run.state).toBe("succeeded");
     expect(history.cursor).toBe("2");
   });
 
@@ -93,7 +93,7 @@ describe("conversation history", () => {
     });
     const kept = tail(full);
     expect(kept.messages).toHaveLength(TAIL);
-    expect(kept.messages[0]?.task.taskId).toBe("m6");
+    expect(kept.messages[0]?.run.runId).toBe("m6");
     expect(kept.cursor).toBe("6");
     expect(tail(kept)).toBe(kept);
   });
@@ -105,19 +105,19 @@ describe("a Schedule's wake-up", () => {
     const wake = { ...message("wake", 2, "running"), scheduleId: "schedule" };
     const history = { messages: [hello, wake], conversationId: "c", loading: false, read: true };
     expect(ids(shownMessages(history.messages))).toEqual(["hello"]);
-    expect(refreshRequest("lead", history).refreshTaskIds).toEqual(["wake"]);
+    expect(refreshRequest("lead", history).refreshRunIds).toEqual(["wake"]);
     for (const state of ["queued", "claimed", "uncertain"])
-      expect(ids(shownMessages([{ ...wake, task: { ...wake.task, state } }]))).toEqual([]);
-    const posted = { ...wake, task: { ...wake.task, state: "succeeded", result: "CI is red" } };
+      expect(ids(shownMessages([{ ...wake, run: { ...wake.run, state } }]))).toEqual([]);
+    const posted = { ...wake, run: { ...wake.run, state: "succeeded", result: "CI is red" } };
     expect(ids(shownMessages([hello, posted]))).toEqual(["hello", "wake"]);
     // A person's message joining it makes it their answer: it shows at once.
     for (const state of ["pending", "dispatching", "accepted", "unknown"]) {
-      const joined = { ...message("ask", 3, "queued"), liveInput: { taskId: "wake", state } };
+      const joined = { ...message("ask", 3, "queued"), liveInput: { runId: "wake", state } };
       expect(ids(shownMessages([hello, wake, joined]))).toEqual(["hello", "wake", "ask"]);
     }
     const withdrawn = {
       ...message("ask", 3, "queued"),
-      liveInput: { taskId: "wake", state: "withdrawn" },
+      liveInput: { runId: "wake", state: "withdrawn" },
     };
     expect(ids(shownMessages([hello, wake, withdrawn]))).toEqual(["hello", "ask"]);
     // A person's running turn shows at once.

@@ -3,9 +3,9 @@
  * instead of a new runtime exec (35 to 280 ms each on a local container runtime).
  *
  * The provider starts `EXEC_SERVER_PROGRAM` once, as the Workspace user, over one exec whose
- * standard input and output carry newline-delimited JSON. The server holds no power the Task
- * lacks: it runs as the same user, the seal stops it like any Task process, and what it returns
- * is as untrusted as the Task's own output (the Worker Host trusts nothing a sandbox returns).
+ * standard input and output carry newline-delimited JSON. The server holds no power the Run
+ * lacks: it runs as the same user, the seal stops it like any Run process, and what it returns
+ * is as untrusted as the Run's own output (the Worker Host trusts nothing a sandbox returns).
  * When it is gone, the provider starts another on the next operation, or falls back to one exec
  * per operation.
  *
@@ -36,7 +36,7 @@ if _sys.platform == "linux":
         raise SystemExit(126)
 `;
 
-/** Drops every capability, then executes its arguments: a Task command outside the server. */
+/** Drops every capability, then executes its arguments: a Run command outside the server. */
 export const CAPABILITY_DROP_THEN_EXEC = String.raw`${CAPABILITY_DROP}
 import os, sys
 try:

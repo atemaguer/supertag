@@ -1,7 +1,7 @@
-//! The Control Plane's record of each Task Attempt's trace, in whichever store the organization
+//! The Control Plane's record of each Attempt's trace, in whichever store the organization
 //! keeps traces: one record per Attempt and one row per segment, with the segment's bytes only
 //! for the database store. A segment is put once, only under a live lease; operators read and
-//! delete; a Session's later turns and a Task's later Attempts keep their own traces.
+//! delete; a Session's later turns and a Run's later Attempts keep their own traces.
 mod support;
 use sha2::Digest;
 use sqlx::{AnyPool, Connection, Executor};
@@ -9,11 +9,11 @@ use supertag_control_plane::{HostAuthority, Store, StoreError};
 use supertag_protocol::v2::*;
 use uuid::Uuid;
 
-const OP: &str = "operator:task-traces";
+const OP: &str = "operator:run-traces";
 
 /// Sends `tag` a message in the operator's conversation and runs it on `host`.
 async fn turn(store: &Store, host: &HostAuthority, tag: &str, text: &str) -> InspectAttemptRequest {
-    let task = store
+    let run = store
         .send_message(
             OP,
             &SendMessageRequest {
@@ -25,12 +25,12 @@ async fn turn(store: &Store, host: &HostAuthority, tag: &str, text: &str) -> Ins
         )
         .await
         .unwrap()
-        .task
+        .run
         .unwrap();
     let assignment = store
-        .claim_task_waiting(
+        .claim_run_waiting(
             host,
-            &ClaimTaskRequest {
+            &ClaimRunRequest {
                 operation_id: Uuid::new_v4().to_string(),
                 harness_kind: HarnessKind::Codex.into(),
                 execution_profile: Some(HarnessExecutionProfile {
@@ -47,17 +47,17 @@ async fn turn(store: &Store, host: &HostAuthority, tag: &str, text: &str) -> Ins
         .await
         .unwrap()
         .expect("the host takes the turn at once");
-    assert_eq!(assignment.task.as_ref().unwrap().task_id, task.task_id);
+    assert_eq!(assignment.run.as_ref().unwrap().run_id, run.run_id);
     let attempt = InspectAttemptRequest {
-        task_id: task.task_id,
+        run_id: run.run_id,
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     };
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -110,10 +110,10 @@ fn read(attempt: &InspectAttemptRequest, name: &str, segment: u32) -> GetTraceOb
 
 async fn finish(store: &Store, host: &HostAuthority, attempt: &InspectAttemptRequest) {
     store
-        .finish_task(
+        .finish_run(
             host,
-            &FinishTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &FinishRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
                 result: "Done".into(),
@@ -162,7 +162,7 @@ async fn exercise(url: &str) {
     // stored nothing has no trace.
     assert_eq!(store.trace_store().backend(), TraceBackend::Database);
     let first = turn(&store, &laptop, "local", "Start the change").await;
-    assert_eq!(store.get_task(&first.task_id).await.unwrap().traces, vec![]);
+    assert_eq!(store.get_run(&first.run_id).await.unwrap().traces, vec![]);
 
     // The Worker ships segments as the turn runs. Each is stored once: the same bytes again are
     // accepted, other bytes under the same name and number are not.
@@ -229,21 +229,21 @@ async fn exercise(url: &str) {
         Err(StoreError::FailedPrecondition(_))
     ));
 
-    // The Task shows the open trace; an operator, and only an operator, reads a segment.
-    let task = store.get_task(&first.task_id).await.unwrap();
-    let [open] = task.traces.as_slice() else {
-        panic!("one trace: {:?}", task.traces)
+    // The Run shows the open trace; an operator, and only an operator, reads a segment.
+    let run = store.get_run(&first.run_id).await.unwrap();
+    let [open] = run.traces.as_slice() else {
+        panic!("one trace: {:?}", run.traces)
     };
     assert_eq!(
         *open,
-        TaskTrace {
+        RunTrace {
             attempt_id: first.attempt_id.clone(),
             backend: TraceBackend::Database.into(),
             volume_id: String::new(),
             holder_host_id: String::new(),
             key_prefix: supertag_protocol::traces::key_prefix(
                 "local",
-                &task.session_id,
+                &run.session_id,
                 &first.attempt_id
             ),
             harness: "codex".into(),
@@ -295,7 +295,7 @@ async fn exercise(url: &str) {
         store.put_trace_object(&laptop, &part(index)).await.unwrap();
     }
     assert_eq!(
-        store.get_task(&first.task_id).await.unwrap().traces[0]
+        store.get_run(&first.run_id).await.unwrap().traces[0]
             .objects
             .len(),
         2,
@@ -359,12 +359,7 @@ async fn exercise(url: &str) {
         Err(StoreError::FailedPrecondition(_))
     ));
     assert!(store.close_trace(&laptop, &close).await.is_err());
-    let closed = store
-        .get_task(&first.task_id)
-        .await
-        .unwrap()
-        .traces
-        .remove(0);
+    let closed = store.get_run(&first.run_id).await.unwrap().traces.remove(0);
     assert!(closed.normalized && closed.closed_at_ms.is_some());
     assert_eq!(
         (
@@ -377,7 +372,7 @@ async fn exercise(url: &str) {
 
     // From now on the organization keeps traces on Worker Hosts. The Session's next turn runs
     // on another host, which keeps the files and sends the Control Plane no bytes.
-    let session = store.get_task(&first.task_id).await.unwrap().session_id;
+    let session = store.get_run(&first.run_id).await.unwrap().session_id;
     let store = store.with_trace_store(supertag_protocol::traces::parse_store("host").unwrap());
     let second = turn(&store, &server, "local", "Continue the change").await;
     let recorded = store
@@ -391,7 +386,7 @@ async fn exercise(url: &str) {
         Err(StoreError::InvalidArgument(_))
     ));
     let held = store
-        .get_task(&second.task_id)
+        .get_run(&second.run_id)
         .await
         .unwrap()
         .traces
@@ -418,12 +413,7 @@ async fn exercise(url: &str) {
     );
     finish(&store, &server, &second).await;
     // The first turn's trace is untouched, in the store it began in.
-    let kept = store
-        .get_task(&first.task_id)
-        .await
-        .unwrap()
-        .traces
-        .remove(0);
+    let kept = store.get_run(&first.run_id).await.unwrap().traces.remove(0);
     assert_eq!(
         (kept.backend(), kept.objects.len()),
         (TraceBackend::Database, 3)
@@ -498,10 +488,7 @@ async fn exercise(url: &str) {
             .host_keys,
         std::slice::from_ref(&located.key)
     );
-    assert_eq!(
-        store.get_task(&second.task_id).await.unwrap().traces,
-        vec![]
-    );
+    assert_eq!(store.get_run(&second.run_id).await.unwrap().traces, vec![]);
     assert!(
         store
             .delete_trace(OP, &delete(&second))
@@ -554,15 +541,15 @@ async fn exercise(url: &str) {
     };
     assert_eq!(
         (
-            count("supertag_v2_task_traces").await,
-            count("supertag_v2_task_trace_objects").await
+            count("supertag_v2_run_traces").await,
+            count("supertag_v2_run_trace_objects").await
         ),
         // Two raw segments, and the normalized trace in three parts.
         (1, 5)
     );
     sqlx::query(
-        "DELETE FROM supertag_v2_task_trace_objects WHERE attempt_id IN
-           (SELECT attempt_id FROM supertag_v2_task_traces WHERE tag_id=$1 AND session_id=$2)",
+        "DELETE FROM supertag_v2_run_trace_objects WHERE attempt_id IN
+           (SELECT attempt_id FROM supertag_v2_run_traces WHERE tag_id=$1 AND session_id=$2)",
     )
     .bind("local")
     .bind(&session)
@@ -570,34 +557,34 @@ async fn exercise(url: &str) {
     .await
     .unwrap();
     let deleted =
-        sqlx::query("DELETE FROM supertag_v2_task_traces WHERE tag_id=$1 AND session_id=$2")
+        sqlx::query("DELETE FROM supertag_v2_run_traces WHERE tag_id=$1 AND session_id=$2")
             .bind("local")
             .bind(&session)
             .execute(&pool)
             .await
             .unwrap();
     assert_eq!(deleted.rows_affected(), 1);
-    assert_eq!(count("supertag_v2_task_trace_objects").await, 0);
+    assert_eq!(count("supertag_v2_run_trace_objects").await, 0);
     pool.close().await;
 }
 
 #[tokio::test]
-async fn sqlite_task_trace_contract() {
+async fn sqlite_run_trace_contract() {
     let dir = tempfile::tempdir().unwrap();
     exercise(&format!(
         "sqlite://{}?mode=rwc",
-        dir.path().join("task-traces.db").display()
+        dir.path().join("run-traces.db").display()
     ))
     .await;
 }
 
 #[tokio::test]
 #[ignore = "requires SUPERTAG_RUST_TEST_POSTGRES_URL_FILE for a dedicated PostgreSQL test server"]
-async fn postgres_task_trace_contract() {
+async fn postgres_run_trace_contract() {
     let path =
         std::env::var_os("SUPERTAG_RUST_TEST_POSTGRES_URL_FILE").expect("test database file");
     let admin_url = std::fs::read_to_string(path).unwrap();
-    let database = format!("supertag_task_traces_{}", Uuid::new_v4().simple());
+    let database = format!("supertag_run_traces_{}", Uuid::new_v4().simple());
     let mut admin = sqlx::PgConnection::connect(admin_url.trim()).await.unwrap();
     admin
         .execute(format!("CREATE DATABASE {database}").as_str())

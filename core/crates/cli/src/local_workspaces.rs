@@ -353,7 +353,7 @@ fn not_a_repository(problem: &RepositoryProblem, folder: &Path) -> Fixable {
         },
         RepositoryProblem::NoCommits(root) => Fixable {
             error: format!("{} has no commits yet.", root.display()),
-            fix: "Tasks start from a commit, so make one, then try again.".into(),
+            fix: "Runs start from a commit, so make one, then try again.".into(),
             command: None,
         },
     }

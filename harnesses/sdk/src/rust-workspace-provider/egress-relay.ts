@@ -3,7 +3,7 @@
  * local-vm-environment-design.md, step 1d).
  *
  * A cloud sandbox keeps the provider's no-network policy, DNS included. The provider starts the
- * relay program in it as one long-lived exec process; the program accepts the Task's clients on
+ * relay program in it as one long-lived exec process; the program accepts the Run's clients on
  * a loopback port and carries each connection as lines on its standard output and input. The
  * provider helper, on the Worker Host, connects each one to the Attempt's egress proxy, which
  * applies the scope, logs, and swaps credential placeholders. The relay never sees a secret, and

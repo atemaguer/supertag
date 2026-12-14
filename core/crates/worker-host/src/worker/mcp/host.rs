@@ -11,10 +11,10 @@
 //! else.
 //!
 //! A Worker reaches a server only through its Worklet, over the local contract, and only for
-//! its own Task: the Worklet checks each request against the grants of the Task it assigned
-//! that Worker. Which tools a Task sees, and every decision about a call, stay with the
+//! its own Run: the Worklet checks each request against the grants of the Run it assigned
+//! that Worker. Which tools a Run sees, and every decision about a call, stay with the
 //! Worker's policy proxy; the Worklet repeats the grant check so that no Worker can reach a
-//! tool its Task was not granted.
+//! tool its Run was not granted.
 
 use std::{
     collections::BTreeMap,
@@ -27,7 +27,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use supertag_protocol::{mcp, v2::Task};
+use supertag_protocol::{mcp, v2::Run};
 use tokio::{
     sync::{Mutex, Notify, watch},
     time::{self, Instant},
@@ -59,10 +59,10 @@ fn restart_delay(failures: u32) -> Duration {
     }
 }
 
-/// What a Worker asks its Worklet about the host catalog servers of its own Task.
+/// What a Worker asks its Worklet about the host catalog servers of its own Run.
 #[derive(Deserialize, Serialize)]
 pub(crate) enum McpRequest {
-    /// The server's tool list and credentials, for a Task Attempt that starts.
+    /// The server's tool list and credentials, for an Attempt that starts.
     Open { server: String },
     /// One `tools/call` the Worker's policy proxy admitted.
     Call {
@@ -85,7 +85,7 @@ pub(crate) struct Opened {
     pub(super) provider_binding: String,
     /// Every `tools/list` page the Worklet holds, as the server sent them.
     pub(super) pages: Vec<Value>,
-    /// The connection's credentials, which the Worker withholds from Task output: they stay
+    /// The connection's credentials, which the Worker withholds from Run output: they stay
     /// on the Worker Host.
     pub(super) credentials: Vec<String>,
 }
@@ -179,7 +179,7 @@ struct Server {
     client: reqwest::Client,
     processes: Option<Processes>,
     state: watch::Sender<State>,
-    /// Wakes the supervisor from its wait before the next start: a Task needs the server.
+    /// Wakes the supervisor from its wait before the next start: a Run needs the server.
     retry: Notify,
 }
 
@@ -256,7 +256,7 @@ impl HostMcp {
 
     /// Runs `catalog` from now on: starts the servers it adds, stops the ones it removes,
     /// starts again the ones whose definition changed, and leaves the others running. A
-    /// Task Attempt that uses a server it stops or starts again loses that server.
+    /// Attempt that uses a server it stops or starts again loses that server.
     pub(crate) async fn reload(&self, catalog: &McpCatalog) -> Result<(), Failure> {
         let _reloading = self.reloading.lock().await;
         let stale: Vec<Supervised> = {
@@ -360,26 +360,26 @@ impl HostMcp {
         }
     }
 
-    /// Answers a Worker's `request` for the Task its Worklet assigned it.
-    pub(crate) async fn answer(&self, task: &Task, request: McpRequest) -> Vec<u8> {
+    /// Answers a Worker's `request` for the Run its Worklet assigned it.
+    pub(crate) async fn answer(&self, run: &Run, request: McpRequest) -> Vec<u8> {
         let reply = match request {
-            McpRequest::Open { server } => self.open(task, &server).await.map(McpReply::Opened),
+            McpRequest::Open { server } => self.open(run, &server).await.map(McpReply::Opened),
             McpRequest::Call {
                 server,
                 tool,
                 arguments,
             } => self
-                .call(task, &server, &tool, &arguments)
+                .call(run, &server, &tool, &arguments)
                 .await
                 .map(McpReply::Called),
         };
         serde_json::to_vec(&reply).unwrap_or_default()
     }
 
-    /// The catalog server `name`, if `task` was granted one of its tools and its execution
+    /// The catalog server `name`, if `run` was granted one of its tools and its execution
     /// was accepted for this catalog entry.
-    fn admitted(&self, task: &Task, name: &str) -> Result<Arc<Server>, Failure> {
-        let granted = mcp::grants(task)
+    fn admitted(&self, run: &Run, name: &str) -> Result<Arc<Server>, Failure> {
+        let granted = mcp::grants(run)
             .filter_map(|(_, grant)| mcp::parse_action(&grant.action))
             .any(|(server, _)| server == name);
         let server = self
@@ -387,9 +387,9 @@ impl HostMcp {
             .servers
             .get(name)
             .map(|running| running.server.clone())
-            .filter(|_| granted && !mcp::workspace_servers(task).contains(name))
+            .filter(|_| granted && !mcp::workspace_servers(run).contains(name))
             .filter(|server| {
-                task.attempt_execution.as_ref().is_some_and(|execution| {
+                run.attempt_execution.as_ref().is_some_and(|execution| {
                     execution.mcp_servers.contains(&server.config.capability)
                 })
             });
@@ -398,8 +398,8 @@ impl HostMcp {
 
     /// What a starting Attempt takes of a server: the tool list held for it, and its
     /// credentials, fetched again as each Attempt did when it opened the server itself.
-    async fn open(&self, task: &Task, name: &str) -> Result<Opened, Failure> {
-        let server = self.admitted(task, name)?;
+    async fn open(&self, run: &Run, name: &str) -> Result<Opened, Failure> {
+        let server = self.admitted(run, name)?;
         let deadline = Instant::now() + DISCOVERY_TIMEOUT;
         let mut running = server.ready(deadline, true).await?;
         match (&running.session, &server.config.transport) {
@@ -439,16 +439,16 @@ impl HostMcp {
         })
     }
 
-    /// Sends one call the Task's grants cover, and returns what its result may carry to a
-    /// Task. A result that carries a credential of the catalog or the connection is withheld.
+    /// Sends one call the Run's grants cover, and returns what its result may carry to a
+    /// Run. A result that carries a credential of the catalog or the connection is withheld.
     async fn call(
         &self,
-        task: &Task,
+        run: &Run,
         name: &str,
         tool: &str,
         arguments: &str,
     ) -> Result<Value, Failure> {
-        let server = self.admitted(task, name)?;
+        let server = self.admitted(run, name)?;
         if arguments.len() > mcp::MAX_ARGUMENT_BYTES {
             return Err(Failure::InvalidArguments);
         }
@@ -463,7 +463,7 @@ impl HostMcp {
             .get(tool)
             .map(Vec::as_slice)
             .unwrap_or_default();
-        mcp::authorize(task, name, tool, mapping, &arguments).map_err(|_| Failure::Denied)?;
+        mcp::authorize(run, name, tool, mapping, &arguments).map_err(|_| Failure::Denied)?;
         let running = server.ready(Instant::now() + CALL_WAIT, false).await?;
         let result = running
             .session
@@ -582,7 +582,7 @@ impl Server {
                     failures += 1;
                     if failures == 1 {
                         supertag_protocol::terminal_text::warn(&format!(
-                            "MCP server {} did not start. This Worker Host keeps trying; a Task that needs it fails until it starts.",
+                            "MCP server {} did not start. This Worker Host keeps trying; a Run that needs it fails until it starts.",
                             self.name
                         ));
                     }
@@ -649,7 +649,7 @@ mod tests {
 
     use supertag_protocol::v2::{
         AttemptExecutionSelection, PermissionSet, PolicyPermission, PolicyPermissionTarget,
-        TaskPolicySnapshot,
+        RunPolicySnapshot,
     };
     use tonic::Code;
 
@@ -657,16 +657,16 @@ mod tests {
     use crate::worker::mcp::{AttemptMcp, Sources, stdio};
 
     /// A Worker's way to the servers as its Worklet serves it: every request is answered for
-    /// the one Task the Worklet assigned.
+    /// the one Run the Worklet assigned.
     struct Assigned {
         host: Arc<HostMcp>,
-        task: Task,
+        run: Run,
     }
 
     #[tonic::async_trait]
     impl HostServers for Assigned {
         async fn ask(&self, request: McpRequest) -> Result<Vec<u8>, Failure> {
-            Ok(self.host.answer(&self.task, request).await)
+            Ok(self.host.answer(&self.run, request).await)
         }
     }
 
@@ -695,12 +695,12 @@ mod tests {
             }
         }
 
-        /// A Task of Tag `tag` whose Permission Sets grant the `actions`.
-        fn task(&self, tag: &str, actions: &[&str]) -> Task {
-            Task {
-                task_id: format!("task-{tag}"),
+        /// A Run of Tag `tag` whose Permission Sets grant the `actions`.
+        fn run(&self, tag: &str, actions: &[&str]) -> Run {
+            Run {
+                run_id: format!("run-{tag}"),
                 tag_id: tag.into(),
-                policy_snapshot: Some(TaskPolicySnapshot {
+                policy_snapshot: Some(RunPolicySnapshot {
                     permission_sets: vec![PermissionSet {
                         permissions: actions
                             .iter()
@@ -722,11 +722,11 @@ mod tests {
             }
         }
 
-        /// What a Worker prepares for an Attempt of `task`.
-        async fn attempt(&self, task: &Task) -> Result<Option<AttemptMcp>, tonic::Status> {
+        /// What a Worker prepares for an Attempt of `run`.
+        async fn attempt(&self, run: &Run) -> Result<Option<AttemptMcp>, tonic::Status> {
             let host: Arc<dyn HostServers> = Arc::new(Assigned {
                 host: self.host.clone(),
-                task: task.clone(),
+                run: run.clone(),
             });
             let records = self.directory.path().join("attempt-records");
             AttemptMcp::prepare(
@@ -736,7 +736,7 @@ mod tests {
                     sandbox: None,
                     host: Some(&host),
                 },
-                task,
+                run,
                 &Processes::for_test(&records),
                 &CancellationToken::new(),
             )
@@ -879,24 +879,21 @@ read -r _; read -r _; printf '%s\n' '{{"jsonrpc":"2.0","id":2,"result":{{"tools"
             directory,
             json!([{"name":"shared", "command":node_server(&journal, &["start=300"])}]),
         );
-        let reader = fixture.task("reader", &["shared/echo"]);
-        let publisher = fixture.task("publisher", &["shared/publish"]);
+        let reader = fixture.run("reader", &["shared/echo"]);
+        let publisher = fixture.run("publisher", &["shared/publish"]);
         // Both Attempts start while the server does, and wait for the one start.
         let (reading, publishing) =
             tokio::join!(fixture.attempt(&reader), fixture.attempt(&publisher));
         let (reading, publishing) = (reading.unwrap().unwrap(), publishing.unwrap().unwrap());
         assert_eq!(tools(&reading), ["echo"]);
         assert_eq!(tools(&publishing), ["publish"]);
-        // Each proxy refuses the other Task's tool, and so does the Worklet when a Worker
+        // Each proxy refuses the other Run's tool, and so does the Worklet when a Worker
         // asks for it past its proxy.
-        for (attempt, task, other) in [
+        for (attempt, run, other) in [
             (&reading, &reader, "publish"),
             (&publishing, &publisher, "echo"),
         ] {
-            let refused = attempt
-                .authorize(task, "shared", other, "{}")
-                .err()
-                .unwrap();
+            let refused = attempt.authorize(run, "shared", other, "{}").err().unwrap();
             assert_eq!(refused.code(), Code::PermissionDenied);
             let request = McpRequest::Call {
                 server: "shared".into(),
@@ -904,7 +901,7 @@ read -r _; read -r _; printf '%s\n' '{{"jsonrpc":"2.0","id":2,"result":{{"tools"
                 arguments: "{}".into(),
             };
             assert!(matches!(
-                decode(&fixture.host.answer(task, request).await),
+                decode(&fixture.host.answer(run, request).await),
                 Err(Failure::Denied)
             ));
         }
@@ -920,8 +917,8 @@ read -r _; read -r _; printf '%s\n' '{{"jsonrpc":"2.0","id":2,"result":{{"tools"
         assert_eq!(text(&read), "read");
         let published = publishing.call("shared", "publish", json!({})).await;
         assert_eq!(text(&published.unwrap()), "publish");
-        // A Task with no MCP grant sees no tool and reaches no server.
-        let ungranted = fixture.task("other", &[]);
+        // A Run with no MCP grant sees no tool and reaches no server.
+        let ungranted = fixture.run("other", &[]);
         assert!(fixture.attempt(&ungranted).await.unwrap().is_none());
         let open = McpRequest::Open {
             server: "shared".into(),
@@ -959,8 +956,8 @@ read -r _; read -r _; printf '%s\n' '{{"jsonrpc":"2.0","id":2,"result":{{"tools"
         );
         let mut attempts = Vec::new();
         for index in 0..12 {
-            let task = fixture.task(&format!("tag-{index}"), &["shared/echo"]);
-            attempts.push(fixture.attempt(&task).await.unwrap().unwrap());
+            let run = fixture.run(&format!("tag-{index}"), &["shared/echo"]);
+            attempts.push(fixture.attempt(&run).await.unwrap().unwrap());
         }
         let slow = attempts.pop().unwrap();
         let started = std::time::Instant::now();
@@ -997,9 +994,9 @@ read -r _; read -r _; printf '%s\n' '{{"jsonrpc":"2.0","id":2,"result":{{"tools"
                 directory,
                 json!([{"name":"shared", "command":node_server(&journal, &[])}]),
             );
-            let task = fixture.task("tag", &["shared/*"]);
-            let attempt = fixture.attempt(&task).await.unwrap().unwrap();
-            let bystander = fixture.attempt(&task).await.unwrap().unwrap();
+            let run = fixture.run("tag", &["shared/*"]);
+            let attempt = fixture.attempt(&run).await.unwrap().unwrap();
+            let bystander = fixture.attempt(&run).await.unwrap().unwrap();
             let first = fixture.process("shared").await;
             let failed = attempt.call("shared", tool, json!({})).await.unwrap_err();
             assert_ne!(failed.code(), Code::Ok, "{tool}");
@@ -1012,7 +1009,7 @@ read -r _; read -r _; printf '%s\n' '{{"jsonrpc":"2.0","id":2,"result":{{"tools"
             // Attempt starts on it.
             let result = bystander.call("shared", "echo", json!({"value":"after"}));
             assert_eq!(text(&result.await.unwrap()), "after", "{tool}");
-            let next = fixture.attempt(&task).await.unwrap().unwrap();
+            let next = fixture.attempt(&run).await.unwrap().unwrap();
             assert_eq!(tools(&next).len(), 6, "{tool}");
             assert_eq!(fixture.process("shared").await, second, "{tool}");
             fixture.host.stop().await;
@@ -1029,9 +1026,9 @@ read -r _; read -r _; printf '%s\n' '{{"jsonrpc":"2.0","id":2,"result":{{"tools"
             directory,
             json!([{"name":"shared", "command":node_server(&journal, &[])}]),
         );
-        let task = fixture.task("tag", &["shared/*"]);
-        let hanging = fixture.attempt(&task).await.unwrap().unwrap();
-        let other = fixture.attempt(&task).await.unwrap().unwrap();
+        let run = fixture.run("tag", &["shared/*"]);
+        let hanging = fixture.attempt(&run).await.unwrap().unwrap();
+        let other = fixture.attempt(&run).await.unwrap().unwrap();
         let first = fixture.process("shared").await;
         let hung = tokio::spawn(async move { hanging.call("shared", "hang", json!({})).await });
         // While that call hangs, another Attempt's calls are answered.
@@ -1060,13 +1057,13 @@ read -r _; read -r _; printf '%s\n' '{{"jsonrpc":"2.0","id":2,"result":{{"tools"
             directory,
             json!([{"name":"shared", "command":node_server(&journal, &[])}]),
         );
-        let task = fixture.task("tag", &["shared/*"]);
-        let attempt = fixture.attempt(&task).await.unwrap().unwrap();
+        let run = fixture.run("tag", &["shared/*"]);
+        let attempt = fixture.attempt(&run).await.unwrap().unwrap();
         assert!(!tools(&attempt).contains(&"extra".to_owned()));
         attempt.call("shared", "grow", json!({})).await.unwrap();
         let mut listed = Vec::new();
         for _ in 0..200 {
-            listed = tools(&fixture.attempt(&task).await.unwrap().unwrap());
+            listed = tools(&fixture.attempt(&run).await.unwrap().unwrap());
             if listed.contains(&"extra".to_owned()) {
                 break;
             }
@@ -1097,14 +1094,14 @@ read -r _; read -r _; printf '%s\n' '{{"jsonrpc":"2.0","id":2,"result":{{"tools"
             json!([{"name":"shared", "command":node_server(&journal, &[]),
                 "env":{"DB_TOKEN":{"file":token}}}]),
         );
-        let task = fixture.task("tag", &["shared/*"]);
-        let first_attempt = fixture.attempt(&task).await.unwrap().unwrap();
+        let run = fixture.run("tag", &["shared/*"]);
+        let first_attempt = fixture.attempt(&run).await.unwrap().unwrap();
         let first = fixture.process("shared").await;
         // An unchanged file starts nothing.
-        fixture.attempt(&task).await.unwrap().unwrap();
+        fixture.attempt(&run).await.unwrap().unwrap();
         assert_eq!(fixture.process("shared").await, first);
         write("stdio-file-value-two\n");
-        let second_attempt = fixture.attempt(&task).await.unwrap().unwrap();
+        let second_attempt = fixture.attempt(&run).await.unwrap().unwrap();
         let second = fixture.process("shared").await;
         assert_ne!(second, first);
         assert!(gone(first).await);
@@ -1130,7 +1127,7 @@ read -r _; read -r _; printf '%s\n' '{{"jsonrpc":"2.0","id":2,"result":{{"tools"
         // A file this host would refuse stops the server; the Attempt fails as it did when
         // its own launch read the file.
         std::fs::set_permissions(&token, std::fs::Permissions::from_mode(0o644)).unwrap();
-        let refused = fixture.attempt(&task).await.err().unwrap();
+        let refused = fixture.attempt(&run).await.err().unwrap();
         assert_eq!(refused.code(), Code::Unavailable);
         assert!(gone(second).await);
         fixture.host.stop().await;
@@ -1204,7 +1201,7 @@ read -r _; read -r _; printf '%s\n' '{{"jsonrpc":"2.0","id":2,"result":{{"tools"
     }
 
     #[tokio::test]
-    async fn a_server_that_cannot_start_holds_up_neither_the_host_nor_other_tasks() {
+    async fn a_server_that_cannot_start_holds_up_neither_the_host_nor_other_runs() {
         let directory = tempfile::tempdir().unwrap();
         let unused = directory.path().join("unused");
         let started = std::time::Instant::now();
@@ -1217,13 +1214,13 @@ read -r _; read -r _; printf '%s\n' '{{"jsonrpc":"2.0","id":2,"result":{{"tools"
         );
         // Starting the servers waits for none of them: a start may take START_TIMEOUT.
         assert!(started.elapsed() < START_TIMEOUT / 2);
-        let good = fixture.task("tag", &["good/*"]);
+        let good = fixture.run("tag", &["good/*"]);
         let attempt = fixture.attempt(&good).await.unwrap().unwrap();
         assert_eq!(tools(&attempt), ["look"]);
-        // A Task that needs the server fails before its harness starts, without waiting out
+        // A Run that needs the server fails before its harness starts, without waiting out
         // the delay before the next start.
         let started = std::time::Instant::now();
-        let broken = fixture.task("tag", &["broken/*", "good/*"]);
+        let broken = fixture.run("tag", &["broken/*", "good/*"]);
         let refused = fixture.attempt(&broken).await.err().unwrap();
         assert_eq!(refused.code(), Code::Unavailable);
         assert!(started.elapsed() < Duration::from_secs(5));
@@ -1281,14 +1278,14 @@ read -r _; read -r _; printf '%s\n' '{{"jsonrpc":"2.0","id":2,"result":{{"tools"
             json!([{"name":"docs", "url":format!("http://127.0.0.1:{}/mcp", address.port()),
                 "headerFile":{"X-Api-Key":key}}]),
         );
-        let task = fixture.task("tag", &["docs/*"]);
+        let run = fixture.run("tag", &["docs/*"]);
         // Two Attempts take the one session and its one tool list.
         for _ in 0..2 {
-            let attempt = fixture.attempt(&task).await.unwrap().unwrap();
+            let attempt = fixture.attempt(&run).await.unwrap().unwrap();
             assert_eq!(super::tests::tools(&attempt), ["look"]);
         }
         write("api-key-value-two\n");
-        let attempt = fixture.attempt(&task).await.unwrap().unwrap();
+        let attempt = fixture.attempt(&run).await.unwrap().unwrap();
         assert_eq!(super::tests::tools(&attempt), ["look", "more"]);
         assert!(attempt.secrets().contains(&"api-key-value-two".into()));
         let result = attempt.call("docs", "more", json!({})).await.unwrap();
@@ -1355,19 +1352,19 @@ read -r _; read -r _; printf '%s\n' '{{"jsonrpc":"2.0","id":2,"result":{{"tools"
         assert!(gone(removed_pid).await, "the removed server still runs");
         assert!(!fixture.host.read().servers.contains_key("removed"));
         assert!(alive(fixture.process("added").await));
-        // A Task accepted for the new catalog reaches the added server.
-        let task = Task {
+        // A Run accepted for the new catalog reaches the added server.
+        let run = Run {
             attempt_execution: Some(AttemptExecutionSelection {
                 mcp_servers: after.capabilities(),
                 ..Default::default()
             }),
-            ..fixture.task("tag", &["added/*"])
+            ..fixture.run("tag", &["added/*"])
         };
         let open = McpRequest::Open {
             server: "added".into(),
         };
         assert!(matches!(
-            decode(&fixture.host.answer(&task, open).await),
+            decode(&fixture.host.answer(&run, open).await),
             Ok(McpReply::Opened(_))
         ));
         // Reloading the same catalog changes nothing.

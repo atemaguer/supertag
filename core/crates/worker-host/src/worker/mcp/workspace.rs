@@ -1,7 +1,7 @@
-//! Workspace MCP servers: the `.mcp.json` entries a Task's Workspace selects, read from a
-//! Worker-owned snapshot of the Task's base commit.
+//! Workspace MCP servers: the `.mcp.json` entries a Run's Workspace selects, read from a
+//! Worker-owned snapshot of the Run's base commit.
 //!
-//! The harness may write the Task checkout, and a failed Attempt keeps its changes for the
+//! The harness may write the Run checkout, and a failed Attempt keeps its changes for the
 //! retry, so nothing is read from or run in the checkout. A stdio server runs in the snapshot,
 //! so editing `.mcp.json` or a server's script there cannot change what the Worker Host launches.
 //! References may name only `SUPERTAG_MCP_*` variables of the Worker Host, so a repository can
@@ -58,10 +58,10 @@ enum Declared<'a> {
 
 impl WorkspaceMcp {
     /// Reads the `names` servers from `.mcp.json` in `snapshot`, which must be a Worker-owned
-    /// snapshot of the Task's base commit. `variables` supplies `SUPERTAG_MCP_*` values.
+    /// snapshot of the Run's base commit. `variables` supplies `SUPERTAG_MCP_*` values.
     ///
     /// `sandbox` names the remote Workspace provider whose sandbox runs the stdio servers. There
-    /// the Task could read a server's environment, so a stdio server that references a host
+    /// the Run could read a server's environment, so a stdio server that references a host
     /// variable is refused, naming it, before its value is read.
     pub(crate) fn resolve(
         snapshot: &Path,
@@ -113,7 +113,7 @@ impl WorkspaceMcp {
             identity.update(name.as_bytes());
             identity.update(b"\0");
             // The resolved launch, without the snapshot path: an approval stays bound to it
-            // across the Task's Attempts and its continuations.
+            // across the Run's Attempts and its continuations.
             match &transport {
                 Transport::Stdio(stdio) if stdio.sandboxed => {
                     identity.update(serde_json::to_vec(&("sandbox-stdio", &stdio.command))?)
@@ -337,7 +337,7 @@ fn stdio_server(
             .collect();
         ensure!(
             variables.is_empty(),
-            "Workspace MCP server {name} references host credential {} in its env, but {provider} runs Workspace stdio servers inside the Task's sandbox, where the Task could read it. Run this Workspace on a local Worker Host, or serve {name} over HTTP so its credential stays on the Worker Host",
+            "Workspace MCP server {name} references host credential {} in its env, but {provider} runs Workspace stdio servers inside the Run's sandbox, where the Run could read it. Run this Workspace on a local Worker Host, or serve {name} over HTTP so its credential stays on the Worker Host",
             variables.into_iter().collect::<Vec<_>>().join(", ")
         );
         // The provider resolves the command in its trusted copy of the base commit.
@@ -361,7 +361,7 @@ fn stdio_server(
     let mut env = BTreeMap::new();
     for (key, value) in &declared_env {
         let resolved = expand(value, name, variables)?;
-        // Every value is a credential the host opted in: withhold it from Task output.
+        // Every value is a credential the host opted in: withhold it from Run output.
         if resolved.len() >= TRACKED_ENV_VALUE_BYTES {
             secrets.insert(resolved.clone());
         }
@@ -693,7 +693,7 @@ mod tests {
         .unwrap()
         .to_string();
         assert!(
-            error.contains("Workspace MCP server db references host credential SUPERTAG_MCP_ABSENT, SUPERTAG_MCP_TOKEN in its env, but Modal runs Workspace stdio servers inside the Task's sandbox"),
+            error.contains("Workspace MCP server db references host credential SUPERTAG_MCP_ABSENT, SUPERTAG_MCP_TOKEN in its env, but Modal runs Workspace stdio servers inside the Run's sandbox"),
             "{error}"
         );
         assert!(!error.contains("workspace-token-value-81c2"));

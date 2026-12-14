@@ -8,7 +8,7 @@ import {
 } from "@supertag/worker-sdk/internal/rust-harness";
 import type { OpenCodeSkills } from "../index.js";
 
-/** The Skill OpenCode itself provides, which a Task never gets. */
+/** The Skill OpenCode itself provides, which a Run never gets. */
 const BUILT_IN = "customize-opencode";
 
 /**
@@ -16,7 +16,7 @@ const BUILT_IN = "customize-opencode";
  * configuration; it finds no other Skill. OpenCode names a Skill by its frontmatter `name` and
  * finds every `SKILL.md` under the path, so a Skill needs a name no other has and holds no nested
  * `SKILL.md`. A Skill only a `*` item loaded is left out when it does not meet these, so one such
- * Skill cannot fail the Task; a named one fails it.
+ * Skill cannot fail the Run; a named one fails it.
  */
 export async function stageOpenCodeSkills(
   selected: readonly SelectedSkill[],

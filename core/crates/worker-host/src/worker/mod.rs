@@ -1,4 +1,4 @@
-//! The Worker: one Task Attempt on this Worker Host. It runs the harness server (the adapter and
+//! The Worker: one Attempt on this Worker Host. It runs the harness server (the adapter and
 //! its guardian), the Attempt's egress and provider proxies, its Context Items and MCP servers,
 //! the data relays its harness calls, and the capture of what the turn produced. It runs as a
 //! process of its own, which reaches the Control Plane's lease-bound actions only through its
@@ -23,9 +23,9 @@ pub(crate) mod provider_proxy;
 pub(crate) mod remote;
 pub(crate) mod remote_provider;
 pub(crate) mod run;
+pub(crate) mod run_artifact_inputs;
+pub(crate) mod run_outputs;
 pub(crate) mod setup;
-pub(crate) mod task_artifact_inputs;
-pub(crate) mod task_outputs;
 
 use std::{ffi::OsString, path::PathBuf, time::Duration};
 
@@ -35,7 +35,7 @@ use supertag_protocol::v2::{AttemptExecutionSelection, HarnessExecutionProfile, 
 
 use crate::{McpCatalog, ProviderConfig, WorkspaceMounts, worklet::journal::Attempt};
 
-/// What a Worker reads to run one Task Attempt: its harness and adapter, the execution profile
+/// What a Worker reads to run one Attempt: its harness and adapter, the execution profile
 /// it enforces, and where its Workspace runs. The host catalogs and the secrets its Attempt may
 /// use come in its `Assign`.
 pub struct WorkerOptions {
@@ -92,7 +92,7 @@ impl Attempt {
             .and_then(|selection| selection.model.as_ref());
         Ok(execution.harness_kind == harness as i32
             && execution.remote_file_workspace == profile.remote_file_workspace
-            && (!execution.task_artifact_inputs || profile.task_artifact_inputs)
+            && (!execution.run_artifact_inputs || profile.run_artifact_inputs)
             && execution
                 .mcp_servers
                 .iter()

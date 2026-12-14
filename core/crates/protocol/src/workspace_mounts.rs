@@ -220,8 +220,8 @@ pub fn mount_actions(mounts: &[WorkspaceCopyMount], allowed: &[String]) -> bool 
             .all(|mount| !mount.read_write || allows("files:write"))
 }
 
-pub fn supports(task: &Task, harness: HarnessKind, profile: &HarnessExecutionProfile) -> bool {
-    let Some(spec) = task
+pub fn supports(run: &Run, harness: HarnessKind, profile: &HarnessExecutionProfile) -> bool {
+    let Some(spec) = run
         .workspace
         .as_ref()
         .filter(|spec| !spec.mounts.is_empty())
@@ -233,7 +233,7 @@ pub fn supports(task: &Task, harness: HarnessKind, profile: &HarnessExecutionPro
     // reach a copy the Worker Host staged into the sandbox beside the checkout.
     crate::harness::lane_has(harness, crate::harness::WORKSPACE_MOUNTS, profile)
         && spec.remote.is_none()
-        && mount_actions(&spec.mounts, &task.allowed_actions)
+        && mount_actions(&spec.mounts, &run.allowed_actions)
         && spec.mounts.iter().all(|mount| {
             let Some(volume) = &mount.volume else {
                 return false;

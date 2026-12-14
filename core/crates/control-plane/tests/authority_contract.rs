@@ -8,9 +8,9 @@ use std::sync::{
 use sqlx::{Connection, Executor};
 use supertag_control_plane::{Store, StoreError};
 use supertag_protocol::v2::{
-    AppendEventRequest, Assignment, AttemptDecision, ExecutionLimits, FinishTaskRequest,
+    AppendEventRequest, Assignment, AttemptDecision, ExecutionLimits, FinishRunRequest,
     HarnessKind, InspectAttemptRequest, ProjectSignal, PutTagRequest, ReportedCostLimit,
-    ResolveAttemptRequest, StartTaskRequest, SubmitTaskRequest, TaskEventKind, TaskState,
+    ResolveAttemptRequest, RunEventKind, RunState, StartRunRequest, SubmitRunRequest,
 };
 use uuid::Uuid;
 
@@ -38,7 +38,7 @@ async fn open_with_grace(url: &str, clock: &Arc<AtomicI64>) -> Store {
 /// A Worker Host cut off from the Control Plane for two minutes keeps its running Attempt: the
 /// Control Plane neither reclaims nor redelivers it, and the late renewal resumes it. Past the
 /// grace it counts as lost: the host's renewal ends its authority, and once the Attempt is
-/// settled and another host claims the Task, the old host's calls are refused.
+/// settled and another host claims the Run, the old host's calls are refused.
 async fn partition_contract(url: &str) {
     let clock = Arc::new(AtomicI64::new(BASE));
     let store = open_with_grace(url, &clock).await;
@@ -50,63 +50,63 @@ async fn partition_contract(url: &str) {
         .unwrap();
 
     // A two-minute partition mid-Attempt: the Attempt resumes and completes.
-    let task = store
-        .submit_task("operator:alice", &turn("partitioned", "partition"))
+    let run = store
+        .submit_run("operator:alice", &turn("partitioned", "partition"))
         .await
         .unwrap();
     let claim = store
-        .claim_task(&host, "partitioned")
+        .claim_run(&host, "partitioned")
         .await
         .unwrap()
         .unwrap();
     let attempt = inspect(&claim);
-    store.start_task(&host, &start(&attempt)).await.unwrap();
+    store.start_run(&host, &start(&attempt)).await.unwrap();
     clock.store(BASE + 120_000, Ordering::SeqCst);
     assert_eq!(store.sweep_expired_attempts().await.unwrap(), 0);
     assert_eq!(
-        store.get_task(&task.task_id).await.unwrap().state(),
-        TaskState::Running
+        store.get_run(&run.run_id).await.unwrap().state(),
+        RunState::Running
     );
-    assert!(store.claim_task(&other, "standby").await.unwrap().is_none());
+    assert!(store.claim_run(&other, "standby").await.unwrap().is_none());
     let renewed = store.renew_attempt(&host, &attempt).await.unwrap();
-    assert_eq!(renewed.task.unwrap().state(), TaskState::Running);
+    assert_eq!(renewed.run.unwrap().state(), RunState::Running);
     assert_eq!(renewed.valid_for_ms, (LEASE + GRACE) as u64);
-    let done = store.finish_task(&host, &finish(&attempt)).await.unwrap();
-    assert_eq!(done.state(), TaskState::Succeeded);
+    let done = store.finish_run(&host, &finish(&attempt)).await.unwrap();
+    assert_eq!(done.state(), RunState::Succeeded);
 
-    // Out of touch past the grace: the Attempt is lost and the Task goes to another host.
+    // Out of touch past the grace: the Attempt is lost and the Run goes to another host.
     let start_at = BASE + 120_000;
-    let task = store
-        .submit_task("operator:alice", &turn("lost", "partition"))
+    let run = store
+        .submit_run("operator:alice", &turn("lost", "partition"))
         .await
         .unwrap();
-    let claim = store.claim_task(&host, "lost").await.unwrap().unwrap();
+    let claim = store.claim_run(&host, "lost").await.unwrap().unwrap();
     let lost = inspect(&claim);
-    store.start_task(&host, &start(&lost)).await.unwrap();
+    store.start_run(&host, &start(&lost)).await.unwrap();
     clock.store(start_at + LEASE + GRACE - 1, Ordering::SeqCst);
     assert_eq!(store.sweep_expired_attempts().await.unwrap(), 0);
     clock.store(start_at + LEASE + GRACE, Ordering::SeqCst);
     assert_eq!(store.sweep_expired_attempts().await.unwrap(), 1);
     assert_eq!(
-        store.get_task(&task.task_id).await.unwrap().state(),
-        TaskState::Uncertain
+        store.get_run(&run.run_id).await.unwrap().state(),
+        RunState::Uncertain
     );
     // The reconnected Worker learns its authority ended, stops its harness, and reports so.
     let ended = store.renew_attempt(&host, &lost).await.unwrap();
     assert_eq!(ended.valid_for_ms, 0);
-    assert_eq!(ended.task.unwrap().state(), TaskState::Uncertain);
-    store.finish_task(&host, &finish(&lost)).await.unwrap();
+    assert_eq!(ended.run.unwrap().state(), RunState::Uncertain);
+    store.finish_run(&host, &finish(&lost)).await.unwrap();
     // The stopped, effect-free Attempt is redelivered after the automatic grace, to any host.
     clock.store(start_at + LEASE + GRACE + 60_000 + 30_000, Ordering::SeqCst);
     assert_eq!(store.sweep_expired_attempts().await.unwrap(), 1);
     // After the first redelivery's 5 second backoff.
     clock.store(start_at + LEASE + GRACE + 60_000 + 35_000, Ordering::SeqCst);
     let taken = store
-        .claim_task(&other, "takeover")
+        .claim_run(&other, "takeover")
         .await
         .unwrap()
-        .expect("the redelivered Task is claimed by another host");
-    assert_eq!(taken.task.as_ref().unwrap().task_id, task.task_id);
+        .expect("the redelivered Run is claimed by another host");
+    assert_eq!(taken.run.as_ref().unwrap().run_id, run.run_id);
     assert!(matches!(
         store.renew_attempt(&host, &lost).await,
         Err(StoreError::PermissionDenied)
@@ -151,26 +151,26 @@ async fn version_two_inflight_upgrade(url: &str, sqlite: bool) {
 
     let store = Store::open(url).await.unwrap();
     let upgrade_host = support::register_host(&store, "upgrade").await;
-    let claimed = store.get_task("upgrade-claimed").await.unwrap();
-    assert_eq!(claimed.state(), TaskState::Queued);
+    let claimed = store.get_run("upgrade-claimed").await.unwrap();
+    assert_eq!(claimed.state(), RunState::Queued);
     assert_eq!(claimed.instructions, "Original instructions");
     assert!(claimed.attempt_id.is_none());
     assert!(
         store
-            .claim_task(&upgrade_host, "claimed-operation")
+            .claim_run(&upgrade_host, "claimed-operation")
             .await
             .unwrap()
             .is_none()
     );
-    store.cancel_task(&claimed.task_id).await.unwrap();
-    let running = store.get_task("upgrade-running").await.unwrap();
-    assert_eq!(running.state(), TaskState::Uncertain);
+    store.cancel_run(&claimed.run_id).await.unwrap();
+    let running = store.get_run("upgrade-running").await.unwrap();
+    assert_eq!(running.state(), RunState::Uncertain);
     assert_eq!(running.attempt_id.as_deref(), Some("running-attempt"));
     store
         .resolve_attempt(
             "operator:upgrade",
             &ResolveAttemptRequest {
-                task_id: running.task_id,
+                run_id: running.run_id,
                 attempt_id: "running-attempt".into(),
                 operation_id: "confirm-upgrade-cleanup".into(),
                 decision: AttemptDecision::Failed.into(),
@@ -183,8 +183,8 @@ async fn version_two_inflight_upgrade(url: &str, sqlite: bool) {
     store.close().await;
 }
 
-fn turn(operation_id: &str, session_id: &str) -> SubmitTaskRequest {
-    SubmitTaskRequest {
+fn turn(operation_id: &str, session_id: &str) -> SubmitRunRequest {
+    SubmitRunRequest {
         output_policy: None,
         execution_limits: None,
         tag_id: "reviewer".into(),
@@ -197,15 +197,15 @@ fn turn(operation_id: &str, session_id: &str) -> SubmitTaskRequest {
 
 fn inspect(assignment: &Assignment) -> InspectAttemptRequest {
     InspectAttemptRequest {
-        task_id: assignment.task.as_ref().unwrap().task_id.clone(),
+        run_id: assignment.run.as_ref().unwrap().run_id.clone(),
         attempt_id: assignment.attempt_id.clone(),
         lease_token: assignment.lease_token.clone(),
     }
 }
 
-fn start(identity: &InspectAttemptRequest) -> StartTaskRequest {
-    StartTaskRequest {
-        task_id: identity.task_id.clone(),
+fn start(identity: &InspectAttemptRequest) -> StartRunRequest {
+    StartRunRequest {
+        run_id: identity.run_id.clone(),
         attempt_id: identity.attempt_id.clone(),
         lease_token: identity.lease_token.clone(),
     }
@@ -215,17 +215,17 @@ fn event(text: &str) -> AppendEventRequest {
     AppendEventRequest {
         sequence: 1,
         text: text.into(),
-        kind: TaskEventKind::Message as i32,
+        kind: RunEventKind::Message as i32,
     }
 }
 
-fn finish(identity: &InspectAttemptRequest) -> FinishTaskRequest {
-    FinishTaskRequest {
+fn finish(identity: &InspectAttemptRequest) -> FinishRunRequest {
+    FinishRunRequest {
         failure_detail: vec![],
         waiting_approval_ids: vec![],
         artifacts: vec![],
         workspace_delivery: None,
-        task_id: identity.task_id.clone(),
+        run_id: identity.run_id.clone(),
         attempt_id: identity.attempt_id.clone(),
         lease_token: identity.lease_token.clone(),
         result: "Native turn completed".into(),
@@ -238,7 +238,7 @@ fn finish(identity: &InspectAttemptRequest) -> FinishTaskRequest {
 
 async fn route_execution_limits(store: &Store) {
     let host = support::register_host(store, "bounded-work").await;
-    let cost_request = SubmitTaskRequest {
+    let cost_request = SubmitRunRequest {
         execution_limits: Some(ExecutionLimits {
             max_reported_cost: Some(ReportedCostLimit {
                 amount_minor: 200,
@@ -249,44 +249,44 @@ async fn route_execution_limits(store: &Store) {
         ..turn("cost-limit", "cost")
     };
     let cost = store
-        .submit_task("operator:alice", &cost_request)
+        .submit_run("operator:alice", &cost_request)
         .await
         .unwrap();
     assert_eq!(
         store
-            .submit_task("operator:alice", &cost_request)
+            .submit_run("operator:alice", &cost_request)
             .await
             .unwrap(),
         cost
     );
     assert!(matches!(
         store
-            .submit_task("operator:alice", &turn("cost-limit", "cost"))
+            .submit_run("operator:alice", &turn("cost-limit", "cost"))
             .await,
         Err(StoreError::Conflict(_))
     ));
     assert!(
         store
-            .claim_task_for_host(&host, "cost-codex", &[], HarnessKind::Codex)
+            .claim_run_for_host(&host, "cost-codex", &[], HarnessKind::Codex)
             .await
             .unwrap()
             .is_none()
     );
     assert_eq!(
-        store.get_task(&cost.task_id).await.unwrap().state(),
-        TaskState::Queued
+        store.get_run(&cost.run_id).await.unwrap().state(),
+        RunState::Queued
     );
     let claim = store
-        .claim_task_for_host(&host, "cost-claude", &[], HarnessKind::ClaudeCode)
+        .claim_run_for_host(&host, "cost-claude", &[], HarnessKind::ClaudeCode)
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(claim.task.unwrap().task_id, cost.task_id);
+    assert_eq!(claim.run.unwrap().run_id, cost.run_id);
 
     let tokens = store
-        .submit_task(
+        .submit_run(
             "operator:alice",
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 execution_limits: Some(ExecutionLimits {
                     max_reported_tokens: Some(2_000_000),
                     max_native_agents: Some(0),
@@ -303,20 +303,20 @@ async fn route_execution_limits(store: &Store) {
     ] {
         assert!(
             store
-                .claim_task_for_host(&host, operation, &[], harness)
+                .claim_run_for_host(&host, operation, &[], harness)
                 .await
                 .unwrap()
                 .is_none()
         );
     }
     let claim = store
-        .claim_task_for_host(&host, "tokens-codex", &[], HarnessKind::Codex)
+        .claim_run_for_host(&host, "tokens-codex", &[], HarnessKind::Codex)
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(claim.task.unwrap().task_id, tokens.task_id);
-    store.cancel_task(&cost.task_id).await.unwrap();
-    store.cancel_task(&tokens.task_id).await.unwrap();
+    assert_eq!(claim.run.unwrap().run_id, tokens.run_id);
+    store.cancel_run(&cost.run_id).await.unwrap();
+    store.cancel_run(&tokens.run_id).await.unwrap();
 
     // A Tag fixes its harness, so a limit that harness cannot enforce is refused at admission
     // rather than left queued with no lane able to claim it.
@@ -339,9 +339,9 @@ async fn route_execution_limits(store: &Store) {
             .unwrap();
     }
     let refused = store
-        .submit_task(
+        .submit_run(
             "operator:alice",
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 tag_id: "claude-bounded".into(),
                 execution_limits: Some(token_limit()),
                 ..turn("claude-tokens", "claude-tokens")
@@ -356,9 +356,9 @@ async fn route_execution_limits(store: &Store) {
         "{refused:?}"
     );
     let accepted = store
-        .submit_task(
+        .submit_run(
             "operator:alice",
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 tag_id: "codex-bounded".into(),
                 execution_limits: Some(token_limit()),
                 ..turn("codex-tokens", "codex-tokens")
@@ -367,11 +367,11 @@ async fn route_execution_limits(store: &Store) {
         .await
         .unwrap();
     let diagnosis = store
-        .diagnose_task_placement(&accepted.task_id)
+        .diagnose_run_placement(&accepted.run_id)
         .await
         .unwrap();
     assert_eq!(diagnosis.requirement, "");
-    store.cancel_task(&accepted.task_id).await.unwrap();
+    store.cancel_run(&accepted.run_id).await.unwrap();
 }
 
 async fn authority_contract(url: &str) {
@@ -390,23 +390,23 @@ async fn authority_contract(url: &str) {
         .unwrap();
     route_execution_limits(&store).await;
 
-    let task = store
-        .submit_task("operator:alice", &turn("first", "review"))
+    let run = store
+        .submit_run("operator:alice", &turn("first", "review"))
         .await
         .unwrap();
     let old_claim = store
-        .claim_task(&old_host, "lost-claim")
+        .claim_run(&old_host, "lost-claim")
         .await
         .unwrap()
         .unwrap();
     assert_eq!(
-        store.claim_task(&old_host, "lost-claim").await.unwrap(),
+        store.claim_run(&old_host, "lost-claim").await.unwrap(),
         Some(old_claim.clone())
     );
     clock.store(BASE + LEASE - 1, Ordering::SeqCst);
     assert!(
         store
-            .claim_task(&new_host, "new-claim")
+            .claim_run(&new_host, "new-claim")
             .await
             .unwrap()
             .is_none()
@@ -415,36 +415,36 @@ async fn authority_contract(url: &str) {
     clock.store(BASE + LEASE, Ordering::SeqCst);
     let old = inspect(&old_claim);
     assert!(matches!(
-        store.start_task(&old_host, &start(&old)).await,
+        store.start_run(&old_host, &start(&old)).await,
         Err(StoreError::FailedPrecondition(_))
     ));
     assert_eq!(store.sweep_expired_attempts().await.unwrap(), 1);
     assert_eq!(
-        store.get_task(&task.task_id).await.unwrap().state(),
-        TaskState::Queued
+        store.get_run(&run.run_id).await.unwrap().state(),
+        RunState::Queued
     );
     assert!(
         store
-            .claim_task(&old_host, "lost-claim")
+            .claim_run(&old_host, "lost-claim")
             .await
             .unwrap()
             .is_none()
     );
     let new_claim = store
-        .claim_task(&new_host, "new-claim")
+        .claim_run(&new_host, "new-claim")
         .await
         .unwrap()
         .unwrap();
     let current = inspect(&new_claim);
-    assert_eq!(current.task_id, old.task_id);
+    assert_eq!(current.run_id, old.run_id);
     assert_ne!(current.attempt_id, old.attempt_id);
     assert_ne!(current.lease_token, old.lease_token);
     assert!(matches!(
-        store.start_task(&old_host, &start(&old)).await,
+        store.start_run(&old_host, &start(&old)).await,
         Err(StoreError::PermissionDenied)
     ));
 
-    store.start_task(&new_host, &start(&current)).await.unwrap();
+    store.start_run(&new_host, &start(&current)).await.unwrap();
     let first = store
         .append_event(
             &supertag_control_plane::AttemptAccess::new(&new_host, &current),
@@ -455,7 +455,7 @@ async fn authority_contract(url: &str) {
     assert_eq!(first.sequence, 1);
     clock.store(BASE + 2 * LEASE - 1, Ordering::SeqCst);
     let authority = store.renew_attempt(&new_host, &current).await.unwrap();
-    assert_eq!(authority.task.unwrap().state(), TaskState::Running);
+    assert_eq!(authority.run.unwrap().state(), RunState::Running);
     assert_eq!(authority.valid_for_ms, LEASE as u64);
     assert!(matches!(
         store.renew_attempt(&intruder_host, &current).await,
@@ -463,23 +463,23 @@ async fn authority_contract(url: &str) {
     ));
 
     let waiting = store
-        .submit_task("operator:alice", &turn("second", "review"))
+        .submit_run("operator:alice", &turn("second", "review"))
         .await
         .unwrap();
     clock.store(BASE + 3 * LEASE - 2, Ordering::SeqCst);
-    store.start_task(&new_host, &start(&current)).await.unwrap(); // Replay cannot extend a running lease.
+    store.start_run(&new_host, &start(&current)).await.unwrap(); // Replay cannot extend a running lease.
     clock.store(BASE + 3 * LEASE - 1, Ordering::SeqCst);
     assert!(
         store
-            .claim_task(&other_host, "wait-for-cleanup")
+            .claim_run(&other_host, "wait-for-cleanup")
             .await
             .unwrap()
             .is_none()
     );
     assert_eq!(store.sweep_expired_attempts().await.unwrap(), 0);
     assert_eq!(
-        store.get_task(&task.task_id).await.unwrap().state(),
-        TaskState::Uncertain
+        store.get_run(&run.run_id).await.unwrap().state(),
+        RunState::Uncertain
     );
     assert_eq!(
         store
@@ -514,7 +514,7 @@ async fn authority_contract(url: &str) {
     ));
 
     let resolve = ResolveAttemptRequest {
-        task_id: task.task_id.clone(),
+        run_id: run.run_id.clone(),
         attempt_id: current.attempt_id.clone(),
         operation_id: "operator-recovery".into(),
         decision: AttemptDecision::Retry.into(),
@@ -527,14 +527,14 @@ async fn authority_contract(url: &str) {
     ));
     // An old result can supply verified cleanup, but cannot replace uncertainty or release the Session.
     let late = store
-        .finish_task(&new_host, &finish(&current))
+        .finish_run(&new_host, &finish(&current))
         .await
         .unwrap();
-    assert_eq!(late.state(), TaskState::Uncertain);
+    assert_eq!(late.state(), RunState::Uncertain);
     assert!(late.result.is_none());
     assert!(
         store
-            .claim_task(&other_host, "wait-for-cleanup")
+            .claim_run(&other_host, "wait-for-cleanup")
             .await
             .unwrap()
             .is_none()
@@ -570,12 +570,12 @@ async fn authority_contract(url: &str) {
     ));
 
     let retried = store
-        .claim_task(&other_host, "wait-for-cleanup")
+        .claim_run(&other_host, "wait-for-cleanup")
         .await
         .unwrap()
         .unwrap();
     let retried = inspect(&retried);
-    assert_eq!(retried.task_id, task.task_id);
+    assert_eq!(retried.run_id, run.run_id);
     assert_ne!(retried.attempt_id, current.attempt_id);
     assert_eq!(
         store
@@ -585,12 +585,12 @@ async fn authority_contract(url: &str) {
         Some(resolution)
     );
     assert!(matches!(
-        store.finish_task(&new_host, &finish(&current)).await,
+        store.finish_run(&new_host, &finish(&current)).await,
         Err(StoreError::PermissionDenied)
     ));
 
     store
-        .start_task(&other_host, &start(&retried))
+        .start_run(&other_host, &start(&retried))
         .await
         .unwrap();
     let repeated = event("Replacement attempt progress");
@@ -612,7 +612,7 @@ async fn authority_contract(url: &str) {
             .unwrap(),
         accepted
     );
-    let events = store.list_events(&task.task_id, 0, 10).await.unwrap();
+    let events = store.list_events(&run.run_id, 0, 10).await.unwrap();
     assert_eq!(
         events.iter().map(|item| item.sequence).collect::<Vec<_>>(),
         [1, 2]
@@ -621,17 +621,17 @@ async fn authority_contract(url: &str) {
     assert_eq!(events[1].text, repeated.text);
 
     // An explicit stopped observation can resolve an expired, cancelled Attempt.
-    store.cancel_task(&task.task_id).await.unwrap();
+    store.cancel_run(&run.run_id).await.unwrap();
     clock.store(BASE + 4 * LEASE, Ordering::SeqCst);
     assert!(
         store
-            .claim_task(&waiting_host, "waiting-claim")
+            .claim_run(&waiting_host, "waiting-claim")
             .await
             .unwrap()
             .is_none()
     );
     let cancel_resolve = ResolveAttemptRequest {
-        task_id: task.task_id.clone(),
+        run_id: run.run_id.clone(),
         attempt_id: retried.attempt_id,
         operation_id: "stopped-cancelled-turn".into(),
         decision: AttemptDecision::Failed.into(),
@@ -653,15 +653,15 @@ async fn authority_contract(url: &str) {
         .await
         .unwrap();
     assert_eq!(
-        store.get_task(&task.task_id).await.unwrap().state(),
-        TaskState::Cancelled
+        store.get_run(&run.run_id).await.unwrap().state(),
+        RunState::Cancelled
     );
     let next = store
-        .claim_task(&waiting_host, "waiting-claim")
+        .claim_run(&waiting_host, "waiting-claim")
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(next.task.unwrap().task_id, waiting.task_id);
+    assert_eq!(next.run.unwrap().run_id, waiting.run_id);
     store.close().await;
 }
 

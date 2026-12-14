@@ -7,7 +7,7 @@
 //! ([`native_memory`]): replaced whole under its lock, never holding a link or special file.
 //! Its index, [`INDEX`], is the file a turn reads first.
 //!
-//! Each Attempt gets its own copy, in its Worker's state directory, which the Task names as one
+//! Each Attempt gets its own copy, in its Worker's state directory, which the Run names as one
 //! more Workspace copy: every harness that reads Workspace copies reads the context with its own
 //! file tools, under the permission and sandbox rules it already applies to them, with no memory
 //! of its own involved. Only a turn the Control Plane granted to change the context
@@ -24,7 +24,7 @@ use std::{
 };
 
 use anyhow::{Result, ensure};
-use supertag_protocol::v2::{ProjectContextGrant, Task, WorkspaceCopyMount};
+use supertag_protocol::v2::{ProjectContextGrant, Run, WorkspaceCopyMount};
 
 use crate::worker::native_memory::{
     Files, Lock, MAX_FILE_BYTES, Meta, component, merge, private_directory, read_meta, remove,
@@ -68,7 +68,7 @@ pub(crate) enum Unreachable {
     NoWorkspace,
     /// The harness's tools reach only the Workspace.
     Harness,
-    /// The Task may not read files.
+    /// The Run may not read files.
     NoRead,
     /// The host could not make the turn's copy.
     Failed,
@@ -239,18 +239,18 @@ impl Prepared {
     }
 }
 
-/// Gives a Task of a Project its Project's context: the Attempt's copy as one more Workspace
+/// Gives a Run of a Project its Project's context: the Attempt's copy as one more Workspace
 /// copy, read-write for a turn that may change it, and the paragraph that says where it is or
 /// why the turn cannot reach it. Returns the copy to [`Prepared::finish`] when the harness stops.
-pub(crate) fn attach(task: &mut Task, turn: &Turn<'_>) -> Option<Prepared> {
-    let grant: ProjectContextGrant = task.project_context.clone()?;
-    let may = |action: &str| task.allowed_actions.iter().any(|allowed| allowed == action);
+pub(crate) fn attach(run: &mut Run, turn: &Turn<'_>) -> Option<Prepared> {
+    let grant: ProjectContextGrant = run.project_context.clone()?;
+    let may = |action: &str| run.allowed_actions.iter().any(|allowed| allowed == action);
     let writable = grant.writable && may("files:write");
     let unreachable = if !grant.held_on_host_id.is_empty() {
         Some(Unreachable::Elsewhere(grant.held_on_host_id.clone()))
     } else if turn.remote {
         Some(Unreachable::Sandbox)
-    } else if task.workspace.is_none() {
+    } else if run.workspace.is_none() {
         Some(Unreachable::NoWorkspace)
     } else if !turn.reads_copies {
         Some(Unreachable::Harness)
@@ -278,14 +278,14 @@ pub(crate) fn attach(task: &mut Task, turn: &Turn<'_>) -> Option<Prepared> {
             }
         }
     };
-    if let (Some(prepared), Some(workspace)) = (&prepared, task.workspace.as_mut()) {
+    if let (Some(prepared), Some(workspace)) = (&prepared, run.workspace.as_mut()) {
         workspace.mounts.push(WorkspaceCopyMount {
             destination: prepared.work.to_string_lossy().into_owned(),
             read_write: prepared.writable,
             ..Default::default()
         });
     }
-    task.instructions.push_str(&notice.text(&grant.project_id));
+    run.instructions.push_str(&notice.text(&grant.project_id));
     prepared
 }
 
@@ -372,8 +372,8 @@ mod tests {
         }
     }
 
-    fn task(writable: bool, actions: &[&str]) -> Task {
-        Task {
+    fn run(writable: bool, actions: &[&str]) -> Run {
+        Run {
             instructions: "Lead".into(),
             allowed_actions: actions.iter().map(|action| (*action).to_owned()).collect(),
             workspace: Some(WorkspaceSpec::default()),
@@ -388,15 +388,15 @@ mod tests {
 
     const ALL: &[&str] = &["files:read", "files:write"];
 
-    fn copy(task: &Task) -> &WorkspaceCopyMount {
-        task.workspace.as_ref().unwrap().mounts.last().unwrap()
+    fn copy(run: &Run) -> &WorkspaceCopyMount {
+        run.workspace.as_ref().unwrap().mounts.last().unwrap()
     }
 
     #[test]
     fn a_conversation_turn_writes_what_later_turns_read() {
         let host = Host::new();
         // The first turn that may change it starts the folder with an empty index.
-        let mut first = task(true, ALL);
+        let mut first = run(true, ALL);
         let prepared = attach(&mut first, &host.turn("attempt-1")).unwrap();
         let mount = copy(&first).clone();
         assert!(mount.read_write);
@@ -422,7 +422,7 @@ mod tests {
         assert!(!directory.exists());
 
         // A later turn of the conversation, on any harness, reads it and adds to it.
-        let mut second = task(true, ALL);
+        let mut second = run(true, ALL);
         let prepared = attach(&mut second, &host.turn("attempt-2")).unwrap();
         let directory = PathBuf::from(&copy(&second).destination);
         assert_eq!(
@@ -457,7 +457,7 @@ mod tests {
     #[test]
     fn a_turn_that_may_not_change_it_reads_it_and_leaves_it() {
         let host = Host::new();
-        let mut writer = task(true, ALL);
+        let mut writer = run(true, ALL);
         let prepared = attach(&mut writer, &host.turn("writer")).unwrap();
         let directory = PathBuf::from(&copy(&writer).destination);
         fs::write(directory.join(INDEX), "- [Plan](plan.md)\n").unwrap();
@@ -468,9 +468,9 @@ mod tests {
         // A Work Session's turn, an outside event's turn, and a conversation turn of a Tag that
         // may not write files: each reads a copy, and whatever it does there is dropped.
         for (attempt, mut reader) in [
-            ("work", task(false, ALL)),
-            ("event", task(false, &["files:read"])),
-            ("read-only", task(true, &["files:read"])),
+            ("work", run(false, ALL)),
+            ("event", run(false, &["files:read"])),
+            ("read-only", run(true, &["files:read"])),
         ] {
             let prepared = attach(&mut reader, &host.turn(attempt)).unwrap();
             let mount = copy(&reader).clone();
@@ -504,7 +504,7 @@ mod tests {
     #[test]
     fn a_turn_outside_a_project_gets_nothing() {
         let host = Host::new();
-        let mut plain = Task {
+        let mut plain = Run {
             instructions: "Lead".into(),
             workspace: Some(WorkspaceSpec::default()),
             ..Default::default()
@@ -519,7 +519,7 @@ mod tests {
     fn a_turn_that_cannot_reach_it_is_told_why() {
         let host = Host::new();
         // A reader before any writer: the host holds none, and no folder is made for it.
-        let mut early = task(false, ALL);
+        let mut early = run(false, ALL);
         assert!(attach(&mut early, &host.turn("early")).is_none());
         assert!(
             early
@@ -531,19 +531,19 @@ mod tests {
         assert!(early.workspace.unwrap().mounts.is_empty());
         assert!(!host.storage.join("projects").exists());
 
-        let mut writer = task(true, ALL);
+        let mut writer = run(true, ALL);
         attach(&mut writer, &host.turn("writer"))
             .unwrap()
             .finish()
             .unwrap();
 
-        let elsewhere = |task: &mut Task| {
-            task.project_context.as_mut().unwrap().held_on_host_id = "desk".into();
+        let elsewhere = |run: &mut Run| {
+            run.project_context.as_mut().unwrap().held_on_host_id = "desk".into();
         };
-        let no_workspace = |task: &mut Task| task.workspace = None;
-        let no_read = |task: &mut Task| task.allowed_actions.clear();
-        let same = |_: &mut Task| {};
-        type Change<'a> = &'a dyn Fn(&mut Task);
+        let no_workspace = |run: &mut Run| run.workspace = None;
+        let no_read = |run: &mut Run| run.allowed_actions.clear();
+        let same = |_: &mut Run| {};
+        type Change<'a> = &'a dyn Fn(&mut Run);
         let cases: [(&str, Change<'_>, bool, bool, &str); 5] = [
             (
                 "elsewhere",
@@ -564,7 +564,7 @@ mod tests {
             ("unread", &no_read, false, true, "do not grant files:read"),
         ];
         for (attempt, change, remote, reads_copies, says) in cases {
-            let mut blocked = task(true, ALL);
+            let mut blocked = run(true, ALL);
             change(&mut blocked);
             let turn = Turn {
                 remote,
@@ -601,7 +601,7 @@ mod tests {
     fn changes_past_a_limit_or_with_a_link_are_not_kept() {
         let host = Host::new();
         let attempt = |name: &str, change: &dyn Fn(&Path)| {
-            let mut writer = task(true, ALL);
+            let mut writer = run(true, ALL);
             let prepared = attach(&mut writer, &host.turn(name)).unwrap();
             change(Path::new(&copy(&writer).destination));
             prepared.finish()
@@ -659,7 +659,7 @@ mod tests {
     #[test]
     fn two_turns_at_once_keep_both_changes() {
         let host = Host::new();
-        let (mut one, mut two) = (task(true, ALL), task(true, ALL));
+        let (mut one, mut two) = (run(true, ALL), run(true, ALL));
         let first = attach(&mut one, &host.turn("attempt-one")).unwrap();
         let second = attach(&mut two, &host.turn("attempt-two")).unwrap();
         fs::write(Path::new(&copy(&one).destination).join("a.md"), "A\n").unwrap();

@@ -1,4 +1,4 @@
-//! Workspace data Volume catalog and Task admission.
+//! Workspace data Volume catalog and Run admission.
 use crate::{
     ControlPlane, Store, StoreError,
     store::{Result, invalid},
@@ -129,7 +129,7 @@ pub(crate) async fn configure_in(
     for mount in &spec.mounts {
         if mount.volume.is_some() {
             return Err(invalid(
-                "Workspace Volume pins are assigned at Task admission",
+                "Workspace Volume pins are assigned at Run admission",
             ));
         }
         let volume = volume_in(tx, &mount.volume_id).await?;
@@ -162,7 +162,7 @@ pub(crate) async fn admission_in(
         || !mount_actions(&spec.mounts, allowed)
     {
         return Err(StoreError::FailedPrecondition(
-            "Workspace mounts require a Codex, Claude Code, Cursor, or OpenCode Task that reads files, writes files for every read-write copy, and neither runs commands nor fetches from the web".into(),
+            "Workspace mounts require a Codex, Claude Code, Cursor, or OpenCode Run that reads files, writes files for every read-write copy, and neither runs commands nor fetches from the web".into(),
         ));
     }
     for mount in &mut spec.mounts {
@@ -177,8 +177,8 @@ pub(crate) async fn admission_in(
     Ok(())
 }
 
-pub(crate) async fn current_in(tx: &mut Transaction<'_, Any>, task: &Task) -> Result<bool> {
-    let Some(workspace) = &task.workspace else {
+pub(crate) async fn current_in(tx: &mut Transaction<'_, Any>, run: &Run) -> Result<bool> {
+    let Some(workspace) = &run.workspace else {
         return Ok(true);
     };
     for mount in &workspace.mounts {
@@ -274,21 +274,21 @@ impl Store {
         let row = crate::store::owned(
             &mut tx,
             host,
-            &request.task_id,
+            &request.run_id,
             &request.attempt_id,
             &request.lease_token,
         )
         .await?;
         crate::artifact_captures::running(&row, self.execution_now_ms())?;
-        let task = crate::store::task_row(&row)?;
-        if task
+        let run = crate::store::run_row(&row)?;
+        if run
             .workspace
             .as_ref()
             .is_none_or(|workspace| workspace.mounts.is_empty())
-            || !current_in(&mut tx, &task).await?
+            || !current_in(&mut tx, &run).await?
         {
             return Err(StoreError::FailedPrecondition(
-                "Task has no current Workspace mount pins".into(),
+                "Run has no current Workspace mount pins".into(),
             ));
         }
         let sources: Vec<String> = sqlx::query_scalar(
@@ -319,14 +319,14 @@ impl Store {
         let row = crate::store::owned(
             &mut tx,
             host,
-            &attempt.task_id,
+            &attempt.run_id,
             &attempt.attempt_id,
             &attempt.lease_token,
         )
         .await?;
         crate::artifact_captures::running(&row, self.execution_now_ms())?;
-        let task = crate::store::task_row(&row)?;
-        let mounts = task
+        let run = crate::store::run_row(&row)?;
+        let mounts = run
             .workspace
             .as_ref()
             .map(|workspace| workspace.mounts.as_slice())
@@ -336,17 +336,17 @@ impl Store {
             entries: request.writes.clone(),
         }
         .encode_to_vec();
-        sqlx::query("INSERT INTO supertag_v2_workspace_mount_writes (task_id,attempt_id,recorded_order,writes) VALUES ($1,$2,$3,$4) ON CONFLICT(task_id,attempt_id) DO NOTHING")
-            .bind(&attempt.task_id)
+        sqlx::query("INSERT INTO supertag_v2_workspace_mount_writes (run_id,attempt_id,recorded_order,writes) VALUES ($1,$2,$3,$4) ON CONFLICT(run_id,attempt_id) DO NOTHING")
+            .bind(&attempt.run_id)
             .bind(&attempt.attempt_id)
             .bind(order)
             .bind(&bytes)
             .execute(&mut *tx)
             .await?;
         let stored: Vec<u8> = sqlx::query_scalar(
-            "SELECT writes FROM supertag_v2_workspace_mount_writes WHERE task_id=$1 AND attempt_id=$2",
+            "SELECT writes FROM supertag_v2_workspace_mount_writes WHERE run_id=$1 AND attempt_id=$2",
         )
-        .bind(&attempt.task_id)
+        .bind(&attempt.run_id)
         .bind(&attempt.attempt_id)
         .fetch_one(&mut *tx)
         .await?;
@@ -369,12 +369,12 @@ struct Writes {
 /// Every Attempt's recorded write summaries, oldest first.
 pub(crate) async fn writes_for(
     pool: &sqlx::Pool<Any>,
-    task_id: &str,
+    run_id: &str,
 ) -> Result<Vec<AttemptWorkspaceMountWrites>> {
     let rows = sqlx::query(
-        "SELECT attempt_id,writes FROM supertag_v2_workspace_mount_writes WHERE task_id=$1 ORDER BY recorded_order",
+        "SELECT attempt_id,writes FROM supertag_v2_workspace_mount_writes WHERE run_id=$1 ORDER BY recorded_order",
     )
-    .bind(task_id)
+    .bind(run_id)
     .fetch_all(pool)
     .await?;
     rows.iter()

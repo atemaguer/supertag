@@ -1,7 +1,7 @@
 # SuperTag documentation
 
 SuperTag is open infrastructure for autonomous organizations: you build and run persistent,
-proactive, multiplayer AI actors, and give them jobs, not tasks. A **Tag** is a persistent, proactive, multiplayer AI actor with its
+proactive, multiplayer AI actors, and give them jobs, not runs. A **Tag** is a persistent, proactive, multiplayer AI actor with its
 own identity, responsibilities, permissions, and work history. It exists independently of the
 model or harness executing its work. Talk to it in your terminal, in Slack, or on a GitHub issue.
 It runs work on your coding agents, asks when a decision is yours, and returns a git branch to
@@ -83,7 +83,7 @@ Read these in order when you want the complete mental model:
    performs work under delegated authority.
 2. A [Role](concepts/roles.md) describes a job a Tag holds: its purpose, responsibilities, how it works, and what it may do.
 3. A [Project](guides/projects.md) is a desired outcome with a budget, a deadline, and a
-   status. A Session is one Tag's thread of work, and a [Task](concepts/tasks.md) is one turn of
+   status. A Session is one Tag's thread of work, and a [Run](concepts/runs.md) is one turn of
    it.
 4. A [Team](guides/teams.md) groups Tags and people and may sit under another Team.
 5. A Team's [Workstream](guides/workstreams.md) is its shared record of posts; every member can
@@ -91,7 +91,7 @@ Read these in order when you want the complete mental model:
    messages from other Tags; Tags in one Team message each other without a grant.
 
 A [Context Set](concepts/context-and-permissions.md) selects reusable knowledge that may be added to a
-Task. A [Permission Set](concepts/context-and-permissions.md) selects actions that the Task may
+Run. A [Permission Set](concepts/context-and-permissions.md) selects actions that the Run may
 perform. A [Resource Set](reference/resource-sets.md) caps how much work can run at once or
 how much its Tags can consume from a shared budget.
 
@@ -100,8 +100,8 @@ Once those ideas are clear, learn where the organization and its work run:
 - The [Control Plane](concepts/how-it-works.md) stores the organization, applies policy, and schedules work.
 - A [Worker Host](concepts/workers.md) is a machine or sandbox that provides execution capacity.
   Its **Worklet**, the `supertag worklet` program, connects it to the Control Plane and
-  claims Tasks.
-- A **Worker** runs each Task Attempt: a harness adapter and the agent system it drives, such as
+  claims Runs.
+- A **Worker** runs each Attempt: a harness adapter and the agent system it drives, such as
   Codex, Claude Code, or Cursor. The [execution overview](concepts/workers.md) explains how the
   layers fit together.
 - [Multiplayer](concepts/multiplayer.md) explains how teammates and their Tags work together and share completed work safely.

@@ -55,10 +55,10 @@ impl HarnessMcp for Bridge {
         let mcp = self
             .mcp
             .as_ref()
-            .ok_or_else(|| Status::permission_denied("Task has no admitted MCP tools"))?;
+            .ok_or_else(|| Status::permission_denied("Run has no admitted MCP tools"))?;
         let input = request.into_inner();
-        let task = self.assignment.task.as_ref().expect("validated assignment");
-        let admitted = mcp.authorize(task, &input.server, &input.tool, &input.arguments_json)?;
+        let run = self.assignment.run.as_ref().expect("validated assignment");
+        let admitted = mcp.authorize(run, &input.server, &input.tool, &input.arguments_json)?;
         let (_, cancelled) = self.inputs.authority();
         let initial_deadline = self
             .inputs
@@ -166,7 +166,7 @@ impl Bridge {
         }
         let state = match approval.state() {
             ApprovalState::Pending => {
-                if approval.task_id != self.task_id()
+                if approval.run_id != self.run_id()
                     || approval.attempt_id != self.assignment.attempt_id
                     || reserved.dispatch_id.is_some()
                     || reserved.result_json.is_some()

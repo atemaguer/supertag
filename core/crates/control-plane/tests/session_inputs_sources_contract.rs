@@ -1,6 +1,6 @@
 //! A Session's internal inputs (session-input-queue design, stage 2): a Schedule fire, a work
 //! Session report, an approval decision, a question's answer, and a Project's own turns each
-//! record one input with the Task admitted for it, once per source event, and the Task's own
+//! record one input with the Run admitted for it, once per source event, and the Run's own
 //! claim binds it. An input in a person's conversation acts for that person, so a Schedule turn
 //! still takes in their message while it runs, and it still ends a run of their joined messages.
 mod support;
@@ -33,7 +33,7 @@ struct Input {
     source_key: String,
     requester: String,
     audience: String,
-    task_id: Option<String>,
+    run_id: Option<String>,
 }
 
 impl Fixture {
@@ -41,13 +41,13 @@ impl Fixture {
         self.clock.fetch_add(ms, Ordering::SeqCst);
     }
 
-    /// The input `task_id` was admitted for.
-    async fn own(&self, task_id: &str) -> Input {
+    /// The input `run_id` was admitted for.
+    async fn own(&self, run_id: &str) -> Input {
         let row = sqlx::query(
-            "SELECT kind,source_key,requester,audience,task_id FROM supertag_v2_session_inputs
-             WHERE admitted_task_id=$1 AND conversation_id IS NULL",
+            "SELECT kind,source_key,requester,audience,run_id FROM supertag_v2_session_inputs
+             WHERE admitted_run_id=$1 AND conversation_id IS NULL",
         )
-        .bind(task_id)
+        .bind(run_id)
         .fetch_one(&self.pool)
         .await
         .unwrap();
@@ -56,7 +56,7 @@ impl Fixture {
             source_key: row.get("source_key"),
             requester: row.get("requester"),
             audience: row.get("audience"),
-            task_id: row.get("task_id"),
+            run_id: row.get("run_id"),
         }
     }
 
@@ -70,41 +70,41 @@ impl Fixture {
         keys.iter().filter(|key| key.starts_with(prefix)).count() as i64
     }
 
-    /// Asserts `task_id`'s own input and that it waits for a run.
-    async fn admitted(&self, task_id: &str, kind: i64, key: &str, requester: &str, audience: &str) {
+    /// Asserts `run_id`'s own input and that it waits for a run.
+    async fn admitted(&self, run_id: &str, kind: i64, key: &str, requester: &str, audience: &str) {
         assert_eq!(
-            self.own(task_id).await,
+            self.own(run_id).await,
             Input {
                 kind,
                 source_key: key.into(),
                 requester: requester.into(),
                 audience: audience.into(),
-                task_id: None,
+                run_id: None,
             }
         );
         assert_eq!(self.count(key).await, 1, "{key:?}");
     }
 
-    /// Claims and starts the next Task, which must be `expected`, and checks its claim bound its
+    /// Claims and starts the next Run, which must be `expected`, and checks its claim bound its
     /// own input when it has one.
     async fn run(&self, expected: &str) -> (Assignment, InspectAttemptRequest) {
         let assignment = self
             .store
-            .claim_task(&self.host, &Uuid::new_v4().to_string())
+            .claim_run(&self.host, &Uuid::new_v4().to_string())
             .await
             .unwrap()
-            .expect("a Task to run");
-        assert_eq!(assignment.task.as_ref().unwrap().task_id, expected);
+            .expect("a Run to run");
+        assert_eq!(assignment.run.as_ref().unwrap().run_id, expected);
         let attempt = InspectAttemptRequest {
-            task_id: expected.into(),
+            run_id: expected.into(),
             attempt_id: assignment.attempt_id.clone(),
             lease_token: assignment.lease_token.clone(),
         };
         self.store
-            .start_task(
+            .start_run(
                 &self.host,
-                &StartTaskRequest {
-                    task_id: attempt.task_id.clone(),
+                &StartRunRequest {
+                    run_id: attempt.run_id.clone(),
                     attempt_id: attempt.attempt_id.clone(),
                     lease_token: attempt.lease_token.clone(),
                 },
@@ -114,10 +114,10 @@ impl Fixture {
         (assignment, attempt)
     }
 
-    async fn bound(&self, task_id: &str) {
+    async fn bound(&self, run_id: &str) {
         assert_eq!(
-            self.own(task_id).await.task_id.as_deref(),
-            Some(task_id),
+            self.own(run_id).await.run_id.as_deref(),
+            Some(run_id),
             "its own claim binds the input"
         );
     }
@@ -133,10 +133,10 @@ impl Fixture {
         waiting_approval_ids: Vec<String>,
     ) {
         self.store
-            .finish_task(
+            .finish_run(
                 &self.host,
-                &FinishTaskRequest {
-                    task_id: attempt.task_id.clone(),
+                &FinishRunRequest {
+                    run_id: attempt.run_id.clone(),
                     attempt_id: attempt.attempt_id.clone(),
                     lease_token: attempt.lease_token.clone(),
                     result: "Handled".into(),
@@ -150,25 +150,25 @@ impl Fixture {
             .unwrap();
     }
 
-    /// Runs and finishes every queued Task.
+    /// Runs and finishes every queued Run.
     async fn drain(&self) {
         while let Some(assignment) = self
             .store
-            .claim_task(&self.host, &Uuid::new_v4().to_string())
+            .claim_run(&self.host, &Uuid::new_v4().to_string())
             .await
             .unwrap()
         {
-            let task_id = assignment.task.as_ref().unwrap().task_id.clone();
+            let run_id = assignment.run.as_ref().unwrap().run_id.clone();
             let attempt = InspectAttemptRequest {
-                task_id: task_id.clone(),
+                run_id: run_id.clone(),
                 attempt_id: assignment.attempt_id.clone(),
                 lease_token: assignment.lease_token.clone(),
             };
             self.store
-                .start_task(
+                .start_run(
                     &self.host,
-                    &StartTaskRequest {
-                        task_id,
+                    &StartRunRequest {
+                        run_id,
                         attempt_id: attempt.attempt_id.clone(),
                         lease_token: attempt.lease_token.clone(),
                     },
@@ -275,8 +275,8 @@ async fn contract(url: &str) {
 /// A Schedule fire in Alice's conversation acts for her: it ends a run of her joined messages,
 /// and her message folds into it while it runs.
 async fn schedule_in_a_conversation(f: &Fixture) {
-    let hello = f.say("lead", "hello", "Hello").await.task.unwrap();
-    let (_, first) = f.run(&hello.task_id).await;
+    let hello = f.say("lead", "hello", "Hello").await.run.unwrap();
+    let (_, first) = f.run(&hello.run_id).await;
     f.finish(&first, ProjectSignal::Progress).await;
     let schedule = f
         .store
@@ -295,11 +295,7 @@ async fn schedule_in_a_conversation(f: &Fixture) {
         .await
         .unwrap();
     let due = schedule.at_ms.unwrap();
-    let before = f
-        .say("lead", "before", "First question")
-        .await
-        .task
-        .unwrap();
+    let before = f.say("lead", "before", "First question").await.run.unwrap();
     f.advance(10 * MINUTE);
     assert_eq!(f.store.sweep_schedules().await.unwrap(), 1);
     // The fire's replay records nothing more.
@@ -309,18 +305,14 @@ async fn schedule_in_a_conversation(f: &Fixture) {
         .get_schedule(ALICE, &schedule.schedule_id)
         .await
         .unwrap()
-        .last_task_id
+        .last_run_id
         .unwrap();
     let key = format!("schedule\n{}\n{due}", schedule.schedule_id);
     f.admitted(&fired, 5, &key, ALICE, ALICE).await;
-    let after = f
-        .say("lead", "after", "Second question")
-        .await
-        .task
-        .unwrap();
+    let after = f.say("lead", "after", "Second question").await.run.unwrap();
 
     // The fire ends the run: Alice's first question joins nothing, and the fire joins nothing.
-    let (assignment, attempt) = f.run(&before.task_id).await;
+    let (assignment, attempt) = f.run(&before.run_id).await;
     assert!(assignment.joined.is_empty(), "{:?}", assignment.joined);
     f.finish(&attempt, ProjectSignal::Progress).await;
     let (assignment, attempt) = f.run(&fired).await;
@@ -332,21 +324,21 @@ async fn schedule_in_a_conversation(f: &Fixture) {
         during
             .live_input
             .as_ref()
-            .map(|input| input.task_id.as_str()),
+            .map(|input| input.run_id.as_str()),
         Some(fired.as_str())
     );
     f.finish(&attempt, ProjectSignal::Progress).await;
-    assert_ne!(after.task_id, fired);
+    assert_ne!(after.run_id, fired);
     f.drain().await;
 }
 
 /// A Tag's Schedule outside a conversation acts for the Schedule.
 async fn schedule_outside_a_conversation(f: &Fixture) {
-    let task = f
+    let run = f
         .store
-        .submit_task(
+        .submit_run(
             ALICE,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 tag_id: "lead".into(),
                 session_id: "ops".into(),
                 operation_id: "ops".into(),
@@ -356,7 +348,7 @@ async fn schedule_outside_a_conversation(f: &Fixture) {
         )
         .await
         .unwrap();
-    let (_, turn) = f.run(&task.task_id).await;
+    let (_, turn) = f.run(&run.run_id).await;
     let schedule = f
         .store
         .create_attempt_schedule(
@@ -381,27 +373,27 @@ async fn schedule_outside_a_conversation(f: &Fixture) {
         .get_schedule(ALICE, &schedule.schedule_id)
         .await
         .unwrap();
-    let task_id = fired.last_task_id.unwrap();
+    let run_id = fired.last_run_id.unwrap();
     let key = format!(
         "schedule\n{}\n{}",
         schedule.schedule_id,
         schedule.at_ms.unwrap()
     );
     f.admitted(
-        &task_id,
+        &run_id,
         5,
         &key,
         &format!("schedule:{}", schedule.schedule_id),
         "",
     )
     .await;
-    let (_, attempt) = f.run(&task_id).await;
-    f.bound(&task_id).await;
+    let (_, attempt) = f.run(&run_id).await;
+    f.bound(&run_id).await;
     f.finish(&attempt, ProjectSignal::Progress).await;
     f.drain().await;
 }
 
-/// A Project's starting Task, its idle notice, and review feedback act for its creator.
+/// A Project's starting Run, its idle notice, and review feedback act for its creator.
 async fn project_turns(f: &Fixture) {
     let request = CreateProjectRequest {
         project_id: "ship".into(),
@@ -415,14 +407,14 @@ async fn project_turns(f: &Fixture) {
         f.store.create_project(ALICE, &request).await.unwrap(),
         project
     );
-    let home = project.starting_task_id.clone();
+    let home = project.starting_run_id.clone();
     f.admitted(&home, 1, "project-home\nship", ALICE, "").await;
     let (_, attempt) = f.run(&home).await;
     f.bound(&home).await;
     f.finish(&attempt, ProjectSignal::Progress).await;
 
     let idle: String = sqlx::query_scalar(
-        "SELECT task_id FROM supertag_v2_project_notices WHERE project_id='ship'",
+        "SELECT run_id FROM supertag_v2_project_notices WHERE project_id='ship'",
     )
     .fetch_one(&f.pool)
     .await
@@ -445,7 +437,7 @@ async fn project_turns(f: &Fixture) {
         reviewed
     );
     let feedback: String = sqlx::query_scalar(
-        "SELECT task_id FROM supertag_v2_project_notices WHERE project_id='ship'
+        "SELECT run_id FROM supertag_v2_project_notices WHERE project_id='ship'
          AND substr(notice_key,1,7)='review:'",
     )
     .fetch_one(&f.pool)
@@ -453,7 +445,7 @@ async fn project_turns(f: &Fixture) {
     .unwrap();
     let own = f.own(&feedback).await;
     assert_eq!(
-        (own.kind, own.requester.as_str(), own.task_id),
+        (own.kind, own.requester.as_str(), own.run_id),
         (7, ALICE, None)
     );
     assert!(own.source_key.starts_with("project\nship\nreview:"));
@@ -480,7 +472,7 @@ async fn question_answer(f: &Fixture) {
         )
         .await
         .unwrap();
-    let (_, attempt) = f.run(&project.starting_task_id).await;
+    let (_, attempt) = f.run(&project.starting_run_id).await;
     f.store
         .ask_question(
             &AttemptAccess::new(&f.host, &attempt),
@@ -493,34 +485,24 @@ async fn question_answer(f: &Fixture) {
         .unwrap();
     f.finish(&attempt, ProjectSignal::Progress).await;
     let answer = AnswerQuestionRequest {
-        task_id: attempt.task_id.clone(),
+        run_id: attempt.run_id.clone(),
         operation_id: "answer".into(),
         text: "The safe one".into(),
     };
-    let task = f.store.answer_question(ALICE, &answer).await.unwrap();
-    assert_eq!(f.store.answer_question(ALICE, &answer).await.unwrap(), task);
-    f.admitted(
-        &task.task_id,
-        7,
-        "answer\noperator:alice\nanswer",
-        ALICE,
-        "",
-    )
-    .await;
-    let (_, attempt) = f.run(&task.task_id).await;
-    f.bound(&task.task_id).await;
+    let run = f.store.answer_question(ALICE, &answer).await.unwrap();
+    assert_eq!(f.store.answer_question(ALICE, &answer).await.unwrap(), run);
+    f.admitted(&run.run_id, 7, "answer\noperator:alice\nanswer", ALICE, "")
+        .await;
+    let (_, attempt) = f.run(&run.run_id).await;
+    f.bound(&run.run_id).await;
     f.finish(&attempt, ProjectSignal::Progress).await;
     cancel(f, "ask").await;
 }
 
 /// An approval decision in Alice's conversation acts for her, once although decided twice.
 async fn approval_decision(f: &Fixture) {
-    let waiting = f
-        .say("gate", "update", "Post an update")
-        .await
-        .task
-        .unwrap();
-    let (_, attempt) = f.run(&waiting.task_id).await;
+    let waiting = f.say("gate", "update", "Post an update").await.run.unwrap();
+    let (_, attempt) = f.run(&waiting.run_id).await;
     let approval = f
         .store
         .post_attempt_workstream(
@@ -555,11 +537,11 @@ async fn approval_decision(f: &Fixture) {
         decided
     );
     f.store.sweep_approvals().await.unwrap();
-    let continuation = decided.continuation_task_id.unwrap();
+    let continuation = decided.continuation_run_id.unwrap();
     f.admitted(
         &continuation,
         7,
-        &format!("approval\n{}", waiting.task_id),
+        &format!("approval\n{}", waiting.run_id),
         ALICE,
         ALICE,
     )
@@ -575,9 +557,9 @@ async fn work_session_report(f: &Fixture) {
     let parent = f
         .say("parent", "delegate", "Inspect this")
         .await
-        .task
+        .run
         .unwrap();
-    let (_, parent_attempt) = f.run(&parent.task_id).await;
+    let (_, parent_attempt) = f.run(&parent.run_id).await;
     let work = f
         .store
         .start_work_session(
@@ -592,21 +574,21 @@ async fn work_session_report(f: &Fixture) {
         .await
         .unwrap();
     f.finish(&parent_attempt, ProjectSignal::Progress).await;
-    let (_, child) = f.run(&work.latest_task_id).await;
+    let (_, child) = f.run(&work.latest_run_id).await;
     f.finish(&child, ProjectSignal::Progress).await;
     // A replayed finish settles nothing more.
     f.finish(&child, ProjectSignal::Progress).await;
     let report: String = sqlx::query_scalar(
-        "SELECT report_task_id FROM supertag_v2_work_session_reports WHERE child_task_id=$1",
+        "SELECT report_run_id FROM supertag_v2_work_session_reports WHERE child_run_id=$1",
     )
-    .bind(&work.latest_task_id)
+    .bind(&work.latest_run_id)
     .fetch_one(&f.pool)
     .await
     .unwrap();
     f.admitted(
         &report,
         6,
-        &format!("report\n{}", work.latest_task_id),
+        &format!("report\n{}", work.latest_run_id),
         ALICE,
         ALICE,
     )

@@ -1,16 +1,16 @@
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import type { TaskProgress } from "@supertag/worker-sdk";
+import type { RunProgress } from "@supertag/worker-sdk";
 
 /**
- * Task progress from Claude Code's own messages, shared by the TypeScript Worker and the Rust
+ * Run progress from Claude Code's own messages, shared by the TypeScript Worker and the Rust
  * harness bridge: background task lifecycle as a bounded checklist, and API retries.
  */
-export type ClaudeProgressItem = NonNullable<TaskProgress["items"]>[number];
+export type ClaudeProgressItem = NonNullable<RunProgress["items"]>[number];
 
-export function claudeTaskProgress(
+export function claudeRunProgress(
   message: SDKMessage,
   items: Map<string, ClaudeProgressItem>,
-): TaskProgress | undefined {
+): RunProgress | undefined {
   if (message.type !== "system" || !("subtype" in message)) return undefined;
   if (message.subtype === "task_started") {
     if (message.skip_transcript === true) return undefined;
@@ -73,10 +73,10 @@ function boundedClaudeProgressText(value: string): string {
 /**
  * The Claude Code CLI owns retries of retryable API errors (overloaded, 5xx, connection) inside one
  * request, before that request produces output, and reports each as an `api_retry` system message.
- * SuperTag records each one as Task progress instead of replaying the whole query, which could repeat
+ * SuperTag records each one as Run progress instead of replaying the whole query, which could repeat
  * tool calls. The CLI decides which errors are retryable; rate and usage limits end the turn.
  */
-export function claudeApiRetryProgress(message: SDKMessage): TaskProgress | undefined {
+export function claudeApiRetryProgress(message: SDKMessage): RunProgress | undefined {
   if (message.type !== "system" || !("subtype" in message) || message.subtype !== "api_retry")
     return undefined;
   const status = message.error_status === null ? "" : `, HTTP ${message.error_status}`;

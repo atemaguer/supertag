@@ -191,10 +191,10 @@ async fn delivered_commit_review_survives_restart_and_notifies_owner_once(
         session,
     ]))
     .await?;
-    let child_id = field(&work["work_sessions"][0], "latest_task_id")?;
+    let child_id = field(&work["work_sessions"][0], "latest_run_id")?;
     success(credentials.worker(&public, &root.join("child"), Some(&source))).await?;
-    let child = json(cli(&["get", "task", child_id])).await?;
-    assert_eq!(child["state"], "TASK_STATE_SUCCEEDED");
+    let child = json(cli(&["get", "run", child_id])).await?;
+    assert_eq!(child["state"], "RUN_STATE_SUCCEEDED");
     let commit = field(&child["workspace_delivery"], "head_commit")?;
     assert_ne!(commit, base);
 
@@ -212,7 +212,7 @@ async fn delivered_commit_review_survives_restart_and_notifies_owner_once(
     timeout(WAIT, async {
         loop {
             let waiting: i64 = sqlx::query_scalar(
-                "SELECT COUNT(*) FROM supertag_v2_tasks WHERE tag_id='owner' AND session_id='inbox:owner'",
+                "SELECT COUNT(*) FROM supertag_v2_runs WHERE tag_id='owner' AND session_id='inbox:owner'",
             )
             .fetch_one(&mut db)
             .await?;
@@ -237,7 +237,7 @@ async fn delivered_commit_review_survives_restart_and_notifies_owner_once(
         .context("pending review list")?;
     assert_eq!(pending.len(), 1);
     let request_id = field(&pending[0], "request_id")?;
-    assert_eq!(pending[0]["source_task_id"], child_id);
+    assert_eq!(pending[0]["source_run_id"], child_id);
     assert_eq!(pending[0]["commit"], commit);
     assert_eq!(pending[0]["reviewer_tag_id"], "reviewer");
     assert!(pending[0]["verdict"].is_null());
@@ -249,7 +249,7 @@ async fn delivered_commit_review_survives_restart_and_notifies_owner_once(
     timeout(WAIT, async {
         loop {
             let waiting: i64 = sqlx::query_scalar(
-                "SELECT COUNT(*) FROM supertag_v2_tasks WHERE tag_id='reviewer' AND session_id='inbox:reviewer'",
+                "SELECT COUNT(*) FROM supertag_v2_runs WHERE tag_id='reviewer' AND session_id='inbox:reviewer'",
             )
             .fetch_one(&mut db)
             .await?;
@@ -284,7 +284,7 @@ async fn delivered_commit_review_survives_restart_and_notifies_owner_once(
     let notices: Vec<String> = timeout(WAIT, async {
         loop {
             let ids: Vec<String> = sqlx::query_scalar(
-                "SELECT task_id FROM supertag_v2_project_notices WHERE project_id='release' AND notice_key LIKE 'review:%'",
+                "SELECT run_id FROM supertag_v2_project_notices WHERE project_id='release' AND notice_key LIKE 'review:%'",
             )
             .fetch_all(&mut db)
             .await?;
@@ -304,8 +304,8 @@ async fn delivered_commit_review_survives_restart_and_notifies_owner_once(
         &format!("--observe-commit-review={request_id}"),
     ))
     .await?;
-    let notice = json(cli(&["get", "task", &notices[0]])).await?;
-    assert_eq!(notice["state"], "TASK_STATE_SUCCEEDED");
+    let notice = json(cli(&["get", "run", &notices[0]])).await?;
+    assert_eq!(notice["state"], "RUN_STATE_SUCCEEDED");
     assert_eq!(notice["tag_id"], "owner");
     assert_eq!(notice["session_id"], session);
     let project = json(cli(&["get", "project", "release"])).await?;
@@ -414,7 +414,7 @@ async fn exercise(database: &str, directory: &Path) -> Result<()> {
     let submit = |prompt| {
         credentials.operator(
             &[
-                "task",
+                "run",
                 "submit",
                 "--tag",
                 "builder",
@@ -425,20 +425,20 @@ async fn exercise(database: &str, directory: &Path) -> Result<()> {
             &public,
         )
     };
-    let get = |task| credentials.operator(&["get", "task", task], &public);
+    let get = |run| credentials.operator(&["get", "run", run], &public);
     let first = json(submit("first")).await?;
     assert_eq!(first["workspace"]["base_commit"], base);
-    let first_id = field(&first, "task_id")?;
+    let first_id = field(&first, "run_id")?;
 
     // A valid host credential alone does not make a machine eligible for this repository.
     success(credentials.worker(&public, &directory.join("unmapped-host"), None)).await?;
     let queued = json(get(first_id)).await?;
-    assert_eq!(queued["state"], "TASK_STATE_QUEUED");
+    assert_eq!(queued["state"], "RUN_STATE_QUEUED");
     assert!(queued["attempt_id"].is_null());
 
     success(credentials.worker(&public, &directory.join("first-host"), Some(&source))).await?;
     let first = json(get(first_id)).await?;
-    assert_eq!(first["state"], "TASK_STATE_SUCCEEDED", "{first}");
+    assert_eq!(first["state"], "RUN_STATE_SUCCEEDED", "{first}");
     assert_eq!(first["result"], "first\nWorkspace before:\nbase\n");
     let delivery = &first["workspace_delivery"];
     assert_eq!(delivery["workspace_id"], "project");
@@ -457,7 +457,7 @@ async fn exercise(database: &str, directory: &Path) -> Result<()> {
     let (restarted, restored_public) = service(plane_command(Some(listen))).await?;
     plane = restarted;
     assert_eq!(restored_public, public);
-    // The Control Plane stores no delivery: the Worker Host that ran the Task holds its patch and
+    // The Control Plane stores no delivery: the Worker Host that ran the Run holds its patch and
     // bundle.
     ensure!(
         !artifact_store.exists() || std::fs::read_dir(&artifact_store)?.next().is_none(),
@@ -480,7 +480,7 @@ async fn exercise(database: &str, directory: &Path) -> Result<()> {
     }
 
     // Verify the exported commit independently in a clone holding only the base: the bundle
-    // carries what the Task added to its start commit, the base.
+    // carries what the Run added to its start commit, the base.
     let review = directory.join("review");
     git(
         directory,
@@ -535,17 +535,17 @@ async fn exercise(database: &str, directory: &Path) -> Result<()> {
     );
 
     let second = json(submit("second")).await?;
-    let second_id = field(&second, "task_id")?;
+    let second_id = field(&second, "run_id")?;
     success(credentials.worker(&public, &directory.join("fresh-second-host"), Some(&source)))
         .await?;
     let second = json(get(second_id)).await?;
-    assert_eq!(second["state"], "TASK_STATE_SUCCEEDED", "{second}");
+    assert_eq!(second["state"], "RUN_STATE_SUCCEEDED", "{second}");
     assert_eq!(second["workspace_delivery"]["start_commit"], first_head);
     assert_eq!(second["result"], "second\nWorkspace before:\nbase\nfirst\n");
     let second_head = field(&second["workspace_delivery"], "head_commit")?.to_owned();
 
     let cancelled = json(submit("cancelled-edit")).await?;
-    let cancelled_id = field(&cancelled, "task_id")?;
+    let cancelled_id = field(&cancelled, "run_id")?;
     let mut worker = credentials.worker(&public, &directory.join("cancelled-host"), Some(&source));
     worker
         .arg("--adapter-arg=--wait-for-cancel")
@@ -554,7 +554,7 @@ async fn exercise(database: &str, directory: &Path) -> Result<()> {
     let deadline = Instant::now() + WAIT;
     loop {
         let events =
-            success(credentials.operator(&["task", "events", cancelled_id], &public)).await?;
+            success(credentials.operator(&["run", "events", cancelled_id], &public)).await?;
         if String::from_utf8_lossy(&events.stdout).contains("workspace edited") {
             break;
         }
@@ -573,8 +573,8 @@ async fn exercise(database: &str, directory: &Path) -> Result<()> {
         std::fs::read_to_string(cancelled_checkout.join("workspace.txt"))?
             .contains("cancelled-edit")
     );
-    let cancelled = json(credentials.operator(&["task", "cancel", cancelled_id], &public)).await?;
-    assert_eq!(cancelled["state"], "TASK_STATE_CANCELLED");
+    let cancelled = json(credentials.operator(&["run", "cancel", cancelled_id], &public)).await?;
+    assert_eq!(cancelled["state"], "RUN_STATE_CANCELLED");
     ensure!(
         timeout(WAIT, worker.wait()).await??.success(),
         "cancelled host did not settle cleanup"
@@ -590,11 +590,11 @@ async fn exercise(database: &str, directory: &Path) -> Result<()> {
         "terminal cleanup journal was not cleared"
     );
     let third = json(submit("third")).await?;
-    let third_id = field(&third, "task_id")?;
+    let third_id = field(&third, "run_id")?;
     success(credentials.worker(&public, &directory.join("fresh-third-host"), Some(&source)))
         .await?;
     let third = json(get(third_id)).await?;
-    assert_eq!(third["state"], "TASK_STATE_SUCCEEDED", "{third}");
+    assert_eq!(third["state"], "RUN_STATE_SUCCEEDED", "{third}");
     assert_eq!(third["workspace_delivery"]["start_commit"], second_head);
     assert_eq!(
         third["result"],
@@ -666,9 +666,9 @@ async fn artifact_inputs_survive_control_plane_restart_and_do_not_enter_workspac
     ))
     .await?;
     for prompt in ["produce", "consume"] {
-        let task = json(credentials.operator(
+        let run = json(credentials.operator(
             &[
-                "task",
+                "run",
                 "submit",
                 "--tag",
                 "builder",
@@ -687,8 +687,8 @@ async fn artifact_inputs_survive_control_plane_restart_and_do_not_enter_workspac
         ))
         .await?;
         let result =
-            json(credentials.operator(&["get", "task", field(&task, "task_id")?], &public)).await?;
-        assert_eq!(result["state"], "TASK_STATE_SUCCEEDED", "{result}");
+            json(credentials.operator(&["get", "run", field(&run, "run_id")?], &public)).await?;
+        assert_eq!(result["state"], "RUN_STATE_SUCCEEDED", "{result}");
         if prompt == "produce" {
             let produced = field(&result, "result")?
                 .strip_prefix("artifact:")
@@ -737,7 +737,7 @@ async fn artifact_inputs_survive_control_plane_restart_and_do_not_enter_workspac
     );
     let cancelled = json(credentials.operator(
         &[
-            "task",
+            "run",
             "submit",
             "--tag",
             "builder",
@@ -748,7 +748,7 @@ async fn artifact_inputs_survive_control_plane_restart_and_do_not_enter_workspac
         &public,
     ))
     .await?;
-    let cancelled_id = field(&cancelled, "task_id")?;
+    let cancelled_id = field(&cancelled, "run_id")?;
     let cancel_state = root.join("host-cancel");
     let mut worker = credentials.worker_with_mode(
         &public,
@@ -763,7 +763,7 @@ async fn artifact_inputs_survive_control_plane_restart_and_do_not_enter_workspac
     let deadline = Instant::now() + WAIT;
     loop {
         let events =
-            success(credentials.operator(&["task", "events", cancelled_id], &public)).await?;
+            success(credentials.operator(&["run", "events", cancelled_id], &public)).await?;
         if String::from_utf8_lossy(&events.stdout).contains("artifact attached") {
             break;
         }
@@ -777,14 +777,14 @@ async fn artifact_inputs_survive_control_plane_restart_and_do_not_enter_workspac
         serde_json::from_slice(&std::fs::read(cancel_state.join("slots/0/attempt.json"))?)?;
     let checkout = std::path::PathBuf::from(field(&executing["prepared"]["checkout"], "path")?);
     assert!(checkout.join("inputs").exists());
-    json(credentials.operator(&["task", "cancel", cancelled_id], &public)).await?;
+    json(credentials.operator(&["run", "cancel", cancelled_id], &public)).await?;
     ensure!(
         timeout(WAIT, worker.wait()).await??.success(),
         "cancelled artifact consumer did not settle"
     );
     assert!(!checkout.exists() && !cancel_state.join("slots/0/artifact-inputs").exists());
-    let cancelled = json(credentials.operator(&["get", "task", cancelled_id], &public)).await?;
-    assert_eq!(cancelled["state"], "TASK_STATE_CANCELLED");
+    let cancelled = json(credentials.operator(&["get", "run", cancelled_id], &public)).await?;
+    assert_eq!(cancelled["state"], "RUN_STATE_CANCELLED");
     assert!(cancelled["workspace_delivery"].is_null());
     assert!(!source.join("evidence.txt").exists() && !source.join("inputs").exists());
     plane.kill().await?;

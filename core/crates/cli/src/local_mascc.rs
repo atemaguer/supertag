@@ -11,7 +11,7 @@
 //!   it. mascc's own text never leaves mascc: it tells the Tag itself when the turn runs.
 //!
 //! Everything here is best effort. A mascc that fails, hangs, or prints something else is one log
-//! line per distinct reason, and changes no Task, no merge, and no later pass.
+//! line per distinct reason, and changes no Run, no merge, and no later pass.
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},

@@ -13,8 +13,8 @@ import {
   HarnessMcpApprovalState,
   type harnessClient,
   PolicyPermissionTarget,
+  type Run,
   redact,
-  type Task,
 } from "@supertag/worker-sdk/internal/rust-harness";
 
 const MAX_TOOLS = 128;
@@ -24,9 +24,9 @@ function denied(message: string) {
   return { isError: true, content: [{ type: "text" as const, text: message }] };
 }
 
-export async function taskMcpTools(
+export async function runMcpTools(
   bridge: ReturnType<typeof harnessClient>,
-  task: Task,
+  run: Run,
   signal: AbortSignal,
   active: () => boolean,
   secrets: readonly string[],
@@ -41,7 +41,7 @@ export async function taskMcpTools(
     return [...pending].sort();
   };
   if (
-    !task.policySnapshot?.permissionSets.some(({ permissions }) =>
+    !run.policySnapshot?.permissionSets.some(({ permissions }) =>
       permissions.some(({ target }) => target === PolicyPermissionTarget.MCP),
     )
   )
@@ -132,8 +132,8 @@ export async function taskMcpTools(
               ? error.rawMessage
               : undefined;
           // Only exact fixed refusals originating at the private Worker Host cross this boundary.
-          if (message === "MCP tool or resource is outside accepted Task permissions")
-            return denied("MCP tool or resource is outside accepted Task permissions.");
+          if (message === "MCP tool or resource is outside accepted Run permissions")
+            return denied("MCP tool or resource is outside accepted Run permissions.");
           return denied("MCP call could not be confirmed. Do not repeat it automatically.");
         }
       })();

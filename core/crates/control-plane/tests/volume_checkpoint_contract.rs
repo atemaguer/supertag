@@ -14,7 +14,7 @@ const OP: &str = "operator:volume-checkpoints";
 /// Sends the keeper Tag a message in the operator's conversation and runs it on `host`, which
 /// maps the vault Volume.
 async fn turn(store: &Store, host: &HostAuthority, text: &str) -> InspectAttemptRequest {
-    let task = store
+    let run = store
         .send_message(
             OP,
             &SendMessageRequest {
@@ -26,12 +26,12 @@ async fn turn(store: &Store, host: &HostAuthority, text: &str) -> InspectAttempt
         )
         .await
         .unwrap()
-        .task
+        .run
         .unwrap();
     let assignment = store
-        .claim_task_waiting(
+        .claim_run_waiting(
             host,
-            &ClaimTaskRequest {
+            &ClaimRunRequest {
                 operation_id: Uuid::new_v4().to_string(),
                 harness_kind: HarnessKind::Codex.into(),
                 execution_profile: Some(HarnessExecutionProfile {
@@ -48,17 +48,17 @@ async fn turn(store: &Store, host: &HostAuthority, text: &str) -> InspectAttempt
         .await
         .unwrap()
         .expect("a host that maps the Volume takes the turn at once");
-    assert_eq!(assignment.task.as_ref().unwrap().task_id, task.task_id);
+    assert_eq!(assignment.run.as_ref().unwrap().run_id, run.run_id);
     let attempt = InspectAttemptRequest {
-        task_id: task.task_id,
+        run_id: run.run_id,
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     };
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -99,10 +99,10 @@ async fn finish(
         store.commit_checkpoint(host, &request).await.unwrap();
     }
     store
-        .finish_task(
+        .finish_run(
             host,
-            &FinishTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &FinishRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
                 result: "Done".into(),
@@ -175,13 +175,13 @@ async fn exercise(url: &str) {
         .await
         .unwrap();
     assert_eq!(read.blob.as_ref().unwrap().sha256, checkpoint.sha256);
-    let task = store.get_task(&second.task_id).await.unwrap();
+    let run = store.get_run(&second.run_id).await.unwrap();
     assert_eq!(
         read.key,
         format!(
             "tags/{:x}/sessions/{:x}/checkpoint/{}.bin",
             sha2::Sha256::digest("keeper"),
-            sha2::Sha256::digest(task.session_id.as_bytes()),
+            sha2::Sha256::digest(run.session_id.as_bytes()),
             checkpoint.sha256
         )
     );

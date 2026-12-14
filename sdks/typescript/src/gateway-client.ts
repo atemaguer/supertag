@@ -33,7 +33,7 @@ import {
   Operator,
   OperatorEvents,
   Projects,
-  TaskFiles,
+  RunFiles,
   Teams,
   WorkSessions,
 } from "../../../harnesses/sdk/src/rust-harness/gen/supertag/runtime/v2/runtime_pb.js";
@@ -84,12 +84,12 @@ const PROTOCOL_HEADER = "x-supertag-protocol";
  * The SuperTag protocol version this client speaks, `MAJOR.MINOR.PATCH`. Before 1.0.0, 0.MINOR
  * is the unit of compatibility; from 1.0.0, MAJOR is.
  */
-const PROTOCOL = "0.2.1";
+const PROTOCOL = "0.3.0";
 /**
  * The legacy major of this version's compatibility unit, which Gateways before protocol versions
  * read. It changes only when the unit does.
  */
-const LEGACY_PROTOCOL_MAJOR = 9;
+const LEGACY_PROTOCOL_MAJOR = 10;
 /** The legacy minor this client sends, frozen at the last legacy minor. */
 const LEGACY_PROTOCOL_MINOR = 8;
 const legacyProtocolVersions: readonly number[] = Object.freeze([LEGACY_PROTOCOL_MAJOR]);
@@ -798,7 +798,7 @@ export function createGatewayClient(options: GatewayClientOptions) {
     memories: createClient(Memories, transport),
     networkLogs: createClient(NetworkLogs, transport),
     schedules: createClient(Schedules, transport),
-    taskFiles: createClient(TaskFiles, transport),
+    runFiles: createClient(RunFiles, transport),
     spend: createClient(Spend, transport),
     metrics: createClient(Metrics, transport),
     triggers: createClient(Triggers, transport),

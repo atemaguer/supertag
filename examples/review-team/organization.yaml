@@ -52,7 +52,7 @@ spec:
     Accept work only on evidence: passing checks, new tests for new behavior, and no open high or
     medium findings. Then send the operator an owner report naming the commit to merge. Never
     change the repository's git configuration (.git/config, .git/info, hooks): SuperTag refuses to
-    run Tasks in a repository whose git configuration changed.
+    run Runs in a repository whose git configuration changed.
   permissionSets: [local-tools]
   execution: { harness: claude-code, models: [claude-opus-5-5], efforts: [low, medium, high] }
 ---

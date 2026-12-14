@@ -94,17 +94,17 @@ def test_session_state_python_names_use_shared_wire_contract() -> None:
 
 
 def test_session_persistence_credentials_roundtrip_without_coordination() -> None:
-    from supertag.models import TaskAttemptSpec, wire
+    from supertag.models import AttemptSpec, wire
 
-    from .helpers import task_attempt
+    from .helpers import attempt_spec
 
-    attempt = task_attempt()
+    attempt = attempt_spec()
     persistence = {"controlPlaneUrl": "https://control-plane.example", "token": "session-only"}
     attempt["session"]["persistence"] = persistence
-    restored = wire(TaskAttemptSpec.from_wire(attempt))
+    restored = wire(AttemptSpec.from_wire(attempt))
     assert restored["session"]["persistence"] == persistence
     assert "coordination" not in restored
     for invalid in (None, {}, {**persistence, "token": ""}, {**persistence, "extra": True}):
         attempt["session"]["persistence"] = invalid
         with pytest.raises(ValueError):
-            TaskAttemptSpec.from_wire(attempt)
+            AttemptSpec.from_wire(attempt)

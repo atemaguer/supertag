@@ -16,7 +16,7 @@ async fn exercise(url: &str) {
         .put_tag("release", "Record evidence", vec!["files:read".into()])
         .await
         .unwrap();
-    let task = store
+    let run = store
         .send_message(
             PRODUCER,
             &SendMessageRequest {
@@ -28,23 +28,23 @@ async fn exercise(url: &str) {
         )
         .await
         .unwrap()
-        .task
+        .run
         .unwrap();
     let host = support::register_host(&store, "producer").await;
     support::hold_artifacts(&store, &host).await;
     let intruder = support::register_host(&store, "intruder").await;
     support::hold_artifacts(&store, &intruder).await;
-    let assignment = store.claim_task(&host, "claim").await.unwrap().unwrap();
+    let assignment = store.claim_run(&host, "claim").await.unwrap().unwrap();
     let attempt = InspectAttemptRequest {
-        task_id: task.task_id.clone(),
+        run_id: run.run_id.clone(),
         attempt_id: assignment.attempt_id.clone(),
         lease_token: assignment.lease_token,
     };
     store
-        .start_task(
+        .start_run(
             &host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -52,7 +52,7 @@ async fn exercise(url: &str) {
         .await
         .unwrap();
     let capture = CommitArtifactCaptureRequest {
-        declared_task_output: false,
+        declared_run_output: false,
         operation_id: "capture".into(),
         description: Some(ArtifactDescription {
             title: "Release evidence".into(),
@@ -60,7 +60,7 @@ async fn exercise(url: &str) {
             summary: None,
         }),
         native_session_id: Some("native-release-1".into()),
-        managed_task_output: false,
+        managed_run_output: false,
         files: vec![ArtifactFile {
             git_output: None,
             path: "evidence.txt".into(),
@@ -90,7 +90,7 @@ async fn exercise(url: &str) {
         Err(StoreError::PermissionDenied)
     ));
     let mut managed = capture.clone();
-    managed.managed_task_output = true;
+    managed.managed_run_output = true;
     assert!(matches!(
         store
             .reserve_artifact_capture(
@@ -122,9 +122,9 @@ async fn exercise(url: &str) {
     assert_eq!(two.unwrap(), reservation);
     let summary = reservation.summary.as_ref().unwrap();
     let producer = summary.producer.as_ref().unwrap();
-    assert_eq!(producer.task_id, task.task_id);
-    assert_eq!(producer.tag_id, task.tag_id);
-    assert_eq!(producer.session_id, task.session_id);
+    assert_eq!(producer.run_id, run.run_id);
+    assert_eq!(producer.tag_id, run.tag_id);
+    assert_eq!(producer.session_id, run.session_id);
     assert_eq!(producer.attempt_id, assignment.attempt_id);
     assert_eq!(producer.native_session_id, capture.native_session_id);
     assert!(matches!(
@@ -134,7 +134,7 @@ async fn exercise(url: &str) {
         Err(StoreError::NotFound(_))
     ));
     let list = ListCapturedArtifactsRequest {
-        task_id: task.task_id.clone(),
+        run_id: run.run_id.clone(),
         limit: 1,
         before_order: 0,
     };
@@ -186,7 +186,7 @@ async fn exercise(url: &str) {
             .await,
         Err(StoreError::Conflict(_))
     ));
-    store.cancel_task(&task.task_id).await.unwrap();
+    store.cancel_run(&run.run_id).await.unwrap();
     assert_eq!(
         store
             .commit_artifact_capture(
@@ -233,14 +233,14 @@ async fn exercise(url: &str) {
         )
         .await
         .unwrap();
-    let result = submitted.messages[0].task.as_ref().unwrap();
+    let result = submitted.messages[0].run.as_ref().unwrap();
     assert_eq!(result.artifacts.len(), 1);
     assert_eq!(result.artifacts[0].paths, ["deliverable.txt"]);
     reopened.close().await;
 }
 
 async fn submission(store: &Store, host: &supertag_control_plane::HostAuthority, other_id: &str) {
-    let task = store
+    let run = store
         .send_message(
             SUBMITTER,
             &SendMessageRequest {
@@ -252,23 +252,23 @@ async fn submission(store: &Store, host: &supertag_control_plane::HostAuthority,
         )
         .await
         .unwrap()
-        .task
+        .run
         .unwrap();
     let assignment = store
-        .claim_task(host, "submit-claim")
+        .claim_run(host, "submit-claim")
         .await
         .unwrap()
         .unwrap();
     let attempt = InspectAttemptRequest {
-        task_id: task.task_id,
+        run_id: run.run_id,
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     };
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -301,8 +301,8 @@ async fn submission(store: &Store, host: &supertag_control_plane::HostAuthority,
         .await
         .unwrap();
     let artifact_id = reserved.summary.unwrap().artifact_id;
-    let mut finish = FinishTaskRequest {
-        task_id: attempt.task_id.clone(),
+    let mut finish = FinishRunRequest {
+        run_id: attempt.run_id.clone(),
         attempt_id: attempt.attempt_id.clone(),
         lease_token: attempt.lease_token.clone(),
         result: "Verified result".into(),
@@ -313,10 +313,10 @@ async fn submission(store: &Store, host: &supertag_control_plane::HostAuthority,
         }],
         ..Default::default()
     };
-    assert!(store.finish_task(host, &finish).await.is_err());
+    assert!(store.finish_run(host, &finish).await.is_err());
     finish.artifacts[0].artifact_id = artifact_id;
     finish.artifacts[0].paths = vec!["deliverable.txt".into()];
-    assert!(store.finish_task(host, &finish).await.is_err());
+    assert!(store.finish_run(host, &finish).await.is_err());
     store
         .commit_artifact_capture(
             &supertag_control_plane::AttemptAccess::new(host, &attempt),
@@ -325,18 +325,18 @@ async fn submission(store: &Store, host: &supertag_control_plane::HostAuthority,
         .await
         .unwrap();
     finish.artifacts[0].paths = vec!["missing.txt".into()];
-    assert!(store.finish_task(host, &finish).await.is_err());
+    assert!(store.finish_run(host, &finish).await.is_err());
     assert_eq!(
-        store.get_task(&finish.task_id).await.unwrap().state(),
-        TaskState::Running
+        store.get_run(&finish.run_id).await.unwrap().state(),
+        RunState::Running
     );
     finish.artifacts[0].paths = vec!["deliverable.txt".into()];
-    let result = store.finish_task(host, &finish).await.unwrap();
+    let result = store.finish_run(host, &finish).await.unwrap();
     assert_eq!(result.artifacts, finish.artifacts);
-    assert_eq!(store.finish_task(host, &finish).await.unwrap(), result);
+    assert_eq!(store.finish_run(host, &finish).await.unwrap(), result);
     finish.artifacts.clear();
     assert!(matches!(
-        store.finish_task(host, &finish).await,
+        store.finish_run(host, &finish).await,
         Err(StoreError::Conflict(_))
     ));
 }

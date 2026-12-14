@@ -41,20 +41,20 @@ async fn run(
     prompt: &str,
 ) -> Result<Value> {
     let accepted = services
-        .operator(&["task", "submit", "--tag", tag, "--session", session, prompt])
+        .operator(&["run", "submit", "--tag", tag, "--session", session, prompt])
         .await?;
-    let task_id = accepted["task_id"].as_str().context("accepted Task ID")?;
+    let run_id = accepted["run_id"].as_str().context("accepted Run ID")?;
     worker.env("OPENAI_API_KEY", "python-artifact-fixture-key");
     success(worker).await?;
-    let task = services.operator(&["get", "task", task_id]).await?;
-    assert_eq!(task["state"], "TASK_STATE_SUCCEEDED", "{task}");
-    Ok(task)
+    let run = services.operator(&["get", "run", run_id]).await?;
+    assert_eq!(run["state"], "RUN_STATE_SUCCEEDED", "{run}");
+    Ok(run)
 }
 
-async fn captured(services: &LanguageServices, task: &Value) -> Result<Value> {
-    let task_id = task["task_id"].as_str().context("producing Task ID")?;
+async fn captured(services: &LanguageServices, run: &Value) -> Result<Value> {
+    let run_id = run["run_id"].as_str().context("producing Run ID")?;
     let page = services
-        .operator(&["get", "artifacts", "--task", task_id])
+        .operator(&["get", "artifacts", "--run", run_id])
         .await?;
     let captures = page["artifacts"].as_array().context("captured artifacts")?;
     assert_eq!(captures.len(), 1);
@@ -62,7 +62,7 @@ async fn captured(services: &LanguageServices, task: &Value) -> Result<Value> {
         captures[0]["producer"]["harness"],
         "HARNESS_KIND_OPENAI_AGENTS"
     );
-    assert_eq!(captures[0]["producer"]["task_id"], task_id);
+    assert_eq!(captures[0]["producer"]["run_id"], run_id);
     let id = captures[0]["artifact_id"].as_str().context("artifact ID")?;
     services.operator(&["get", "artifact", id]).await
 }

@@ -56,7 +56,7 @@
 #     workspaces: { app: ~/code/app }
 # with `sentry-token` and `github-token` under `secrets:`. `allow-unsandboxed-commands` lets
 # Claude Code run commands as your user, with your files and network. `sandbox-commands` runs
-# them in Claude Code's own sandbox, where a Task without files:write can write only a temporary
+# them in Claude Code's own sandbox, where a Run without files:write can write only a temporary
 # folder: that keeps the reviewers read-only. Hosts on one machine that map the same clone see
 # each other's branches. Across machines, serve a remote Workspace instead, so branches travel
 # through your git server; see docs/guides/workspaces.md.
@@ -137,7 +137,7 @@ spec:
 # Shipping a release waits for a person: each merge of a release pull request needs an operator's
 # approval. Add `release-gate` to the release-manager Role only once its host serves a `github`
 # MCP server (`supertag worklet --mcp-catalog`; see docs/surfaces/worker-tools.md). Until then a
-# Task granted it waits for that server, so the Role leaves it out and you ship by hand.
+# Run granted it waits for that server, so the Role leaves it out and you ship by hand.
 apiVersion: supertag/v1
 kind: PermissionSet
 metadata: { name: release-gate }
@@ -172,7 +172,7 @@ spec:
     only on evidence: passing checks, new tests for new behavior, and no open high or medium
     findings. Then report to the operator with the commit to merge and the exact checks. Never
     merge, deploy, or release yourself. Never change the repository's git configuration
-    (.git/config, .git/info, hooks): SuperTag refuses to run Tasks in a repository whose git
+    (.git/config, .git/info, hooks): SuperTag refuses to run Runs in a repository whose git
     configuration changed.
   permissionSets: [build-tools]
   execution: { harness: claude-code, models: [claude-opus-5-5], efforts: [medium, high] }
@@ -224,7 +224,7 @@ spec:
   instructions: >-
     Your area is infra/, deploy/, and .github/workflows/. Every change is reversible: a
     migration has a down step, and a deploy change keeps the previous version running until the
-    new one is healthy. Never apply infrastructure or deploy from a Task; prepare the change and
+    new one is healthy. Never apply infrastructure or deploy from a Run; prepare the change and
     the plan output for a person.
   permissionSets: [registries]
   execution: { harness: codex, models: [gpt-6-sol] }

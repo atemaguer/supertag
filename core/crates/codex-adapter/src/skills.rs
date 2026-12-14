@@ -6,20 +6,20 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
 };
-use supertag_protocol::v2::{ResolvedSkill, Task};
+use supertag_protocol::v2::{ResolvedSkill, Run};
 use supertag_workspaces::packages;
 use tokio_util::sync::CancellationToken;
 
-/// The `reference` of a Skill Context Item that loads every Skill available to the Task.
+/// The `reference` of a Skill Context Item that loads every Skill available to the Run.
 const WILDCARD: &str = "*";
 
 pub(crate) struct Prepared {
     pub paths: BTreeSet<String>,
     pub manifest: String,
 }
-pub(crate) fn prepare(task: &Task, skills: &[ResolvedSkill], home: &Path) -> Result<Prepared> {
+pub(crate) fn prepare(run: &Run, skills: &[ResolvedSkill], home: &Path) -> Result<Prepared> {
     let mut admitted = BTreeMap::new();
-    if let Some(snapshot) = &task.policy_snapshot {
+    if let Some(snapshot) = &run.policy_snapshot {
         for set in &snapshot.context_sets {
             for item in &set.items {
                 admitted.insert((set.set_id.as_str(), item.item_id.as_str()), item);
@@ -151,7 +151,7 @@ pub(crate) fn inventory(value: &Value) -> Result<Vec<(String, bool)>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use supertag_protocol::v2::{ContextPin, ContextSet, PolicyContextItem, TaskPolicySnapshot};
+    use supertag_protocol::v2::{ContextPin, ContextSet, PolicyContextItem, RunPolicySnapshot};
     #[test]
     fn delivery_verifies_digest_copies_privately_and_requires_every_required_item() -> Result<()> {
         let temp = tempfile::tempdir()?;
@@ -163,8 +163,8 @@ mod tests {
             "---\nname: review\ndescription: Review.\n---\nRead.\n",
         )?;
         let digest = packages::capture(&source, &CancellationToken::new())?.digest;
-        let task = Task {
-            policy_snapshot: Some(TaskPolicySnapshot {
+        let run = Run {
+            policy_snapshot: Some(RunPolicySnapshot {
                 context_sets: vec![ContextSet {
                     set_id: "set".into(),
                     items: vec![PolicyContextItem {
@@ -186,7 +186,7 @@ mod tests {
         std::fs::create_dir(&home)?;
         let missing = root.join("missing");
         std::fs::create_dir(&missing)?;
-        assert!(prepare(&task, &[], &missing).is_err());
+        assert!(prepare(&run, &[], &missing).is_err());
         let skill = ResolvedSkill {
             pin: Some(ContextPin {
                 set_id: "set".into(),
@@ -198,7 +198,7 @@ mod tests {
             }),
             local_path: source.to_str().unwrap().into(),
         };
-        let delivered = prepare(&task, std::slice::from_ref(&skill), &home)?;
+        let delivered = prepare(&run, std::slice::from_ref(&skill), &home)?;
         assert_eq!(delivered.paths.len(), 1);
         assert!(!delivered.manifest.is_empty());
         let path = delivered.paths.first().unwrap();
@@ -206,7 +206,7 @@ mod tests {
         assert!(std::fs::read_to_string(path)?.contains("name: review"));
         let another = root.join("another");
         std::fs::create_dir(&another)?;
-        assert!(prepare(&task, &[skill], &another).is_err());
+        assert!(prepare(&run, &[skill], &another).is_err());
         Ok(())
     }
 }

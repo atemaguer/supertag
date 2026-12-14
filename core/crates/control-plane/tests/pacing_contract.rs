@@ -29,31 +29,31 @@ async fn open(url: &str, clock: &Arc<AtomicI64>) -> Store {
         .unwrap()
 }
 
-/// Claims and starts the next queued Task.
-async fn next(store: &Store, host: &HostAuthority) -> (Task, InspectAttemptRequest) {
+/// Claims and starts the next queued Run.
+async fn next(store: &Store, host: &HostAuthority) -> (Run, InspectAttemptRequest) {
     let claim = store
-        .claim_task(host, &Uuid::new_v4().to_string())
+        .claim_run(host, &Uuid::new_v4().to_string())
         .await
         .unwrap()
-        .expect("a queued Task");
-    let task = claim.task.unwrap();
+        .expect("a queued Run");
+    let run = claim.run.unwrap();
     let identity = InspectAttemptRequest {
-        task_id: task.task_id.clone(),
+        run_id: run.run_id.clone(),
         attempt_id: claim.attempt_id,
         lease_token: claim.lease_token,
     };
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: identity.task_id.clone(),
+            &StartRunRequest {
+                run_id: identity.run_id.clone(),
                 attempt_id: identity.attempt_id.clone(),
                 lease_token: identity.lease_token.clone(),
             },
         )
         .await
         .unwrap();
-    (task, identity)
+    (run, identity)
 }
 
 async fn finish(
@@ -61,12 +61,12 @@ async fn finish(
     host: &HostAuthority,
     identity: &InspectAttemptRequest,
     result: &str,
-) -> Task {
+) -> Run {
     store
-        .finish_task(
+        .finish_run(
             host,
-            &FinishTaskRequest {
-                task_id: identity.task_id.clone(),
+            &FinishRunRequest {
+                run_id: identity.run_id.clone(),
                 attempt_id: identity.attempt_id.clone(),
                 lease_token: identity.lease_token.clone(),
                 result: result.into(),
@@ -85,7 +85,7 @@ async fn fire(
     clock: &Arc<AtomicI64>,
     minutes: i64,
     result: &str,
-) -> Task {
+) -> Run {
     clock.store(NOW + minutes * MINUTE, Ordering::SeqCst);
     assert_eq!(store.sweep_schedules().await.unwrap(), 1);
     let (_, turn) = next(store, host).await;
@@ -136,7 +136,7 @@ async fn conversation(store: &Store) -> Conversation {
         .unwrap()
 }
 
-/// The conversation's messages, oldest first: each Task ID and its order.
+/// The conversation's messages, oldest first: each Run ID and its order.
 async fn shown(store: &Store) -> Vec<(String, u64)> {
     let mut messages: Vec<(String, u64)> = store
         .list_messages(
@@ -151,7 +151,7 @@ async fn shown(store: &Store) -> Vec<(String, u64)> {
         .unwrap()
         .messages
         .into_iter()
-        .map(|message| (message.task.unwrap().task_id, message.order))
+        .map(|message| (message.run.unwrap().run_id, message.order))
         .collect();
     messages.sort_by_key(|(_, order)| *order);
     messages
@@ -200,7 +200,7 @@ async fn conversation_pacing(store: &Store, host: &HostAuthority, clock: &Arc<At
     let first = fire(store, host, clock, 10, "CI is red on main.").await;
     assert_eq!(
         ids(&shown(store).await).last(),
-        Some(&first.task_id.as_str())
+        Some(&first.run_id.as_str())
     );
     assert_eq!(conversation(store).await.unread_count, 1);
 
@@ -215,8 +215,8 @@ async fn conversation_pacing(store: &Store, host: &HostAuthority, clock: &Arc<At
     .await;
     let third = fire(store, host, clock, 25, "CI is green again.").await;
     let messages = shown(store).await;
-    assert!(!ids(&messages).contains(&second.task_id.as_str()));
-    assert!(!ids(&messages).contains(&third.task_id.as_str()));
+    assert!(!ids(&messages).contains(&second.run_id.as_str()));
+    assert!(!ids(&messages).contains(&third.run_id.as_str()));
     let listed = conversation(store).await;
     assert_eq!(listed.unread_count, 1);
     assert_eq!(listed.preview, "CI is red on main.");
@@ -227,7 +227,7 @@ async fn conversation_pacing(store: &Store, host: &HostAuthority, clock: &Arc<At
             &ListMessagesRequest {
                 tag_id: "lead".into(),
                 limit: 50,
-                refresh_task_ids: vec![second.task_id.clone()],
+                refresh_run_ids: vec![second.run_id.clone()],
                 ..Default::default()
             },
         )
@@ -237,7 +237,7 @@ async fn conversation_pacing(store: &Store, host: &HostAuthority, clock: &Arc<At
         !refreshed
             .messages
             .iter()
-            .any(|message| message.task.as_ref().unwrap().task_id == second.task_id)
+            .any(|message| message.run.as_ref().unwrap().run_id == second.run_id)
     );
 
     // Before the window ends nothing goes out; at its end both go out, as the newest messages.
@@ -250,9 +250,9 @@ async fn conversation_pacing(store: &Store, host: &HostAuthority, clock: &Arc<At
     assert_eq!(
         tail,
         [
-            third.task_id.as_str(),
-            second.task_id.as_str(),
-            first.task_id.as_str()
+            third.run_id.as_str(),
+            second.run_id.as_str(),
+            first.run_id.as_str()
         ]
     );
     let listed = conversation(store).await;
@@ -262,13 +262,12 @@ async fn conversation_pacing(store: &Store, host: &HostAuthority, clock: &Arc<At
     // The next fire falls in the window the release opened, so it waits; a message from the
     // person releases it at once, ahead of their own message.
     let fourth = fire(store, host, clock, 45, "CI is red again.").await;
-    assert!(!ids(&shown(store).await).contains(&fourth.task_id.as_str()));
+    assert!(!ids(&shown(store).await).contains(&fourth.run_id.as_str()));
     let asked = say(store, "What's the state of CI?").await;
     let messages = shown(store).await;
     let position = |id: &str| ids(&messages).iter().position(|shown| *shown == id);
     assert!(
-        position(&fourth.task_id).unwrap()
-            < position(&asked.task.as_ref().unwrap().task_id).unwrap(),
+        position(&fourth.run_id).unwrap() < position(&asked.run.as_ref().unwrap().run_id).unwrap(),
         "{messages:?}"
     );
     let (_, turn) = next(store, host).await;
@@ -298,8 +297,8 @@ async fn surface_pacing(store: &Store, host: &HostAuthority, clock: &Arc<AtomicI
         )
         .await
         .unwrap();
-    let (task, turn) = next(store, host).await;
-    assert_eq!(task.task_id, accepted.task_id);
+    let (run, turn) = next(store, host).await;
+    assert_eq!(run.run_id, accepted.run_id);
     for (operation, at) in [
         ("deploy-1", "10m"),
         ("deploy-2", "15m"),

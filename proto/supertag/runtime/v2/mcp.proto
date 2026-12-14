@@ -7,7 +7,7 @@ service HarnessMcp {
   rpc List(ListHarnessMcpToolsRequest) returns (ListHarnessMcpToolsResponse);
   rpc Call(CallHarnessMcpToolRequest) returns (CallHarnessMcpToolResponse);
   // Decides one native tool call, such as a shell command or a file write, before the harness
-  // runs it, and records the decision as the Task's `TOOL_DECISION` event.
+  // runs it, and records the decision as the Run's `TOOL_DECISION` event.
   rpc CheckTool(CheckHarnessToolRequest) returns (CheckHarnessToolResponse);
 }
 
@@ -67,7 +67,7 @@ message CheckHarnessToolRequest {
   string subject = 4;
   // The event sequence the harness reserved for the decision's `TOOL_DECISION` event.
   uint64 event_sequence = 5;
-  // Set when the harness already refused the call itself, such as a path outside the Task's
+  // Set when the harness already refused the call itself, such as a path outside the Run's
   // scope: the reason is recorded and the decision is a denial.
   string refusal = 6;
 }

@@ -45,7 +45,7 @@ it("returns the Worker's refusal as the policy error the model reads", async () 
   const asked: Parameters<ToolCheck>[0][] = [];
   const check: ToolCheck = async (request) => {
     asked.push(request);
-    return "denied by SuperTag policy: the Task's permissions do not allow commands:execute";
+    return "denied by SuperTag policy: the Run's permissions do not allow commands:execute";
   };
   const hook = permissionHook(
     ["Bash"],
@@ -66,7 +66,7 @@ it("returns the Worker's refusal as the policy error the model reads", async () 
       hookEventName: "PreToolUse",
       permissionDecision: "deny",
       permissionDecisionReason:
-        "denied by SuperTag policy: the Task's permissions do not allow commands:execute",
+        "denied by SuperTag policy: the Run's permissions do not allow commands:execute",
     },
   });
   expect(asked).toEqual([
@@ -103,7 +103,7 @@ it("records a subagent call the hook refused, and allows what the Worker allows"
   expect(asked[1]).toMatchObject({
     tool: "Read",
     action: "files:read",
-    refusal: "Outside the accepted Task permissions or allowed paths",
+    refusal: "Outside the accepted Run permissions or allowed paths",
   });
 });
 

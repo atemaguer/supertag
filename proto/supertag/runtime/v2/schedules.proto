@@ -86,7 +86,7 @@ message Schedule {
   // Schedule's previous turn was still queued.
   uint64 missed_count = 13;
   // The latest turn it queued.
-  optional string last_task_id = 14;
+  optional string last_run_id = 14;
   optional int64 last_fired_at_ms = 15;
   // The principal whose conversation it fires in, when it fires in a conversation.
   optional string audience = 16;
@@ -142,7 +142,7 @@ message BackfillScheduleRequest {
 message BackfillScheduleResponse {
   Schedule schedule = 1;
   // The turns it queued, oldest occurrence first; empty when none was missed.
-  repeated string task_ids = 2;
+  repeated string run_ids = 2;
   // Occurrences in the range beyond the first 24 that it did not queue.
   uint32 skipped = 3;
 }

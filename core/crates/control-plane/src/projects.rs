@@ -9,7 +9,7 @@ use supertag_protocol::v2::*;
 use tonic::{Request, Response, Status};
 use uuid::Uuid;
 
-use crate::store::{Result, insert_task, name, text};
+use crate::store::{Result, insert_run, name, text};
 use crate::{ControlPlane, Store, StoreError, project_limits as limits};
 
 struct Record {
@@ -250,8 +250,8 @@ fn record_row(row: &AnyRow) -> Result<Record> {
             session_id: row.try_get("session_id")?,
             outcome: row.try_get("outcome")?,
             ongoing: row.try_get::<i64, _>("ongoing")? == 1,
-            starting_task_id: row
-                .try_get::<Option<String>, _>("starting_task_id")?
+            starting_run_id: row
+                .try_get::<Option<String>, _>("starting_run_id")?
                 .unwrap_or_default(),
             status: status as i32,
             revision: row.try_get::<i64, _>("revision")? as u64,
@@ -270,7 +270,7 @@ fn record_row(row: &AnyRow) -> Result<Record> {
             cancelled_at_ms: None,
             cancellation_reason: None,
             created_by: row.try_get("created_by")?,
-            notification_task_id: row.try_get("notification_task_id")?,
+            notification_run_id: row.try_get("notification_run_id")?,
             idle_since_ms: row.try_get("idle_since_ms")?,
             created_at_ms,
             updated_at_ms: 0,
@@ -325,11 +325,11 @@ async fn get_in(tx: &mut Transaction<'_, Any>, id: &str) -> Result<Record> {
 }
 
 async fn save_in(tx: &mut Transaction<'_, Any>, record: &Record) -> Result<()> {
-    sqlx::query("UPDATE supertag_v2_projects SET status=$1, revision=$2, deadline_ms=$3, budget_limit_minor=$4, budget_currency=$5, paused_at_ms=$6, cancelled_at_ms=$7, cancellation_reason=$8, completion_summary=$9, limit_state=$10, updated_at_ms=$11, starting_task_id=$12, idle_wake_count=$14, runtime_actions=$15, idle_since_ms=$16, instructions=$17 WHERE project_id=$13")
+    sqlx::query("UPDATE supertag_v2_projects SET status=$1, revision=$2, deadline_ms=$3, budget_limit_minor=$4, budget_currency=$5, paused_at_ms=$6, cancelled_at_ms=$7, cancellation_reason=$8, completion_summary=$9, limit_state=$10, updated_at_ms=$11, starting_run_id=$12, idle_wake_count=$14, runtime_actions=$15, idle_since_ms=$16, instructions=$17 WHERE project_id=$13")
         .bind(record.value.status as i64).bind(record.value.revision as i64).bind(record.value.deadline_ms)
         .bind(record.value.budget_limit_minor.map(|value| value as i64)).bind(&record.value.budget_currency)
         .bind(record.value.paused_at_ms).bind(record.cancelled_at_ms).bind(&record.cancellation_reason).bind(&record.completion_summary)
-        .bind(serde_json::to_string(&record.limits.state)?).bind(record.updated_at_ms).bind(&record.value.starting_task_id).bind(&record.value.project_id).bind(record.idle_wake_count)
+        .bind(serde_json::to_string(&record.limits.state)?).bind(record.updated_at_ms).bind(&record.value.starting_run_id).bind(&record.value.project_id).bind(record.idle_wake_count)
         .bind(serde_json::to_string(&record.value.runtime_actions.as_ref().map(|value| value.actions.as_slice()).unwrap_or_default())?)
         .bind(record.value.idle_since_ms)
         .bind(&record.value.instructions)
@@ -378,7 +378,7 @@ async fn internal_turn_in(
     now_ms: i64,
 ) -> Result<()> {
     let prior: Option<String> = sqlx::query_scalar(
-        "SELECT task_id FROM supertag_v2_project_notices WHERE project_id=$1 AND notice_key=$2",
+        "SELECT run_id FROM supertag_v2_project_notices WHERE project_id=$1 AND notice_key=$2",
     )
     .bind(&record.value.project_id)
     .bind(key)
@@ -390,8 +390,8 @@ async fn internal_turn_in(
     let order = next_order(tx).await?;
     // Policy composition carries a large future. Keep it off the controller's
     // stack, which also holds the Project reconciliation state.
-    let task = if kind == "notice" {
-        Box::pin(crate::store::insert_owed_task(
+    let run = if kind == "notice" {
+        Box::pin(crate::store::insert_owed_run(
             tx,
             order,
             &record.value.owner_tag_id,
@@ -400,7 +400,7 @@ async fn internal_turn_in(
         ))
         .await?
     } else {
-        Box::pin(insert_task(
+        Box::pin(insert_run(
             tx,
             order,
             &record.value.owner_tag_id,
@@ -412,25 +412,23 @@ async fn internal_turn_in(
     // Limit notices communicate exhausted authority; they never grant a fresh work budget.
     if kind == "notice" && limits::admission_blocker(&record.limits, timestamp(now_ms)?).is_some() {
         // Keep frozen approval restrictions even when the notice loses its actions.
-        sqlx::query("UPDATE supertag_v2_tasks SET allowed_actions='[]' WHERE task_id=$1")
-            .bind(&task.task_id)
+        sqlx::query("UPDATE supertag_v2_runs SET allowed_actions='[]' WHERE run_id=$1")
+            .bind(&run.run_id)
             .execute(&mut **tx)
             .await?;
     }
+    sqlx::query("INSERT INTO supertag_v2_project_runs (run_id,project_id,kind) VALUES ($1,$2,$3)")
+        .bind(&run.run_id)
+        .bind(&record.value.project_id)
+        .bind(kind)
+        .execute(&mut **tx)
+        .await?;
     sqlx::query(
-        "INSERT INTO supertag_v2_project_tasks (task_id,project_id,kind) VALUES ($1,$2,$3)",
-    )
-    .bind(&task.task_id)
-    .bind(&record.value.project_id)
-    .bind(kind)
-    .execute(&mut **tx)
-    .await?;
-    sqlx::query(
-        "INSERT INTO supertag_v2_project_notices (project_id,notice_key,task_id) VALUES ($1,$2,$3)",
+        "INSERT INTO supertag_v2_project_notices (project_id,notice_key,run_id) VALUES ($1,$2,$3)",
     )
     .bind(&record.value.project_id)
     .bind(key)
-    .bind(&task.task_id)
+    .bind(&run.run_id)
     .execute(&mut **tx)
     .await?;
     // Review feedback is a decision; budget, deadline, idle, and resume turns are notices.
@@ -441,7 +439,7 @@ async fn internal_turn_in(
     };
     admit_project_input_in(
         tx,
-        &task,
+        &run,
         &record.value,
         input_kind,
         crate::session_inputs::key(&["project", &record.value.project_id, key]),
@@ -470,7 +468,7 @@ pub(crate) async fn answer_turn_in(
     );
     internal_turn_in(tx, &record, &key, &prompt, "work", now_ms).await?;
     Ok(sqlx::query_scalar(
-        "SELECT task_id FROM supertag_v2_project_notices WHERE project_id=$1 AND notice_key=$2",
+        "SELECT run_id FROM supertag_v2_project_notices WHERE project_id=$1 AND notice_key=$2",
     )
     .bind(project_id)
     .bind(&key)
@@ -491,7 +489,7 @@ pub(crate) async fn session_message_turn_in(
     let record = get_in(tx, project_id).await?;
     internal_turn_in(tx, &record, key, prompt, "work", now_ms).await?;
     Ok(sqlx::query_scalar(
-        "SELECT task_id FROM supertag_v2_project_notices WHERE project_id=$1 AND notice_key=$2",
+        "SELECT run_id FROM supertag_v2_project_notices WHERE project_id=$1 AND notice_key=$2",
     )
     .bind(project_id)
     .bind(key)
@@ -499,10 +497,10 @@ pub(crate) async fn session_message_turn_in(
     .await?)
 }
 
-/// Records a Project's own turn as the input of `task`. It acts for the Project's creator.
+/// Records a Project's own turn as the input of `run`. It acts for the Project's creator.
 async fn admit_project_input_in(
     tx: &mut Transaction<'_, Any>,
-    task: &Task,
+    run: &Run,
     project: &Project,
     kind: crate::session_inputs::InputKind,
     source_key: String,
@@ -513,10 +511,10 @@ async fn admit_project_input_in(
     } else {
         project.created_by.clone()
     };
-    let (_, audience) = crate::session_inputs::requester_of_in(tx, &task.task_id).await?;
+    let (_, audience) = crate::session_inputs::requester_of_in(tx, &run.run_id).await?;
     crate::session_inputs::admit_in(
         tx,
-        task,
+        run,
         crate::session_inputs::NewInput {
             kind,
             source_key,
@@ -535,9 +533,9 @@ async fn cancel_open_in(
     except: Option<&str>,
 ) -> Result<()> {
     // Preserve cleanup_pending: cancellation is not acknowledgement that an adapter stopped.
-    sqlx::query("UPDATE supertag_v2_tasks SET state=$1 WHERE task_id IN (SELECT task_id FROM supertag_v2_project_tasks WHERE project_id=$2) AND state IN ($3,$4,$5,$6) AND ($7 IS NULL OR task_id<>$7)")
-        .bind(TaskState::Cancelled as i64).bind(project_id).bind(TaskState::Queued as i64).bind(TaskState::Claimed as i64)
-        .bind(TaskState::Running as i64).bind(TaskState::Uncertain as i64).bind(except).execute(&mut **tx).await?;
+    sqlx::query("UPDATE supertag_v2_runs SET state=$1 WHERE run_id IN (SELECT run_id FROM supertag_v2_project_runs WHERE project_id=$2) AND state IN ($3,$4,$5,$6) AND ($7 IS NULL OR run_id<>$7)")
+        .bind(RunState::Cancelled as i64).bind(project_id).bind(RunState::Queued as i64).bind(RunState::Claimed as i64)
+        .bind(RunState::Running as i64).bind(RunState::Uncertain as i64).bind(except).execute(&mut **tx).await?;
     Ok(())
 }
 
@@ -560,8 +558,8 @@ pub fn validate_manifest_project(input: &CreateProjectRequest) -> Result<()> {
             return Err(invalid("budget currency requires a limit"));
         }
     }
-    if let Some(task) = &input.notification_task_id {
-        name("notification Task ID", task)?;
+    if let Some(run) = &input.notification_run_id {
+        name("notification Run ID", run)?;
     }
     instructions(&input.instructions)?;
     if let Some(spec) = &input.workspace {
@@ -590,7 +588,7 @@ fn instructions(value: &str) -> Result<()> {
 }
 
 /// The Workspace a new Project names, checked as an operator's binding on a Tag is. Naming one
-/// widens what the owner Tag's Tasks may touch, so only an operator does, and it is refused
+/// widens what the owner Tag's Runs may touch, so only an operator does, and it is refused
 /// unless a Worker Host bound to the owner Tag serves it and everything it references: the
 /// Project's turns would otherwise wait forever.
 async fn named_workspace_in(
@@ -642,7 +640,7 @@ impl Store {
         &self,
         principal: &str,
         input: &CreateProjectRequest,
-        home_task: Option<&str>,
+        home_run: Option<&str>,
     ) -> Result<Project> {
         actor(principal)?;
         validate_manifest_project(input)?;
@@ -650,16 +648,15 @@ impl Store {
             .await?;
         let (mut tx, order) = self.write().await?;
         let now_ms = self.execution_now_ms();
-        let project =
-            create_project_in(&mut tx, order, now_ms, principal, input, home_task).await?;
+        let project = create_project_in(&mut tx, order, now_ms, principal, input, home_run).await?;
         tx.commit().await?;
         Ok(project)
     }
 }
 
-/// Creates a Project in the caller's transaction, its starting Task at `order`. Only a
-/// conversation's `/goal` command passes `home_task`: the conversation Task the Project is made
-/// from, whose audience it has (TS `Project.surfaceTaskId`); no public request sets it. A Task
+/// Creates a Project in the caller's transaction, its starting Run at `order`. Only a
+/// conversation's `/goal` command passes `home_run`: the conversation Run the Project is made
+/// from, whose audience it has (TS `Project.surfaceRunId`); no public request sets it. A Run
 /// makes one Project, whose ID is then its operation ID, so a retry replays it and a changed
 /// request conflicts. The caller checks the principal may address the owner Tag.
 pub(crate) async fn create_project_in(
@@ -668,15 +665,15 @@ pub(crate) async fn create_project_in(
     now_ms: i64,
     principal: &str,
     input: &CreateProjectRequest,
-    home_task: Option<&str>,
+    home_run: Option<&str>,
 ) -> Result<Project> {
     actor(principal)?;
     validate_manifest_project(input)?;
     let mut input = std::borrow::Cow::Borrowed(input);
-    if let Some(task) = home_task {
+    if let Some(run) = home_run {
         let made: Option<String> =
-            sqlx::query_scalar("SELECT project_id FROM supertag_v2_projects WHERE home_task_id=$1")
-                .bind(task)
+            sqlx::query_scalar("SELECT project_id FROM supertag_v2_projects WHERE home_run_id=$1")
+                .bind(run)
                 .fetch_optional(&mut **tx)
                 .await?;
         let request = input.to_mut();
@@ -705,17 +702,17 @@ pub(crate) async fn create_project_in(
     .await?;
     let runtime_actions = select_runtime_actions(&allowed, input.runtime_actions.as_ref())?;
     // Choosing another conversation's surface thread for notices is an operator's call.
-    if input.notification_task_id.is_some() && !principal.starts_with("operator:") {
+    if input.notification_run_id.is_some() && !principal.starts_with("operator:") {
         return Err(StoreError::PermissionDenied);
     }
     // TS `createProject`: the chosen thread must verify when it is chosen.
-    if let Some(task) = &input.notification_task_id
-        && crate::surface_projects::task_home_in(tx, task)
+    if let Some(run) = &input.notification_run_id
+        && crate::surface_projects::run_home_in(tx, run)
             .await?
             .is_none()
     {
         return Err(invalid(
-            "notification Task must be a surface Task whose Tag is active and whose Surface Account is enabled",
+            "notification Run must be a surface Run whose Tag is active and whose Surface Account is enabled",
         ));
     }
     let workspace = named_workspace_in(tx, principal, &input, now_ms).await?;
@@ -727,9 +724,9 @@ pub(crate) async fn create_project_in(
             at: timestamp(now_ms)?,
         });
     }
-    sqlx::query("INSERT INTO supertag_v2_projects (project_id,owner_tag_id,session_id,outcome,ongoing,status,revision,deadline_ms,budget_limit_minor,budget_currency,limit_state,created_at_ms,updated_at_ms,runtime_actions,created_by,notification_task_id,home_task_id,instructions,workspace) VALUES ($1,$2,$3,$4,$5,$6,1,$7,$8,$9,$10,$11,$11,$12,$13,$14,$15,$16,$17)")
+    sqlx::query("INSERT INTO supertag_v2_projects (project_id,owner_tag_id,session_id,outcome,ongoing,status,revision,deadline_ms,budget_limit_minor,budget_currency,limit_state,created_at_ms,updated_at_ms,runtime_actions,created_by,notification_run_id,home_run_id,instructions,workspace) VALUES ($1,$2,$3,$4,$5,$6,1,$7,$8,$9,$10,$11,$11,$12,$13,$14,$15,$16,$17)")
             .bind(&input.project_id).bind(&input.owner_tag_id).bind(&session_id).bind(&input.outcome).bind(i64::from(input.ongoing)).bind(ProjectStatus::Working as i64)
-            .bind(input.deadline_ms).bind(input.budget_limit_minor.map(|value| value as i64)).bind(&input.budget_currency).bind(serde_json::to_string(&state)?).bind(now_ms).bind(serde_json::to_string(&runtime_actions)?).bind(principal).bind(&input.notification_task_id).bind(home_task)
+            .bind(input.deadline_ms).bind(input.budget_limit_minor.map(|value| value as i64)).bind(&input.budget_currency).bind(serde_json::to_string(&state)?).bind(now_ms).bind(serde_json::to_string(&runtime_actions)?).bind(principal).bind(&input.notification_run_id).bind(home_run)
             .bind(input.instructions.trim()).bind(workspace.as_ref().map(Message::encode_to_vec)).execute(&mut **tx).await?;
     sqlx::query(
         "INSERT INTO supertag_v2_project_sessions (tag_id,session_id,project_id) VALUES ($1,$2,$3)",
@@ -748,7 +745,7 @@ pub(crate) async fn create_project_in(
             "When the outcome is met, call report_project with ready_for_review or completed and a summary of the result."
         }
     );
-    let task = Box::pin(insert_task(
+    let run = Box::pin(insert_run(
         tx,
         order,
         &input.owner_tag_id,
@@ -756,16 +753,16 @@ pub(crate) async fn create_project_in(
         &prompt,
     ))
     .await?;
-    project_link_task_in(tx, &task).await?;
-    sqlx::query("UPDATE supertag_v2_projects SET starting_task_id=$1 WHERE project_id=$2")
-        .bind(&task.task_id)
+    project_link_run_in(tx, &run).await?;
+    sqlx::query("UPDATE supertag_v2_projects SET starting_run_id=$1 WHERE project_id=$2")
+        .bind(&run.run_id)
         .bind(&input.project_id)
         .execute(&mut **tx)
         .await?;
     let record = get_in(tx, &input.project_id).await?;
     admit_project_input_in(
         tx,
-        &task,
+        &run,
         &record.value,
         crate::session_inputs::InputKind::Request,
         crate::session_inputs::key(&["project-home", &input.project_id]),
@@ -780,7 +777,7 @@ pub(crate) async fn create_project_in(
         &record.value,
     )
     .await?;
-    // No warning sweep runs inside creation: accepting the starting Task is its own result.
+    // No warning sweep runs inside creation: accepting the starting Run is its own result.
     Ok(record.value)
 }
 
@@ -1191,7 +1188,7 @@ impl Store {
     }
 
     /// An operator, or the client that created it, completes an open Project, ongoing or not, with a required assessment.
-    /// Its open Tasks are cancelled. Unlike approval, it posts no completion report.
+    /// Its open Runs are cancelled. Unlike approval, it posts no completion report.
     pub async fn complete_project(
         &self,
         principal: &str,
@@ -1293,14 +1290,14 @@ pub(crate) async fn set_paused_in(
     if crate::approvals::resume_wait_in(tx, project_id, now_ms).await? {
         return Ok(true);
     }
-    let counts = sqlx::query("SELECT t.state, COUNT(*) AS total FROM supertag_v2_tasks t JOIN supertag_v2_project_tasks ot ON ot.task_id=t.task_id WHERE ot.project_id=$1 GROUP BY t.state").bind(project_id).fetch_all(&mut **tx).await?;
+    let counts = sqlx::query("SELECT t.state, COUNT(*) AS total FROM supertag_v2_runs t JOIN supertag_v2_project_runs ot ON ot.run_id=t.run_id WHERE ot.project_id=$1 GROUP BY t.state").bind(project_id).fetch_all(&mut **tx).await?;
     let mut summary = format!(
-        "An operator resumed the Project after its pause at {}. Recorded Task states at resume:",
+        "An operator resumed the Project after its pause at {}. Recorded Run states at resume:",
         timestamp(paused_at)?
     );
     for count in counts {
-        let state = TaskState::try_from(count.try_get::<i64, _>("state")? as i32)
-            .map_err(|_| refused("stored Task state is invalid"))?;
+        let state = RunState::try_from(count.try_get::<i64, _>("state")? as i32)
+            .map_err(|_| refused("stored Run state is invalid"))?;
         summary.push_str(&format!(
             " {:?}: {}.",
             state,
@@ -1412,7 +1409,7 @@ pub(crate) async fn review_in(
     if record.value.status != ProjectStatus::ReadyForReview as i32 {
         return Err(refused("the Project must be ready for review"));
     }
-    crate::task_artifact_inputs::review_in(tx, &record.value, principal, input.approved, now_ms)
+    crate::run_artifact_inputs::review_in(tx, &record.value, principal, input.approved, now_ms)
         .await?;
     if input.approved {
         // Approval accepts the owner's assessment as it stands (TS `approveProject`);
@@ -1457,7 +1454,7 @@ pub(crate) async fn review_in(
 }
 
 /// Record a surface-started Project and its Session. The caller admits its
-/// starting Task through the verified surface and links it with `set_starting_task_in`.
+/// starting Run through the verified surface and links it with `set_starting_run_in`.
 pub(crate) async fn insert_surface_project_in(
     tx: &mut Transaction<'_, Any>,
     project_id: &str,
@@ -1483,13 +1480,13 @@ pub(crate) async fn insert_surface_project_in(
     Ok(())
 }
 
-pub(crate) async fn set_starting_task_in(
+pub(crate) async fn set_starting_run_in(
     tx: &mut Transaction<'_, Any>,
     project_id: &str,
-    task_id: &str,
+    run_id: &str,
 ) -> Result<()> {
-    sqlx::query("UPDATE supertag_v2_projects SET starting_task_id=$1 WHERE project_id=$2")
-        .bind(task_id)
+    sqlx::query("UPDATE supertag_v2_projects SET starting_run_id=$1 WHERE project_id=$2")
+        .bind(run_id)
         .bind(project_id)
         .execute(&mut **tx)
         .await?;
@@ -1616,16 +1613,16 @@ pub(crate) async fn admission_refusal_in(
     }))
 }
 
-/// The open Project whose owner Session `task` runs in. Every turn of that Session has the
+/// The open Project whose owner Session `run` runs in. Every turn of that Session has the
 /// same coordination authority, whatever started it: a person, a report, a notice, a resume, a
 /// wake, or an answer.
 pub(crate) async fn owner_session_project_in(
     tx: &mut Transaction<'_, Any>,
-    task: &Task,
+    run: &Run,
 ) -> Result<Option<String>> {
     Ok(sqlx::query_scalar("SELECT o.project_id FROM supertag_v2_project_sessions s JOIN supertag_v2_projects o ON o.project_id=s.project_id WHERE s.tag_id=$1 AND s.session_id=$2 AND o.owner_tag_id=$1 AND o.status NOT IN ($3,$4)")
-        .bind(&task.tag_id)
-        .bind(&task.session_id)
+        .bind(&run.tag_id)
+        .bind(&run.session_id)
         .bind(ProjectStatus::Completed as i64)
         .bind(ProjectStatus::Cancelled as i64)
         .fetch_optional(&mut **tx)
@@ -1679,22 +1676,22 @@ pub(crate) async fn using_workspace_in(
     Ok(projects)
 }
 
-/// The Project a Task belongs to, as it is handed to a Worker Host.
+/// The Project a Run belongs to, as it is handed to a Worker Host.
 struct Membership {
     project_id: String,
     instructions: String,
     context_host_id: Option<String>,
     /// A turn of the Project's conversation, rather than of a Work Session beneath it.
     conversation: bool,
-    /// A Work Session's first Task, which alone carries the Project's instructions.
+    /// A Work Session's first Run, which alone carries the Project's instructions.
     first: bool,
 }
 
-async fn membership_in(tx: &mut Transaction<'_, Any>, task: &Task) -> Result<Option<Membership>> {
+async fn membership_in(tx: &mut Transaction<'_, Any>, run: &Run) -> Result<Option<Membership>> {
     type Row = (String, String, Option<String>);
     let conversation: Option<Row> = sqlx::query_as("SELECT o.project_id,o.instructions,o.context_host_id FROM supertag_v2_project_sessions s JOIN supertag_v2_projects o ON o.project_id=s.project_id WHERE s.tag_id=$1 AND s.session_id=$2")
-        .bind(&task.tag_id)
-        .bind(&task.session_id)
+        .bind(&run.tag_id)
+        .bind(&run.session_id)
         .fetch_optional(&mut **tx)
         .await?;
     if let Some((project_id, instructions, context_host_id)) = conversation {
@@ -1706,10 +1703,10 @@ async fn membership_in(tx: &mut Transaction<'_, Any>, task: &Task) -> Result<Opt
             first: false,
         }));
     }
-    if !crate::work_sessions::reserved_session(&task.session_id) {
+    if !crate::work_sessions::reserved_session(&run.session_id) {
         return Ok(None);
     }
-    let Some(scope) = crate::work_sessions::task_scope_in(tx, &task.task_id).await? else {
+    let Some(scope) = crate::work_sessions::run_scope_in(tx, &run.run_id).await? else {
         return Ok(None);
     };
     let beneath: Option<Row> = sqlx::query_as("SELECT o.project_id,o.instructions,o.context_host_id FROM supertag_v2_work_sessions w JOIN supertag_v2_projects o ON o.project_id=w.project_id WHERE w.work_session_id=$1")
@@ -1720,9 +1717,9 @@ async fn membership_in(tx: &mut Transaction<'_, Any>, task: &Task) -> Result<Opt
         return Ok(None);
     };
     let first: Option<i64> = sqlx::query_scalar(
-        "SELECT 1 FROM supertag_v2_work_session_starts WHERE child_task_id=$1 AND work_session_id=$2",
+        "SELECT 1 FROM supertag_v2_work_session_starts WHERE child_run_id=$1 AND work_session_id=$2",
     )
-    .bind(&task.task_id)
+    .bind(&run.run_id)
     .bind(&scope.work_session_id)
     .fetch_optional(&mut **tx)
     .await?;
@@ -1735,9 +1732,9 @@ async fn membership_in(tx: &mut Transaction<'_, Any>, task: &Task) -> Result<Opt
     }))
 }
 
-/// What a Task that carries its Project's instructions adds for them. A Task already at the
+/// What a Run that carries its Project's instructions adds for them. A Run already at the
 /// transport bound cannot carry them, and says so rather than run as if the Project had none.
-fn instructions_section(task: &Task, project: &Membership) -> String {
+fn instructions_section(run: &Run, project: &Membership) -> String {
     let project_id = &project.project_id;
     let role = if project.conversation {
         "Session coordinates"
@@ -1748,9 +1745,9 @@ fn instructions_section(task: &Task, project: &Membership) -> String {
         "\n\nProject instructions for Project {project_id}, which this {role}. They say how to work on the Project and are separate from its outcome:\n{}",
         project.instructions
     );
-    // The margin covers the longer length prefixes of the grown field and Task. The note that
+    // The margin covers the longer length prefixes of the grown field and Run. The note that
     // replaces the instructions fits the framing space the bound reserves.
-    if task.encoded_len() + section.len() + 16 > crate::store::MAX_TASK_MESSAGE_BYTES {
+    if run.encoded_len() + section.len() + 16 > crate::store::MAX_RUN_MESSAGE_BYTES {
         return format!(
             "\n\nProject {project_id}, which this {role}, has instructions that were left out of this turn: with them the turn would pass SuperTag's size limit. Say so in your reply, so the Project's operator can shorten this request or the instructions."
         );
@@ -1758,21 +1755,21 @@ fn instructions_section(task: &Task, project: &Membership) -> String {
     section
 }
 
-/// Adds what a Task's Project gives it as it is handed to Worker Host `host`, so a turn reads
+/// Adds what a Run's Project gives it as it is handed to Worker Host `host`, so a turn reads
 /// it as it is when the turn starts.
 ///
 /// - The Project's instructions. Every turn of the Project's conversation carries them in its
 ///   instructions. A Work Session started beneath the Project carries them in the prompt of its
-///   first Task alone: they stay in its history, and a later change is not sent to it again.
+///   first Run alone: they stay in its history, and a later change is not sent to it again.
 /// - The grant of the Project's context ([`ProjectContextGrant`]), for every turn of the
 ///   conversation and of the Work Sessions beneath it. The first host handed a turn that may
 ///   change the context holds it from then on; a turn handed to another host is told so.
 pub(crate) async fn hand_over_in(
     tx: &mut Transaction<'_, Any>,
-    task: &mut Task,
+    run: &mut Run,
     host: &str,
 ) -> Result<()> {
-    let Some(project) = membership_in(tx, task).await? else {
+    let Some(project) = membership_in(tx, run).await? else {
         return Ok(());
     };
     // What a turn changes in the context is kept for a turn of the Project's conversation that
@@ -1781,8 +1778,8 @@ pub(crate) async fn hand_over_in(
     // or an event posted to a Trigger, may carry text someone outside wrote. Memory follows
     // the narrower `memories::external_origin`: a Trigger's turn keeps it.
     let writable = project.conversation
-        && !crate::memories::external_origin(task)
-        && !crate::triggers::started_in(tx, task).await?;
+        && !crate::memories::external_origin(run)
+        && !crate::triggers::started_in(tx, run).await?;
     let holder = match project.context_host_id.clone() {
         Some(holder) => holder,
         None if writable => {
@@ -1795,7 +1792,7 @@ pub(crate) async fn hand_over_in(
         }
         None => String::new(),
     };
-    task.project_context = Some(ProjectContextGrant {
+    run.project_context = Some(ProjectContextGrant {
         project_id: project.project_id.clone(),
         writable,
         held_on_host_id: if holder == host {
@@ -1807,18 +1804,18 @@ pub(crate) async fn hand_over_in(
     if project.instructions.is_empty() || !(project.conversation || project.first) {
         return Ok(());
     }
-    let section = instructions_section(task, &project);
+    let section = instructions_section(run, &project);
     if project.conversation {
-        task.instructions.push_str(&section);
+        run.instructions.push_str(&section);
     } else {
-        task.prompt.push_str(&section);
+        run.prompt.push_str(&section);
     }
     Ok(())
 }
 
-pub(crate) async fn project_link_task_in(tx: &mut Transaction<'_, Any>, task: &Task) -> Result<()> {
-    sqlx::query("INSERT INTO supertag_v2_project_tasks (task_id,project_id,kind) SELECT $1, project_id, 'work' FROM supertag_v2_project_sessions WHERE tag_id=$2 AND session_id=$3 ON CONFLICT(task_id) DO NOTHING")
-        .bind(&task.task_id).bind(&task.tag_id).bind(&task.session_id).execute(&mut **tx).await?;
+pub(crate) async fn project_link_run_in(tx: &mut Transaction<'_, Any>, run: &Run) -> Result<()> {
+    sqlx::query("INSERT INTO supertag_v2_project_runs (run_id,project_id,kind) SELECT $1, project_id, 'work' FROM supertag_v2_project_sessions WHERE tag_id=$2 AND session_id=$3 ON CONFLICT(run_id) DO NOTHING")
+        .bind(&run.run_id).bind(&run.tag_id).bind(&run.session_id).execute(&mut **tx).await?;
     Ok(())
 }
 
@@ -1826,12 +1823,12 @@ pub(crate) async fn project_link_task_in(tx: &mut Transaction<'_, Any>, task: &T
 /// the model's request as a new operator instruction or resetting idle state.
 pub(crate) async fn work_session_admission_in(
     tx: &mut Transaction<'_, Any>,
-    parent: &Task,
+    parent: &Run,
     now_ms: i64,
 ) -> Result<Option<String>> {
     let id: Option<String> =
-        sqlx::query_scalar("SELECT project_id FROM supertag_v2_project_tasks WHERE task_id=$1")
-            .bind(&parent.task_id)
+        sqlx::query_scalar("SELECT project_id FROM supertag_v2_project_runs WHERE run_id=$1")
+            .bind(&parent.run_id)
             .fetch_optional(&mut **tx)
             .await?;
     let Some(id) = id else {
@@ -1844,7 +1841,7 @@ pub(crate) async fn work_session_admission_in(
     }
     let mut admitted = record.limits;
     // Pause controls the start of native turns. Already-running owner work may
-    // queue a child, which remains paused under project_task_can_start_in.
+    // queue a child, which remains paused under project_run_can_start_in.
     admitted.paused_at = None;
     if let Some(blocker) = limits::admission_blocker(&admitted, timestamp(now_ms)?) {
         return Err(refused(&format!(
@@ -1854,14 +1851,14 @@ pub(crate) async fn work_session_admission_in(
     Ok(Some(id))
 }
 
-pub(crate) async fn project_task_can_start_in(
+pub(crate) async fn project_run_can_start_in(
     tx: &mut Transaction<'_, Any>,
-    task: &Task,
+    run: &Run,
     now_ms: i64,
 ) -> Result<bool> {
     let parent =
-        sqlx::query("SELECT project_id, kind FROM supertag_v2_project_tasks WHERE task_id=$1")
-            .bind(&task.task_id)
+        sqlx::query("SELECT project_id, kind FROM supertag_v2_project_runs WHERE run_id=$1")
+            .bind(&run.run_id)
             .fetch_optional(&mut **tx)
             .await?;
     let Some(parent) = parent else {
@@ -1871,7 +1868,7 @@ pub(crate) async fn project_task_can_start_in(
     if record.closed() || record.value.paused_at_ms.is_some() {
         return Ok(false);
     }
-    let owed_report = crate::work_sessions::task_kind_in(tx, &task.task_id).await?
+    let owed_report = crate::work_sessions::run_kind_in(tx, &run.run_id).await?
         == Some(crate::work_sessions::REPORT);
     let eligible = if parent.try_get::<String, _>("kind")? == "notice" || owed_report {
         !limits::deadline_stops_running(&record.limits, timestamp(now_ms)?, None)
@@ -1883,12 +1880,12 @@ pub(crate) async fn project_task_can_start_in(
 
 /// Starting native execution is the point at which absent provider cost becomes unknown.
 /// A claim alone may never launch and must not count as an unreported execution.
-pub(crate) async fn project_started_in(tx: &mut Transaction<'_, Any>, task: &Task) -> Result<()> {
-    let Some(attempt) = &task.attempt_id else {
-        return Err(refused("started Task has no Attempt"));
+pub(crate) async fn project_started_in(tx: &mut Transaction<'_, Any>, run: &Run) -> Result<()> {
+    let Some(attempt) = &run.attempt_id else {
+        return Err(refused("started Run has no Attempt"));
     };
-    sqlx::query("INSERT INTO supertag_v2_attempt_usage (attempt_id,task_id) VALUES ($1,$2) ON CONFLICT(attempt_id) DO NOTHING")
-        .bind(attempt).bind(&task.task_id).execute(&mut **tx).await?;
+    sqlx::query("INSERT INTO supertag_v2_attempt_usage (attempt_id,run_id) VALUES ($1,$2) ON CONFLICT(attempt_id) DO NOTHING")
+        .bind(attempt).bind(&run.run_id).execute(&mut **tx).await?;
     Ok(())
 }
 
@@ -1896,12 +1893,12 @@ pub(crate) async fn project_started_in(tx: &mut Transaction<'_, Any>, task: &Tas
 /// Monetary budget exhaustion does not shorten an already running Attempt's lease.
 pub(crate) async fn project_lease_deadline_in(
     tx: &mut Transaction<'_, Any>,
-    task: &Task,
+    run: &Run,
     proposed: i64,
 ) -> Result<i64> {
     let id: Option<String> =
-        sqlx::query_scalar("SELECT project_id FROM supertag_v2_project_tasks WHERE task_id=$1")
-            .bind(&task.task_id)
+        sqlx::query_scalar("SELECT project_id FROM supertag_v2_project_runs WHERE run_id=$1")
+            .bind(&run.run_id)
             .fetch_optional(&mut **tx)
             .await?;
     let Some(id) = id else {
@@ -1922,12 +1919,12 @@ pub(crate) async fn project_lease_deadline_in(
 /// nothing queued and nothing shown.
 pub(crate) async fn project_failed_in(
     tx: &mut Transaction<'_, Any>,
-    task: &Task,
+    run: &Run,
     now_ms: i64,
 ) -> Result<()> {
     let id: Option<String> =
-        sqlx::query_scalar("SELECT project_id FROM supertag_v2_project_tasks WHERE task_id=$1")
-            .bind(&task.task_id)
+        sqlx::query_scalar("SELECT project_id FROM supertag_v2_project_runs WHERE run_id=$1")
+            .bind(&run.run_id)
             .fetch_optional(&mut **tx)
             .await?;
     let Some(id) = id else {
@@ -1935,30 +1932,30 @@ pub(crate) async fn project_failed_in(
     };
     let mut record = get_in(tx, &id).await?;
     // Only a turn SuperTag started (the start, a report, a notice) gets a retry: whoever submitted
-    // any other Task sees its failure themselves.
+    // any other Run sees its failure themselves.
     let notice: Option<String> =
-        sqlx::query_scalar("SELECT task_id FROM supertag_v2_project_notices WHERE task_id=$1")
-            .bind(&task.task_id)
+        sqlx::query_scalar("SELECT run_id FROM supertag_v2_project_notices WHERE run_id=$1")
+            .bind(&run.run_id)
             .fetch_optional(&mut **tx)
             .await?;
-    if notice.is_none() && record.value.starting_task_id != task.task_id {
+    if notice.is_none() && record.value.starting_run_id != run.run_id {
         return Ok(());
     }
-    if record.value.owner_tag_id != task.tag_id
-        || record.value.session_id != task.session_id
+    if record.value.owner_tag_id != run.tag_id
+        || record.value.session_id != run.session_id
         || record.value.status != ProjectStatus::Working as i32
     {
         return Ok(());
     }
-    let open: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_tasks t JOIN supertag_v2_project_tasks ot ON ot.task_id=t.task_id WHERE ot.project_id=$1 AND t.task_id<>$2 AND (t.state IN ($3,$4,$5,$6) OR t.cleanup_pending=1)")
-        .bind(&id).bind(&task.task_id).bind(TaskState::Queued as i64).bind(TaskState::Claimed as i64).bind(TaskState::Running as i64).bind(TaskState::Uncertain as i64).fetch_one(&mut **tx).await?;
+    let open: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_runs t JOIN supertag_v2_project_runs ot ON ot.run_id=t.run_id WHERE ot.project_id=$1 AND t.run_id<>$2 AND (t.state IN ($3,$4,$5,$6) OR t.cleanup_pending=1)")
+        .bind(&id).bind(&run.run_id).bind(RunState::Queued as i64).bind(RunState::Claimed as i64).bind(RunState::Running as i64).bind(RunState::Uncertain as i64).fetch_one(&mut **tx).await?;
     if open > 0 {
         return Ok(());
     }
     record.value.idle_since_ms.get_or_insert(now_ms);
     if record.idle_wake_count == 0 {
         record.idle_wake_count = 1;
-        let why: String = task
+        let why: String = run
             .result
             .as_deref()
             .unwrap_or("")
@@ -1968,7 +1965,7 @@ pub(crate) async fn project_failed_in(
         internal_turn_in(
             tx,
             &record,
-            &format!("failed:{}", task.task_id),
+            &format!("failed:{}", run.run_id),
             &format!("Your last turn failed: {why}. Nothing is running for the Project. Try the work again, in a fresh Work Session if the failure came from one, or call report_project to report it blocked."),
             // The same wake as an idle turn's: one more opportunity, then a person.
             "idle",
@@ -1981,32 +1978,32 @@ pub(crate) async fn project_failed_in(
 
 pub(crate) async fn project_finish_in(
     tx: &mut Transaction<'_, Any>,
-    task: &Task,
+    run: &Run,
     signal: i32,
     now_ms: i64,
 ) -> Result<()> {
     let signal =
         ProjectSignal::try_from(signal).map_err(|_| invalid("Project signal is invalid"))?;
-    if task.state != TaskState::Succeeded as i32 {
+    if run.state != RunState::Succeeded as i32 {
         return Ok(());
     }
     let id: Option<String> =
-        sqlx::query_scalar("SELECT project_id FROM supertag_v2_project_tasks WHERE task_id=$1")
-            .bind(&task.task_id)
+        sqlx::query_scalar("SELECT project_id FROM supertag_v2_project_runs WHERE run_id=$1")
+            .bind(&run.run_id)
             .fetch_optional(&mut **tx)
             .await?;
     let Some(id) = id else {
         return if signal == ProjectSignal::Progress {
             Ok(())
         } else {
-            Err(refused("Task does not belong to a Project"))
+            Err(refused("Run does not belong to a Project"))
         };
     };
     let mut record = get_in(tx, &id).await?;
-    if record.value.owner_tag_id != task.tag_id || record.value.session_id != task.session_id {
+    if record.value.owner_tag_id != run.tag_id || record.value.session_id != run.session_id {
         // A child contributes work and usage to the Project but never decides
         // its owner's status. Its durable report is the owner's next opportunity.
-        if crate::work_sessions::task_kind_in(tx, &task.task_id).await?
+        if crate::work_sessions::run_kind_in(tx, &run.run_id).await?
             == Some(crate::work_sessions::CHILD)
         {
             return if signal == ProjectSignal::Progress {
@@ -2020,14 +2017,14 @@ pub(crate) async fn project_finish_in(
         return Err(StoreError::PermissionDenied);
     }
     if signal == ProjectSignal::Progress {
-        if crate::inbox::open_question_in(tx, &task.tag_id, &task.session_id)
+        if crate::inbox::open_question_in(tx, &run.tag_id, &run.session_id)
             .await?
             .is_some()
-            || crate::approvals::session_waits_in(tx, &task.tag_id, &task.session_id).await?
+            || crate::approvals::session_waits_in(tx, &run.tag_id, &run.session_id).await?
             || crate::work_sessions::reports::parent_has_pending_in(
                 tx,
-                &task.tag_id,
-                &task.session_id,
+                &run.tag_id,
+                &run.session_id,
             )
             .await?
             || crate::commit_reviews::pending_project_in(tx, &id).await?
@@ -2044,8 +2041,8 @@ pub(crate) async fn project_finish_in(
             && record.value.status == ProjectStatus::Working as i32
             && limits::admission_blocker(&record.limits, timestamp(now_ms)?).is_none()
         {
-            let open: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_tasks t JOIN supertag_v2_project_tasks ot ON ot.task_id=t.task_id WHERE ot.project_id=$1 AND t.task_id<>$2 AND (t.state IN ($3,$4,$5,$6) OR t.cleanup_pending=1)")
-                .bind(&id).bind(&task.task_id).bind(TaskState::Queued as i64).bind(TaskState::Claimed as i64).bind(TaskState::Running as i64).bind(TaskState::Uncertain as i64).fetch_one(&mut **tx).await?;
+            let open: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_runs t JOIN supertag_v2_project_runs ot ON ot.run_id=t.run_id WHERE ot.project_id=$1 AND t.run_id<>$2 AND (t.state IN ($3,$4,$5,$6) OR t.cleanup_pending=1)")
+                .bind(&id).bind(&run.run_id).bind(RunState::Queued as i64).bind(RunState::Claimed as i64).bind(RunState::Running as i64).bind(RunState::Uncertain as i64).fetch_one(&mut **tx).await?;
             if open == 0 {
                 match crate::budget_pool::project_in(tx, &id, None, false).await {
                     Ok(_) => {}
@@ -2058,7 +2055,7 @@ pub(crate) async fn project_finish_in(
                 record.value.idle_since_ms.get_or_insert(now_ms);
                 if record.idle_wake_count == 0 {
                     record.idle_wake_count = 1;
-                    internal_turn_in(tx, &record, &format!("idle:{}", task.task_id), "Your last turn ended with nothing running and nothing asked, while the Project is still working. Continue the work, or call report_project to report it ready_for_review, completed, or blocked.", "idle", now_ms).await?;
+                    internal_turn_in(tx, &record, &format!("idle:{}", run.run_id), "Your last turn ended with nothing running and nothing asked, while the Project is still working. Continue the work, or call report_project to report it ready_for_review, completed, or blocked.", "idle", now_ms).await?;
                 }
                 save_in(tx, &record).await?;
             } else if record.value.idle_since_ms.take().is_some() {
@@ -2073,7 +2070,7 @@ pub(crate) async fn project_finish_in(
     if limits::deadline_stops_running(&record.limits, timestamp(now_ms)?, None) {
         return Err(refused("Project deadline grace period ended"));
     }
-    let result = task.result.as_deref().unwrap_or("");
+    let result = run.result.as_deref().unwrap_or("");
     if result.trim().is_empty() {
         return Err(invalid("a Project signal requires a result summary"));
     }
@@ -2091,17 +2088,17 @@ pub(crate) async fn project_finish_in(
     if record.value.status == ProjectStatus::Limited as i32 {
         return Err(invalid("only an operator can resume a limited Project"));
     }
-    let summary = reported_summary(task, result);
+    let summary = reported_summary(run, result);
     record.set_summary(&summary);
     // The reported summary is also its Session's.
-    crate::session_summaries::write_in(tx, task, &summary, SessionSummaryReason::Project, now_ms)
+    crate::session_summaries::write_in(tx, run, &summary, SessionSummaryReason::Project, now_ms)
         .await?;
     record.change_status(status, now_ms);
     save_in(tx, &record).await?;
     // A reported status supersedes the question the owner still waited on.
     crate::inbox::close_questions_in(tx, &id, now_ms).await?;
     if record.closed() {
-        cancel_open_in(tx, &id, Some(&task.task_id)).await?;
+        cancel_open_in(tx, &id, Some(&run.run_id)).await?;
         crate::schedules::close_project_in(tx, &id, now_ms).await?;
         crate::work_sessions::close_project_in(tx, &id, now_ms).await?;
     }
@@ -2114,8 +2111,8 @@ pub(crate) async fn project_finish_in(
 /// The report as recorded: the turn's summary and, when its Session has delivered work, the
 /// commit and branch that hold it. Delivery replaces the commits a turn makes in its checkout, so
 /// a commit ID the summary quotes may not exist; the recorded commit does.
-fn reported_summary(task: &Task, result: &str) -> String {
-    match task
+fn reported_summary(run: &Run, result: &str) -> String {
+    match run
         .workspace_delivery
         .as_ref()
         .filter(|delivery| delivery.head_commit != delivery.base_commit)
@@ -2124,7 +2121,7 @@ fn reported_summary(task: &Task, result: &str) -> String {
             "{}\n\nDelivered by SuperTag as commit {} on branch {}.",
             result.trim_end(),
             delivery.head_commit,
-            supertag_protocol::session_branch(&task.tag_id, &task.session_id)
+            supertag_protocol::session_branch(&run.tag_id, &run.session_id)
         ),
         None => result.to_owned(),
     }
@@ -2150,7 +2147,7 @@ pub(crate) async fn commit_review_notice_in(
     let key = format!("review:{request_id}");
     internal_turn_in(tx, &record, &key, prompt, "notice", now_ms).await?;
     Ok(sqlx::query_scalar(
-        "SELECT task_id FROM supertag_v2_project_notices WHERE project_id=$1 AND notice_key=$2",
+        "SELECT run_id FROM supertag_v2_project_notices WHERE project_id=$1 AND notice_key=$2",
     )
     .bind(project_id)
     .bind(key)
@@ -2210,7 +2207,7 @@ async fn reported_in(
     tx: &mut Transaction<'_, Any>,
     record: &Record,
 ) -> Result<Option<limits::ReportedSpend>> {
-    let rows = sqlx::query("SELECT u.attempt_id, u.amount_minor, u.currency, u.estimated FROM supertag_v2_attempt_usage u JOIN supertag_v2_project_tasks ot ON ot.task_id=u.task_id WHERE ot.project_id=$1 ORDER BY u.attempt_id").bind(&record.value.project_id).fetch_all(&mut **tx).await?;
+    let rows = sqlx::query("SELECT u.attempt_id, u.amount_minor, u.currency, u.estimated FROM supertag_v2_attempt_usage u JOIN supertag_v2_project_runs ot ON ot.run_id=u.run_id WHERE ot.project_id=$1 ORDER BY u.attempt_id").bind(&record.value.project_id).fetch_all(&mut **tx).await?;
     let mut amounts = BTreeMap::<String, u64>::new();
     let mut attempts = vec![];
     for row in rows {
@@ -2242,27 +2239,27 @@ pub(crate) async fn reconcile_in(
     if record.closed() {
         return Ok(());
     }
-    let tasks = sqlx::query("SELECT t.task_id,t.state,t.attempt_id,t.cleanup_pending FROM supertag_v2_tasks t JOIN supertag_v2_project_tasks ot ON ot.task_id=t.task_id WHERE ot.project_id=$1 ORDER BY t.accepted_order").bind(project_id).fetch_all(&mut **tx).await?;
+    let runs = sqlx::query("SELECT t.run_id,t.state,t.attempt_id,t.cleanup_pending FROM supertag_v2_runs t JOIN supertag_v2_project_runs ot ON ot.run_id=t.run_id WHERE ot.project_id=$1 ORDER BY t.accepted_order").bind(project_id).fetch_all(&mut **tx).await?;
     let mut observed = vec![];
-    for row in tasks {
-        let task_id: String = row.try_get("task_id")?;
+    for row in runs {
+        let run_id: String = row.try_get("run_id")?;
         let attempt_id: Option<String> = row.try_get("attempt_id")?;
         let state = row.try_get::<i64, _>("state")? as i32;
         // Cancellation and Uncertain are not cleanup receipts. Both keep the Project
         // running until the exact Attempt is confirmed settled or explicitly resolved.
-        let phase = if state == TaskState::Running as i32
+        let phase = if state == RunState::Running as i32
             || row.try_get::<i64, _>("cleanup_pending")? == 1
         {
-            limits::TaskPhase::Running {
+            limits::RunPhase::Running {
                 attempt_id: attempt_id
-                    .ok_or_else(|| refused("running Project Task has no Attempt"))?,
+                    .ok_or_else(|| refused("running Project Run has no Attempt"))?,
             }
-        } else if state == TaskState::Queued as i32 || state == TaskState::Claimed as i32 {
-            limits::TaskPhase::Pending
+        } else if state == RunState::Queued as i32 || state == RunState::Claimed as i32 {
+            limits::RunPhase::Pending
         } else {
-            limits::TaskPhase::Settled
+            limits::RunPhase::Settled
         };
-        observed.push(limits::TaskObservation { task_id, phase });
+        observed.push(limits::RunObservation { run_id, phase });
     }
     let spend = reported_in(tx, &record).await?;
     let decision = limits::plan_sweep(
@@ -2343,17 +2340,17 @@ pub(crate) async fn limit_notice_applies_in(
             .any(|event| event.key == limit_key))
 }
 
-/// Reconciles only the Project `task_id` belongs to, if any: the one whose limits this Task's
+/// Reconciles only the Project `run_id` belongs to, if any: the one whose limits this Run's
 /// own execution can change. Hot paths (starting, renewing and finishing an Attempt) use it;
 /// every other Project's due limits are swept after claims and by the periodic pass.
-pub(crate) async fn task_project_sweep_in(
+pub(crate) async fn run_project_sweep_in(
     tx: &mut Transaction<'_, Any>,
-    task_id: &str,
+    run_id: &str,
     now_ms: i64,
 ) -> Result<()> {
     let id: Option<String> =
-        sqlx::query_scalar("SELECT project_id FROM supertag_v2_project_tasks WHERE task_id=$1")
-            .bind(task_id)
+        sqlx::query_scalar("SELECT project_id FROM supertag_v2_project_runs WHERE run_id=$1")
+            .bind(run_id)
             .fetch_optional(&mut **tx)
             .await?;
     if let Some(id) = id {
@@ -2522,8 +2519,8 @@ mod tests {
     }
 
     #[test]
-    fn a_task_too_large_for_its_projects_instructions_says_they_were_left_out() {
-        let small = Task::default();
+    fn a_run_too_large_for_its_projects_instructions_says_they_were_left_out() {
+        let small = Run::default();
         for conversation in [true, false] {
             let section = instructions_section(&small, &membership(conversation));
             assert!(
@@ -2532,11 +2529,11 @@ mod tests {
                 "{section}"
             );
         }
-        let full = Task {
-            prompt: "x".repeat(crate::store::MAX_TASK_MESSAGE_BYTES - 40),
+        let full = Run {
+            prompt: "x".repeat(crate::store::MAX_RUN_MESSAGE_BYTES - 40),
             ..Default::default()
         };
-        assert!(full.encoded_len() <= crate::store::MAX_TASK_MESSAGE_BYTES);
+        assert!(full.encoded_len() <= crate::store::MAX_RUN_MESSAGE_BYTES);
         let note = instructions_section(&full, &membership(true));
         assert!(
             note.contains("Project handbook")

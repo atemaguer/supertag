@@ -55,10 +55,10 @@ pub struct AdapterOptions {
     adapter_arg: Vec<OsString>,
     /// A function or convenience capability the --adapter executable supports, such as
     /// live-input. Repeat for more. SuperTag shows them and routes by them; security and limits
-    /// are confirmed when each Task runs.
+    /// are confirmed when each Run starts.
     #[arg(long, value_name = "NAME", requires = "adapter", value_delimiter = ',')]
     adapter_capability: Vec<String>,
-    /// Built-in harness to use for Tasks on this host.
+    /// Built-in harness to use for Runs on this host.
     #[arg(long)]
     harness: Option<Harness>,
     /// Node or Python interpreter used by a language adapter.
@@ -77,21 +77,21 @@ pub struct AdapterOptions {
     #[arg(long, requires = "harness")]
     opencode_path: Option<PathBuf>,
     /// OpenCode's auth file (its auth.json): owner-only, absolute, API-key sign-ins only. Each
-    /// Task reads only its own provider's entry; a provider without one uses its environment key.
+    /// Run reads only its own provider's entry; a provider without one uses its environment key.
     #[arg(long, requires = "harness")]
     opencode_auth_file: Option<PathBuf>,
     /// Allow Claude Code, OpenCode, or Cursor commands without an operating-system sandbox.
     #[arg(long, requires = "harness")]
     allow_unsandboxed_commands: bool,
     /// Run Claude Code's commands under Claude Code's own operating-system sandbox, confined to
-    /// the Task's Workspace and permissions, with no network unless the Task has web:fetch.
+    /// the Run's Workspace and permissions, with no network unless the Run has web:fetch.
     #[arg(
         long,
         requires = "harness",
         conflicts_with = "allow_unsandboxed_commands"
     )]
     sandbox_commands: bool,
-    /// NAME=VARIABLE: a network credential the egress proxy injects for Tasks whose network
+    /// NAME=VARIABLE: a network credential the egress proxy injects for Runs whose network
     /// scope names NAME. The sandbox sees VARIABLE holding a placeholder; the value comes from
     /// this host's SUPERTAG_NETWORK_CREDENTIAL_NAME variable. Repeat for more credentials.
     #[arg(long, value_name = "NAME=VARIABLE", requires = "harness")]
@@ -102,20 +102,20 @@ pub struct AdapterOptions {
     /// Codex executable. Otherwise resolve codex on PATH.
     #[arg(long, requires = "harness")]
     codex_path: Option<PathBuf>,
-    /// Local Workspace that this host can prepare for accepted Tasks. Repeat it, each
+    /// Local Workspace that this host can prepare for accepted Runs. Repeat it, each
     /// followed by its --workspace-source, to map several Workspaces.
     #[arg(long, requires = "workspace_source")]
     workspace_id: Vec<String>,
-    /// Trusted local Git source for the preceding --workspace-id; Tasks run in separate
+    /// Trusted local Git source for the preceding --workspace-id; Runs use separate
     /// pinned checkouts. Several Workspace IDs may name the same source.
     #[arg(long, requires = "workspace_id")]
     workspace_source: Vec<PathBuf>,
-    /// ID=COMMAND: a shell command, such as `npm ci`, that prepares each new Task checkout of
+    /// ID=COMMAND: a shell command, such as `npm ci`, that prepares each new Run checkout of
     /// a local Workspace. It runs on this host, outside any harness sandbox, in the checkout on
     /// the Workspace's base commit, with a 10-minute limit.
     #[arg(long, value_name = "ID=COMMAND", requires = "workspace_id")]
     workspace_setup: Vec<String>,
-    /// ID=PATH: the absolute path of a mascc executable on this host. Each Task checkout of the
+    /// ID=PATH: the absolute path of a mascc executable on this host. Each Run checkout of the
     /// Workspace is attached to it (`mascc workspace attach`), and the harness reports its tool
     /// calls there, so mascc can tell where Sessions' work overlaps. For a remote Workspace whose
     /// Workspace resource sets `mascc`, this host also exchanges mascc's records with the other
@@ -123,7 +123,7 @@ pub struct AdapterOptions {
     #[arg(long, value_name = "ID=PATH")]
     workspace_mascc: Vec<String>,
     /// ID=BRANCH: the branch the local Workspace's Sessions merge into on this machine, which
-    /// its --workspace-mascc is told with each Task checkout.
+    /// its --workspace-mascc is told with each Run checkout.
     #[arg(long, value_name = "ID=BRANCH", requires = "workspace_mascc")]
     workspace_mascc_target: Vec<String>,
     /// ID: deliver a local Workspace as patches only; this host writes no Session branch into
@@ -341,12 +341,12 @@ impl AdapterOptions {
             unverified_workspace_provider: false,
             remote_egress_relay: false,
             mcp_servers: vec![],
-            declared_task_outputs: supertag_protocol::harness::has(
+            declared_run_outputs: supertag_protocol::harness::has(
                 self.harness_kind(),
-                supertag_protocol::harness::TASK_OUTPUTS,
+                supertag_protocol::harness::RUN_OUTPUTS,
                 supertag_protocol::harness::Lane::default(),
             ),
-            task_artifact_inputs: false,
+            run_artifact_inputs: false,
             workspace_mounts: vec![],
             volumes: vec![],
         })
@@ -361,7 +361,7 @@ impl AdapterOptions {
             })?;
             ensure!(
                 matches!(capability.class, Class::Function | Class::Convenience),
-                "{name} is a {} capability, which SuperTag confirms when each Task runs on a custom adapter; declare only function and convenience capabilities",
+                "{name} is a {} capability, which SuperTag confirms when each Run starts on a custom adapter; declare only function and convenience capabilities",
                 capability.class.name()
             );
         }
@@ -752,7 +752,7 @@ fn opencode_executable(configured: Option<PathBuf>) -> Result<PathBuf> {
     Ok(path.canonicalize()?)
 }
 
-// Task execution changes cwd to its isolated checkout. Resolve explicit local
+// Run execution changes cwd to its isolated checkout. Resolve explicit local
 // executable paths while the CLI still has the operator's original cwd.
 /// The `claude` on PATH, as an absolute path: the Agent SDK runs it as given.
 fn claude_on_path() -> Result<PathBuf> {
@@ -846,7 +846,7 @@ fn codex_adapter_variables() -> impl Iterator<Item = &'static str> {
         .iter()
         .copied()
         .chain(["PATH", "TMPDIR", "LANG"])
-        // The Attempt's egress proxy, for a Task with a network scope.
+        // The Attempt's egress proxy, for a Run with a network scope.
         .chain(supertag_worker_host::egress::ADAPTER_VARIABLES)
         // A remote Workspace's executor socket, where Codex runs commands and file operations.
         .chain([supertag_protocol::CODEX_EXEC_SOCKET])

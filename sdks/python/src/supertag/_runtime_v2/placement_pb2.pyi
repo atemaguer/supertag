@@ -273,11 +273,11 @@ class SetTagRunsOnRequest(_message.Message):
     runs_on: _containers.RepeatedScalarFieldContainer[str]
     def __init__(self, tag_id: _Optional[str] = ..., runs_on: _Optional[_Iterable[str]] = ...) -> None: ...
 
-class DiagnoseTaskPlacementRequest(_message.Message):
-    __slots__ = ("task_id",)
-    TASK_ID_FIELD_NUMBER: _ClassVar[int]
-    task_id: str
-    def __init__(self, task_id: _Optional[str] = ...) -> None: ...
+class DiagnoseRunPlacementRequest(_message.Message):
+    __slots__ = ("run_id",)
+    RUN_ID_FIELD_NUMBER: _ClassVar[int]
+    run_id: str
+    def __init__(self, run_id: _Optional[str] = ...) -> None: ...
 
 class HostPlacement(_message.Message):
     __slots__ = ("host_id", "phase", "labels", "missing_labels", "eligible", "requirement", "reason")
@@ -297,9 +297,9 @@ class HostPlacement(_message.Message):
     reason: str
     def __init__(self, host_id: _Optional[str] = ..., phase: _Optional[_Union[_runtime_pb2.HostPhase, str]] = ..., labels: _Optional[_Iterable[str]] = ..., missing_labels: _Optional[_Iterable[str]] = ..., eligible: _Optional[bool] = ..., requirement: _Optional[str] = ..., reason: _Optional[str] = ...) -> None: ...
 
-class TaskPlacementDiagnosis(_message.Message):
-    __slots__ = ("task_id", "tag_id", "state", "required_labels", "missing_labels", "requirement", "summary", "hosts")
-    TASK_ID_FIELD_NUMBER: _ClassVar[int]
+class RunPlacementDiagnosis(_message.Message):
+    __slots__ = ("run_id", "tag_id", "state", "required_labels", "missing_labels", "requirement", "summary", "hosts")
+    RUN_ID_FIELD_NUMBER: _ClassVar[int]
     TAG_ID_FIELD_NUMBER: _ClassVar[int]
     STATE_FIELD_NUMBER: _ClassVar[int]
     REQUIRED_LABELS_FIELD_NUMBER: _ClassVar[int]
@@ -307,12 +307,12 @@ class TaskPlacementDiagnosis(_message.Message):
     REQUIREMENT_FIELD_NUMBER: _ClassVar[int]
     SUMMARY_FIELD_NUMBER: _ClassVar[int]
     HOSTS_FIELD_NUMBER: _ClassVar[int]
-    task_id: str
+    run_id: str
     tag_id: str
-    state: _runtime_pb2.TaskState
+    state: _runtime_pb2.RunState
     required_labels: _containers.RepeatedScalarFieldContainer[str]
     missing_labels: _containers.RepeatedScalarFieldContainer[str]
     requirement: str
     summary: str
     hosts: _containers.RepeatedCompositeFieldContainer[HostPlacement]
-    def __init__(self, task_id: _Optional[str] = ..., tag_id: _Optional[str] = ..., state: _Optional[_Union[_runtime_pb2.TaskState, str]] = ..., required_labels: _Optional[_Iterable[str]] = ..., missing_labels: _Optional[_Iterable[str]] = ..., requirement: _Optional[str] = ..., summary: _Optional[str] = ..., hosts: _Optional[_Iterable[_Union[HostPlacement, _Mapping]]] = ...) -> None: ...
+    def __init__(self, run_id: _Optional[str] = ..., tag_id: _Optional[str] = ..., state: _Optional[_Union[_runtime_pb2.RunState, str]] = ..., required_labels: _Optional[_Iterable[str]] = ..., missing_labels: _Optional[_Iterable[str]] = ..., requirement: _Optional[str] = ..., summary: _Optional[str] = ..., hosts: _Optional[_Iterable[_Union[HostPlacement, _Mapping]]] = ...) -> None: ...

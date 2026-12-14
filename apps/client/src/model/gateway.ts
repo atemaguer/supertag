@@ -26,12 +26,12 @@ export interface Tag {
   /** How many Work Sessions the Tag may have open at once, and has open. */
   maxWorkSessions?: number;
   openWorkSessions?: number;
-  /** The Workspace its Tasks run in, and the branch it follows when it follows one. */
+  /** The Workspace its Runs execute in, and the branch it follows when it follows one. */
   workspace?: { id: string; ref?: string };
 }
 
-export interface Task {
-  taskId: string;
+export interface Run {
+  runId: string;
   tagId: string;
   sessionId: string;
   prompt?: string;
@@ -43,17 +43,17 @@ export interface Task {
   quiet?: boolean;
   /** The Worker Host holding the Session's last delivery, which the running turn waits for. */
   waitingForHolder?: string;
-  /** The turn's current Task Attempt, which an uncertain turn's decision names. */
+  /** The turn's current Attempt, which an uncertain turn's decision names. */
   attemptId?: string;
 }
 
 export interface Message {
-  task: Task;
+  run: Run;
   /** The message's place in its conversation. Later messages have larger orders. */
   order: number;
   /** When its turn finished, if the Gateway recorded it. */
   completedAtMs?: number;
-  liveInput?: { taskId: string; state: string };
+  liveInput?: { runId: string; state: string };
   workSessionReportId?: string;
   /** The Schedule that queued this turn. It has no message from the operator. */
   scheduleId?: string;
@@ -63,7 +63,7 @@ export interface Message {
    * What the turn shows from its events, oldest first: each message the Tag wrote and its latest
    * activity or plan. The last is the turn's latest event.
    */
-  events?: TaskEvent[];
+  events?: RunEvent[];
   /** Earlier messages the Tag wrote were left out; `events` reads them. */
   eventsTruncated?: boolean;
 }
@@ -81,7 +81,7 @@ export interface Conversation {
   readOrder: number;
   /** Finished replies after `readOrder`. */
   unreadCount: number;
-  /** A Task of the conversation is queued or running. */
+  /** A Run of the conversation is queued or running. */
   working: boolean;
   /** The latest message is the Tag's question, still unanswered. */
   asking?: boolean;
@@ -98,17 +98,17 @@ export interface MessagePage {
 
 /**
  * A page of the caller's conversation with a Tag before `cursor`, or the changes after `after`
- * to a copy of conversation `conversationId`, with the current state of `refreshTaskIds`.
+ * to a copy of conversation `conversationId`, with the current state of `refreshRunIds`.
  */
 export interface ReadMessages {
   tagId: string;
   cursor?: string;
   after?: number;
   conversationId?: string;
-  refreshTaskIds?: string[];
+  refreshRunIds?: string[];
 }
 
-export interface TaskEvent {
+export interface RunEvent {
   sequence: number;
   /**
    * `message`: a message the Tag wrote while its turn ran. `activity`: one line saying what it
@@ -126,8 +126,8 @@ export interface Gateway {
   send(tagId: string, text: string, operationId: string): Promise<Message>;
   /** Records that the caller read its conversation with a Tag up to a finished turn. */
   markRead(tagId: string, order: number): Promise<Conversation>;
-  /** All of a Task's events after a sequence, oldest first. */
-  events(taskId: string, afterSequence: number): Promise<TaskEvent[]>;
+  /** All of a Run's events after a sequence, oldest first. */
+  events(runId: string, afterSequence: number): Promise<RunEvent[]>;
   /**
    * Pushes the changes of the caller's conversation with `read.tagId` after the copy `read`
    * describes, until the returned stop is called.
@@ -142,18 +142,15 @@ export interface Gateway {
   deleteHarnessMemory?(memoryId: string): Promise<HarnessMemory>;
   /** How the Tag's unprompted messages landed lately, and its start rate. */
   tagActivity?(tagId: string): Promise<TagActivity>;
-  /** Where a Task's files are; a running Task's checkout on this machine is read here. */
-  locateTaskFiles?(taskId: string): Promise<TaskFilesPlace>;
-  /** One directory of a located Task's files. */
-  listTaskFiles?(taskId: string, path: string): Promise<TaskFileEntry[]>;
-  /** One text file of a located Task's files; binary files are refused. */
-  readTaskFile?(
-    taskId: string,
-    path: string,
-  ): Promise<{ path: string; text: string; size: number }>;
-  /** Shows one of a located Task's files in Finder. */
-  revealTaskFile?(taskId: string, path: string): Promise<void>;
-  /** The Tag's newest Task Attempts with a network log, newest first. Operators only. */
+  /** Where a Run's files are; a running Run's checkout on this machine is read here. */
+  locateRunFiles?(runId: string): Promise<RunFilesPlace>;
+  /** One directory of a located Run's files. */
+  listRunFiles?(runId: string, path: string): Promise<RunFileEntry[]>;
+  /** One text file of a located Run's files; binary files are refused. */
+  readRunFile?(runId: string, path: string): Promise<{ path: string; text: string; size: number }>;
+  /** Shows one of a located Run's files in Finder. */
+  revealRunFile?(runId: string, path: string): Promise<void>;
+  /** The Tag's newest Attempts with a network log, newest first. Operators only. */
   networkLogs?(tagId: string): Promise<NetworkLog[]>;
   /** How many Worker Hosts are in each phase. Operators only. */
   hostPhases?(): Promise<HostPhases>;
@@ -167,15 +164,15 @@ export interface Gateway {
   /** Creates a Project, which starts its owner's first turn; the same ID again retries it. */
   createProject?(created: NewProject): Promise<Project>;
   /** Sends a follow-up to a Project's owner in its Session. */
-  messageProject?(projectId: string, text: string): Promise<{ taskId: string; tagId: string }>;
+  messageProject?(projectId: string, text: string): Promise<{ runId: string; tagId: string }>;
   /** Approves a Project ready for review, or asks for changes. */
   reviewProject?(projectId: string, approved: boolean, feedback: string): Promise<Project>;
-  /** A Task's state and, once finished, its result. */
-  taskResult?(taskId: string): Promise<{ state: string; result: string }>;
+  /** A Run's state and, once finished, its result. */
+  runResult?(runId: string): Promise<{ state: string; result: string }>;
   /** The inbox items an operator decides. */
   inbox?(): Promise<InboxItem[]>;
   approval?(approvalId: string): Promise<ApprovalDetails>;
-  answerQuestion?(taskId: string, text: string): Promise<{ taskId: string }>;
+  answerQuestion?(runId: string, text: string): Promise<{ runId: string }>;
   /** Approves an approval request once, or denies it with a reason. */
   decideApproval?(approvalId: string, approve: boolean, reason: string): Promise<ApprovalDetails>;
   /**
@@ -183,7 +180,7 @@ export interface Gateway {
    * record it as failed so the Session's next turn runs. The app writes the audited evidence.
    */
   resolveAttempt?(
-    taskId: string,
+    runId: string,
     attemptId: string,
     decision: AttemptDecisionName,
   ): Promise<{ state: string }>;
@@ -194,8 +191,8 @@ export interface Gateway {
   workSessions?(tagId: string, sessionId: string): Promise<WorkSession[]>;
   /** Where a Work Session's delivery is; nothing before it delivered a commit. */
   workBranch?(work: WorkSession): Promise<WorkBranch | undefined>;
-  /** The commands and tools a Task ran, oldest first. */
-  taskActivity?(taskId: string): Promise<string[]>;
+  /** The commands and tools a Run ran, oldest first. */
+  runActivity?(runId: string): Promise<string[]>;
   /**
    * The Gateway and principal this connection acts as. What is cached under one scope is
    * never shown under another.
@@ -211,12 +208,12 @@ export interface Gateway {
 
 export type CacheKey = "roster" | "outbox" | "drafts" | `tag:${string}`;
 
-/** A decision about an uncertain Task Attempt: run its Task again, or record it as failed. */
+/** A decision about an uncertain Attempt: run its Run again, or record it as failed. */
 export type AttemptDecisionName = "retry" | "failed";
 
 /** Why a queued turn still waits for a Worker Host; an empty reason clears an earlier one. */
 export interface TurnWait {
-  taskId: string;
+  runId: string;
   reason: string;
 }
 
@@ -225,7 +222,7 @@ export interface TurnWait {
  * clears it. The message, once recorded, or the turn's result replaces it.
  */
 export interface TurnText {
-  taskId: string;
+  runId: string;
   text: string;
 }
 
@@ -248,7 +245,7 @@ export type WatchUpdate =
   | { kind: "project"; projectId: string }
   /** A Team changed, or its Workstream has a new post. */
   | { kind: "team"; teamId: string }
-  /** A Task outside a conversation changed: a Work Session's or a Project's turn. */
+  /** A Run outside a conversation changed: a Work Session's or a Project's turn. */
   | { kind: "work"; tagId: string; sessionId: string };
 
 /**
@@ -297,7 +294,7 @@ export interface HarnessMemoryList {
   keptOn: string[];
 }
 
-/** One request a Task Attempt's egress proxy allowed or refused. Never headers or bodies. */
+/** One request an Attempt's egress proxy allowed or refused. Never headers or bodies. */
 export interface NetworkRequest {
   atMs: number;
   method: string;
@@ -331,19 +328,19 @@ export interface TagActivity {
   idleProjects?: { projectId: string; outcome: string; idleSinceMs: number }[];
 }
 
-/** Where a Task's files are: on this machine (listed and read here) or why they can't be read. */
-export interface TaskFilesPlace {
+/** Where a Run's files are: on this machine (listed and read here) or why they can't be read. */
+export interface RunFilesPlace {
   local: boolean;
-  /** The Task is running, so its files can still change. */
+  /** The Run is running, so its files can still change. */
   live: boolean;
   hostId?: string;
   reason?: string;
 }
 
-/** One entry of a Task's files: a directory, a file, or a link (listed, never followed). */
-export interface TaskFileEntry {
+/** One entry of a Run's files: a directory, a file, or a link (listed, never followed). */
+export interface RunFileEntry {
   name: string;
-  /** Relative to the Task's checkout, with `/` separators. */
+  /** Relative to the Run's checkout, with `/` separators. */
   path: string;
   kind: "directory" | "file" | "link";
   size: number;
@@ -352,9 +349,9 @@ export interface TaskFileEntry {
   text: boolean;
 }
 
-/** A Task Attempt's network log: its first requests and how many it allowed and refused. */
+/** An Attempt's network log: its first requests and how many it allowed and refused. */
 export interface NetworkLog {
-  taskId: string;
+  runId: string;
   attemptId: string;
   allowed: number;
   denied: number;

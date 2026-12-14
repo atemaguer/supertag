@@ -10,7 +10,7 @@ description: Documentation structure, CLI command form, and the controlled capit
 | Layer | Answers | Altitude |
 | --- | --- | --- |
 | `docs/concepts/` | What is this and how does it behave? | No interfaces, no code |
-| `docs/guides/`, `docs/surfaces/`, `docs/operations/` | How do I accomplish a task? | Commands and procedures |
+| `docs/guides/`, `docs/surfaces/`, `docs/operations/` | How do I accomplish a run? | Commands and procedures |
 | `docs/reference/` | What is the exact contract? | Interfaces, schemas, invariants |
 
 `README.md` gets one Tag replying and nothing more. `docs/README.md` is the index and must
@@ -47,8 +47,8 @@ implements**. Everything else is lowercase prose.
 Configuration resources: **Tag, Role, Permission Set, Context Set, Workspace, Volume, Surface
 Account**.
 
-Operational resources: **Project, Team, Workstream, Mailbox, Session, Schedule, Memory, Task,
-Task Attempt, Worker Host, Auth Key, Operator Token, User**.
+Operational resources: **Project, Team, Workstream, Mailbox, Session, Schedule, Memory, Run,
+Attempt, Worker Host, Auth Key, Operator Token, User**.
 
 One relation: **Sponsor**, the person accountable for a Tag.
 
@@ -59,8 +59,8 @@ written.
 Plus **Control Plane** and **Gateway**, the services themselves, and **Worklet** and **Worker**,
 the two roles on a Worker Host. Keep the four runtime layers apart: a **Worker Host** is the
 machine and its enrolled identity, the **Worklet** is the program that connects it to the Control
-Plane and claims Tasks, a **Worker** is what runs one Task Attempt, and the *harness* is the agent
-system the Worker drives. Don't write "Worker Host" for the program or for the per-Task unit in
+Plane and claims Runs, a **Worker** is what runs one Attempt, and the *harness* is the agent
+system the Worker drives. Don't write "Worker Host" for the program or for the per-Run unit in
 new text.
 
 Lowercase, even though they are domain concepts: *collaboration surface*, *multiplayer*,
@@ -68,7 +68,7 @@ Lowercase, even though they are domain concepts: *collaboration surface*, *multi
 
 Rules:
 
-- Write **Task Attempt**, not bare *Attempt*.
+- Write **Attempt**, not bare *Attempt*.
 - Write *collaboration surface*, not *Surface* — `resource-model.md` already does.
 - Do not introduce a new capitalized noun without adding it to `resource-model.md` or
   `api-stability.md`. If it does not belong in either, it does not deserve capitals.
@@ -87,7 +87,7 @@ Rules:
 ## Before finishing
 
 - For a user-facing change, the integrator adds one bullet under `## [Unreleased]` in
-  `CHANGELOG.md`. Task branches don't edit it.
+  `CHANGELOG.md`. Topic branches don't edit it.
 - Every SuperTag term is defined, in plain words or by a link to its definition, at its first use
   on the page (headings don't count). Readers land on pages directly.
 - Every relative link resolves.

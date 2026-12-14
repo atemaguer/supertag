@@ -1,8 +1,8 @@
 //! What a Tag's harness supports, and which of the Tag's settings it cannot honor
 //! (`Tag.harness_support`). Computed when the Tag is read, from the Tag's composed policy, the
 //! capability table in `supertag_protocol::harness`, and its bound Worker Hosts' lanes. The checks
-//! are the ones placement and Workers already apply to each Task; this only reports them before
-//! a Task runs, and refuses a Tag write that would add a Permission Set or approval rule the
+//! are the ones placement and Workers already apply to each Run; this only reports them before
+//! a Run executes, and refuses a Tag write that would add a Permission Set or approval rule the
 //! harness can never enforce.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -11,7 +11,7 @@ use sqlx::{Any, Transaction};
 use supertag_protocol::harness::{self as table, Class};
 use supertag_protocol::v2::{
     HarnessExecutionProfile, HarnessGap, HarnessKind, HarnessSupport, HostPhase,
-    PolicyPermissionTarget, ProjectStatus, ReportedCostLimit, Tag, Task, TaskPolicySnapshot,
+    PolicyPermissionTarget, ProjectStatus, ReportedCostLimit, Run, RunPolicySnapshot, Tag,
 };
 
 use crate::{
@@ -24,7 +24,7 @@ const IGNORED: &str = "ignored";
 const QUEUED: &str = "queued";
 
 /// A gap, and whether a Tag write that adds it is refused: a security setting no host of the
-/// harness can enforce, which placement refuses for every Task of the Tag anyway.
+/// harness can enforce, which placement refuses for every Run of the Tag anyway.
 struct Found {
     gap: HarnessGap,
     refuses_write: bool,
@@ -115,7 +115,7 @@ async fn found_in(
     if harness == HarnessKind::Unspecified {
         return Ok(None);
     }
-    let task = Task {
+    let run = Run {
         tag_id: tag.tag_id.clone(),
         allowed_actions: policy.allowed_actions,
         approval_rules: policy.approval_rules,
@@ -124,10 +124,10 @@ async fn found_in(
         policy_snapshot: Some(policy.snapshot),
         ..Default::default()
     };
-    let mut found = settings_gaps(&task, harness, tag);
+    let mut found = settings_gaps(&run, harness, tag);
     found.extend(project_gaps_in(tx, &tag.tag_id, harness).await?);
     let lanes = lanes_in(tx, &tag.tag_id, harness, now).await?;
-    found.extend(lane_gaps(&task, harness, &lanes, &found));
+    found.extend(lane_gaps(&run, harness, &lanes, &found));
     let (capabilities, partial) = reported(harness, &lanes);
     Ok(Some((
         HarnessSupport {
@@ -143,7 +143,7 @@ async fn found_in(
 
 /// The Permission Sets whose runtime grants match `grants`, by name, for a gap's setting.
 fn sets(
-    snapshot: Option<&TaskPolicySnapshot>,
+    snapshot: Option<&RunPolicySnapshot>,
     grants: impl Fn(&supertag_protocol::v2::PolicyPermission) -> bool,
 ) -> String {
     let names: BTreeSet<&str> = snapshot
@@ -173,8 +173,8 @@ fn sets(
 }
 
 /// Gaps that hold on every host of the harness.
-fn settings_gaps(task: &Task, harness: HarnessKind, tag: &Tag) -> Vec<Found> {
-    let snapshot = task.policy_snapshot.as_ref();
+fn settings_gaps(run: &Run, harness: HarnessKind, tag: &Tag) -> Vec<Found> {
+    let snapshot = run.policy_snapshot.as_ref();
     let mut found = vec![];
     let mut refuse = |capability: &str, setting: String, detail: String, refuses_write: bool| {
         found.push(Found {
@@ -184,21 +184,21 @@ fn settings_gaps(task: &Task, harness: HarnessKind, tag: &Tag) -> Vec<Found> {
     };
     if let Some(detail) = crate::placement::unsupported_runtime_actions(
         harness,
-        &task.allowed_actions,
-        &task.approval_rules,
+        &run.allowed_actions,
+        &run.approval_rules,
     ) {
         // Admission already left out the approval rules a harness cannot check per call (below),
         // so what remains is an action outside the harness's scoped tools.
         refuse(
             table::ANY_ACTION,
             sets(snapshot, |permission| {
-                task.allowed_actions.contains(&permission.action)
+                run.allowed_actions.contains(&permission.action)
             }),
             detail,
             true,
         );
     }
-    // A native action that requires approval is left out of a Task whose harness cannot check
+    // A native action that requires approval is left out of a Run whose harness cannot check
     // each call, while per-call approvals are on.
     if crate::policy::native_tool_approvals()
         && !supertag_protocol::native_tools::checks_calls(harness)
@@ -215,7 +215,7 @@ fn settings_gaps(task: &Task, harness: HarnessKind, tag: &Tag) -> Vec<Found> {
                 table::PER_CALL_APPROVAL,
                 sets(snapshot, |permission| permission.approval_required),
                 format!(
-                    "{} cannot check each call, so its Tasks run without the actions that require approval: {}",
+                    "{} cannot check each call, so its Runs go without the actions that require approval: {}",
                     table::display_name(harness),
                     withheld.join(", ")
                 ),
@@ -223,7 +223,7 @@ fn settings_gaps(task: &Task, harness: HarnessKind, tag: &Tag) -> Vec<Found> {
             );
         }
     }
-    if let Some((capability, detail)) = supertag_protocol::file_scope::harness_gap(task, harness) {
+    if let Some((capability, detail)) = supertag_protocol::file_scope::harness_gap(run, harness) {
         refuse(
             capability,
             sets(snapshot, |permission| {
@@ -235,7 +235,7 @@ fn settings_gaps(task: &Task, harness: HarnessKind, tag: &Tag) -> Vec<Found> {
             true,
         );
     }
-    if let Some((capability, detail)) = supertag_protocol::network_scope::harness_gap(task, harness)
+    if let Some((capability, detail)) = supertag_protocol::network_scope::harness_gap(run, harness)
     {
         refuse(
             capability,
@@ -249,9 +249,9 @@ fn settings_gaps(task: &Task, harness: HarnessKind, tag: &Tag) -> Vec<Found> {
             true,
         );
     }
-    // A named harness that refuses a Task without file access refuses it when it runs.
+    // A named harness that refuses a Run without file access refuses it when it runs.
     if let Some(detail) =
-        supertag_protocol::native_tools::file_access_refusal(harness, &task.allowed_actions)
+        supertag_protocol::native_tools::file_access_refusal(harness, &run.allowed_actions)
     {
         refuse(
             table::WITHOUT_FILE_ACCESS,
@@ -260,21 +260,21 @@ fn settings_gaps(task: &Task, harness: HarnessKind, tag: &Tag) -> Vec<Found> {
             false,
         );
     }
-    if supertag_protocol::mcp::grants(task).next().is_some()
-        && !table::has_anywhere(harness, table::MCP_TASK)
+    if supertag_protocol::mcp::grants(run).next().is_some()
+        && !table::has_anywhere(harness, table::MCP_RUN)
     {
         refuse(
-            table::MCP_TASK,
+            table::MCP_RUN,
             sets(snapshot, |permission| permission.action.starts_with("mcp:")),
             format!(
-                "{} serves no MCP tools a Permission Set grants, so a Task that has them waits; run the Tag on Claude Code, or on Cursor with a remote Workspace",
+                "{} serves no MCP tools a Permission Set grants, so a Run that has them waits; run the Tag on Claude Code, or on Cursor with a remote Workspace",
                 table::display_name(harness)
             ),
             false,
         );
     }
     if !table::has_anywhere(harness, table::SKILLS_REQUIRED)
-        && !crate::context::task_supported(task, &[])
+        && !crate::context::run_supported(run, &[])
     {
         refuse(
             table::SKILLS_REQUIRED,
@@ -311,7 +311,7 @@ fn settings_gaps(task: &Task, harness: HarnessKind, tag: &Tag) -> Vec<Found> {
             table::EFFORT,
             "efforts",
             IGNORED,
-            format!("{name} ignores a Task's reasoning effort"),
+            format!("{name} ignores a Run's reasoning effort"),
         );
     }
     if !table::has_anywhere(harness, table::LIVE_INPUT) {
@@ -418,16 +418,16 @@ async fn lanes_in(
     Ok(lanes)
 }
 
-/// What keeps every bound lane from running the Tag's Tasks, when one thing does.
+/// What keeps every bound lane from running the Tag's Runs, when one thing does.
 fn lane_gaps(
-    task: &Task,
+    run: &Run,
     harness: HarnessKind,
     lanes: &[HarnessExecutionProfile],
     found: &[Found],
 ) -> Option<Found> {
     let mut blocked = lanes
         .iter()
-        .map(|profile| crate::store::lane_requirement(task, harness, profile));
+        .map(|profile| crate::store::lane_requirement(run, harness, profile));
     let first = blocked.next()??;
     if !blocked.all(|other| other.is_some()) {
         return None;
@@ -450,7 +450,7 @@ fn lane_gaps(
             capability,
             "bound Worker Hosts".into(),
             REFUSED,
-            format!("no bound Worker Host can run the Tag's Tasks: {detail}"),
+            format!("no bound Worker Host can run the Tag's Runs: {detail}"),
         ),
         refuses_write: false,
     })

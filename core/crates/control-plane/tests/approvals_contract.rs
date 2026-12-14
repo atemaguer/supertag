@@ -29,23 +29,23 @@ async fn tag(store: &Store, approver: &str) {
 }
 async fn claim(store: &Store, host: &HostAuthority, expected: &str) -> InspectAttemptRequest {
     let claimed = store
-        .claim_task(host, &Uuid::new_v4().to_string())
+        .claim_run(host, &Uuid::new_v4().to_string())
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(claimed.task.unwrap().task_id, expected);
+    assert_eq!(claimed.run.unwrap().run_id, expected);
     InspectAttemptRequest {
-        task_id: expected.into(),
+        run_id: expected.into(),
         attempt_id: claimed.attempt_id,
         lease_token: claimed.lease_token,
     }
 }
 async fn start(store: &Store, host: &HostAuthority, attempt: &InspectAttemptRequest) {
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -86,10 +86,10 @@ async fn finish(
     ids: Vec<String>,
 ) {
     store
-        .finish_task(
+        .finish_run(
             host,
-            &FinishTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &FinishRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
                 succeeded: true,
@@ -126,10 +126,10 @@ async fn contract(url: &str) {
         .unwrap();
     let host = support::register_host(&store, "host").await;
     let other = support::register_host(&store, "other").await;
-    let task = store
-        .submit_task(
+    let run = store
+        .submit_run(
             ALICE,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 output_policy: None,
                 execution_limits: None,
                 tag_id: "owner".into(),
@@ -141,7 +141,7 @@ async fn contract(url: &str) {
         )
         .await
         .unwrap();
-    let attempt = claim(&store, &host, &task.task_id).await;
+    let attempt = claim(&store, &host, &run.run_id).await;
     let request = post("post", "An update");
     assert!(matches!(
         store
@@ -312,9 +312,9 @@ async fn contract(url: &str) {
         )
         .await
         .unwrap()
-        .task
+        .run
         .unwrap();
-    let private_attempt = claim(&store, &host, &private.task_id).await;
+    let private_attempt = claim(&store, &host, &private.run_id).await;
     start(&store, &host, &private_attempt).await;
     let private_request = store
         .post_attempt_workstream(
@@ -336,7 +336,7 @@ async fn contract(url: &str) {
             .list_approvals(
                 "operator:bob",
                 &ListApprovalsRequest {
-                    task_id: private.task_id.clone(),
+                    run_id: private.run_id.clone(),
                     ..Default::default()
                 }
             )
@@ -358,7 +358,7 @@ async fn contract(url: &str) {
             .unwrap()
             .items
             .iter()
-            .any(|item| item.task_id == private.task_id)
+            .any(|item| item.run_id == private.run_id)
     );
     let private_decision = decision(
         &private_request.approval_id,
@@ -391,19 +391,19 @@ async fn contract(url: &str) {
                 output_policy: None,
                 execution_limits: None,
                 tag_id: "helper".into(),
-                operation_id: format!("approval-continuation:{}", private.task_id),
+                operation_id: format!("approval-continuation:{}", private.run_id),
                 text: "An unrelated message".into(),
             },
         )
         .await
         .unwrap()
-        .task
+        .run
         .unwrap();
     let continuation = store
         .decide_approval(ALICE, &private_decision)
         .await
         .unwrap()
-        .continuation_task_id
+        .continuation_run_id
         .unwrap();
     assert!(
         store
@@ -417,7 +417,7 @@ async fn contract(url: &str) {
             .await,
         Err(StoreError::NotFound(_))
     ));
-    let unrelated = claim(&store, &host, &collision.task_id).await;
+    let unrelated = claim(&store, &host, &collision.run_id).await;
     start(&store, &host, &unrelated).await;
     finish(&store, &host, &unrelated, vec![]).await;
     let continued = claim(&store, &host, &continuation).await;
@@ -448,9 +448,9 @@ async fn contract(url: &str) {
         )
         .await
         .unwrap()
-        .task
+        .run
         .unwrap();
-    let excluded_attempt = claim(&store, &host, &excluded.task_id).await;
+    let excluded_attempt = claim(&store, &host, &excluded.run_id).await;
     start(&store, &host, &excluded_attempt).await;
     assert!(matches!(
         store
@@ -466,7 +466,7 @@ async fn contract(url: &str) {
             .list_approvals(
                 ALICE,
                 &ListApprovalsRequest {
-                    task_id: excluded.task_id.clone(),
+                    run_id: excluded.run_id.clone(),
                     ..Default::default()
                 }
             )
@@ -480,9 +480,9 @@ async fn contract(url: &str) {
     // Only the inbox Session and person conversations reach other Tags, so the waits are a
     // plain root Session's.
     let waiting = store
-        .submit_task(
+        .submit_run(
             ALICE,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 tag_id: "owner".into(),
                 session_id: "release-coordination".into(),
                 operation_id: "release-coordination".into(),
@@ -492,7 +492,7 @@ async fn contract(url: &str) {
         )
         .await
         .unwrap();
-    let attempt = claim(&store, &host, &waiting.task_id).await;
+    let attempt = claim(&store, &host, &waiting.run_id).await;
     start(&store, &host, &attempt).await;
     let first = store
         .post_attempt_workstream(
@@ -513,8 +513,8 @@ async fn contract(url: &str) {
         .approval
         .unwrap();
     for invalid_id in ["missing-request".to_owned(), approval.approval_id.clone()] {
-        let invalid = FinishTaskRequest {
-            task_id: attempt.task_id.clone(),
+        let invalid = FinishRunRequest {
+            run_id: attempt.run_id.clone(),
             attempt_id: attempt.attempt_id.clone(),
             lease_token: attempt.lease_token.clone(),
             succeeded: true,
@@ -523,12 +523,12 @@ async fn contract(url: &str) {
             ..Default::default()
         };
         assert!(matches!(
-            store.finish_task(&host, &invalid).await,
+            store.finish_run(&host, &invalid).await,
             Err(StoreError::InvalidArgument(_))
         ));
         assert_eq!(
-            store.get_task(&attempt.task_id).await.unwrap().state(),
-            TaskState::Running
+            store.get_run(&attempt.run_id).await.unwrap().state(),
+            RunState::Running
         );
     }
     finish(
@@ -545,8 +545,8 @@ async fn contract(url: &str) {
         vec![first.approval_id.clone(), second.approval_id.clone()],
     )
     .await;
-    let replay = FinishTaskRequest {
-        task_id: attempt.task_id.clone(),
+    let replay = FinishRunRequest {
+        run_id: attempt.run_id.clone(),
         attempt_id: attempt.attempt_id.clone(),
         lease_token: attempt.lease_token.clone(),
         succeeded: true,
@@ -555,7 +555,7 @@ async fn contract(url: &str) {
         ..Default::default()
     };
     assert!(matches!(
-        store.finish_task(&host, &replay).await,
+        store.finish_run(&host, &replay).await,
         Err(StoreError::Conflict(_))
     ));
     store.close().await;
@@ -566,7 +566,7 @@ async fn contract(url: &str) {
         .with_execution_clock(move || now.load(Ordering::SeqCst));
     assert!(
         store
-            .claim_task(&other, "no-idle-wake")
+            .claim_run(&other, "no-idle-wake")
             .await
             .unwrap()
             .is_none()
@@ -585,7 +585,7 @@ async fn contract(url: &str) {
         .unwrap();
     assert!(
         store
-            .claim_task(&other, "still-waiting")
+            .claim_run(&other, "still-waiting")
             .await
             .unwrap()
             .is_none()
@@ -603,7 +603,7 @@ async fn contract(url: &str) {
     let decided = left.unwrap();
     assert_eq!(decided, right.unwrap());
     let continuation = decided
-        .continuation_task_id
+        .continuation_run_id
         .clone()
         .expect("one continuation");
     assert_eq!(
@@ -611,14 +611,14 @@ async fn contract(url: &str) {
             .get_approval(ALICE, &first.approval_id)
             .await
             .unwrap()
-            .continuation_task_id
+            .continuation_run_id
             .as_deref(),
         Some(continuation.as_str())
     );
     let resumed = claim(&store, &host, &continuation).await;
     assert!(
         store
-            .claim_task(&other, "no-duplicate-continuation")
+            .claim_run(&other, "no-duplicate-continuation")
             .await
             .unwrap()
             .is_none()
@@ -639,11 +639,11 @@ async fn contract(url: &str) {
             .await,
         Err(StoreError::FailedPrecondition(_))
     ));
-    store.cancel_task(&resumed.task_id).await.unwrap();
+    store.cancel_run(&resumed.run_id).await.unwrap();
     let expires = store
-        .submit_task(
+        .submit_run(
             ALICE,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 output_policy: None,
                 execution_limits: None,
                 tag_id: "owner".into(),
@@ -655,7 +655,7 @@ async fn contract(url: &str) {
         )
         .await
         .unwrap();
-    let expires_attempt = claim(&store, &host, &expires.task_id).await;
+    let expires_attempt = claim(&store, &host, &expires.run_id).await;
     start(&store, &host, &expires_attempt).await;
     let expires_request = post("expires", "Limited validity");
     let approval = store

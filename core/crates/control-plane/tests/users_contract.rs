@@ -496,9 +496,9 @@ async fn exercise(url: &str) {
         let store = store.clone();
         async move {
             store
-                .submit_task(
+                .submit_run(
                     OPERATOR,
-                    &SubmitTaskRequest {
+                    &SubmitRunRequest {
                         tag_id: tag.into(),
                         session_id: session.into(),
                         operation_id: format!("{tag}-{session}"),
@@ -508,7 +508,7 @@ async fn exercise(url: &str) {
                 )
                 .await
                 .unwrap()
-                .task_id
+                .run_id
         }
     };
     let host_authority = |id: &'static str| {
@@ -523,10 +523,10 @@ async fn exercise(url: &str) {
         async move {
             // Alice chose Codex for her Tag; the shared Tag names no harness.
             store
-                .claim_task_for_host(&host, &Uuid::new_v4().to_string(), &[], HarnessKind::Codex)
+                .claim_run_for_host(&host, &Uuid::new_v4().to_string(), &[], HarnessKind::Codex)
                 .await
                 .unwrap()
-                .map(|assignment| assignment.task.unwrap().tag_id)
+                .map(|assignment| assignment.run.unwrap().tag_id)
         }
     };
     let alices = submit("alice", "first").await;
@@ -761,7 +761,7 @@ async fn exercise(url: &str) {
     let casey_box = host_authority("casey-box").await;
     assert_eq!(
         store
-            .claim_task_for_host(
+            .claim_run_for_host(
                 &casey_box,
                 &Uuid::new_v4().to_string(),
                 &[],
@@ -769,7 +769,7 @@ async fn exercise(url: &str) {
             )
             .await
             .unwrap()
-            .map(|assignment| assignment.task.unwrap().tag_id)
+            .map(|assignment| assignment.run.unwrap().tag_id)
             .as_deref(),
         Some("bob")
     );

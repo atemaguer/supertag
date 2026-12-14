@@ -152,11 +152,11 @@ async fn refused_from(
     .expect_err(&format!("bundle must be refused: {}", path.display()));
     // The host's object store is unchanged: no object, pack, or index was added.
     assert_eq!(objects(state), before);
-    // Nothing was imported: a Task pinned to the head still cannot start.
+    // Nothing was imported: a Run pinned to the head still cannot start.
     assert!(
         host.prepare(
             PrepareRequest {
-                task_id: "pinned".into(),
+                run_id: "pinned".into(),
                 attempt_id: "pinned-attempt".into(),
                 session_id: "session".into(),
                 expected_head: Some(head.into()),
@@ -180,7 +180,7 @@ async fn delivery_bundle_refusals_import_nothing_and_borrow_nothing_from_the_hos
     let checkout = first
         .prepare(
             PrepareRequest {
-                task_id: "original".into(),
+                run_id: "original".into(),
                 attempt_id: "original-attempt".into(),
                 session_id: "session".into(),
                 expected_head: None,
@@ -334,7 +334,7 @@ async fn delivery_bundle_refusals_import_nothing_and_borrow_nothing_from_the_hos
         .0
         .prepare(
             PrepareRequest {
-                task_id: "next".into(),
+                run_id: "next".into(),
                 attempt_id: "next-attempt".into(),
                 session_id: "session".into(),
                 expected_head: Some(head),
@@ -367,7 +367,7 @@ async fn incremental_delivery_bundles_build_on_a_start_commit_the_host_holds() {
             let checkout = first
                 .prepare(
                     PrepareRequest {
-                        task_id: name.into(),
+                        run_id: name.into(),
                         attempt_id: format!("{name}-attempt"),
                         session_id: session.into(),
                         expected_head: expected,

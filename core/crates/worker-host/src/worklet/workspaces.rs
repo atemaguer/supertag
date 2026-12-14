@@ -32,12 +32,12 @@ use crate::{request, worklet::checkpoints::Transfers, worklet::journal::Attempt}
 pub struct WorkspaceMapping {
     pub workspace_id: String,
     pub source: WorkspaceSource,
-    /// Shell command run in each new Task checkout on its base commit.
+    /// Shell command run in each new Run checkout on its base commit.
     pub setup: Option<String>,
     /// A local Workspace whose Session branches `supertag/session/<id>` this host writes into its
-    /// repository as each Task delivers; `false` delivers patches only.
+    /// repository as each Run delivers; `false` delivers patches only.
     pub session_branches: bool,
-    /// The operator's mascc executable, which is told of each Task checkout of a local Workspace.
+    /// The operator's mascc executable, which is told of each Run checkout of a local Workspace.
     pub mascc: Option<PathBuf>,
     /// The branch the Workspace's Sessions merge into on this machine, which mascc is told with
     /// each checkout; none when they merge into no branch.
@@ -68,7 +68,7 @@ pub const WORKSPACE_DIRECTORY: &str = "SUPERTAG_WORKSPACE_DIRECTORY";
 pub(crate) struct PreparedWorkspace {
     pub workspace_id: String,
     pub checkout: Checkout,
-    /// The Task's Workspace references, checked out read-only outside the checkout.
+    /// The Run's Workspace references, checked out read-only outside the checkout.
     #[serde(default)]
     pub referenced: Vec<ReferencedWorkspace>,
     /// The checkout as the operator's mascc knows it, when the Workspace names one and it took
@@ -77,7 +77,7 @@ pub(crate) struct PreparedWorkspace {
     pub mascc: Option<MasccAttachment>,
 }
 
-/// A Task checkout attached to its Session's work in the operator's mascc.
+/// A Run checkout attached to its Session's work in the operator's mascc.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub(crate) struct MasccAttachment {
     pub executable: PathBuf,
@@ -171,13 +171,13 @@ fn mascc_adapter_environment_on(
     environment
 }
 
-/// Attaches a Task checkout to its Session's work in the operator's mascc: a local Workspace's
+/// Attaches a Run checkout to its Session's work in the operator's mascc: a local Workspace's
 /// in the store of its mapped repository, a remote one's (`remote`) in this host's store for
 /// its remote. mascc refusing, failing, or taking too long leaves the checkout unattached and
-/// the Task as it was.
+/// the Run as it was.
 async fn attach_to_mascc(
     mapping: &WorkspaceMapping,
-    task: &Task,
+    run: &Run,
     checkout: &Checkout,
     remote: Option<RemoteAttach<'_>>,
 ) -> Option<MasccAttachment> {
@@ -187,11 +187,11 @@ async fn attach_to_mascc(
         None => (mapping.local_root()?, mapping.mascc_target.as_deref()),
     };
     let store = remote.map(|remote| remote.store);
-    let spec = task.workspace.as_ref();
+    let spec = run.workspace.as_ref();
     let agent = spec
         .map(|spec| spec.author_name.as_str())
         .filter(|name| !name.is_empty())
-        .unwrap_or(&task.tag_id);
+        .unwrap_or(&run.tag_id);
     // The newest commit of the mapped repository the checkout's content derives from: the
     // target commit a merge follow-up merged in, or else the Workspace's base commit. The
     // Session's own deliveries are its work, not its base.
@@ -199,11 +199,11 @@ async fn attach_to_mascc(
         .map(|spec| spec.merge_commit.as_str())
         .filter(|commit| !commit.is_empty())
         .unwrap_or(&checkout.base_commit);
-    let title = mascc_title(task, checkout);
-    // Who asked for the Task, by name: the part of the `Co-authored-by` value before its
+    let title = mascc_title(run, checkout);
+    // Who asked for the Run, by name: the part of the `Co-authored-by` value before its
     // address, which never goes to mascc. The machine's own operator, `operator:local`, is
-    // nobody's name: a Task it asked for names no one.
-    let requester = mascc_requester(task);
+    // nobody's name: a Run it asked for names no one.
+    let requester = mascc_requester(run);
     // Where the Sessions merge, and the commit this checkout started from when the repository
     // holds it, as a local Workspace's does once the Session's delivery is written there as its
     // branch, and a remote Workspace's state repository holds the Session's deliveries.
@@ -216,7 +216,7 @@ async fn attach_to_mascc(
         }
         _ => None,
     };
-    let key = supertag_workspaces::mascc::task_key(&task.tag_id, &task.session_id);
+    let key = supertag_workspaces::mascc::task_key(&run.tag_id, &run.session_id);
     let attach = supertag_workspaces::mascc::Attach {
         checkout: &checkout.path,
         repository,
@@ -248,7 +248,7 @@ async fn attach_to_mascc(
         }
         Err(error) => {
             crate::failures::note_unrecorded(
-                "the Task checkout was not attached to mascc",
+                "the Run checkout was not attached to mascc",
                 &format!("{error:#}"),
             );
             None
@@ -260,13 +260,13 @@ async fn attach_to_mascc(
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub(crate) struct ReferencedWorkspace {
     pub workspace_id: String,
-    /// The directory name the Task sees it under.
+    /// The directory name the Run sees it under.
     pub name: String,
     pub directory: PathBuf,
     pub commit: String,
 }
 
-/// What the harness reads about the Task's Workspace references: where each one's files are.
+/// What the harness reads about the Run's Workspace references: where each one's files are.
 pub(crate) fn referenced_instructions(referenced: &[ReferencedWorkspace]) -> Result<String> {
     let paths: std::collections::BTreeMap<&str, String> = referenced
         .iter()
@@ -278,7 +278,7 @@ pub(crate) fn referenced_instructions(referenced: &[ReferencedWorkspace]) -> Res
         })
         .collect();
     Ok(format!(
-        "\n\nOther repositories this Task reads are checked out read-only at these paths, by name: {}. Read them as you need; they are never delivered, so change only your own Workspace.",
+        "\n\nOther repositories this Run reads are checked out read-only at these paths, by name: {}. Read them as you need; they are never delivered, so change only your own Workspace.",
         serde_json::to_string(&paths)?
     ))
 }
@@ -332,9 +332,9 @@ const WORK_SESSION_PREFIX: &str = "work/";
 /// Most read-only references one checkout gets: its Workspace's branch and its Work Sessions'.
 const MAX_CHECKOUT_REFERENCES: usize = 64;
 
-/// Who a Task is for, by name, when a person asked for it.
-fn mascc_requester(task: &Task) -> Option<&str> {
-    task.workspace
+/// Who a Run is for, by name, when a person asked for it.
+fn mascc_requester(run: &Run) -> Option<&str> {
+    run.workspace
         .as_ref()
         .filter(|spec| {
             spec.co_author != supertag_protocol::git_remote::requester_co_author("operator:local")
@@ -344,35 +344,35 @@ fn mascc_requester(task: &Task) -> Option<&str> {
         .filter(|name| !name.is_empty() && !name.contains('@'))
 }
 
-/// The longest title made from a Task's prompt.
+/// The longest title made from a Run's prompt.
 const MASCC_TITLE_CHARACTERS: usize = 60;
 
 /// What a Session's work is called in mascc, where other Sessions' warnings name it. mascc keeps
-/// a title for the Session's later attaches, so a Task with nothing better to say names none.
+/// a title for the Session's later attaches, so a Run with nothing better to say names none.
 ///
-/// A Work Session's first Task names the Work Session's title; its later Tasks name none, and
+/// A Work Session's first Run names the Work Session's title; its later Runs name none, and
 /// the title stays. A Tag's inbox Session is `inbox`. Any other Session is named after the
-/// start of its first Task's prompt: the Task whose checkout starts where the Workspace does,
-/// before the Session delivered anything. The Worklet has the Task and nothing else of its
+/// start of its first Run's prompt: the Run whose checkout starts where the Workspace does,
+/// before the Session delivered anything. The Worklet has the Run and nothing else of its
 /// Session, so a Session summary written later does not reach mascc. Never the Session's ID.
-fn mascc_title(task: &Task, checkout: &Checkout) -> Option<String> {
-    match commit_title(task) {
+fn mascc_title(run: &Run, checkout: &Checkout) -> Option<String> {
+    match commit_title(run) {
         Some(supertag_workspaces::CommitTitle::Given(title)) => return Some(title),
         Some(supertag_workspaces::CommitTitle::FirstCommit) => return None,
         None => {}
     }
-    if task.session_id.starts_with("inbox:") {
+    if run.session_id.starts_with("inbox:") {
         return Some("inbox".to_owned());
     }
     let delivered = checkout.start_commit != checkout.base_commit
-        || task
+        || run
             .workspace
             .as_ref()
             .is_some_and(|spec| !spec.merge_commit.is_empty());
     if delivered {
         return None;
     }
-    prompt_title(&task.prompt)
+    prompt_title(&run.prompt)
 }
 
 /// The start of a prompt's first line that says something, in at most
@@ -409,14 +409,14 @@ fn prompt_title(prompt: &str) -> Option<String> {
     Some(title)
 }
 
-/// A Work Session's commits are titled after the Work Session: its first Task's prompt names
-/// it as `Work Session: <title>`, and a later Task's commit takes its first commit's subject.
-fn commit_title(task: &Task) -> Option<supertag_workspaces::CommitTitle> {
-    if !task.session_id.starts_with(WORK_SESSION_PREFIX) {
+/// A Work Session's commits are titled after the Work Session: its first Run's prompt names
+/// it as `Work Session: <title>`, and a later Run's commit takes its first commit's subject.
+fn commit_title(run: &Run) -> Option<supertag_workspaces::CommitTitle> {
+    if !run.session_id.starts_with(WORK_SESSION_PREFIX) {
         return None;
     }
     Some(
-        match task
+        match run
             .prompt
             .strip_prefix("Work Session: ")
             .and_then(|rest| rest.lines().next())
@@ -606,7 +606,7 @@ impl Workspaces {
     fn open(&self, workspace_id: &str, base_commit: &str) -> Result<Workspace> {
         let mapping = self
             .mapping(workspace_id)
-            .context("Task workspace is not configured on this Worker Host")?;
+            .context("Run workspace is not configured on this Worker Host")?;
         Workspace::open(WorkspaceConfig {
             state_dir: self.state_directory(workspace_id, base_commit)?,
             source: match &mapping.source {
@@ -636,7 +636,7 @@ impl Workspaces {
         ))
     }
 
-    /// The commit the branch a Task's Workspace follows names now in this host's mapped source.
+    /// The commit the branch a Run's Workspace follows names now in this host's mapped source.
     /// Only a local checkout resolves branches; a remote Workspace pins its own branch.
     pub async fn resolve_ref(
         &self,
@@ -647,7 +647,7 @@ impl Workspaces {
         let source = match self.mapping(workspace_id) {
             None => {
                 return BranchResolution::Failed(
-                    "Task workspace is not configured on this Worker Host".into(),
+                    "Run workspace is not configured on this Worker Host".into(),
                 );
             }
             Some(mapping) => match mapping.local_root() {
@@ -668,21 +668,21 @@ impl Workspaces {
         branch_resolution(branch, resolved, cancel)
     }
 
-    /// Attaches the Task's checkout to mascc when its mapping names one: a local Workspace's
+    /// Attaches the Run's checkout to mascc when its mapping names one: a local Workspace's
     /// always, a remote one's when the Workspace opted in, to this host's store for its remote,
     /// which then starts exchanging with the other hosts'.
     async fn attach(
         &self,
         mapping: &WorkspaceMapping,
-        task: &Task,
+        run: &Run,
         attempt: &Attempt,
         checkout: &Checkout,
     ) -> Option<MasccAttachment> {
         if mapping.local_root().is_some() {
-            return attach_to_mascc(mapping, task, checkout, None).await;
+            return attach_to_mascc(mapping, run, checkout, None).await;
         }
         let executable = mapping.mascc.as_ref()?;
-        let spec = task.workspace.as_ref()?;
+        let spec = run.workspace.as_ref()?;
         let remote = spec
             .remote
             .as_ref()
@@ -699,7 +699,7 @@ impl Workspaces {
         };
         let attached = attach_to_mascc(
             mapping,
-            task,
+            run,
             checkout,
             Some(RemoteAttach {
                 store: &store,
@@ -721,21 +721,21 @@ impl Workspaces {
 
     pub async fn prepare(
         &self,
-        task: &Task,
+        run: &Run,
         attempt: &Attempt,
         transfers: &Transfers,
         cancel: &CancellationToken,
     ) -> Result<Option<PreparedWorkspace>> {
-        let Some(spec) = &task.workspace else {
+        let Some(spec) = &run.workspace else {
             return Ok(None);
         };
         ensure!(
             !spec.base_commit.is_empty(),
-            "Task Workspace branch was not resolved before preparation"
+            "Run Workspace branch was not resolved before preparation"
         );
         let mapping = self
             .mapping(&spec.workspace_id)
-            .context("Task workspace is not configured on this Worker Host")?;
+            .context("Run workspace is not configured on this Worker Host")?;
         match (&mapping.source, &spec.remote) {
             (WorkspaceSource::ControlPlane, Some(expected)) => {
                 let grant = tokio::select! {
@@ -799,8 +799,8 @@ impl Workspaces {
                                 .fetch_session(
                                     grant,
                                     &supertag_protocol::session_branch(
-                                        &task.tag_id,
-                                        &task.session_id,
+                                        &run.tag_id,
+                                        &run.session_id,
                                     ),
                                     &reference.head_commit,
                                     cancel,
@@ -860,14 +860,14 @@ impl Workspaces {
         let checkout = workspace
             .prepare(
                 PrepareRequest {
-                    task_id: task.task_id.clone(),
+                    run_id: run.run_id.clone(),
                     attempt_id: attempt.attempt_id.clone(),
-                    session_id: task.session_id.clone(),
+                    session_id: run.session_id.clone(),
                     expected_head,
                     setup: mapping.setup.clone(),
                     merge_commit,
                     author,
-                    title: commit_title(task),
+                    title: commit_title(run),
                 },
                 cancel,
             )
@@ -880,11 +880,11 @@ impl Workspaces {
             )?;
         // A Session that is no Work Session reads what it may integrate with git: its
         // Workspace's current branch and its Work Sessions' delivered branches.
-        if !task.session_id.starts_with(WORK_SESSION_PREFIX)
+        if !run.session_id.starts_with(WORK_SESSION_PREFIX)
             && let WorkspaceSource::Local(source) = &mapping.source
         {
             let references = self
-                .read_references(task, attempt, (spec, source), transfers, cancel)
+                .read_references(run, attempt, (spec, source), transfers, cancel)
                 .await;
             if let Err(error) = add_references(&workspace, &checkout, references, cancel).await {
                 crate::failures::note("the checkout's read-only references were not added", &error);
@@ -905,7 +905,7 @@ impl Workspaces {
                 return Err(error);
             }
         };
-        let mascc = self.attach(mapping, task, attempt, &checkout).await;
+        let mascc = self.attach(mapping, run, attempt, &checkout).await;
         Ok(Some(PreparedWorkspace {
             workspace_id: spec.workspace_id.clone(),
             checkout,
@@ -922,7 +922,7 @@ impl Workspaces {
             .join(format!("{:x}", Sha256::digest(attempt_id.as_bytes())))
     }
 
-    /// Checks out each of the Task's Workspace references read-only: a local one at the commit
+    /// Checks out each of the Run's Workspace references read-only: a local one at the commit
     /// its branch names now on this host, a remote one at the commit its Session pinned, read with
     /// a credential the Control Plane grants for it.
     async fn check_out_references(
@@ -1044,7 +1044,7 @@ impl Workspaces {
     /// Each lookup that fails is left out.
     async fn read_references(
         &self,
-        task: &Task,
+        run: &Run,
         attempt: &Attempt,
         (spec, source): (&WorkspaceSpec, &Path),
         transfers: &Transfers,
@@ -1060,7 +1060,7 @@ impl Workspaces {
         }
         if !attempt.attempt_credential.is_empty() {
             let delivered = tokio::select! {
-                delivered = transfers.delivered_work_sessions(attempt, &task.session_id, &spec.workspace_id) => delivered,
+                delivered = transfers.delivered_work_sessions(attempt, &run.session_id, &spec.workspace_id) => delivered,
                 _ = cancel.cancelled() => return references,
             };
             match delivered {
@@ -1076,7 +1076,7 @@ impl Workspaces {
         references
     }
 
-    /// A Worker-owned snapshot of the Task's base commit for its Workspace MCP servers.
+    /// A Worker-owned snapshot of the Run's base commit for its Workspace MCP servers.
     pub(crate) async fn mcp_snapshot(
         &self,
         prepared: &PreparedWorkspace,
@@ -1084,14 +1084,14 @@ impl Workspaces {
     ) -> Result<PathBuf> {
         self.open(&prepared.workspace_id, &prepared.checkout.base_commit)?
             .mcp_snapshot(
-                &prepared.checkout.task_id,
+                &prepared.checkout.run_id,
                 &prepared.checkout.attempt_id,
                 cancel,
             )
             .await
     }
 
-    /// Writes the repository Skills of the commit the Task's checkout starts at into the empty
+    /// Writes the repository Skills of the commit the Run's checkout starts at into the empty
     /// directory `destination`.
     pub(crate) async fn repository_skills(
         &self,
@@ -1123,7 +1123,7 @@ impl Workspaces {
     pub(crate) fn remove_mcp_snapshot(&self, prepared: &PreparedWorkspace) {
         if let Ok(workspace) = self.open(&prepared.workspace_id, &prepared.checkout.base_commit) {
             let _ = workspace
-                .remove_mcp_snapshot(&prepared.checkout.task_id, &prepared.checkout.attempt_id);
+                .remove_mcp_snapshot(&prepared.checkout.run_id, &prepared.checkout.attempt_id);
         }
     }
 
@@ -1210,7 +1210,7 @@ impl Workspaces {
             .await
     }
 
-    /// Whether `ancestor` is the Task's base commit or an ancestor of it.
+    /// Whether `ancestor` is the Run's base commit or an ancestor of it.
     pub async fn base_descends_from(
         &self,
         prepared: &PreparedWorkspace,
@@ -1678,7 +1678,7 @@ pub enum BranchResolution {
     Commit(String),
     /// The Worker Host stopped during the lookup; the Attempt stays for recovery.
     Interrupted,
-    /// The Task cannot start from this branch on this host; the text says why.
+    /// The Run cannot start from this branch on this host; the text says why.
     Failed(String),
 }
 
@@ -1734,7 +1734,7 @@ mod tests {
             mascc: mascc.map(Path::to_owned),
             mascc_target: Some("agents".into()),
         };
-        let task = |session: &str, author: &str| Task {
+        let run = |session: &str, author: &str| Run {
             tag_id: "builder".into(),
             session_id: session.into(),
             workspace: Some(WorkspaceSpec {
@@ -1746,7 +1746,7 @@ mod tests {
         };
         let checkout = Checkout {
             path: root.join("checkout"),
-            task_id: "task".into(),
+            run_id: "run".into(),
             attempt_id: "attempt".into(),
             session_id: "work/1".into(),
             base_commit: "base".into(),
@@ -1756,7 +1756,7 @@ mod tests {
         let local = || WorkspaceSource::Local(root.clone());
         let attached = attach_to_mascc(
             &mapping(local(), Some(&executable)),
-            &task("work/1", "Builder"),
+            &run("work/1", "Builder"),
             &checkout,
             None,
         )
@@ -1818,9 +1818,9 @@ mod tests {
         assert!(mascc_adapter_environment(None, true).is_empty());
         assert!(mascc_adapter_environment(Some(&attached), false).is_empty());
         // A merge follow-up's base is the target commit merged into its checkout; a Work
-        // Session's first Task names its title; and a Task someone asked for names them, without
+        // Session's first Run names its title; and a Run someone asked for names them, without
         // their address.
-        let mut merging = task("work/5", "Builder");
+        let mut merging = run("work/5", "Builder");
         merging.prompt = "Work Session: Add a glossary\nDefine each term.".into();
         let spec = merging.workspace.as_mut().context("Workspace")?;
         spec.merge_commit = "target".into();
@@ -1841,13 +1841,13 @@ mod tests {
             .context("not attached")?;
         let mut unmerged = mapping(local(), Some(&executable));
         unmerged.mascc_target = None;
-        attach_to_mascc(&unmerged, &task("work/6", "Builder"), &held, None)
+        attach_to_mascc(&unmerged, &run("work/6", "Builder"), &held, None)
             .await
             .context("not attached")?;
         // A Tag without a name is its ID; a mascc that fails attaches nothing, and neither does a
         // Workspace that names none or is remote.
         // An address alone names no one.
-        let mut unnamed = task("work/2", "");
+        let mut unnamed = run("work/2", "");
         unnamed.workspace.as_mut().context("Workspace")?.co_author = "<ada@example.invalid>".into();
         let unnamed = attach_to_mascc(
             &mapping(local(), Some(&executable)),
@@ -1867,18 +1867,18 @@ mod tests {
             ),
         ] {
             assert_eq!(
-                attach_to_mascc(&mapping, &task(session, "Builder"), &checkout, None).await,
+                attach_to_mascc(&mapping, &run(session, "Builder"), &checkout, None).await,
                 None
             );
         }
-        // A Session that is no Work Session is named after its first Task's prompt, and the
-        // machine's own operator is nobody to name. Its later Task, whose checkout starts from
+        // A Session that is no Work Session is named after its first Run's prompt, and the
+        // machine's own operator is nobody to name. Its later Run, whose checkout starts from
         // its own delivery, names no title, so mascc keeps the first.
         let fresh = Checkout {
             start_commit: "base".into(),
             ..checkout.clone()
         };
-        let mut asked = task("conversation/7", "Builder");
+        let mut asked = run("conversation/7", "Builder");
         asked.prompt =
             "\n  Fix the   billing rounding bug in invoices\nIt is off by a cent.".into();
         asked.workspace.as_mut().context("Workspace")?.co_author =
@@ -1925,7 +1925,7 @@ mod tests {
         };
         let remote = attach_to_mascc(
             &mapping(WorkspaceSource::ControlPlane, Some(&remote_mascc)),
-            &task("work/8", "Builder"),
+            &run("work/8", "Builder"),
             &held,
             Some(RemoteAttach {
                 store: &store,
@@ -1982,7 +1982,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn only_a_missing_branch_fails_the_task_and_shutdown_leaves_it_for_recovery() -> Result<()>
+    async fn only_a_missing_branch_fails_the_run_and_shutdown_leaves_it_for_recovery() -> Result<()>
     {
         let root = tempfile::tempdir()?;
         let source = root.path().join("source");
@@ -2112,10 +2112,10 @@ mod tests {
         Ok(())
     }
 
-    fn prepare_request(session: &str, task: &str, expected_head: &str) -> PrepareRequest {
+    fn prepare_request(session: &str, run: &str, expected_head: &str) -> PrepareRequest {
         PrepareRequest {
-            task_id: task.into(),
-            attempt_id: format!("{task}-attempt"),
+            run_id: run.into(),
+            attempt_id: format!("{run}-attempt"),
             session_id: session.into(),
             expected_head: Some(expected_head.into()),
             setup: None,
@@ -2163,7 +2163,7 @@ mod tests {
         let workspace = workspaces.open("project", &base)?;
         let cancel = CancellationToken::new();
         let checkout = workspace
-            .prepare(prepare_request("project/1", "task", &base), &cancel)
+            .prepare(prepare_request("project/1", "run", &base), &cancel)
             .await?;
         fs::write(checkout.path.join("readme"), "edited by the owner\n")?;
         add_references(
@@ -2213,13 +2213,13 @@ mod tests {
     fn a_session_is_named_to_mascc_by_what_it_is_for_and_never_by_its_id() {
         let checkout = |start: &str| Checkout {
             path: PathBuf::from("/checkout"),
-            task_id: "task".into(),
+            run_id: "run".into(),
             attempt_id: "attempt".into(),
             session_id: "session".into(),
             base_commit: "base".into(),
             start_commit: start.into(),
         };
-        let task = |session: &str, prompt: &str| Task {
+        let run = |session: &str, prompt: &str| Run {
             tag_id: "builder".into(),
             session_id: session.into(),
             prompt: prompt.into(),
@@ -2227,9 +2227,9 @@ mod tests {
             ..Default::default()
         };
         let title = |session: &str, prompt: &str, start: &str| {
-            mascc_title(&task(session, prompt), &checkout(start))
+            mascc_title(&run(session, prompt), &checkout(start))
         };
-        // A Work Session's title, on its first Task alone; its later prompts name nothing.
+        // A Work Session's title, on its first Run alone; its later prompts name nothing.
         assert_eq!(
             title(
                 "work/1",
@@ -2254,7 +2254,7 @@ mod tests {
             .as_deref(),
             Some("inbox")
         );
-        // Any other Session: the start of its first Task's prompt, cut at a word.
+        // Any other Session: the start of its first Run's prompt, cut at a word.
         assert_eq!(
             title("live-a", "Rename the ledger module", "base").as_deref(),
             Some("Rename the ledger module")
@@ -2275,9 +2275,9 @@ mod tests {
             Some("Second line here")
         );
         assert_eq!(title("live-a", " \n ", "base"), None);
-        // A later Task of the Session, after a delivery or in a merge follow-up, names none.
+        // A later Run of the Session, after a delivery or in a merge follow-up, names none.
         assert_eq!(title("live-a", "And now the tests", "delivered"), None);
-        let mut merging = task("live-a", "Merge it");
+        let mut merging = run("live-a", "Merge it");
         merging.workspace.as_mut().expect("Workspace").merge_commit = "target".into();
         assert_eq!(mascc_title(&merging, &checkout("base")), None);
         // The Session's ID is never its title.
@@ -2285,11 +2285,11 @@ mod tests {
             assert_eq!(title(session, prompt, "base"), None);
         }
 
-        // A Task names who asked for it, never an address, and never the machine's own operator.
+        // A Run names who asked for it, never an address, and never the machine's own operator.
         let asked_by = |co_author: String| {
-            let mut task = task("live-a", "Go");
-            task.workspace.as_mut().expect("Workspace").co_author = co_author;
-            mascc_requester(&task).map(str::to_owned)
+            let mut run = run("live-a", "Go");
+            run.workspace.as_mut().expect("Workspace").co_author = co_author;
+            mascc_requester(&run).map(str::to_owned)
         };
         let co_author = supertag_protocol::git_remote::requester_co_author;
         assert_eq!(asked_by(co_author("operator:ada")).as_deref(), Some("ada"));
@@ -2309,16 +2309,16 @@ mod tests {
 
     #[tokio::test]
     async fn work_session_commits_are_titled_after_the_work_session() -> Result<()> {
-        let task = |session: &str, prompt: &str| Task {
+        let run = |session: &str, prompt: &str| Run {
             session_id: session.into(),
             prompt: prompt.into(),
             ..Default::default()
         };
         assert_eq!(
-            commit_title(&task("project/1", "Work Session: Fix it\n\nGo")),
+            commit_title(&run("project/1", "Work Session: Fix it\n\nGo")),
             None
         );
-        let first = commit_title(&task(
+        let first = commit_title(&run(
             "work/1",
             "Work Session:  Fix the parser \n\nMake the parser accept tabs.",
         ));
@@ -2328,7 +2328,7 @@ mod tests {
                 "Fix the parser".into()
             ))
         );
-        let later = commit_title(&task("work/1", "Continue Work Session \"work/1\" ..."));
+        let later = commit_title(&run("work/1", "Continue Work Session \"work/1\" ..."));
         assert_eq!(later, Some(supertag_workspaces::CommitTitle::FirstCommit));
 
         let root = tempfile::tempdir()?;
@@ -2353,7 +2353,7 @@ mod tests {
         .into_iter()
         .enumerate()
         {
-            let mut request = prepare_request("work/1", &format!("task{turn}"), &head);
+            let mut request = prepare_request("work/1", &format!("run{turn}"), &head);
             request.title = title;
             let checkout = workspace.prepare(request, &cancel).await?;
             fs::write(checkout.path.join("parser"), format!("tabs {turn}\n"))?;
@@ -2375,7 +2375,7 @@ mod tests {
                     &repository,
                     &["log", "-1", "--format=%B", &delivery.head_commit]
                 )?,
-                format!("Fix the parser\n\n{summary}\n\nSuperTag-Task: task{turn}")
+                format!("Fix the parser\n\n{summary}\n\nSuperTag-Run: run{turn}")
             );
             head = delivery.head_commit;
         }
@@ -2425,7 +2425,7 @@ mod tests {
         let checkout = private
             .prepare(
                 PrepareRequest {
-                    task_id: "task".into(),
+                    run_id: "run".into(),
                     attempt_id: "attempt".into(),
                     session_id: "session".into(),
                     expected_head: Some(base_commit.clone()),
@@ -2446,7 +2446,7 @@ mod tests {
                 trace_search_index: false,
                 attempt_credential: String::new(),
                 native_memory: None,
-                task_id: "task".into(),
+                run_id: "run".into(),
                 attempt_id: "attempt".into(),
                 lease_token: "lease".into(),
                 execution_selection: None,

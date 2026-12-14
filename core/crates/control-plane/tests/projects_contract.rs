@@ -24,7 +24,7 @@ fn create(id: &str) -> CreateProjectRequest {
         budget_limit_minor: None,
         budget_currency: None,
         runtime_actions: None,
-        notification_task_id: None,
+        notification_run_id: None,
         ..Default::default()
     }
 }
@@ -48,24 +48,24 @@ async fn open(url: &str, clock: &Arc<AtomicI64>) -> Store {
 async fn claim_start(
     store: &Store,
     host: &HostAuthority,
-    expected_task: &str,
+    expected_run: &str,
 ) -> InspectAttemptRequest {
     let claim = store
-        .claim_task(host, &Uuid::new_v4().to_string())
+        .claim_run(host, &Uuid::new_v4().to_string())
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(claim.task.as_ref().unwrap().task_id, expected_task);
+    assert_eq!(claim.run.as_ref().unwrap().run_id, expected_run);
     let identity = InspectAttemptRequest {
-        task_id: expected_task.into(),
+        run_id: expected_run.into(),
         attempt_id: claim.attempt_id,
         lease_token: claim.lease_token,
     };
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: identity.task_id.clone(),
+            &StartRunRequest {
+                run_id: identity.run_id.clone(),
                 attempt_id: identity.attempt_id.clone(),
                 lease_token: identity.lease_token.clone(),
             },
@@ -75,13 +75,13 @@ async fn claim_start(
     identity
 }
 
-fn finish(identity: &InspectAttemptRequest, signal: ProjectSignal) -> FinishTaskRequest {
-    FinishTaskRequest {
+fn finish(identity: &InspectAttemptRequest, signal: ProjectSignal) -> FinishRunRequest {
+    FinishRunRequest {
         failure_detail: vec![],
         waiting_approval_ids: vec![],
         artifacts: vec![],
         workspace_delivery: None,
-        task_id: identity.task_id.clone(),
+        run_id: identity.run_id.clone(),
         attempt_id: identity.attempt_id.clone(),
         lease_token: identity.lease_token.clone(),
         result: "Verified result".into(),
@@ -95,7 +95,7 @@ fn finish(identity: &InspectAttemptRequest, signal: ProjectSignal) -> FinishTask
 async fn assert_no_claim(store: &Store, host: &HostAuthority) {
     assert!(
         store
-            .claim_task(host, &Uuid::new_v4().to_string())
+            .claim_run(host, &Uuid::new_v4().to_string())
             .await
             .unwrap()
             .is_none()
@@ -139,10 +139,10 @@ async fn contract(url: String) {
         .unwrap();
 
     let store = review_lifecycle(&url, &clock, &host, store).await;
-    let deadline_task = budget_and_deadline(&url, &clock, &host, store).await;
+    let deadline_run = budget_and_deadline(&url, &clock, &host, store).await;
     let unknown_attempt = idle_and_unstarted_claims(&url, &clock, &host).await;
     pause_and_recovery(&url, &clock, &host).await;
-    audit_projects(&url, &clock, &deadline_task, &unknown_attempt).await;
+    audit_projects(&url, &clock, &deadline_run, &unknown_attempt).await;
 }
 
 async fn review_lifecycle(
@@ -159,8 +159,8 @@ async fn review_lifecycle(
     let project = one.unwrap();
     assert_eq!(project, two.unwrap());
     assert_eq!(project.status, ProjectStatus::Working as i32);
-    let starting = store.get_task(&project.starting_task_id).await.unwrap();
-    assert_eq!(starting.state, TaskState::Queued as i32);
+    let starting = store.get_run(&project.starting_run_id).await.unwrap();
+    assert_eq!(starting.state, RunState::Queued as i32);
     assert_eq!(starting.session_id, project.session_id);
     assert_eq!(starting.allowed_actions, ["files:read"]);
     let mut changed = request.clone();
@@ -195,23 +195,23 @@ async fn review_lifecycle(
     assert_no_claim(&store, host).await;
     // A paused Project cannot starve unrelated runnable work.
     let direct = store
-        .submit_task(
+        .submit_run(
             OPERATOR,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 output_policy: None,
                 execution_limits: None,
                 tag_id: "owner".into(),
                 session_id: "direct".into(),
                 operation_id: "direct".into(),
-                prompt: "Independent task".into(),
+                prompt: "Independent run".into(),
                 input_artifacts: vec![],
             },
         )
         .await
         .unwrap();
-    let direct_attempt = claim_start(&store, host, &direct.task_id).await;
+    let direct_attempt = claim_start(&store, host, &direct.run_id).await;
     store
-        .finish_task(host, &finish(&direct_attempt, ProjectSignal::Progress))
+        .finish_run(host, &finish(&direct_attempt, ProjectSignal::Progress))
         .await
         .unwrap();
     let resumed = store
@@ -226,18 +226,18 @@ async fn review_lifecycle(
             .unwrap(),
         resumed
     );
-    let running = claim_start(&store, host, &project.starting_task_id).await;
+    let running = claim_start(&store, host, &project.starting_run_id).await;
     // Pause during execution leaves this exact Attempt running.
     store
         .pause_project(OPERATOR, &action("finite", "pause-running"))
         .await
         .unwrap();
     assert_eq!(
-        store.get_task(&running.task_id).await.unwrap().state,
-        TaskState::Running as i32
+        store.get_run(&running.run_id).await.unwrap().state,
+        RunState::Running as i32
     );
     let ready = finish(&running, ProjectSignal::ReadyForReview);
-    store.finish_task(host, &ready).await.unwrap();
+    store.finish_run(host, &ready).await.unwrap();
     assert_eq!(
         store
             .get_project("operator:local", "finite")
@@ -278,9 +278,9 @@ async fn review_lifecycle(
     assert_no_claim(&store, host).await;
     assert!(matches!(
         store
-            .submit_task(
+            .submit_run(
                 OPERATOR,
-                &SubmitTaskRequest {
+                &SubmitRunRequest {
                     output_policy: None,
                     execution_limits: None,
                     tag_id: "owner".into(),
@@ -300,19 +300,19 @@ async fn review_lifecycle(
         .create_project(OPERATOR, &ongoing_input)
         .await
         .unwrap();
-    let identity = claim_start(&store, host, &ongoing.starting_task_id).await;
+    let identity = claim_start(&store, host, &ongoing.starting_run_id).await;
     assert!(matches!(
         store
-            .finish_task(host, &finish(&identity, ProjectSignal::Completed))
+            .finish_run(host, &finish(&identity, ProjectSignal::Completed))
             .await,
         Err(StoreError::InvalidArgument(_))
     ));
     assert_eq!(
-        store.get_task(&identity.task_id).await.unwrap().state,
-        TaskState::Running as i32
+        store.get_run(&identity.run_id).await.unwrap().state,
+        RunState::Running as i32
     );
     store
-        .finish_task(host, &finish(&identity, ProjectSignal::ReadyForReview))
+        .finish_run(host, &finish(&identity, ProjectSignal::ReadyForReview))
         .await
         .unwrap();
     let approval = ReviewProjectRequest {
@@ -332,9 +332,9 @@ async fn review_lifecycle(
         .create_project(OPERATOR, &create("owner-completion"))
         .await
         .unwrap();
-    let identity = claim_start(&store, host, &finite.starting_task_id).await;
+    let identity = claim_start(&store, host, &finite.starting_run_id).await;
     let completion = finish(&identity, ProjectSignal::Completed);
-    store.finish_task(host, &completion).await.unwrap();
+    store.finish_run(host, &completion).await.unwrap();
     assert_eq!(
         store
             .get_project("operator:local", &finite.project_id)
@@ -344,8 +344,8 @@ async fn review_lifecycle(
         ProjectStatus::Completed as i32
     );
     assert_eq!(
-        store.finish_task(host, &completion).await.unwrap().state,
-        TaskState::Succeeded as i32
+        store.finish_run(host, &completion).await.unwrap().state,
+        RunState::Succeeded as i32
     );
 
     store
@@ -362,7 +362,7 @@ async fn budget_and_deadline(
     budget_input.budget_limit_minor = Some(1_000);
     budget_input.budget_currency = Some("USD".into());
     let budget = store.create_project(OPERATOR, &budget_input).await.unwrap();
-    let identity = claim_start(&store, host, &budget.starting_task_id).await;
+    let identity = claim_start(&store, host, &budget.starting_run_id).await;
     let mut usage = ReportAttemptUsageRequest {
         sequence: 1,
         amount_minor: Some(500),
@@ -447,14 +447,14 @@ async fn budget_and_deadline(
         "reported budget exhaustion does not revoke running authority"
     );
     assert_eq!(
-        store.get_task(&identity.task_id).await.unwrap().state,
-        TaskState::Running as i32
+        store.get_run(&identity.run_id).await.unwrap().state,
+        RunState::Running as i32
     );
     assert!(matches!(
         store
-            .submit_task(
+            .submit_run(
                 OPERATOR,
-                &SubmitTaskRequest {
+                &SubmitRunRequest {
                     output_policy: None,
                     execution_limits: None,
                     tag_id: "owner".into(),
@@ -468,7 +468,7 @@ async fn budget_and_deadline(
         Err(StoreError::FailedPrecondition(_))
     ));
     store
-        .finish_task(host, &finish(&identity, ProjectSignal::Progress))
+        .finish_run(host, &finish(&identity, ProjectSignal::Progress))
         .await
         .unwrap();
     assert_eq!(
@@ -529,7 +529,7 @@ async fn budget_and_deadline(
         .create_project(OPERATOR, &deadline_input)
         .await
         .unwrap();
-    let identity = claim_start(&store, host, &deadline.starting_task_id).await;
+    let identity = claim_start(&store, host, &deadline.starting_run_id).await;
     for elapsed in [20_000, 40_000, 60_000, 80_000, 100_000, 120_000] {
         clock.store(BASE + elapsed, Ordering::SeqCst);
         assert!(
@@ -543,14 +543,14 @@ async fn budget_and_deadline(
     }
     store.sweep_projects().await.unwrap();
     assert_eq!(
-        store.get_task(&identity.task_id).await.unwrap().state,
-        TaskState::Running as i32
+        store.get_run(&identity.run_id).await.unwrap().state,
+        RunState::Running as i32
     );
     assert!(matches!(
         store
-            .submit_task(
+            .submit_run(
                 OPERATOR,
-                &SubmitTaskRequest {
+                &SubmitRunRequest {
                     output_policy: None,
                     execution_limits: None,
                     tag_id: "owner".into(),
@@ -578,10 +578,10 @@ async fn budget_and_deadline(
     // wins over generic lease uncertainty, and this receipt confirms cleanup.
     clock.store(BASE + 180_000, Ordering::SeqCst);
     let after_cancel = store
-        .finish_task(host, &finish(&identity, ProjectSignal::Progress))
+        .finish_run(host, &finish(&identity, ProjectSignal::Progress))
         .await
         .unwrap();
-    assert_eq!(after_cancel.state, TaskState::Cancelled as i32);
+    assert_eq!(after_cancel.state, RunState::Cancelled as i32);
     assert!(after_cancel.result.is_none());
     assert_eq!(
         store
@@ -595,7 +595,7 @@ async fn budget_and_deadline(
     assert_no_claim(&store, host).await;
     store.close().await;
 
-    identity.task_id
+    identity.run_id
 }
 
 async fn idle_and_unstarted_claims(
@@ -608,10 +608,10 @@ async fn idle_and_unstarted_claims(
         .create_project(OPERATOR, &create("idle"))
         .await
         .unwrap();
-    let first_attempt = claim_start(&store, host, &idle.starting_task_id).await;
+    let first_attempt = claim_start(&store, host, &idle.starting_run_id).await;
     let first_finish = finish(&first_attempt, ProjectSignal::Progress);
     let idle_at = clock.load(Ordering::SeqCst);
-    store.finish_task(host, &first_finish).await.unwrap();
+    store.finish_run(host, &first_finish).await.unwrap();
     let first_idle = store.get_project("operator:local", "idle").await.unwrap();
     assert_eq!(first_idle.status, ProjectStatus::Working as i32);
     // It shows as idle from the turn that left nothing running and asked nothing.
@@ -619,30 +619,30 @@ async fn idle_and_unstarted_claims(
     store.close().await;
     let store = open(url, clock).await;
     // A lost Finish response cannot enqueue a second idle continuation after restart.
-    store.finish_task(host, &first_finish).await.unwrap();
+    store.finish_run(host, &first_finish).await.unwrap();
     let continuation = store
-        .claim_task(host, "idle-continuation")
+        .claim_run(host, "idle-continuation")
         .await
         .unwrap()
         .unwrap();
-    let second_task = continuation.task.unwrap();
-    assert_ne!(second_task.task_id, idle.starting_task_id);
+    let second_run = continuation.run.unwrap();
+    assert_ne!(second_run.run_id, idle.starting_run_id);
     assert!(
-        second_task
+        second_run
             .prompt
             .contains("Your last turn ended with nothing running")
     );
-    assert!(!second_task.prompt.contains("becomes blocked"));
+    assert!(!second_run.prompt.contains("becomes blocked"));
     let second_attempt = InspectAttemptRequest {
-        task_id: second_task.task_id,
+        run_id: second_run.run_id,
         attempt_id: continuation.attempt_id,
         lease_token: continuation.lease_token,
     };
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: second_attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: second_attempt.run_id.clone(),
                 attempt_id: second_attempt.attempt_id.clone(),
                 lease_token: second_attempt.lease_token.clone(),
             },
@@ -650,7 +650,7 @@ async fn idle_and_unstarted_claims(
         .await
         .unwrap();
     store
-        .finish_task(host, &finish(&second_attempt, ProjectSignal::Progress))
+        .finish_run(host, &finish(&second_attempt, ProjectSignal::Progress))
         .await
         .unwrap();
     // A second idle turn changes nothing: only report_project changes the status from a turn.
@@ -684,9 +684,9 @@ async fn idle_and_unstarted_claims(
     );
     assert_no_claim(&store, host).await;
     let directed = store
-        .submit_task(
+        .submit_run(
             OPERATOR,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 output_policy: None,
                 execution_limits: None,
                 tag_id: "owner".into(),
@@ -702,9 +702,9 @@ async fn idle_and_unstarted_claims(
     let directed_on = store.get_project("operator:local", "idle").await.unwrap();
     assert_eq!(directed_on.status, ProjectStatus::Working as i32);
     assert_eq!(directed_on.idle_since_ms, None);
-    let directed_attempt = claim_start(&store, host, &directed.task_id).await;
+    let directed_attempt = claim_start(&store, host, &directed.run_id).await;
     store
-        .finish_task(host, &finish(&directed_attempt, ProjectSignal::Completed))
+        .finish_run(host, &finish(&directed_attempt, ProjectSignal::Completed))
         .await
         .unwrap();
 
@@ -714,9 +714,9 @@ async fn idle_and_unstarted_claims(
         .create_project(OPERATOR, &ongoing_idle_input)
         .await
         .unwrap();
-    let ongoing_attempt = claim_start(&store, host, &ongoing_idle.starting_task_id).await;
+    let ongoing_attempt = claim_start(&store, host, &ongoing_idle.starting_run_id).await;
     store
-        .finish_task(host, &finish(&ongoing_attempt, ProjectSignal::Progress))
+        .finish_run(host, &finish(&ongoing_attempt, ProjectSignal::Progress))
         .await
         .unwrap();
     assert_eq!(
@@ -738,13 +738,13 @@ async fn idle_and_unstarted_claims(
         .await
         .unwrap();
     let unstarted_claim = store
-        .claim_task(host, "never-started-claim")
+        .claim_run(host, "never-started-claim")
         .await
         .unwrap()
         .unwrap();
     assert_eq!(
-        unstarted_claim.task.unwrap().task_id,
-        never_started.starting_task_id
+        unstarted_claim.run.unwrap().run_id,
+        never_started.starting_run_id
     );
     store
         .cancel_project(OPERATOR, &action("never-started", "end-unstarted"))
@@ -758,9 +758,9 @@ async fn idle_and_unstarted_claims(
         .create_project(OPERATOR, &unknown_input)
         .await
         .unwrap();
-    let unknown_attempt = claim_start(&store, host, &unknown.starting_task_id).await;
+    let unknown_attempt = claim_start(&store, host, &unknown.starting_run_id).await;
     store
-        .finish_task(host, &finish(&unknown_attempt, ProjectSignal::Progress))
+        .finish_run(host, &finish(&unknown_attempt, ProjectSignal::Progress))
         .await
         .unwrap();
     assert_no_claim(&store, host).await;
@@ -780,16 +780,16 @@ async fn pause_and_recovery(url: &str, clock: &Arc<AtomicI64>, host: &HostAuthor
         .await
         .unwrap();
     let reserved = store
-        .claim_task(host, "paused-reservation")
+        .claim_run(host, "paused-reservation")
         .await
         .unwrap()
         .unwrap();
     assert_eq!(
-        reserved.task.as_ref().unwrap().task_id,
-        paused_race.starting_task_id
+        reserved.run.as_ref().unwrap().run_id,
+        paused_race.starting_run_id
     );
-    let stale_start = StartTaskRequest {
-        task_id: paused_race.starting_task_id.clone(),
+    let stale_start = StartRunRequest {
+        run_id: paused_race.starting_run_id.clone(),
         attempt_id: reserved.attempt_id.clone(),
         lease_token: reserved.lease_token,
     };
@@ -798,23 +798,23 @@ async fn pause_and_recovery(url: &str, clock: &Arc<AtomicI64>, host: &HostAuthor
         .await
         .unwrap();
     assert!(matches!(
-        store.start_task(host, &stale_start).await,
+        store.start_run(host, &stale_start).await,
         Err(StoreError::FailedPrecondition(_))
     ));
-    let waiting = store.get_task(&paused_race.starting_task_id).await.unwrap();
-    assert_eq!(waiting.state, TaskState::Queued as i32);
+    let waiting = store.get_run(&paused_race.starting_run_id).await.unwrap();
+    assert_eq!(waiting.state, RunState::Queued as i32);
     assert!(waiting.attempt_id.is_none());
     assert!(
         store
-            .claim_task(host, "paused-reservation")
+            .claim_run(host, "paused-reservation")
             .await
             .unwrap()
             .is_none()
     );
     let unrelated = store
-        .submit_task(
+        .submit_run(
             OPERATOR,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 output_policy: None,
                 execution_limits: None,
                 tag_id: "owner".into(),
@@ -826,9 +826,9 @@ async fn pause_and_recovery(url: &str, clock: &Arc<AtomicI64>, host: &HostAuthor
         )
         .await
         .unwrap();
-    let other_attempt = claim_start(&store, host, &unrelated.task_id).await;
+    let other_attempt = claim_start(&store, host, &unrelated.run_id).await;
     store
-        .finish_task(host, &finish(&other_attempt, ProjectSignal::Progress))
+        .finish_run(host, &finish(&other_attempt, ProjectSignal::Progress))
         .await
         .unwrap();
     // The clock has not advanced: retiring the reservation does not wait for its 30s lease.
@@ -836,12 +836,12 @@ async fn pause_and_recovery(url: &str, clock: &Arc<AtomicI64>, host: &HostAuthor
     store.close().await;
     let store = open(url, clock).await;
     assert!(matches!(
-        store.start_task(host, &stale_start).await,
+        store.start_run(host, &stale_start).await,
         Err(StoreError::PermissionDenied)
     ));
     assert!(
         store
-            .claim_task(host, "paused-reservation")
+            .claim_run(host, "paused-reservation")
             .await
             .unwrap()
             .is_none()
@@ -850,14 +850,14 @@ async fn pause_and_recovery(url: &str, clock: &Arc<AtomicI64>, host: &HostAuthor
         .resume_project(OPERATOR, &action("pause-race", "resume-reservation"))
         .await
         .unwrap();
-    let replacement = claim_start(&store, host, &paused_race.starting_task_id).await;
+    let replacement = claim_start(&store, host, &paused_race.starting_run_id).await;
     assert_ne!(replacement.attempt_id, reserved.attempt_id);
     assert!(matches!(
-        store.start_task(host, &stale_start).await,
+        store.start_run(host, &stale_start).await,
         Err(StoreError::PermissionDenied)
     ));
     store
-        .finish_task(host, &finish(&replacement, ProjectSignal::Completed))
+        .finish_run(host, &finish(&replacement, ProjectSignal::Completed))
         .await
         .unwrap();
     assert_no_claim(&store, host).await;
@@ -867,10 +867,10 @@ async fn pause_and_recovery(url: &str, clock: &Arc<AtomicI64>, host: &HostAuthor
     let mut denied_input = create("denied-owner-signal");
     denied_input.ongoing = true;
     let denied = store.create_project(OPERATOR, &denied_input).await.unwrap();
-    let denied_attempt = claim_start(&store, host, &denied.starting_task_id).await;
+    let denied_attempt = claim_start(&store, host, &denied.starting_run_id).await;
     assert!(matches!(
         store
-            .finish_task(host, &finish(&denied_attempt, ProjectSignal::Completed))
+            .finish_run(host, &finish(&denied_attempt, ProjectSignal::Completed))
             .await,
         Err(StoreError::InvalidArgument(_))
     ));
@@ -878,34 +878,34 @@ async fn pause_and_recovery(url: &str, clock: &Arc<AtomicI64>, host: &HostAuthor
     controlled_failure.succeeded = false;
     assert_eq!(
         store
-            .finish_task(host, &controlled_failure)
+            .finish_run(host, &controlled_failure)
             .await
             .unwrap()
             .state,
-        TaskState::Failed as i32
+        RunState::Failed as i32
     );
     // The failed owner turn brings one more turn that says so.
     let retry = store
-        .claim_task(host, &Uuid::new_v4().to_string())
+        .claim_run(host, &Uuid::new_v4().to_string())
         .await
         .unwrap()
         .unwrap();
-    let retry_task = retry.task.clone().unwrap();
+    let retry_run = retry.run.clone().unwrap();
     assert!(
-        retry_task.prompt.contains("Your last turn failed"),
+        retry_run.prompt.contains("Your last turn failed"),
         "{}",
-        retry_task.prompt
+        retry_run.prompt
     );
     let retry_attempt = InspectAttemptRequest {
-        task_id: retry_task.task_id.clone(),
+        run_id: retry_run.run_id.clone(),
         attempt_id: retry.attempt_id.clone(),
         lease_token: retry.lease_token.clone(),
     };
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: retry_attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: retry_attempt.run_id.clone(),
                 attempt_id: retry_attempt.attempt_id.clone(),
                 lease_token: retry_attempt.lease_token.clone(),
             },
@@ -913,13 +913,13 @@ async fn pause_and_recovery(url: &str, clock: &Arc<AtomicI64>, host: &HostAuthor
         .await
         .unwrap();
     store
-        .finish_task(host, &finish(&retry_attempt, ProjectSignal::Progress))
+        .finish_run(host, &finish(&retry_attempt, ProjectSignal::Progress))
         .await
         .unwrap();
     let after_denial = store
-        .submit_task(
+        .submit_run(
             OPERATOR,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 output_policy: None,
                 execution_limits: None,
                 tag_id: "owner".into(),
@@ -931,9 +931,9 @@ async fn pause_and_recovery(url: &str, clock: &Arc<AtomicI64>, host: &HostAuthor
         )
         .await
         .unwrap();
-    let after_denial_attempt = claim_start(&store, host, &after_denial.task_id).await;
+    let after_denial_attempt = claim_start(&store, host, &after_denial.run_id).await;
     store
-        .finish_task(
+        .finish_run(
             host,
             &finish(&after_denial_attempt, ProjectSignal::Progress),
         )
@@ -953,15 +953,15 @@ async fn pause_and_recovery(url: &str, clock: &Arc<AtomicI64>, host: &HostAuthor
         .create_project(OPERATOR, &recovery_input)
         .await
         .unwrap();
-    let recovery_attempt = claim_start(&store, host, &recovery.starting_task_id).await;
+    let recovery_attempt = claim_start(&store, host, &recovery.starting_run_id).await;
     let lost_finish = finish(&recovery_attempt, ProjectSignal::Progress);
     clock.store(BASE + 210_000, Ordering::SeqCst);
     assert_eq!(
-        store.finish_task(host, &lost_finish).await.unwrap().state,
-        TaskState::Uncertain as i32
+        store.finish_run(host, &lost_finish).await.unwrap().state,
+        RunState::Uncertain as i32
     );
     let resolve = ResolveAttemptRequest {
-        task_id: recovery_attempt.task_id.clone(),
+        run_id: recovery_attempt.run_id.clone(),
         attempt_id: recovery_attempt.attempt_id.clone(),
         operation_id: "resolve-failed".into(),
         decision: AttemptDecision::Failed as i32,
@@ -972,7 +972,7 @@ async fn pause_and_recovery(url: &str, clock: &Arc<AtomicI64>, host: &HostAuthor
     store.close().await;
     let store = open(url, clock).await;
     assert!(matches!(
-        store.finish_task(host, &lost_finish).await,
+        store.finish_run(host, &lost_finish).await,
         Err(StoreError::Conflict(_))
     ));
     assert_eq!(
@@ -987,9 +987,9 @@ async fn pause_and_recovery(url: &str, clock: &Arc<AtomicI64>, host: &HostAuthor
         receipt
     );
     let after_recovery = store
-        .submit_task(
+        .submit_run(
             OPERATOR,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 output_policy: None,
                 execution_limits: None,
                 tag_id: "owner".into(),
@@ -1001,9 +1001,9 @@ async fn pause_and_recovery(url: &str, clock: &Arc<AtomicI64>, host: &HostAuthor
         )
         .await
         .unwrap();
-    let after_recovery_attempt = claim_start(&store, host, &after_recovery.task_id).await;
+    let after_recovery_attempt = claim_start(&store, host, &after_recovery.run_id).await;
     store
-        .finish_task(
+        .finish_run(
             host,
             &finish(&after_recovery_attempt, ProjectSignal::Progress),
         )
@@ -1019,7 +1019,7 @@ async fn pause_and_recovery(url: &str, clock: &Arc<AtomicI64>, host: &HostAuthor
     renew_input.ongoing = true;
     renew_input.deadline_ms = Some(renew_base + 120_000);
     let renew_project = store.create_project(OPERATOR, &renew_input).await.unwrap();
-    let renew_attempt = claim_start(&store, host, &renew_project.starting_task_id).await;
+    let renew_attempt = claim_start(&store, host, &renew_project.starting_run_id).await;
     for elapsed in [
         20_000, 40_000, 60_000, 80_000, 100_000, 120_000, 140_000, 160_000, 170_000,
     ] {
@@ -1034,24 +1034,24 @@ async fn pause_and_recovery(url: &str, clock: &Arc<AtomicI64>, host: &HostAuthor
         );
     }
     store
-        .finish_task(host, &finish(&renew_attempt, ProjectSignal::Progress))
+        .finish_run(host, &finish(&renew_attempt, ProjectSignal::Progress))
         .await
         .unwrap();
     let notice = store
-        .claim_task(host, "late-grace-notice")
+        .claim_run(host, "late-grace-notice")
         .await
         .unwrap()
         .unwrap();
     let notice_attempt = InspectAttemptRequest {
-        task_id: notice.task.unwrap().task_id,
+        run_id: notice.run.unwrap().run_id,
         attempt_id: notice.attempt_id,
         lease_token: notice.lease_token,
     };
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: notice_attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: notice_attempt.run_id.clone(),
                 attempt_id: notice_attempt.attempt_id.clone(),
                 lease_token: notice_attempt.lease_token.clone(),
             },
@@ -1060,8 +1060,8 @@ async fn pause_and_recovery(url: &str, clock: &Arc<AtomicI64>, host: &HostAuthor
         .unwrap();
     let mut inspect = sqlx::AnyConnection::connect(url).await.unwrap();
     let start_deadline: i64 =
-        sqlx::query_scalar("SELECT lease_expires_at_ms FROM supertag_v2_tasks WHERE task_id=$1")
-            .bind(&notice_attempt.task_id)
+        sqlx::query_scalar("SELECT lease_expires_at_ms FROM supertag_v2_runs WHERE run_id=$1")
+            .bind(&notice_attempt.run_id)
             .fetch_one(&mut inspect)
             .await
             .unwrap();
@@ -1082,14 +1082,14 @@ async fn pause_and_recovery(url: &str, clock: &Arc<AtomicI64>, host: &HostAuthor
     clock.store(renew_base + 180_000, Ordering::SeqCst);
     let ended = store.renew_attempt(host, &notice_attempt).await.unwrap();
     assert_eq!(ended.valid_for_ms, 0);
-    assert_eq!(ended.task.unwrap().state, TaskState::Cancelled as i32);
+    assert_eq!(ended.run.unwrap().state, RunState::Cancelled as i32);
     assert_eq!(
         store
-            .finish_task(host, &finish(&notice_attempt, ProjectSignal::Progress))
+            .finish_run(host, &finish(&notice_attempt, ProjectSignal::Progress))
             .await
             .unwrap()
             .state,
-        TaskState::Cancelled as i32
+        RunState::Cancelled as i32
     );
     assert_eq!(
         store
@@ -1106,13 +1106,13 @@ async fn pause_and_recovery(url: &str, clock: &Arc<AtomicI64>, host: &HostAuthor
 async fn audit_projects(
     url: &str,
     clock: &Arc<AtomicI64>,
-    deadline_task: &str,
+    deadline_run: &str,
     unknown_attempt: &str,
 ) {
-    // Notices are distinct Tasks and are accepted once across all repeated sweeps/restarts.
+    // Notices are distinct Runs and are accepted once across all repeated sweeps/restarts.
     let mut connection = sqlx::AnyConnection::connect(url).await.unwrap();
     let notices = sqlx::query(
-        "SELECT task_id,notice_key FROM supertag_v2_project_notices WHERE project_id='deadline'",
+        "SELECT run_id,notice_key FROM supertag_v2_project_notices WHERE project_id='deadline'",
     )
     .fetch_all(&mut connection)
     .await
@@ -1129,7 +1129,7 @@ async fn audit_projects(
     assert!(
         notices
             .iter()
-            .all(|row| row.get::<String, _>("task_id") != deadline_task)
+            .all(|row| row.get::<String, _>("run_id") != deadline_run)
     );
     let prior: String =
         sqlx::query_scalar("SELECT instructions FROM supertag_v2_tags WHERE tag_id='prior'")
@@ -1140,7 +1140,7 @@ async fn audit_projects(
     let idle_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_project_notices WHERE project_id='idle' AND notice_key LIKE 'idle:%'").fetch_one(&mut connection).await.unwrap();
     assert_eq!(idle_count, 1);
     let unstarted_costs: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM supertag_v2_attempt_usage u JOIN supertag_v2_project_tasks ot ON ot.task_id=u.task_id WHERE ot.project_id='never-started'",
+        "SELECT COUNT(*) FROM supertag_v2_attempt_usage u JOIN supertag_v2_project_runs ot ON ot.run_id=u.run_id WHERE ot.project_id='never-started'",
     )
     .fetch_one(&mut connection)
     .await

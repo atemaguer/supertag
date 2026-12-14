@@ -34,9 +34,9 @@ struct Input {
     source_key: String,
     requester: String,
     audience: String,
-    task_id: Option<String>,
+    run_id: Option<String>,
     bound_at_claim: i64,
-    offer_task_id: Option<String>,
+    offer_run_id: Option<String>,
     offer_state: Option<i64>,
 }
 
@@ -57,24 +57,24 @@ impl Fixture {
             .unwrap()
     }
 
-    /// Claims and starts the next queued Task.
+    /// Claims and starts the next queued Run.
     async fn next(&self) -> (Assignment, InspectAttemptRequest) {
         let claim = self
             .store
-            .claim_task(&self.host, &Uuid::new_v4().to_string())
+            .claim_run(&self.host, &Uuid::new_v4().to_string())
             .await
             .unwrap()
-            .expect("a queued Task");
+            .expect("a queued Run");
         let attempt = InspectAttemptRequest {
-            task_id: claim.task.as_ref().unwrap().task_id.clone(),
+            run_id: claim.run.as_ref().unwrap().run_id.clone(),
             attempt_id: claim.attempt_id.clone(),
             lease_token: claim.lease_token.clone(),
         };
         self.store
-            .start_task(
+            .start_run(
                 &self.host,
-                &StartTaskRequest {
-                    task_id: attempt.task_id.clone(),
+                &StartRunRequest {
+                    run_id: attempt.run_id.clone(),
                     attempt_id: attempt.attempt_id.clone(),
                     lease_token: attempt.lease_token.clone(),
                 },
@@ -86,10 +86,10 @@ impl Fixture {
 
     async fn finish(&self, attempt: &InspectAttemptRequest) {
         self.store
-            .finish_task(
+            .finish_run(
                 &self.host,
-                &FinishTaskRequest {
-                    task_id: attempt.task_id.clone(),
+                &FinishRunRequest {
+                    run_id: attempt.run_id.clone(),
                     attempt_id: attempt.attempt_id.clone(),
                     lease_token: attempt.lease_token.clone(),
                     result: "Done".into(),
@@ -101,12 +101,12 @@ impl Fixture {
             .unwrap();
     }
 
-    async fn input(&self, task_id: &str) -> Input {
+    async fn input(&self, run_id: &str) -> Input {
         let row = sqlx::query(
-            "SELECT kind,source_key,requester,audience,task_id,bound_at_claim,offer_task_id,offer_state
-             FROM supertag_v2_session_inputs WHERE admitted_task_id=$1",
+            "SELECT kind,source_key,requester,audience,run_id,bound_at_claim,offer_run_id,offer_state
+             FROM supertag_v2_session_inputs WHERE admitted_run_id=$1",
         )
-        .bind(task_id)
+        .bind(run_id)
         .fetch_one(&self.pool)
         .await
         .unwrap();
@@ -115,42 +115,42 @@ impl Fixture {
             source_key: row.get("source_key"),
             requester: row.get("requester"),
             audience: row.get("audience"),
-            task_id: row.get("task_id"),
+            run_id: row.get("run_id"),
             bound_at_claim: row.get("bound_at_claim"),
-            offer_task_id: row.get("offer_task_id"),
+            offer_run_id: row.get("offer_run_id"),
             offer_state: row.get("offer_state"),
         }
     }
 
-    async fn inputs_of(&self, task_id: &str) -> i64 {
+    async fn inputs_of(&self, run_id: &str) -> i64 {
         sqlx::query_scalar(
-            "SELECT COUNT(*) FROM supertag_v2_session_inputs WHERE admitted_task_id=$1",
+            "SELECT COUNT(*) FROM supertag_v2_session_inputs WHERE admitted_run_id=$1",
         )
-        .bind(task_id)
+        .bind(run_id)
         .fetch_one(&self.pool)
         .await
         .unwrap()
     }
 
-    async fn state(&self, task_id: &str) -> TaskState {
-        self.store.get_task(task_id).await.unwrap().state()
+    async fn state(&self, run_id: &str) -> RunState {
+        self.store.get_run(run_id).await.unwrap().state()
     }
 }
 
-fn task_of(message: &ConversationMessage) -> String {
-    message.task.as_ref().unwrap().task_id.clone()
+fn run_of(message: &ConversationMessage) -> String {
+    message.run.as_ref().unwrap().run_id.clone()
 }
 
 fn joined(claim: &Assignment) -> Vec<String> {
-    claim.joined.iter().map(|m| m.task_id.clone()).collect()
+    claim.joined.iter().map(|m| m.run_id.clone()).collect()
 }
 
 /// Each message records one input, acting for its person and replying to them; a replayed send
 /// records none. A claim joins the later messages, and a Schedule fire between them ends the run.
 async fn conversation_messages(f: &Fixture) {
     let first = f.send("First", "one").await;
-    let first_task = task_of(&first);
-    let row = f.input(&first_task).await;
+    let first_run = run_of(&first);
+    let row = f.input(&first_run).await;
     assert_eq!(
         row,
         Input {
@@ -158,30 +158,30 @@ async fn conversation_messages(f: &Fixture) {
             source_key: format!("conversation\n{ALICE}\none"),
             requester: ALICE.into(),
             audience: ALICE.into(),
-            task_id: None,
+            run_id: None,
             bound_at_claim: 0,
-            offer_task_id: None,
+            offer_run_id: None,
             offer_state: None,
         }
     );
     assert_eq!(f.send("First", "one").await, first, "a replayed send");
-    assert_eq!(f.inputs_of(&first_task).await, 1);
+    assert_eq!(f.inputs_of(&first_run).await, 1);
 
-    let second = task_of(&f.send("Second", "two").await);
-    let third = task_of(&f.send("Third", "three").await);
+    let second = run_of(&f.send("Second", "two").await);
+    let third = run_of(&f.send("Third", "three").await);
     let (claim, attempt) = f.next().await;
-    assert_eq!(claim.task.as_ref().unwrap().task_id, first_task);
+    assert_eq!(claim.run.as_ref().unwrap().run_id, first_run);
     assert_eq!(joined(&claim), [second.clone(), third.clone()]);
     assert_eq!(
-        f.input(&first_task).await.task_id.as_deref(),
-        Some(first_task.as_str())
+        f.input(&first_run).await.run_id.as_deref(),
+        Some(first_run.as_str())
     );
     for id in [&second, &third] {
         let row = f.input(id).await;
-        assert_eq!(row.task_id.as_deref(), Some(first_task.as_str()));
+        assert_eq!(row.run_id.as_deref(), Some(first_run.as_str()));
         assert_eq!(row.bound_at_claim, 1);
         assert_eq!(row.offer_state, Some(LiveInputState::Accepted as i64));
-        assert_eq!(f.state(id).await, TaskState::Succeeded);
+        assert_eq!(f.state(id).await, RunState::Succeeded);
     }
 
     // A message sent while the run works goes into it, offered to its Attempt.
@@ -191,7 +191,7 @@ async fn conversation_messages(f: &Fixture) {
         .clone()
         .expect("folded into the running Attempt");
     assert_eq!(offered.state(), LiveInputState::Pending);
-    assert_eq!(offered.task_id, first_task);
+    assert_eq!(offered.run_id, first_run);
     let access = AttemptAccess::new(&f.host, &attempt);
     let taken = f.store.take_input(&access).await.unwrap().unwrap();
     assert_eq!(taken.input_id, offered.input_id);
@@ -203,10 +203,10 @@ async fn conversation_messages(f: &Fixture) {
         .settle_input(&access, &settle(LiveInputReceipt::Accepted))
         .await
         .unwrap();
-    let fourth_task = task_of(&fourth);
+    let fourth_run = run_of(&fourth);
     assert_eq!(
-        f.input(&fourth_task).await.task_id.as_deref(),
-        Some(first_task.as_str()),
+        f.input(&fourth_run).await.run_id.as_deref(),
+        Some(first_run.as_str()),
         "accepted mid-run binds it to the run"
     );
     // The harness withdrew it unread: it returns to the queue and runs as its own turn.
@@ -215,14 +215,14 @@ async fn conversation_messages(f: &Fixture) {
         .await
         .unwrap();
     assert_eq!(
-        f.input(&fourth_task).await.task_id,
+        f.input(&fourth_run).await.run_id,
         None,
         "withdrawal unbinds"
     );
-    assert_eq!(f.state(&fourth_task).await, TaskState::Queued);
+    assert_eq!(f.state(&fourth_run).await, RunState::Queued);
     f.finish(&attempt).await;
     let (claim, attempt) = f.next().await;
-    assert_eq!(claim.task.as_ref().unwrap().task_id, fourth_task);
+    assert_eq!(claim.run.as_ref().unwrap().run_id, fourth_run);
     assert!(claim.joined.is_empty());
     f.finish(&attempt).await;
 
@@ -243,18 +243,18 @@ async fn conversation_messages(f: &Fixture) {
         .await
         .unwrap();
     f.clock.store(NOW + HOUR, Ordering::SeqCst);
-    let before = task_of(&f.send("Before the check", "five").await);
+    let before = run_of(&f.send("Before the check", "five").await);
     assert_eq!(f.store.sweep_schedules().await.unwrap(), 1);
-    let after = task_of(&f.send("After the check", "six").await);
+    let after = run_of(&f.send("After the check", "six").await);
     let (claim, attempt) = f.next().await;
-    assert_eq!(claim.task.as_ref().unwrap().task_id, before);
+    assert_eq!(claim.run.as_ref().unwrap().run_id, before);
     assert!(claim.joined.is_empty(), "the Schedule fire ends the run");
     f.finish(&attempt).await;
     let (fired, attempt) = f.next().await;
-    let fired = fired.task.unwrap();
+    let fired = fired.run.unwrap();
     assert!(fired.prompt.contains("Check CI"), "{}", fired.prompt);
     assert!(
-        f.state(&after).await == TaskState::Queued,
+        f.state(&after).await == RunState::Queued,
         "it waits behind the fire"
     );
     // A person's message still goes into the running Schedule turn of their conversation.
@@ -263,24 +263,24 @@ async fn conversation_messages(f: &Fixture) {
         .live_input
         .clone()
         .expect("folded into the Schedule turn");
-    assert_eq!(offered.task_id, fired.task_id);
+    assert_eq!(offered.run_id, fired.run_id);
     assert_eq!(offered.state(), LiveInputState::Pending);
     f.finish(&attempt).await;
     let (claim, attempt) = f.next().await;
-    assert_eq!(claim.task.as_ref().unwrap().task_id, after);
-    assert_eq!(joined(&claim), [task_of(&during)]);
+    assert_eq!(claim.run.as_ref().unwrap().run_id, after);
+    assert_eq!(joined(&claim), [run_of(&during)]);
     f.finish(&attempt).await;
 }
 
-/// Live input acts for the principal that queued it. An operator who sends input to a running Task
-/// chose that Task, so input from another requester is still offered to it; a claim never joins a
+/// Live input acts for the principal that queued it. An operator who sends input to a running Run
+/// chose that Run, so input from another requester is still offered to it; a claim never joins a
 /// message to one of another requester.
 async fn live_input_requesters(f: &Fixture) {
     let submitted = f
         .store
-        .submit_task(
+        .submit_run(
             ALICE,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 output_policy: None,
                 execution_limits: None,
                 tag_id: "engineer".into(),
@@ -293,15 +293,15 @@ async fn live_input_requesters(f: &Fixture) {
         .await
         .unwrap();
     let (_, attempt) = f.next().await;
-    assert_eq!(attempt.task_id, submitted.task_id);
+    assert_eq!(attempt.run_id, submitted.run_id);
     let queue = |operation: &str| QueueInputRequest {
-        task_id: submitted.task_id.clone(),
+        run_id: submitted.run_id.clone(),
         operation_id: operation.into(),
         text: format!("Also {operation}"),
     };
     let own = f.store.queue_input(ALICE, &queue("tests")).await.unwrap();
     assert_eq!(own.state(), LiveInputState::Pending);
-    let row = f.input(&own.follower_task_id).await;
+    let row = f.input(&own.follower_run_id).await;
     assert_eq!(
         (row.kind, row.source_key.as_str(), row.requester.as_str()),
         (2, format!("live\n{ALICE}\ntests").as_str(), ALICE)
@@ -311,44 +311,44 @@ async fn live_input_requesters(f: &Fixture) {
         f.store.queue_input(ALICE, &queue("tests")).await.unwrap(),
         own
     );
-    assert_eq!(f.inputs_of(&own.follower_task_id).await, 1);
+    assert_eq!(f.inputs_of(&own.follower_run_id).await, 1);
 
     let other = f.store.queue_input(BOB, &queue("docs")).await.unwrap();
     assert_eq!(
         other.state(),
         LiveInputState::Pending,
-        "an operator chose this Task"
+        "an operator chose this Run"
     );
-    assert_eq!(other.task_id, submitted.task_id);
-    let row = f.input(&other.follower_task_id).await;
-    assert_eq!((row.requester.as_str(), row.task_id), (BOB, None));
-    assert_eq!(f.state(&other.follower_task_id).await, TaskState::Queued);
+    assert_eq!(other.run_id, submitted.run_id);
+    let row = f.input(&other.follower_run_id).await;
+    assert_eq!((row.requester.as_str(), row.run_id), (BOB, None));
+    assert_eq!(f.state(&other.follower_run_id).await, RunState::Queued);
 
     // Never taken, Alice's input falls back to its own turn; Bob's message waits for its own.
     f.finish(&attempt).await;
     let (claim, attempt) = f.next().await;
-    assert_eq!(claim.task.as_ref().unwrap().task_id, own.follower_task_id);
+    assert_eq!(claim.run.as_ref().unwrap().run_id, own.follower_run_id);
     assert!(
         claim.joined.is_empty(),
         "Bob's message is not joined to Alice's"
     );
     f.finish(&attempt).await;
     let (claim, attempt) = f.next().await;
-    assert_eq!(claim.task.as_ref().unwrap().task_id, other.follower_task_id);
+    assert_eq!(claim.run.as_ref().unwrap().run_id, other.follower_run_id);
     assert_eq!(
-        f.input(&other.follower_task_id).await.task_id.as_deref(),
-        Some(other.follower_task_id.as_str())
+        f.input(&other.follower_run_id).await.run_id.as_deref(),
+        Some(other.follower_run_id.as_str())
     );
     f.finish(&attempt).await;
 }
 
-/// `/goal` is answered by the Control Plane at once: its message is bound to its settled Task.
+/// `/goal` is answered by the Control Plane at once: its message is bound to its settled Run.
 async fn goal_message(f: &Fixture) {
     let goal = f.send("/goal Ship the release", "goal").await;
-    let task = task_of(&goal);
-    assert_eq!(f.state(&task).await, TaskState::Succeeded);
-    let row = f.input(&task).await;
-    assert_eq!((row.kind, row.task_id.as_deref()), (2, Some(task.as_str())));
+    let run = run_of(&goal);
+    assert_eq!(f.state(&run).await, RunState::Succeeded);
+    let row = f.input(&run).await;
+    assert_eq!((row.kind, row.run_id.as_deref()), (2, Some(run.as_str())));
 }
 
 async fn contract(url: &str) {

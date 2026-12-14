@@ -23,7 +23,7 @@ use crate::{Access, Credential, GitDelivery, Session, git};
 const LS_REMOTE_LIMIT: usize = 4 * 1024 * 1024;
 const FETCH_TIMEOUT: Duration = Duration::from_secs(90);
 const LIST_TIMEOUT: Duration = Duration::from_secs(30);
-/// How often a Session's source is read before its Tasks fail, and how long apart.
+/// How often a Session's source is read before its Runs fail, and how long apart.
 const READ_ATTEMPTS: u32 = 6;
 const RETRY_DELAY: Duration = Duration::from_secs(10);
 
@@ -320,7 +320,7 @@ impl GitDelivery {
     }
 
     /// Pins each Session waiting for its source until `shutdown`. A source that still cannot be
-    /// read after [`READ_ATTEMPTS`] tries, [`RETRY_DELAY`] apart, fails the Session's queued Tasks
+    /// read after [`READ_ATTEMPTS`] tries, [`RETRY_DELAY`] apart, fails the Session's queued Runs
     /// with the reason.
     pub async fn run_resolver(
         &self,

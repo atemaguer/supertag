@@ -18,7 +18,7 @@ use tonic::{Request, Response, Status};
 
 use crate::{
     ControlPlane, Store, StoreError,
-    store::{Result, invalid, lease_is_live, owned, task_row},
+    store::{Result, invalid, lease_is_live, owned, run_row},
 };
 
 /// The most shared paths one warning names.
@@ -45,32 +45,32 @@ impl Store {
         let row = owned(
             &mut tx,
             host,
-            &attempt.task_id,
+            &attempt.run_id,
             &attempt.attempt_id,
             &attempt.lease_token,
         )
         .await?;
-        let task = task_row(&row)?;
-        if task.state() != TaskState::Running || !lease_is_live(&row, now)? {
+        let run = run_row(&row)?;
+        if run.state() != RunState::Running || !lease_is_live(&row, now)? {
             return Err(StoreError::FailedPrecondition(
                 "changed paths require a live running Attempt".into(),
             ));
         }
         let project: Option<String> =
-            sqlx::query_scalar("SELECT project_id FROM supertag_v2_project_tasks WHERE task_id=$1")
-                .bind(&task.task_id)
+            sqlx::query_scalar("SELECT project_id FROM supertag_v2_project_runs WHERE run_id=$1")
+                .bind(&run.run_id)
                 .fetch_optional(&mut *tx)
                 .await?;
-        let (Some(project_id), Some(workspace)) = (project, task.workspace.as_ref()) else {
+        let (Some(project_id), Some(workspace)) = (project, run.workspace.as_ref()) else {
             tx.commit().await?;
             return Ok(ReportChangedPathsResponse::default());
         };
         let workspace_id = &workspace.workspace_id;
         // Reports of Attempts that stopped running are never compared again.
-        sqlx::query("DELETE FROM supertag_v2_attempt_changed_paths WHERE project_id=$1 AND NOT EXISTS (SELECT 1 FROM supertag_v2_tasks t WHERE t.task_id=supertag_v2_attempt_changed_paths.task_id AND t.attempt_id=supertag_v2_attempt_changed_paths.attempt_id AND t.state=$2)")
-            .bind(&project_id).bind(TaskState::Running as i64).execute(&mut *tx).await?;
-        sqlx::query("INSERT INTO supertag_v2_attempt_changed_paths (attempt_id,task_id,project_id,workspace_id,paths,truncated,reported_at_ms) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(attempt_id) DO UPDATE SET paths=excluded.paths,truncated=excluded.truncated,reported_at_ms=excluded.reported_at_ms")
-            .bind(&attempt.attempt_id).bind(&task.task_id).bind(&project_id).bind(workspace_id)
+        sqlx::query("DELETE FROM supertag_v2_attempt_changed_paths WHERE project_id=$1 AND NOT EXISTS (SELECT 1 FROM supertag_v2_runs t WHERE t.run_id=supertag_v2_attempt_changed_paths.run_id AND t.attempt_id=supertag_v2_attempt_changed_paths.attempt_id AND t.state=$2)")
+            .bind(&project_id).bind(RunState::Running as i64).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO supertag_v2_attempt_changed_paths (attempt_id,run_id,project_id,workspace_id,paths,truncated,reported_at_ms) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(attempt_id) DO UPDATE SET paths=excluded.paths,truncated=excluded.truncated,reported_at_ms=excluded.reported_at_ms")
+            .bind(&attempt.attempt_id).bind(&run.run_id).bind(&project_id).bind(workspace_id)
             .bind(serde_json::to_string(&paths)?).bind(i64::from(input.truncated)).bind(now)
             .execute(&mut *tx).await?;
         let mut response = ReportChangedPathsResponse {
@@ -83,12 +83,12 @@ impl Store {
         }
         // Every Attempt that still runs is compared, whether or not its lease renewal is late:
         // hosts do not resend an unchanged scan, so a skipped comparison would never recur.
-        let others = sqlx::query("SELECT c.attempt_id,c.task_id,c.paths FROM supertag_v2_attempt_changed_paths c JOIN supertag_v2_tasks t ON t.task_id=c.task_id AND t.attempt_id=c.attempt_id WHERE c.project_id=$1 AND c.workspace_id=$2 AND c.attempt_id<>$3 AND c.truncated=0 AND t.state=$4 ORDER BY c.attempt_id")
+        let others = sqlx::query("SELECT c.attempt_id,c.run_id,c.paths FROM supertag_v2_attempt_changed_paths c JOIN supertag_v2_runs t ON t.run_id=c.run_id AND t.attempt_id=c.attempt_id WHERE c.project_id=$1 AND c.workspace_id=$2 AND c.attempt_id<>$3 AND c.truncated=0 AND t.state=$4 ORDER BY c.attempt_id")
             .bind(&project_id).bind(workspace_id).bind(&attempt.attempt_id)
-            .bind(TaskState::Running as i64).fetch_all(&mut *tx).await?;
+            .bind(RunState::Running as i64).fetch_all(&mut *tx).await?;
         for other in others {
             let other_attempt: String = other.try_get("attempt_id")?;
-            let other_task: String = other.try_get("task_id")?;
+            let other_run: String = other.try_get("run_id")?;
             let other_paths: Vec<String> =
                 serde_json::from_str(&other.try_get::<String, _>("paths")?)?;
             let shared: Vec<&str> = other_paths
@@ -125,8 +125,8 @@ impl Store {
                 String::new()
             };
             let text = format!(
-                "Tasks {} and {other_task} of this Project are both changing {shown}{more} in Workspace {workspace_id}. Coordinate them before their changes conflict: continue one work Session with what the other changes, or let one finish first.",
-                task.task_id
+                "Runs {} and {other_run} of this Project are both changing {shown}{more} in Workspace {workspace_id}. Coordinate them before their changes conflict: continue one work Session with what the other changes, or let one finish first.",
+                run.run_id
             );
             crate::projects::overlap_notice_in(
                 &mut tx,

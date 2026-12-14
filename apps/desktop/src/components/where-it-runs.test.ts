@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 
-import type { Gateway, Tag, TaskFilesPlace } from "@supertag/client/model";
+import type { Gateway, RunFilesPlace, Tag } from "@supertag/client/model";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -46,21 +46,21 @@ afterEach(() => {
 });
 
 it("reads the latest turn's host once per turn, and keeps the line when that fails", async () => {
-  let place: Promise<TaskFilesPlace> = Promise.resolve({ local: false, live: true, hostId: "ci" });
-  const locateTaskFiles = vi.fn(() => place);
-  const gateway = { locateTaskFiles } as unknown as Gateway;
-  const show = (taskId?: string) =>
-    act(async () => root.render(createElement(WhereItRuns, { gateway, tag, taskId })));
+  let place: Promise<RunFilesPlace> = Promise.resolve({ local: false, live: true, hostId: "ci" });
+  const locateRunFiles = vi.fn(() => place);
+  const gateway = { locateRunFiles } as unknown as Gateway;
+  const show = (runId?: string) =>
+    act(async () => root.render(createElement(WhereItRuns, { gateway, tag, runId })));
   await show();
-  expect(locateTaskFiles).not.toHaveBeenCalled();
+  expect(locateRunFiles).not.toHaveBeenCalled();
   expect(host.textContent).toBe("Runs on Codex");
-  await show("task-1");
-  expect(locateTaskFiles).toHaveBeenCalledWith("task-1");
+  await show("run-1");
+  expect(locateRunFiles).toHaveBeenCalledWith("run-1");
   expect(host.textContent).toBe("Runs on ci · Codex");
-  await show("task-1");
-  expect(locateTaskFiles).toHaveBeenCalledTimes(1);
+  await show("run-1");
+  expect(locateRunFiles).toHaveBeenCalledTimes(1);
   place = Promise.reject(new Error("unreachable"));
-  await show("task-2");
-  expect(locateTaskFiles).toHaveBeenCalledTimes(2);
+  await show("run-2");
+  expect(locateRunFiles).toHaveBeenCalledTimes(2);
   expect(host.textContent).toBe("Runs on ci · Codex");
 });

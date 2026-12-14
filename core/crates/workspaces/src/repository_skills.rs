@@ -158,7 +158,7 @@ fn write_skill(
             .with_context(|| format!("write Skill file {relative}"))?;
         file.write_all(&bytes)?;
         // The package digest includes file modes. Git records only regular and executable
-        // blobs; set both explicitly so the host umask cannot change a Task's pin.
+        // blobs; set both explicitly so the host umask cannot change a Run's pin.
         fs::set_permissions(&target, fs::Permissions::from_mode(mode))?;
     }
     Ok(true)

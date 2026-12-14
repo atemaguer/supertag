@@ -1,4 +1,4 @@
-"""End-to-end journeys: a person sends a Task, a harness runs it, and the Worker Host keeps the
+"""End-to-end journeys: a person sends a Run, a harness runs it, and the Worker Host keeps the
 changes where the Workspace says.
 
 Each run brings up a disposable `supertag up` (its own state directory and port, and its own
@@ -10,12 +10,12 @@ server. The journeys:
 - continuation: a second turn of that Session commits on top of the first;
 - remote: a remote Workspace with `land` omitted pushes the Session's branch to the server;
 - merge: `land: merge` merges a Work Session into its target only once it is closed;
-- conflict: two Work Sessions change the same line; closing the second gives it a follow-up Task,
+- conflict: two Work Sessions change the same line; closing the second gives it a follow-up Run,
   which resolves the conflict, and the Session merges again with both changes;
 - HTTPS token: a remote behind `git http-backend` that requires basic auth, with a Workspace
   Credential the Control Plane grants for each read and push;
 - SSH key: a remote served by sshd in a disposable Docker container (skipped without Docker).
-- local-vm: a remote Workspace whose Task runs commands in a local-vm container, on a Worker Host
+- local-vm: a remote Workspace whose Run runs commands in a local-vm container, on a Worker Host
   enrolled with a host Auth Key, and whose Session branch lands (`LocalVmJourney`; skipped without
   Docker or the built Claude Code adapter and local-vm provider).
 
@@ -71,7 +71,7 @@ BINARY = os.environ.get("SUPERTAG_E2E_BINARY", "")
 HARNESS = os.environ.get("SUPERTAG_E2E_HARNESS", "")
 PROVIDER = os.environ.get("SUPERTAG_E2E_PROVIDER", "")
 REPOSITORY = Path(__file__).resolve().parents[1]
-TERMINAL = {"TASK_STATE_SUCCEEDED", "TASK_STATE_FAILED", "TASK_STATE_CANCELLED", "TASK_STATE_UNCERTAIN"}
+TERMINAL = {"RUN_STATE_SUCCEEDED", "RUN_STATE_FAILED", "RUN_STATE_CANCELLED", "RUN_STATE_UNCERTAIN"}
 BASE = "base\n"
 
 
@@ -268,7 +268,7 @@ class Stack(unittest.TestCase):
             limits = ["--max-reported-tokens", "400000"]
         elif harness == "claude-code":
             limits = ["--max-reported-cost-minor", "100", "--reported-cost-currency", "USD"]
-        return self.cli("task", "submit", "--tag", tag, "--session", session, *limits, prompt)["task_id"]
+        return self.cli("run", "submit", "--tag", tag, "--session", session, *limits, prompt)["run_id"]
 
     def until(self, what: str, read, ready):
         deadline = time.monotonic() + self.timeout
@@ -281,10 +281,10 @@ class Stack(unittest.TestCase):
                 self.fail(f"timed out waiting for {what}: {value}\nlandings: {json.dumps(landings)}")
             time.sleep(1)
 
-    def finished(self, task: str) -> dict:
-        value = self.until(f"Task {task}", lambda: self.cli("get", "task", task),
+    def finished(self, run: str) -> dict:
+        value = self.until(f"Run {run}", lambda: self.cli("get", "run", run),
                            lambda value: value["state"] in TERMINAL)
-        self.assertEqual(value["state"], "TASK_STATE_SUCCEEDED", value)
+        self.assertEqual(value["state"], "RUN_STATE_SUCCEEDED", value)
         return value
 
     def landing(self, session: str, mode: str, after: str | None = None) -> dict:
@@ -308,10 +308,10 @@ class Stack(unittest.TestCase):
                             lambda: self.cli("get", "sessions", "--parent-tag", tag, "--parent-session", parent),
                             lambda value: value["work_sessions"])
         work = listed["work_sessions"][0]
-        self.finished(work["latest_task_id"])
+        self.finished(work["latest_run_id"])
         reported = self.until(f"the report of {work['work_session_id']}",
                               lambda: self.cli("get", "session", work["work_session_id"]),
-                              lambda value: value.get("report_task_state") in TERMINAL)
+                              lambda value: value.get("report_run_state") in TERMINAL)
         return reported
 
     @staticmethod
@@ -501,12 +501,12 @@ spec:
         return remote
 
     def test_1_local_land_writes_the_session_branch_and_continuation_builds_on_it(self):
-        task = self.finished(self.submit("local", "journey-local", edit("alpha")))
+        run = self.finished(self.submit("local", "journey-local", edit("alpha")))
         branches = self.until("the local Session branch", lambda: self.session_branches(self.repository), bool)
         self.assertEqual(len(branches), 1, branches)
         branch = branches.pop()
         first = git(self.repository, "rev-parse", branch).strip()
-        self.assertEqual(first, task["workspace_delivery"]["head_commit"])
+        self.assertEqual(first, run["workspace_delivery"]["head_commit"])
         self.assertIn("alpha", self.read(self.repository, branch))
         # The operator's checkout stays on its branch, untouched.
         self.assertEqual(git(self.repository, "branch", "--show-current").strip(), "main")
@@ -526,10 +526,10 @@ spec:
         self.assertEqual(git(self.repository, "rev-parse", f"{branch}^").strip(), first)
 
     def test_2_remote_workspace_pushes_the_session_branch(self):
-        task = self.finished(self.submit("remote", "journey-remote", edit("gamma")))
+        run = self.finished(self.submit("remote", "journey-remote", edit("gamma")))
         landing = self.landing("journey-remote", "branch")
         self.assertEqual(landing["state"], "landed", landing)
-        head = task["workspace_delivery"]["head_commit"]
+        head = run["workspace_delivery"]["head_commit"]
         self.assertEqual(landing["landed_commit"], head)
         self.assertEqual(git(self.server, "rev-parse", landing["branch"]).strip(), head)
         self.assertIn("gamma", self.read(self.server, landing["branch"]))
@@ -563,12 +563,12 @@ spec:
         self.assertEqual(conflict["state"], "conflict", conflict)
         self.assertIn("workspace.txt", conflict["conflicts"])
         self.assertEqual(conflict["target_commit"], landed["landed_commit"])
-        follow_up = self.cli("get", "task", conflict["follow_up_task_id"])
+        follow_up = self.cli("get", "run", conflict["follow_up_run_id"])
         self.assertEqual(follow_up["session_id"], two)
         self.assertEqual(follow_up["workspace"]["merge_commit"], landed["landed_commit"])
 
         # The follow-up resolves the conflict, keeping both sides, and the Session merges again.
-        self.finished(follow_up["task_id"])
+        self.finished(follow_up["run_id"])
         relanded = self.landing(two, "merge", after=conflict["landing_id"])
         self.assertEqual(relanded["state"], "landed", relanded)
         head = git(self.server, "rev-parse", "conflicts").strip()
@@ -584,12 +584,12 @@ spec:
     def credentialed_journey(self, tag: str, session: str, line: str, secrets: list[str]) -> dict:
         """A turn on a credentialed remote: the Session's branch lands, and no secret reaches the
         harness's environment or the host's disk."""
-        task = self.finished(self.submit(tag, session, edit(line)))
+        run = self.finished(self.submit(tag, session, edit(line)))
         landing = self.landing(session, "branch")
         self.assertEqual(landing["state"], "landed", landing)
-        self.assertEqual(landing["landed_commit"], task["workspace_delivery"]["head_commit"])
+        self.assertEqual(landing["landed_commit"], run["workspace_delivery"]["head_commit"])
         if not HARNESS:
-            received = (self.environment_dumps / f"{task['task_id']}.env").read_text()
+            received = (self.environment_dumps / f"{run['run_id']}.env").read_text()
             for secret in secrets:
                 self.assertNotIn(secret, received)
         self.assert_no_secret_on_disk(self.state / "hosts", secrets)
@@ -634,7 +634,7 @@ def docker_runs() -> bool:
 @unittest.skipUnless(shutil.which("node") and LOCAL_VM_ADAPTER.exists() and LOCAL_VM_PROVIDER.exists(),
                      "build the Claude Code adapter and the local-vm provider: pnpm -r build")
 class LocalVmJourney(Stack):
-    """A remote Workspace whose Task runs commands in a local-vm container, on a Worker Host
+    """A remote Workspace whose Run runs commands in a local-vm container, on a Worker Host
     enrolled with a host Auth Key, and whose Session branch lands on the git server. The host runs
     the fixture Claude Code, so no model is called; the first run builds the container image."""
 
@@ -728,27 +728,27 @@ spec:
             cls.host.kill()
         cls.host_log.close()
 
-    def test_a_local_vm_task_runs_commands_in_its_container_and_lands_its_session_branch(self):
-        task_id = self.cli("task", "submit", "--tag", "vm", "--session", "journey-vm",
-                           "local-vm-command")["task_id"]
+    def test_a_local_vm_run_runs_commands_in_its_container_and_lands_its_session_branch(self):
+        run_id = self.cli("run", "submit", "--tag", "vm", "--session", "journey-vm",
+                           "local-vm-command")["run_id"]
         try:
-            task = self.finished(task_id)
+            run = self.finished(run_id)
         except AssertionError:
             raise AssertionError((self.root / "host.log").read_text()[-4000:])
         # The command ran in the container: as its unprivileged user, on Linux, with no network.
-        output = json.loads(task["result"])
+        output = json.loads(run["result"])
         self.assertFalse(output["isError"], output)
         self.assertEqual(output["text"].splitlines()[:3], ["1000", "Linux", "lo"], output)
         # Its file returns with the Workspace, and the Session branch lands on the server.
         landing = self.landing("journey-vm", "branch")
         self.assertEqual(landing["state"], "landed", landing)
         self.assertEqual(git(self.server, "rev-parse", landing["branch"]).strip(),
-                         task["workspace_delivery"]["head_commit"])
+                         run["workspace_delivery"]["head_commit"])
         landed = git(self.server, "show", f"{landing['branch']}:command-output.txt")
         self.assertEqual(landed.splitlines()[:3], ["1000", "Linux", "lo"])
         self.assertEqual(git(self.server, "show", "main:workspace.txt"), BASE)
-        # The Task's container is gone.
-        left = subprocess.run(["docker", "ps", "-aq", "--filter", f"label=supertag.taskId={task_id}"],
+        # The Run's container is gone.
+        left = subprocess.run(["docker", "ps", "-aq", "--filter", f"label=supertag.runId={run_id}"],
                               capture_output=True, text=True).stdout
         self.assertEqual(left.strip(), "")
 
@@ -890,7 +890,7 @@ spec:
         cls.host_log.close()
 
     def test_a_codex_turn_edits_and_runs_commands_only_in_its_container(self):
-        task_id = self.submit(
+        run_id = self.submit(
             "codex-vm", "journey-codex",
             "1. Use apply_patch to append the line `codex-remote` to workspace.txt. "
             "2. Run the shell command `uname -s > where.txt && id -u >> where.txt` in the "
@@ -899,14 +899,14 @@ spec:
         def read():
             if self.host.poll() is not None:
                 self.fail("the Worker Host exited:\n" + (self.root / "host.log").read_text()[-6000:])
-            return self.cli("get", "task", task_id)
-        task = self.until(f"Task {task_id}", read, lambda value: value["state"] in TERMINAL)
-        self.assertEqual(task["state"], "TASK_STATE_SUCCEEDED",
-                         (json.dumps(task), (self.root / "host.log").read_text()[-6000:]))
+            return self.cli("get", "run", run_id)
+        run = self.until(f"Run {run_id}", read, lambda value: value["state"] in TERMINAL)
+        self.assertEqual(run["state"], "RUN_STATE_SUCCEEDED",
+                         (json.dumps(run), (self.root / "host.log").read_text()[-6000:]))
         landing = self.landing("journey-codex", "branch")
         self.assertEqual(landing["state"], "landed", landing)
         self.assertEqual(git(self.server, "rev-parse", landing["branch"]).strip(),
-                         task["workspace_delivery"]["head_commit"])
+                         run["workspace_delivery"]["head_commit"])
         # The apply_patch change, made through the exec-server's file operations.
         self.assertEqual(git(self.server, "show", f"{landing['branch']}:workspace.txt"),
                          BASE + "codex-remote\n")
@@ -915,7 +915,7 @@ spec:
                          ["Linux", "1000"])
         self.assertNotEqual(os.uname().sysname, "Linux", "the proof needs a non-Linux host")
         self.assertEqual(git(self.server, "show", "main:workspace.txt"), BASE)
-        left = subprocess.run(["docker", "ps", "-aq", "--filter", f"label=supertag.taskId={task_id}"],
+        left = subprocess.run(["docker", "ps", "-aq", "--filter", f"label=supertag.runId={run_id}"],
                               capture_output=True, text=True).stdout
         self.assertEqual(left.strip(), "")
 
@@ -1042,11 +1042,11 @@ spec:
         return profile["token_id"], profile["token_secret"]
 
     def test_a_modal_sandbox_turn_lands_its_session_branch(self):
-        task = self.finished(self.submit("modal", "journey-modal", edit_text("kappa"), harness="claude-code"))
-        self.assertTrue(task["workspace_delivery"]["committed"], task["result"])
+        run = self.finished(self.submit("modal", "journey-modal", edit_text("kappa"), harness="claude-code"))
+        self.assertTrue(run["workspace_delivery"]["committed"], run["result"])
         landing = self.landing("journey-modal", "branch")
         self.assertEqual(landing["state"], "landed", landing)
-        self.assertEqual(landing["landed_commit"], task["workspace_delivery"]["head_commit"])
+        self.assertEqual(landing["landed_commit"], run["workspace_delivery"]["head_commit"])
         self.assertIn("kappa", self.read(self.http_root / "handbook.git", landing["branch"]))
         # Neither the git token nor the Modal token reaches the host's state (every checkout).
         self.assert_no_secret_on_disk(self.host_state, [TOKEN, *self.modal_secrets])
@@ -1317,22 +1317,22 @@ spec:
                 if push["repository"] == f"/{workspace}.git"]
 
     def turn(self, tag: str, session: str, prompt: str) -> dict:
-        task_id = self.cli("task", "submit", "--tag", tag, "--session", session, prompt)["task_id"]
+        run_id = self.cli("run", "submit", "--tag", tag, "--session", session, prompt)["run_id"]
         try:
-            task = self.finished(task_id)
+            run = self.finished(run_id)
         except AssertionError as error:
             raise AssertionError(f"{error}\nhost a:\n{self.logs(self.hosts['a'], '/host.log')}\n"
                                  f"host b:\n{self.logs(self.hosts['b'], '/host.log')}") from None
-        answer = json.loads(task["result"])
-        self.assertTrue(answer["attached"], f"the checkout was not attached to mascc: {task['result']}\nhost logs:\n{self.logs(self.hosts['a'], '/host.log')}\n{self.logs(self.hosts['b'], '/host.log')}")
-        return {**task, "answer": answer}
+        answer = json.loads(run["result"])
+        self.assertTrue(answer["attached"], f"the checkout was not attached to mascc: {run['result']}\nhost logs:\n{self.logs(self.hosts['a'], '/host.log')}\n{self.logs(self.hosts['b'], '/host.log')}")
+        return {**run, "answer": answer}
 
     def journey(self, workspace: str, first: str, second: str, label: str) -> list[dict]:
         """Tag `first` on host a edits lines 10-20; then Tag `second` on host b edits the same
         lines, and probes until it is warned about the first's work. Returns host b's turns."""
         one = self.turn(first, f"mh-{label}-a", f"mascc-edit: src/x.txt 10-20 {first}")
         key = f"{first}/{one['session_id']}"
-        # Its finish exchange pushed its log before the Task was reported.
+        # Its finish exchange pushed its log before the Run was reported.
         self.until(f"host a's mascc log on {workspace}", lambda: self.host_logs(workspace), lambda logs: len(logs) == 1)
         turns = [self.turn(second, f"mh-{label}-b", f"mascc-edit: src/x.txt 10-20 {second}")]
         # mascc's warning names the other Tag and the lines both changed; a conflict it reports

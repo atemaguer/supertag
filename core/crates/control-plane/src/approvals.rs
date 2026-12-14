@@ -13,14 +13,14 @@ use uuid::Uuid;
 
 use crate::{
     HostAuthority, Store, StoreError,
-    projects::{project_admission_in, project_link_task_in},
+    projects::{project_admission_in, project_link_run_in},
     store::{
-        Result, approval_rules_from_row, insert_task_from_snapshot, invalid, lease_is_live, name,
-        owned, task_in,
+        Result, approval_rules_from_row, insert_run_from_snapshot, invalid, lease_is_live, name,
+        owned, run_in,
     },
 };
 
-const VIEW: &str = "SELECT a.*,c.grant_approval_id,c.covered_at_ms,g.state AS grant_state,g.scope AS grant_scope,g.decided_at_ms AS grant_decided_at_ms,g.decided_by AS grant_decided_by,g.reason AS grant_reason,g.valid_until_ms AS grant_valid_until_ms,(SELECT w.continuation_task_id FROM supertag_v2_approval_waits w WHERE w.task_id=a.task_id) AS continuation_task_id FROM supertag_v2_approvals a LEFT JOIN supertag_v2_approval_coverage c ON c.approval_id=a.approval_id LEFT JOIN supertag_v2_approvals g ON g.approval_id=c.grant_approval_id";
+const VIEW: &str = "SELECT a.*,c.grant_approval_id,c.covered_at_ms,g.state AS grant_state,g.scope AS grant_scope,g.decided_at_ms AS grant_decided_at_ms,g.decided_by AS grant_decided_by,g.reason AS grant_reason,g.valid_until_ms AS grant_valid_until_ms,(SELECT w.continuation_run_id FROM supertag_v2_approval_waits w WHERE w.run_id=a.run_id) AS continuation_run_id FROM supertag_v2_approvals a LEFT JOIN supertag_v2_approval_coverage c ON c.approval_id=a.approval_id LEFT JOIN supertag_v2_approvals g ON g.approval_id=c.grant_approval_id";
 const ARGUMENT_LIMIT: usize = 131_072;
 
 /// Operators and Users read and decide approvals in work they can see.
@@ -81,7 +81,7 @@ async fn tag_sponsor_in(tx: &mut Transaction<'_, Any>, tag_id: &str) -> Result<S
 }
 /// Whether `principal` sees the approval. A Tag's Sponsor sees every request of the Tag. A
 /// personal Tag's requests are otherwise for operators only; a shared Tag's are also seen by
-/// whoever sees the Task that asked.
+/// whoever sees the Run that asked.
 async fn access_in(
     tx: &mut Transaction<'_, Any>,
     principal: &str,
@@ -97,12 +97,12 @@ async fn access_in(
     {
         return Ok(principal.starts_with("operator:"));
     }
-    crate::conversations::task_access_in(tx, principal, &approval.task_id).await
+    crate::conversations::run_access_in(tx, principal, &approval.run_id).await
 }
 /// The SQL form of [`access_in`] for the approval `a` and the principal in `$4`.
 fn access_sql() -> String {
     format!(
-        "(EXISTS (SELECT 1 FROM supertag_v2_tags tag WHERE tag.tag_id=a.tag_id AND ($4='user:'||{} OR (tag.owner_user IS NOT NULL AND substr(CAST($4 AS TEXT),1,9)='operator:'))) OR (EXISTS (SELECT 1 FROM supertag_v2_tags tag WHERE tag.tag_id=a.tag_id AND tag.owner_user IS NULL) AND EXISTS (SELECT 1 FROM supertag_v2_task_audience audience WHERE audience.task_id=a.task_id AND {})))",
+        "(EXISTS (SELECT 1 FROM supertag_v2_tags tag WHERE tag.tag_id=a.tag_id AND ($4='user:'||{} OR (tag.owner_user IS NOT NULL AND substr(CAST($4 AS TEXT),1,9)='operator:'))) OR (EXISTS (SELECT 1 FROM supertag_v2_tags tag WHERE tag.tag_id=a.tag_id AND tag.owner_user IS NULL) AND EXISTS (SELECT 1 FROM supertag_v2_run_audience audience WHERE audience.run_id=a.run_id AND {})))",
         crate::tags::SPONSOR_SQL,
         crate::store::sees_owner_sql("audience.owner", "$4")
     )
@@ -152,21 +152,20 @@ pub(crate) async fn gate_in(
         .attempt
         .as_ref()
         .ok_or_else(|| invalid("Attempt identity is required"))?;
-    let task = owned(
+    let run = owned(
         tx,
         host,
-        &attempt.task_id,
+        &attempt.run_id,
         &attempt.attempt_id,
         &attempt.lease_token,
     )
     .await?;
-    if task.try_get::<i64, _>("state")? != TaskState::Running as i64 || !lease_is_live(&task, now)?
-    {
+    if run.try_get::<i64, _>("state")? != RunState::Running as i64 || !lease_is_live(&run, now)? {
         return Err(StoreError::FailedPrecondition(
             "approval requires a live running Attempt".into(),
         ));
     }
-    let rules = approval_rules_from_row(&task)?;
+    let rules = approval_rules_from_row(&run)?;
     let Some(rule) = rules.into_iter().find(|rule| rule.action == input.action) else {
         // An unconfigured Workstream is authorized by its real Team membership.
         return Ok(RequestApprovalResponse {
@@ -174,13 +173,12 @@ pub(crate) async fn gate_in(
             granted: true,
         });
     };
-    let actions: Vec<String> =
-        serde_json::from_str(&task.try_get::<String, _>("allowed_actions")?)?;
+    let actions: Vec<String> = serde_json::from_str(&run.try_get::<String, _>("allowed_actions")?)?;
     if !actions.contains(&input.action) {
         return Err(StoreError::PermissionDenied);
     }
     name("approval resource", &input.resource)?;
-    gate_effect_in(tx, input, &task, rule.operator_ids, None, now, order).await
+    gate_effect_in(tx, input, &run, rule.operator_ids, None, now, order).await
 }
 
 /// The caller has already fenced the effect and its Attempt. Persist consumption
@@ -188,7 +186,7 @@ pub(crate) async fn gate_in(
 pub(crate) async fn gate_effect_in(
     tx: &mut Transaction<'_, Any>,
     input: &RequestApprovalRequest,
-    task: &AnyRow,
+    run: &AnyRow,
     mut operators: Vec<String>,
     authority: Option<&str>,
     now: i64,
@@ -201,14 +199,14 @@ pub(crate) async fn gate_effect_in(
     let arguments_digest = format!("sha256:{:x}", Sha256::digest(canonical.as_bytes()));
     operators.sort_unstable();
     operators.dedup();
-    let conversation_owner = crate::conversations::task_owner_in(tx, &attempt.task_id)
+    let conversation_owner = crate::conversations::run_owner_in(tx, &attempt.run_id)
         .await?
         .ok_or(StoreError::PermissionDenied)?;
     if !conversation_owner.is_empty() {
         let owner = operator(&conversation_owner)?;
         if !operators.is_empty()
             && !operators.iter().any(|id| approver_is(id, owner))
-            && tag_sponsor_in(tx, &task.try_get::<String, _>("tag_id")?)
+            && tag_sponsor_in(tx, &run.try_get::<String, _>("tag_id")?)
                 .await?
                 .is_empty()
         {
@@ -222,11 +220,11 @@ pub(crate) async fn gate_effect_in(
     } else {
         digest(&(&input.action, &operators))?
     };
-    let tag: String = task.try_get("tag_id")?;
-    let session: String = task.try_get("session_id")?;
+    let tag: String = run.try_get("tag_id")?;
+    let session: String = run.try_get("session_id")?;
     let project: Option<String> =
-        sqlx::query_scalar("SELECT project_id FROM supertag_v2_project_tasks WHERE task_id=$1")
-            .bind(&attempt.task_id)
+        sqlx::query_scalar("SELECT project_id FROM supertag_v2_project_runs WHERE run_id=$1")
+            .bind(&attempt.run_id)
             .fetch_optional(&mut **tx)
             .await?;
     let prior = sqlx::query("SELECT request_digest,approval_id,granted FROM supertag_v2_approval_operations WHERE attempt_id=$1 AND operation_id=$2")
@@ -250,8 +248,8 @@ pub(crate) async fn gate_effect_in(
     } else {
         // Existing decisions on these exact arguments take precedence over a
         // broad grant. In particular, a new operation ID cannot bypass a denial.
-        let exact: Option<String> = sqlx::query_scalar("SELECT a.approval_id FROM supertag_v2_approvals a LEFT JOIN supertag_v2_approval_coverage c ON c.approval_id=a.approval_id LEFT JOIN supertag_v2_approvals g ON g.approval_id=c.grant_approval_id WHERE a.tag_id=$1 AND a.session_id=$2 AND a.action=$3 AND a.resource=$4 AND a.arguments_digest=$5 AND a.rule_digest=$6 AND a.state IN (1,2,3) AND (c.approval_id IS NULL OR (g.state=2 AND (g.valid_until_ms IS NULL OR g.valid_until_ms>$7))) AND (a.valid_until_ms IS NULL OR a.valid_until_ms>$7) AND (a.consumed_at_ms IS NULL OR a.state<>2 OR a.scope=2) AND ((a.task_id=$8 AND a.attempt_id=$9) OR EXISTS (SELECT 1 FROM supertag_v2_approval_waits w JOIN supertag_v2_approval_wait_requests r ON r.task_id=w.task_id WHERE r.approval_id=a.approval_id AND w.continuation_task_id=$8)) ORDER BY a.requested_order LIMIT 1")
-            .bind(&tag).bind(&session).bind(&input.action).bind(&input.resource).bind(&arguments_digest).bind(&rule_digest).bind(now).bind(&attempt.task_id).bind(&attempt.attempt_id).fetch_optional(&mut **tx).await?;
+        let exact: Option<String> = sqlx::query_scalar("SELECT a.approval_id FROM supertag_v2_approvals a LEFT JOIN supertag_v2_approval_coverage c ON c.approval_id=a.approval_id LEFT JOIN supertag_v2_approvals g ON g.approval_id=c.grant_approval_id WHERE a.tag_id=$1 AND a.session_id=$2 AND a.action=$3 AND a.resource=$4 AND a.arguments_digest=$5 AND a.rule_digest=$6 AND a.state IN (1,2,3) AND (c.approval_id IS NULL OR (g.state=2 AND (g.valid_until_ms IS NULL OR g.valid_until_ms>$7))) AND (a.valid_until_ms IS NULL OR a.valid_until_ms>$7) AND (a.consumed_at_ms IS NULL OR a.state<>2 OR a.scope=2) AND ((a.run_id=$8 AND a.attempt_id=$9) OR EXISTS (SELECT 1 FROM supertag_v2_approval_waits w JOIN supertag_v2_approval_wait_requests r ON r.run_id=w.run_id WHERE r.approval_id=a.approval_id AND w.continuation_run_id=$8)) ORDER BY a.requested_order LIMIT 1")
+            .bind(&tag).bind(&session).bind(&input.action).bind(&input.resource).bind(&arguments_digest).bind(&rule_digest).bind(now).bind(&attempt.run_id).bind(&attempt.attempt_id).fetch_optional(&mut **tx).await?;
         let scoped: Option<String> = if exact.is_none() {
             if let Some(project) = &project {
                 sqlx::query_scalar("SELECT approval_id FROM supertag_v2_approvals WHERE project_id=$1 AND tag_id=$2 AND action=$3 AND resource=$4 AND rule_digest=$5 AND state=2 AND scope=2 AND (valid_until_ms IS NULL OR valid_until_ms>$6) ORDER BY requested_order LIMIT 1")
@@ -266,8 +264,8 @@ pub(crate) async fn gate_effect_in(
             Some(id) => id,
             None => {
                 let id = Uuid::new_v4().to_string();
-                sqlx::query("INSERT INTO supertag_v2_approvals (approval_id,task_id,attempt_id,tag_id,session_id,project_id,action,resource,canonical_arguments_json,arguments_digest,rule_digest,summary,operator_ids,state,requested_at_ms,requested_order) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,1,$14,$15)")
-                    .bind(&id).bind(&attempt.task_id).bind(&attempt.attempt_id).bind(&tag).bind(&session).bind(&project).bind(&input.action).bind(&input.resource).bind(canonical).bind(&arguments_digest).bind(&rule_digest).bind(summary).bind(serde_json::to_string(&operators)?).bind(now).bind(order).execute(&mut **tx).await?;
+                sqlx::query("INSERT INTO supertag_v2_approvals (approval_id,run_id,attempt_id,tag_id,session_id,project_id,action,resource,canonical_arguments_json,arguments_digest,rule_digest,summary,operator_ids,state,requested_at_ms,requested_order) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,1,$14,$15)")
+                    .bind(&id).bind(&attempt.run_id).bind(&attempt.attempt_id).bind(&tag).bind(&session).bind(&project).bind(&input.action).bind(&input.resource).bind(canonical).bind(&arguments_digest).bind(&rule_digest).bind(summary).bind(serde_json::to_string(&operators)?).bind(now).bind(order).execute(&mut **tx).await?;
                 id
             }
         };
@@ -318,7 +316,7 @@ impl Store {
         }
         let state =
             ApprovalState::try_from(input.state).map_err(|_| invalid("unknown approval state"))?;
-        let scope = digest(&(principal, &input.project_id, &input.task_id, input.state))?;
+        let scope = digest(&(principal, &input.project_id, &input.run_id, input.state))?;
         let after = if input.cursor.is_empty() {
             0
         } else {
@@ -337,8 +335,8 @@ impl Store {
         };
         let mut tx = self.pool.begin().await?;
         let access = access_sql();
-        let rows = sqlx::query(&format!("{VIEW} WHERE a.requested_order>$1 AND ($2='' OR a.project_id=$2) AND ($3='' OR a.task_id=$3) AND {access} ORDER BY a.requested_order LIMIT 1001"))
-            .bind(after).bind(&input.project_id).bind(&input.task_id).bind(principal).fetch_all(&mut *tx).await?;
+        let rows = sqlx::query(&format!("{VIEW} WHERE a.requested_order>$1 AND ($2='' OR a.project_id=$2) AND ($3='' OR a.run_id=$3) AND {access} ORDER BY a.requested_order LIMIT 1001"))
+            .bind(after).bind(&input.project_id).bind(&input.run_id).bind(principal).fetch_all(&mut *tx).await?;
         let limit = if input.limit == 0 {
             50
         } else {
@@ -466,7 +464,7 @@ impl Store {
         if state == ApprovalState::Approved && scope == ApprovalScope::Project {
             cover_pending_in(&mut tx, &value.approval_id, now).await?;
         }
-        continue_in(&mut tx, &value.task_id, now).await?;
+        continue_in(&mut tx, &value.run_id, now).await?;
         value = load_in(&mut tx, &value.approval_id).await?;
         tx.commit().await?;
         Ok(value)
@@ -497,7 +495,7 @@ impl Store {
                     .await?;
             }
         }
-        let waiting=sqlx::query("SELECT w.task_id,t.accepted_order FROM supertag_v2_approval_waits w JOIN supertag_v2_tasks t ON t.task_id=w.task_id WHERE w.continuation_task_id IS NULL AND t.accepted_order>$1 ORDER BY t.accepted_order LIMIT 128")
+        let waiting=sqlx::query("SELECT w.run_id,t.accepted_order FROM supertag_v2_approval_waits w JOIN supertag_v2_runs t ON t.run_id=w.run_id WHERE w.continuation_run_id IS NULL AND t.accepted_order>$1 ORDER BY t.accepted_order LIMIT 128")
             .bind(cursor.try_get::<i64,_>("wait_order")?).fetch_all(&mut *tx).await?;
         let wait_order = if waiting.len() == 128 {
             waiting
@@ -508,7 +506,7 @@ impl Store {
             0
         };
         for row in waiting {
-            continue_in(&mut tx, &row.try_get::<String, _>("task_id")?, now).await?;
+            continue_in(&mut tx, &row.try_get::<String, _>("run_id")?, now).await?;
         }
         sqlx::query("UPDATE supertag_v2_approval_sweep SET request_order=$1,wait_order=$2 WHERE singleton=1").bind(request_order).bind(wait_order).execute(&mut *tx).await?;
         tx.commit().await?;
@@ -516,9 +514,9 @@ impl Store {
     }
 }
 
-fn waiting_ids(input: &FinishTaskRequest) -> Result<Vec<String>> {
+fn waiting_ids(input: &FinishRunRequest) -> Result<Vec<String>> {
     if input.waiting_approval_ids.len() > 32 {
-        return Err(invalid("at most 32 approval requests may hold a Task"));
+        return Err(invalid("at most 32 approval requests may hold a Run"));
     }
     let mut ids = input.waiting_approval_ids.clone();
     for id in &ids {
@@ -530,26 +528,26 @@ fn waiting_ids(input: &FinishTaskRequest) -> Result<Vec<String>> {
 }
 pub(crate) async fn finish_replay_in(
     tx: &mut Transaction<'_, Any>,
-    task: &Task,
-    input: &FinishTaskRequest,
+    run: &Run,
+    input: &FinishRunRequest,
 ) -> Result<()> {
     let stored: String = sqlx::query_scalar(
-        "SELECT finish_waiting_approval_ids FROM supertag_v2_tasks WHERE task_id=$1",
+        "SELECT finish_waiting_approval_ids FROM supertag_v2_runs WHERE run_id=$1",
     )
-    .bind(&task.task_id)
+    .bind(&run.run_id)
     .fetch_one(&mut **tx)
     .await?;
     if serde_json::from_str::<Vec<String>>(&stored)? != waiting_ids(input)? {
         return Err(StoreError::Conflict(
-            "Task already finished with different approval waits".into(),
+            "Run already finished with different approval waits".into(),
         ));
     }
     Ok(())
 }
 pub(crate) async fn finish_in(
     tx: &mut Transaction<'_, Any>,
-    task: &Task,
-    input: &FinishTaskRequest,
+    run: &Run,
+    input: &FinishRunRequest,
     now: i64,
 ) -> Result<()> {
     let ids = waiting_ids(input)?;
@@ -557,7 +555,7 @@ pub(crate) async fn finish_in(
         return Ok(());
     }
     if !input.succeeded
-        || task.state() != TaskState::Succeeded
+        || run.state() != RunState::Succeeded
         || input.project_signal != ProjectSignal::Progress as i32
     {
         return Err(invalid(
@@ -572,7 +570,7 @@ pub(crate) async fn finish_in(
     .await?;
     if question.is_some() {
         return Err(invalid(
-            "a Task cannot wait for both a question and approval",
+            "a Run cannot wait for both a question and approval",
         ));
     }
     for id in &ids {
@@ -582,47 +580,47 @@ pub(crate) async fn finish_in(
             }
             other => other,
         })?;
-        if value.task_id != task.task_id || value.attempt_id != input.attempt_id {
+        if value.run_id != run.run_id || value.attempt_id != input.attempt_id {
             return Err(invalid(
                 "approval wait does not name a request from this Attempt",
             ));
         }
         if value.consumed_at_ms.is_some() {
-            return Err(invalid("an already consumed approval cannot hold a Task"));
+            return Err(invalid("an already consumed approval cannot hold a Run"));
         }
     }
-    sqlx::query("UPDATE supertag_v2_tasks SET finish_waiting_approval_ids=$1 WHERE task_id=$2")
+    sqlx::query("UPDATE supertag_v2_runs SET finish_waiting_approval_ids=$1 WHERE run_id=$2")
         .bind(serde_json::to_string(&ids)?)
-        .bind(&task.task_id)
+        .bind(&run.run_id)
         .execute(&mut **tx)
         .await?;
-    sqlx::query("INSERT INTO supertag_v2_approval_waits (task_id,attempt_id) VALUES ($1,$2)")
-        .bind(&task.task_id)
+    sqlx::query("INSERT INTO supertag_v2_approval_waits (run_id,attempt_id) VALUES ($1,$2)")
+        .bind(&run.run_id)
         .bind(&input.attempt_id)
         .execute(&mut **tx)
         .await?;
     for id in ids {
         sqlx::query(
-            "INSERT INTO supertag_v2_approval_wait_requests (approval_id,task_id) VALUES ($1,$2)",
+            "INSERT INTO supertag_v2_approval_wait_requests (approval_id,run_id) VALUES ($1,$2)",
         )
         .bind(id)
-        .bind(&task.task_id)
+        .bind(&run.run_id)
         .execute(&mut **tx)
         .await?;
     }
-    continue_in(tx, &task.task_id, now).await
+    continue_in(tx, &run.run_id, now).await
 }
 
 /// Resolve all existing matching requests atomically with the original decision.
 /// A link is authority attribution, not another operator decision. Denied,
 /// expired, already covered, or stale requests can never acquire one.
 async fn cover_pending_in(tx: &mut Transaction<'_, Any>, grant: &str, now: i64) -> Result<()> {
-    sqlx::query("INSERT INTO supertag_v2_approval_coverage (approval_id,grant_approval_id,covered_at_ms) SELECT a.approval_id,g.approval_id,$2 FROM supertag_v2_approvals a JOIN supertag_v2_approvals g ON g.approval_id=$1 WHERE g.state=2 AND g.scope=2 AND a.state=1 AND a.project_id=g.project_id AND a.tag_id=g.tag_id AND a.action=g.action AND a.resource=g.resource AND a.rule_digest=g.rule_digest AND (a.valid_until_ms IS NULL OR a.valid_until_ms>$2) AND NOT EXISTS (SELECT 1 FROM supertag_v2_approval_coverage c WHERE c.approval_id=a.approval_id) AND NOT EXISTS (SELECT 1 FROM supertag_v2_projects o WHERE o.project_id=a.project_id AND o.status IN (5,6)) AND EXISTS (SELECT 1 FROM supertag_v2_tasks t WHERE t.task_id=a.task_id AND t.attempt_id=a.attempt_id AND ((t.state=2 AND t.lease_expires_at_ms>$2) OR (t.state=3 AND EXISTS (SELECT 1 FROM supertag_v2_approval_waits w JOIN supertag_v2_approval_wait_requests r ON r.task_id=w.task_id WHERE r.approval_id=a.approval_id AND w.continuation_task_id IS NULL) AND (NOT EXISTS (SELECT 1 FROM supertag_v2_tasks newer WHERE newer.tag_id=t.tag_id AND newer.session_id=t.session_id AND newer.accepted_order>t.accepted_order AND NOT EXISTS (SELECT 1 FROM supertag_v2_project_tasks administrative WHERE administrative.task_id=newer.task_id AND administrative.kind='notice')) OR EXISTS (SELECT 1 FROM supertag_v2_project_sessions owner_session JOIN supertag_v2_projects owner_project ON owner_project.project_id=owner_session.project_id WHERE owner_session.tag_id=t.tag_id AND owner_session.session_id=t.session_id AND owner_project.owner_tag_id=t.tag_id)))))")
+    sqlx::query("INSERT INTO supertag_v2_approval_coverage (approval_id,grant_approval_id,covered_at_ms) SELECT a.approval_id,g.approval_id,$2 FROM supertag_v2_approvals a JOIN supertag_v2_approvals g ON g.approval_id=$1 WHERE g.state=2 AND g.scope=2 AND a.state=1 AND a.project_id=g.project_id AND a.tag_id=g.tag_id AND a.action=g.action AND a.resource=g.resource AND a.rule_digest=g.rule_digest AND (a.valid_until_ms IS NULL OR a.valid_until_ms>$2) AND NOT EXISTS (SELECT 1 FROM supertag_v2_approval_coverage c WHERE c.approval_id=a.approval_id) AND NOT EXISTS (SELECT 1 FROM supertag_v2_projects o WHERE o.project_id=a.project_id AND o.status IN (5,6)) AND EXISTS (SELECT 1 FROM supertag_v2_runs t WHERE t.run_id=a.run_id AND t.attempt_id=a.attempt_id AND ((t.state=2 AND t.lease_expires_at_ms>$2) OR (t.state=3 AND EXISTS (SELECT 1 FROM supertag_v2_approval_waits w JOIN supertag_v2_approval_wait_requests r ON r.run_id=w.run_id WHERE r.approval_id=a.approval_id AND w.continuation_run_id IS NULL) AND (NOT EXISTS (SELECT 1 FROM supertag_v2_runs newer WHERE newer.tag_id=t.tag_id AND newer.session_id=t.session_id AND newer.accepted_order>t.accepted_order AND NOT EXISTS (SELECT 1 FROM supertag_v2_project_runs administrative WHERE administrative.run_id=newer.run_id AND administrative.kind='notice')) OR EXISTS (SELECT 1 FROM supertag_v2_project_sessions owner_session JOIN supertag_v2_projects owner_project ON owner_project.project_id=owner_session.project_id WHERE owner_session.tag_id=t.tag_id AND owner_session.session_id=t.session_id AND owner_project.owner_tag_id=t.tag_id)))))")
         .bind(grant).bind(now).execute(&mut **tx).await?;
-    let tasks: Vec<String> = sqlx::query_scalar("SELECT DISTINCT a.task_id FROM supertag_v2_approval_coverage c JOIN supertag_v2_approvals a ON a.approval_id=c.approval_id WHERE c.grant_approval_id=$1 ORDER BY a.task_id")
+    let runs: Vec<String> = sqlx::query_scalar("SELECT DISTINCT a.run_id FROM supertag_v2_approval_coverage c JOIN supertag_v2_approvals a ON a.approval_id=c.approval_id WHERE c.grant_approval_id=$1 ORDER BY a.run_id")
         .bind(grant).fetch_all(&mut **tx).await?;
-    for task in tasks {
-        continue_in(tx, &task, now).await?;
+    for run in runs {
+        continue_in(tx, &run, now).await?;
     }
     Ok(())
 }
@@ -635,55 +633,55 @@ pub(crate) async fn resume_wait_in(
     project: &str,
     now: i64,
 ) -> Result<bool> {
-    let task: Option<String> = sqlx::query_scalar("SELECT w.task_id FROM supertag_v2_approval_waits w JOIN supertag_v2_tasks t ON t.task_id=w.task_id AND t.attempt_id=w.attempt_id JOIN supertag_v2_project_tasks link ON link.task_id=t.task_id LEFT JOIN supertag_v2_tasks continuation ON continuation.task_id=w.continuation_task_id WHERE link.project_id=$1 AND t.state=3 AND NOT EXISTS (SELECT 1 FROM supertag_v2_approval_continuation_stops stopped WHERE stopped.task_id=w.task_id) AND ((w.continuation_task_id IS NULL AND (NOT EXISTS (SELECT 1 FROM supertag_v2_tasks newer WHERE newer.tag_id=t.tag_id AND newer.session_id=t.session_id AND newer.accepted_order>t.accepted_order AND NOT EXISTS (SELECT 1 FROM supertag_v2_project_tasks administrative WHERE administrative.task_id=newer.task_id AND administrative.kind='notice')) OR EXISTS (SELECT 1 FROM supertag_v2_project_sessions owner_session JOIN supertag_v2_projects owner_project ON owner_project.project_id=owner_session.project_id WHERE owner_session.tag_id=t.tag_id AND owner_session.session_id=t.session_id AND owner_project.owner_tag_id=t.tag_id))) OR (continuation.state IN (1,2,6) AND (NOT EXISTS (SELECT 1 FROM supertag_v2_tasks newer WHERE newer.tag_id=continuation.tag_id AND newer.session_id=continuation.session_id AND newer.accepted_order>continuation.accepted_order AND NOT EXISTS (SELECT 1 FROM supertag_v2_project_tasks administrative WHERE administrative.task_id=newer.task_id AND administrative.kind='notice')) OR EXISTS (SELECT 1 FROM supertag_v2_project_sessions owner_session JOIN supertag_v2_projects owner_project ON owner_project.project_id=owner_session.project_id WHERE owner_session.tag_id=continuation.tag_id AND owner_session.session_id=continuation.session_id AND owner_project.owner_tag_id=continuation.tag_id)))) ORDER BY t.accepted_order DESC LIMIT 1")
+    let run: Option<String> = sqlx::query_scalar("SELECT w.run_id FROM supertag_v2_approval_waits w JOIN supertag_v2_runs t ON t.run_id=w.run_id AND t.attempt_id=w.attempt_id JOIN supertag_v2_project_runs link ON link.run_id=t.run_id LEFT JOIN supertag_v2_runs continuation ON continuation.run_id=w.continuation_run_id WHERE link.project_id=$1 AND t.state=3 AND NOT EXISTS (SELECT 1 FROM supertag_v2_approval_continuation_stops stopped WHERE stopped.run_id=w.run_id) AND ((w.continuation_run_id IS NULL AND (NOT EXISTS (SELECT 1 FROM supertag_v2_runs newer WHERE newer.tag_id=t.tag_id AND newer.session_id=t.session_id AND newer.accepted_order>t.accepted_order AND NOT EXISTS (SELECT 1 FROM supertag_v2_project_runs administrative WHERE administrative.run_id=newer.run_id AND administrative.kind='notice')) OR EXISTS (SELECT 1 FROM supertag_v2_project_sessions owner_session JOIN supertag_v2_projects owner_project ON owner_project.project_id=owner_session.project_id WHERE owner_session.tag_id=t.tag_id AND owner_session.session_id=t.session_id AND owner_project.owner_tag_id=t.tag_id))) OR (continuation.state IN (1,2,6) AND (NOT EXISTS (SELECT 1 FROM supertag_v2_runs newer WHERE newer.tag_id=continuation.tag_id AND newer.session_id=continuation.session_id AND newer.accepted_order>continuation.accepted_order AND NOT EXISTS (SELECT 1 FROM supertag_v2_project_runs administrative WHERE administrative.run_id=newer.run_id AND administrative.kind='notice')) OR EXISTS (SELECT 1 FROM supertag_v2_project_sessions owner_session JOIN supertag_v2_projects owner_project ON owner_project.project_id=owner_session.project_id WHERE owner_session.tag_id=continuation.tag_id AND owner_session.session_id=continuation.session_id AND owner_project.owner_tag_id=continuation.tag_id)))) ORDER BY t.accepted_order DESC LIMIT 1")
         .bind(project).fetch_optional(&mut **tx).await?;
-    let Some(task) = task else {
+    let Some(run) = run else {
         return Ok(false);
     };
-    let ids: Vec<String> = sqlx::query_scalar("SELECT approval_id FROM supertag_v2_approval_wait_requests WHERE task_id=$1 ORDER BY approval_id")
-        .bind(&task).fetch_all(&mut **tx).await?;
+    let ids: Vec<String> = sqlx::query_scalar("SELECT approval_id FROM supertag_v2_approval_wait_requests WHERE run_id=$1 ORDER BY approval_id")
+        .bind(&run).fetch_all(&mut **tx).await?;
     let mut valid = false;
     for id in ids {
         let value = load_in(tx, &id).await?;
         valid |= effective_state(tx, &value, now).await? != ApprovalState::Expired;
     }
     if valid {
-        continue_in(tx, &task, now).await?;
+        continue_in(tx, &run, now).await?;
     }
     Ok(valid)
 }
 
-/// Whether the Task still waits for approval decisions. A newer turn of its Session retires the
+/// Whether the Run still waits for approval decisions. A newer turn of its Session retires the
 /// wait, except in a Project's owner Session, where it waits until it is decided or the
 /// Project closes, as the owner's question does.
-pub(crate) async fn task_waits_in(tx: &mut Transaction<'_, Any>, task_id: &str) -> Result<bool> {
-    let count:i64=sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_approval_waits w JOIN supertag_v2_tasks t ON t.task_id=w.task_id AND t.attempt_id=w.attempt_id WHERE w.task_id=$1 AND w.continuation_task_id IS NULL
+pub(crate) async fn run_waits_in(tx: &mut Transaction<'_, Any>, run_id: &str) -> Result<bool> {
+    let count:i64=sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_approval_waits w JOIN supertag_v2_runs t ON t.run_id=w.run_id AND t.attempt_id=w.attempt_id WHERE w.run_id=$1 AND w.continuation_run_id IS NULL
         AND NOT EXISTS (SELECT 1 FROM supertag_v2_tags tag
             WHERE tag.tag_id=t.tag_id AND tag.retired_at_ms IS NOT NULL)
-        AND NOT EXISTS (SELECT 1 FROM supertag_v2_work_session_tasks child
+        AND NOT EXISTS (SELECT 1 FROM supertag_v2_work_session_runs child
             JOIN supertag_v2_work_sessions session ON session.work_session_id=child.work_session_id
             JOIN supertag_v2_tags parent ON parent.tag_id=session.parent_tag_id
-            WHERE child.task_id=t.task_id AND parent.retired_at_ms IS NOT NULL)
-        AND NOT EXISTS (SELECT 1 FROM supertag_v2_approval_continuation_stops stopped WHERE stopped.task_id=w.task_id) AND t.state=3 AND (NOT EXISTS (SELECT 1 FROM supertag_v2_tasks newer WHERE newer.tag_id=t.tag_id AND newer.session_id=t.session_id AND newer.accepted_order>t.accepted_order AND NOT EXISTS (SELECT 1 FROM supertag_v2_project_tasks administrative WHERE administrative.task_id=newer.task_id AND administrative.kind='notice')) OR EXISTS (SELECT 1 FROM supertag_v2_project_sessions owner_session JOIN supertag_v2_projects owner_project ON owner_project.project_id=owner_session.project_id WHERE owner_session.tag_id=t.tag_id AND owner_session.session_id=t.session_id AND owner_project.owner_tag_id=t.tag_id)) AND NOT EXISTS (SELECT 1 FROM supertag_v2_project_tasks link JOIN supertag_v2_projects o ON o.project_id=link.project_id WHERE link.task_id=t.task_id AND o.status IN (5,6))")
-        .bind(task_id).fetch_one(&mut **tx).await?;
+            WHERE child.run_id=t.run_id AND parent.retired_at_ms IS NOT NULL)
+        AND NOT EXISTS (SELECT 1 FROM supertag_v2_approval_continuation_stops stopped WHERE stopped.run_id=w.run_id) AND t.state=3 AND (NOT EXISTS (SELECT 1 FROM supertag_v2_runs newer WHERE newer.tag_id=t.tag_id AND newer.session_id=t.session_id AND newer.accepted_order>t.accepted_order AND NOT EXISTS (SELECT 1 FROM supertag_v2_project_runs administrative WHERE administrative.run_id=newer.run_id AND administrative.kind='notice')) OR EXISTS (SELECT 1 FROM supertag_v2_project_sessions owner_session JOIN supertag_v2_projects owner_project ON owner_project.project_id=owner_session.project_id WHERE owner_session.tag_id=t.tag_id AND owner_session.session_id=t.session_id AND owner_project.owner_tag_id=t.tag_id)) AND NOT EXISTS (SELECT 1 FROM supertag_v2_project_runs link JOIN supertag_v2_projects o ON o.project_id=link.project_id WHERE link.run_id=t.run_id AND o.status IN (5,6))")
+        .bind(run_id).fetch_one(&mut **tx).await?;
     Ok(count > 0)
 }
 
-/// The pending approval request the Task `task_id` waits on, if any: one its running Attempt
+/// The pending approval request the Run `run_id` waits on, if any: one its running Attempt
 /// asked for, or one its Attempt ended to wait for. The earliest when it asked for several.
-pub(crate) async fn pending_for_task_in(
+pub(crate) async fn pending_for_run_in(
     tx: &mut Transaction<'_, Any>,
-    task_id: &str,
+    run_id: &str,
 ) -> Result<Option<Approval>> {
     let id: Option<String> = sqlx::query_scalar(
-        "SELECT a.approval_id FROM supertag_v2_approvals a JOIN supertag_v2_tasks t ON t.task_id=a.task_id AND t.attempt_id=a.attempt_id
+        "SELECT a.approval_id FROM supertag_v2_approvals a JOIN supertag_v2_runs t ON t.run_id=a.run_id AND t.attempt_id=a.attempt_id
          WHERE a.state=$1 AND NOT EXISTS (SELECT 1 FROM supertag_v2_approval_coverage c WHERE c.approval_id=a.approval_id)
-           AND (t.state=$2 OR EXISTS (SELECT 1 FROM supertag_v2_approval_waits w WHERE w.task_id=t.task_id AND w.continuation_task_id IS NULL))
-           AND a.task_id=$3 ORDER BY a.requested_order LIMIT 1",
+           AND (t.state=$2 OR EXISTS (SELECT 1 FROM supertag_v2_approval_waits w WHERE w.run_id=t.run_id AND w.continuation_run_id IS NULL))
+           AND a.run_id=$3 ORDER BY a.requested_order LIMIT 1",
     )
     .bind(ApprovalState::Pending as i64)
-    .bind(TaskState::Running as i64)
-    .bind(task_id)
+    .bind(RunState::Running as i64)
+    .bind(run_id)
     .fetch_optional(&mut **tx)
     .await?;
     match id {
@@ -725,21 +723,21 @@ pub(crate) async fn session_waits_in(
     tag_id: &str,
     session_id: &str,
 ) -> Result<bool> {
-    let tasks: Vec<String> = sqlx::query_scalar("SELECT DISTINCT w.task_id FROM supertag_v2_approval_waits w JOIN supertag_v2_tasks t ON t.task_id=w.task_id AND t.attempt_id=w.attempt_id WHERE t.tag_id=$1 AND t.session_id=$2 AND w.continuation_task_id IS NULL")
+    let runs: Vec<String> = sqlx::query_scalar("SELECT DISTINCT w.run_id FROM supertag_v2_approval_waits w JOIN supertag_v2_runs t ON t.run_id=w.run_id AND t.attempt_id=w.attempt_id WHERE t.tag_id=$1 AND t.session_id=$2 AND w.continuation_run_id IS NULL")
         .bind(tag_id).bind(session_id).fetch_all(&mut **tx).await?;
-    for task in tasks {
-        if task_waits_in(tx, &task).await? {
+    for run in runs {
+        if run_waits_in(tx, &run).await? {
             return Ok(true);
         }
     }
     Ok(false)
 }
 
-async fn continue_in(tx: &mut Transaction<'_, Any>, task_id: &str, now: i64) -> Result<()> {
-    if !task_waits_in(tx, task_id).await? {
+async fn continue_in(tx: &mut Transaction<'_, Any>, run_id: &str, now: i64) -> Result<()> {
+    if !run_waits_in(tx, run_id).await? {
         return Ok(());
     }
-    let ids:Vec<String>=sqlx::query_scalar("SELECT approval_id FROM supertag_v2_approval_wait_requests WHERE task_id=$1 ORDER BY approval_id").bind(task_id).fetch_all(&mut **tx).await?;
+    let ids:Vec<String>=sqlx::query_scalar("SELECT approval_id FROM supertag_v2_approval_wait_requests WHERE run_id=$1 ORDER BY approval_id").bind(run_id).fetch_all(&mut **tx).await?;
     let mut decisions = vec![];
     for id in ids {
         let mut value = load_in(tx, &id).await?;
@@ -752,8 +750,8 @@ async fn continue_in(tx: &mut Transaction<'_, Any>, task_id: &str, now: i64) -> 
     if decisions.is_empty() {
         return Ok(());
     }
-    let source = task_in(tx, task_id).await?;
-    let scope = crate::work_sessions::task_scope_in(tx, task_id).await?;
+    let source = run_in(tx, run_id).await?;
+    let scope = crate::work_sessions::run_scope_in(tx, run_id).await?;
     let is_child = scope
         .as_ref()
         .is_some_and(|scope| scope.kind == crate::work_sessions::CHILD);
@@ -761,8 +759,8 @@ async fn continue_in(tx: &mut Transaction<'_, Any>, task_id: &str, now: i64) -> 
         None
     } else {
         let project: Option<String> =
-            sqlx::query_scalar("SELECT project_id FROM supertag_v2_project_tasks WHERE task_id=$1")
-                .bind(&source.task_id)
+            sqlx::query_scalar("SELECT project_id FROM supertag_v2_project_runs WHERE run_id=$1")
+                .bind(&source.run_id)
                 .fetch_optional(&mut **tx)
                 .await?;
         match crate::budget_pool::child_in(
@@ -785,7 +783,7 @@ async fn continue_in(tx: &mut Transaction<'_, Any>, task_id: &str, now: i64) -> 
         Err(StoreError::FailedPrecondition(_)) => return Ok(()),
         Err(error) => return Err(error),
     }
-    if !task_waits_in(tx, task_id).await? {
+    if !run_waits_in(tx, run_id).await? {
         return Ok(());
     }
     let prompt = format!(
@@ -815,17 +813,17 @@ async fn continue_in(tx: &mut Transaction<'_, Any>, task_id: &str, now: i64) -> 
         .await;
     }
     let order:i64=sqlx::query_scalar("UPDATE supertag_v2_write_order SET revision=revision+1 WHERE singleton=1 RETURNING revision").fetch_one(&mut **tx).await?;
-    let mut task =
+    let mut run =
         if let Some(scope) = scope.filter(|scope| scope.kind == crate::work_sessions::REPORT) {
-            let report = if scope.task_id == source.task_id {
+            let report = if scope.run_id == source.run_id {
                 source.clone()
             } else {
-                task_in(tx, &scope.task_id).await?
+                run_in(tx, &scope.run_id).await?
             };
             if report.tag_id != source.tag_id || report.session_id != source.session_id {
                 return Err(StoreError::PermissionDenied);
             }
-            Box::pin(insert_task_from_snapshot(
+            Box::pin(insert_run_from_snapshot(
                 tx,
                 order,
                 &report,
@@ -834,7 +832,7 @@ async fn continue_in(tx: &mut Transaction<'_, Any>, task_id: &str, now: i64) -> 
             ))
             .await?
         } else {
-            crate::store::insert_task_with_requirements(
+            crate::store::insert_run_with_requirements(
                 tx,
                 order,
                 &source.tag_id,
@@ -844,58 +842,58 @@ async fn continue_in(tx: &mut Transaction<'_, Any>, task_id: &str, now: i64) -> 
             )
             .await?
         };
-    crate::budget_pool::set_in(tx, &mut task, allocation).await?;
-    project_link_task_in(tx, &task).await?;
+    crate::budget_pool::set_in(tx, &mut run, allocation).await?;
+    project_link_run_in(tx, &run).await?;
     // A continuation of a private Conversation remains private and visible in
     // that owner's conversation history, regardless of the decision transport.
     crate::conversations::append_turn_in(
         tx,
-        &task,
+        &run,
         crate::conversations::TurnSender::Person,
         Some((
-            &format!("approval-continuation:{}", task.task_id),
-            &digest(&task_id)?,
+            &format!("approval-continuation:{}", run.run_id),
+            &digest(&run_id)?,
         )),
         now,
     )
     .await?;
-    sqlx::query("UPDATE supertag_v2_approval_waits SET continuation_task_id=$1 WHERE task_id=$2 AND continuation_task_id IS NULL").bind(&task.task_id).bind(task_id).execute(&mut **tx).await?;
-    admit_decision_in(tx, &task, task_id, now).await
+    sqlx::query("UPDATE supertag_v2_approval_waits SET continuation_run_id=$1 WHERE run_id=$2 AND continuation_run_id IS NULL").bind(&run.run_id).bind(run_id).execute(&mut **tx).await?;
+    admit_decision_in(tx, &run, run_id, now).await
 }
 
-/// Records the operator's decision as the input of `task`, the turn that continues the waiting
-/// Task `waiting_task_id`. It acts for whoever the waiting Task acted for.
+/// Records the operator's decision as the input of `run`, the turn that continues the waiting
+/// Run `waiting_run_id`. It acts for whoever the waiting Run acted for.
 pub(crate) async fn admit_decision_in(
     tx: &mut Transaction<'_, Any>,
-    task: &supertag_protocol::v2::Task,
-    waiting_task_id: &str,
+    run: &supertag_protocol::v2::Run,
+    waiting_run_id: &str,
     now: i64,
 ) -> Result<()> {
     admit_continuation_in(
         tx,
-        task,
-        waiting_task_id,
+        run,
+        waiting_run_id,
         crate::session_inputs::InputKind::Decision,
-        crate::session_inputs::key(&["approval", waiting_task_id]),
+        crate::session_inputs::key(&["approval", waiting_run_id]),
         now,
     )
     .await
 }
 
 /// Records a budget or permission stop after an approval decision as the input of the notice
-/// `task`. It acts for whoever the stopped Task `stopped_task_id` acted for.
+/// `run`. It acts for whoever the stopped Run `stopped_run_id` acted for.
 pub(crate) async fn admit_stop_in(
     tx: &mut Transaction<'_, Any>,
-    task: &supertag_protocol::v2::Task,
-    stopped_task_id: &str,
+    run: &supertag_protocol::v2::Run,
+    stopped_run_id: &str,
     now: i64,
 ) -> Result<()> {
     admit_continuation_in(
         tx,
-        task,
-        stopped_task_id,
+        run,
+        stopped_run_id,
         crate::session_inputs::InputKind::Notice,
-        crate::session_inputs::key(&["approval-budget-stop", stopped_task_id]),
+        crate::session_inputs::key(&["approval-budget-stop", stopped_run_id]),
         now,
     )
     .await
@@ -903,17 +901,17 @@ pub(crate) async fn admit_stop_in(
 
 async fn admit_continuation_in(
     tx: &mut Transaction<'_, Any>,
-    task: &supertag_protocol::v2::Task,
-    source_task_id: &str,
+    run: &supertag_protocol::v2::Run,
+    source_run_id: &str,
     kind: crate::session_inputs::InputKind,
     source_key: String,
     now: i64,
 ) -> Result<()> {
-    let (requester, _) = crate::session_inputs::requester_of_in(tx, source_task_id).await?;
-    let (_, audience) = crate::session_inputs::requester_of_in(tx, &task.task_id).await?;
+    let (requester, _) = crate::session_inputs::requester_of_in(tx, source_run_id).await?;
+    let (_, audience) = crate::session_inputs::requester_of_in(tx, &run.run_id).await?;
     crate::session_inputs::admit_in(
         tx,
-        task,
+        run,
         crate::session_inputs::NewInput {
             kind,
             source_key,
@@ -930,17 +928,17 @@ async fn admit_continuation_in(
 /// cannot fit the pool. The notice owes no new execution authority.
 async fn budget_stop_in(
     tx: &mut Transaction<'_, Any>,
-    source: &supertag_protocol::v2::Task,
-    scope: Option<&crate::work_sessions::WorkSessionTaskScope>,
+    source: &supertag_protocol::v2::Run,
+    scope: Option<&crate::work_sessions::WorkSessionRunScope>,
     now: i64,
 ) -> Result<()> {
     let order = crate::store::next_order(tx).await?;
     let prompt = "This Session was not continued after the operator's approval decision because too little of its reported budget remains. Report this limit and wait for a new allowance from the operator.";
     let mut notice =
-        insert_task_from_snapshot(tx, order, source, &source.session_id, prompt).await?;
+        insert_run_from_snapshot(tx, order, source, &source.session_id, prompt).await?;
     let project: Option<String> =
-        sqlx::query_scalar("SELECT project_id FROM supertag_v2_project_tasks WHERE task_id=$1")
-            .bind(&source.task_id)
+        sqlx::query_scalar("SELECT project_id FROM supertag_v2_project_runs WHERE run_id=$1")
+            .bind(&source.run_id)
             .fetch_optional(&mut **tx)
             .await?;
     let allocation = crate::budget_pool::owed_in(
@@ -951,17 +949,17 @@ async fn budget_stop_in(
     )
     .await?;
     crate::budget_pool::set_in(tx, &mut notice, allocation).await?;
-    sqlx::query("UPDATE supertag_v2_tasks SET allowed_actions='[]' WHERE task_id=$1")
-        .bind(&notice.task_id)
+    sqlx::query("UPDATE supertag_v2_runs SET allowed_actions='[]' WHERE run_id=$1")
+        .bind(&notice.run_id)
         .execute(&mut **tx)
         .await?;
-    sqlx::query("INSERT INTO supertag_v2_project_tasks (task_id,project_id,kind) SELECT $1,project_id,'notice' FROM supertag_v2_project_tasks WHERE task_id=$2").bind(&notice.task_id).bind(&source.task_id).execute(&mut **tx).await?;
+    sqlx::query("INSERT INTO supertag_v2_project_runs (run_id,project_id,kind) SELECT $1,project_id,'notice' FROM supertag_v2_project_runs WHERE run_id=$2").bind(&notice.run_id).bind(&source.run_id).execute(&mut **tx).await?;
     if let Some(scope) = scope {
-        sqlx::query("INSERT INTO supertag_v2_work_session_tasks (task_id,work_session_id,kind) VALUES ($1,$2,2)").bind(&notice.task_id).bind(&scope.work_session_id).execute(&mut **tx).await?;
+        sqlx::query("INSERT INTO supertag_v2_work_session_runs (run_id,work_session_id,kind) VALUES ($1,$2,2)").bind(&notice.run_id).bind(&scope.work_session_id).execute(&mut **tx).await?;
     }
-    let event = format!("approval-budget-stop:{}", source.task_id);
+    let event = format!("approval-budget-stop:{}", source.run_id);
     let route_digest = format!("{:x}", Sha256::digest(event.as_bytes()));
-    sqlx::query("INSERT INTO supertag_v2_inbound_events (account_id,event_id,request_digest,task_id,conversation_id,thread_id) SELECT account_id,$1,$2,$3,conversation_id,thread_id FROM supertag_v2_inbound_events WHERE task_id=$4").bind(&event).bind(&route_digest).bind(&notice.task_id).bind(&source.task_id).execute(&mut **tx).await?;
+    sqlx::query("INSERT INTO supertag_v2_inbound_events (account_id,event_id,request_digest,run_id,conversation_id,thread_id) SELECT account_id,$1,$2,$3,conversation_id,thread_id FROM supertag_v2_inbound_events WHERE run_id=$4").bind(&event).bind(&route_digest).bind(&notice.run_id).bind(&source.run_id).execute(&mut **tx).await?;
     // In a person's conversation: a stop of the person's own turn is theirs; one in a Work
     // Session's report is the Tag's notice, beside the report.
     if scope.is_none() {
@@ -983,8 +981,8 @@ async fn budget_stop_in(
         )
         .await?;
     }
-    sqlx::query("INSERT INTO supertag_v2_approval_continuation_stops (task_id,reason,notice_task_id) VALUES ($1,'budget',$2)").bind(&source.task_id).bind(&notice.task_id).execute(&mut **tx).await?;
-    admit_stop_in(tx, &notice, &source.task_id, now).await
+    sqlx::query("INSERT INTO supertag_v2_approval_continuation_stops (run_id,reason,notice_run_id) VALUES ($1,'budget',$2)").bind(&source.run_id).bind(&notice.run_id).execute(&mut **tx).await?;
+    admit_stop_in(tx, &notice, &source.run_id, now).await
 }
 
 pub(crate) async fn pending_in(
@@ -997,7 +995,7 @@ pub(crate) async fn pending_in(
 ) -> Result<Vec<InboxItem>> {
     operator(principal)?;
     let access = access_sql();
-    let mut rows=sqlx::query(&format!("{VIEW} WHERE a.state=1 AND c.approval_id IS NULL AND a.requested_at_ms<=$1 AND a.requested_order<=$2 AND ($3='' OR a.project_id=$3) AND {access} AND NOT EXISTS (SELECT 1 FROM supertag_v2_projects o WHERE o.project_id=a.project_id AND o.status IN (5,6)) AND EXISTS (SELECT 1 FROM supertag_v2_tasks t WHERE t.task_id=a.task_id AND t.attempt_id=a.attempt_id AND ((t.state=2 AND t.lease_expires_at_ms>$1) OR (t.state=3 AND EXISTS (SELECT 1 FROM supertag_v2_approval_waits w JOIN supertag_v2_approval_wait_requests r ON r.task_id=w.task_id WHERE r.approval_id=a.approval_id AND w.continuation_task_id IS NULL) AND (NOT EXISTS (SELECT 1 FROM supertag_v2_tasks newer WHERE newer.tag_id=t.tag_id AND newer.session_id=t.session_id AND newer.accepted_order>t.accepted_order AND NOT EXISTS (SELECT 1 FROM supertag_v2_project_tasks administrative WHERE administrative.task_id=newer.task_id AND administrative.kind='notice')) OR EXISTS (SELECT 1 FROM supertag_v2_project_sessions owner_session JOIN supertag_v2_projects owner_project ON owner_project.project_id=owner_session.project_id WHERE owner_session.tag_id=t.tag_id AND owner_session.session_id=t.session_id AND owner_project.owner_tag_id=t.tag_id))))) ORDER BY a.requested_order LIMIT $5"))
+    let mut rows=sqlx::query(&format!("{VIEW} WHERE a.state=1 AND c.approval_id IS NULL AND a.requested_at_ms<=$1 AND a.requested_order<=$2 AND ($3='' OR a.project_id=$3) AND {access} AND NOT EXISTS (SELECT 1 FROM supertag_v2_projects o WHERE o.project_id=a.project_id AND o.status IN (5,6)) AND EXISTS (SELECT 1 FROM supertag_v2_runs t WHERE t.run_id=a.run_id AND t.attempt_id=a.attempt_id AND ((t.state=2 AND t.lease_expires_at_ms>$1) OR (t.state=3 AND EXISTS (SELECT 1 FROM supertag_v2_approval_waits w JOIN supertag_v2_approval_wait_requests r ON r.run_id=w.run_id WHERE r.approval_id=a.approval_id AND w.continuation_run_id IS NULL) AND (NOT EXISTS (SELECT 1 FROM supertag_v2_runs newer WHERE newer.tag_id=t.tag_id AND newer.session_id=t.session_id AND newer.accepted_order>t.accepted_order AND NOT EXISTS (SELECT 1 FROM supertag_v2_project_runs administrative WHERE administrative.run_id=newer.run_id AND administrative.kind='notice')) OR EXISTS (SELECT 1 FROM supertag_v2_project_sessions owner_session JOIN supertag_v2_projects owner_project ON owner_project.project_id=owner_session.project_id WHERE owner_session.tag_id=t.tag_id AND owner_session.session_id=t.session_id AND owner_project.owner_tag_id=t.tag_id))))) ORDER BY a.requested_order LIMIT $5"))
         .bind(as_of_ms).bind(upper_order).bind(project_id).bind(principal).bind(limit.min(1001) as i64).fetch_all(&mut **tx).await?;
     rows.sort_by_key(|row| row.get::<i64, _>("requested_order"));
     rows.dedup_by(|a, b| a.get::<String, _>("approval_id") == b.get::<String, _>("approval_id"));
@@ -1013,7 +1011,7 @@ pub(crate) async fn pending_in(
             occurrence: value.approval_id.clone(),
             kind: InboxItemKind::Approval as i32,
             project_id: value.project_id.clone().unwrap_or_default(),
-            task_id: value.task_id.clone(),
+            run_id: value.run_id.clone(),
             attempt_id: Some(value.attempt_id.clone()),
             operator_eligible: eligible(
                 &value,
@@ -1053,7 +1051,7 @@ fn approval_row(row: &AnyRow) -> Result<Approval> {
     let stored_state: i64 = row.try_get("state")?;
     Ok(Approval {
         approval_id: row.try_get("approval_id")?,
-        task_id: row.try_get("task_id")?,
+        run_id: row.try_get("run_id")?,
         attempt_id: row.try_get("attempt_id")?,
         tag_id: row.try_get("tag_id")?,
         session_id: row.try_get("session_id")?,
@@ -1088,7 +1086,7 @@ fn approval_row(row: &AnyRow) -> Result<Approval> {
             "valid_until_ms"
         })?,
         consumed_at_ms: row.try_get("consumed_at_ms")?,
-        continuation_task_id: row.try_get("continuation_task_id")?,
+        continuation_run_id: row.try_get("continuation_run_id")?,
         grant_approval_id,
         covered_at_ms: row.try_get("covered_at_ms")?,
     })
@@ -1125,25 +1123,25 @@ async fn effective_state(
         return Ok(state);
     }
     let row = sqlx::query(
-        "SELECT state,attempt_id,lease_expires_at_ms FROM supertag_v2_tasks WHERE task_id=$1",
+        "SELECT state,attempt_id,lease_expires_at_ms FROM supertag_v2_runs WHERE run_id=$1",
     )
-    .bind(&value.task_id)
+    .bind(&value.run_id)
     .fetch_one(&mut **tx)
     .await?;
     if row.try_get::<Option<String>, _>("attempt_id")?.as_deref() != Some(value.attempt_id.as_str())
     {
         return Ok(ApprovalState::Expired);
     }
-    if row.try_get::<i64, _>("state")? == TaskState::Running as i64 && lease_is_live(&row, now)? {
+    if row.try_get::<i64, _>("state")? == RunState::Running as i64 && lease_is_live(&row, now)? {
         return Ok(state);
     }
-    if row.try_get::<i64, _>("state")? == TaskState::Succeeded as i64 {
-        let waiting:Option<Option<String>>=sqlx::query_scalar("SELECT w.continuation_task_id FROM supertag_v2_approval_waits w JOIN supertag_v2_approval_wait_requests r ON r.task_id=w.task_id WHERE r.approval_id=$1").bind(&value.approval_id).fetch_optional(&mut **tx).await?;
+    if row.try_get::<i64, _>("state")? == RunState::Succeeded as i64 {
+        let waiting:Option<Option<String>>=sqlx::query_scalar("SELECT w.continuation_run_id FROM supertag_v2_approval_waits w JOIN supertag_v2_approval_wait_requests r ON r.run_id=w.run_id WHERE r.approval_id=$1").bind(&value.approval_id).fetch_optional(&mut **tx).await?;
         if let Some(Some(continuation)) = waiting {
             // Once grants are eligible only for this exact continuation, never an
             // arbitrary later turn in the same Session.
             let active: i64 = sqlx::query_scalar(
-                "SELECT COUNT(*) FROM supertag_v2_tasks WHERE task_id=$1 AND state IN (1,2,6)",
+                "SELECT COUNT(*) FROM supertag_v2_runs WHERE run_id=$1 AND state IN (1,2,6)",
             )
             .bind(continuation)
             .fetch_one(&mut **tx)
@@ -1151,7 +1149,7 @@ async fn effective_state(
             if active > 0 {
                 return Ok(state);
             }
-        } else if waiting.is_some() && task_waits_in(tx, &value.task_id).await? {
+        } else if waiting.is_some() && run_waits_in(tx, &value.run_id).await? {
             return Ok(state);
         }
     }

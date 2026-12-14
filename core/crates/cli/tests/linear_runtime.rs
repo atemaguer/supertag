@@ -33,8 +33,8 @@ use sqlx::Connection;
 use supertag_protocol::{
     authenticated_request,
     v2::{
-        AcceptLinearEventRequest, GetTaskRequest, LinearEventAction, LinearEventKind,
-        PutTagRequest, ReplyState, Task, TaskState, connector_client::ConnectorClient,
+        AcceptLinearEventRequest, GetRunRequest, LinearEventAction, LinearEventKind, PutTagRequest,
+        ReplyState, Run, RunState, connector_client::ConnectorClient,
         operator_client::OperatorClient,
     },
 };
@@ -247,9 +247,9 @@ async fn mock_request(stream: &mut TcpStream) -> Result<Value> {
     Ok(serde_json::from_slice(&bytes[end..end + length])?)
 }
 
-async fn task_count(database: &str) -> Result<i64> {
+async fn run_count(database: &str) -> Result<i64> {
     let mut connection = database::connect(database).await?;
-    Ok(sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_tasks")
+    Ok(sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_runs")
         .fetch_one(&mut connection)
         .await?)
 }
@@ -434,7 +434,7 @@ async fn receipt(
     credentials: &Credentials,
     id: &str,
     payload: &Value,
-) -> Result<Task> {
+) -> Result<Run> {
     ConnectorClient::new(protocol::dial(private.to_owned()).await?)
         .accept_linear_event(credentials.connector(AcceptLinearEventRequest {
             account_id: format!("linear/{ACCOUNT}"),
@@ -454,7 +454,7 @@ async fn receipt(
         })?)
         .await?
         .into_inner()
-        .task
+        .run
         .context("Linear event was not accepted")
 }
 async fn put_tag(public: &str, credentials: &Credentials) -> Result<()> {
@@ -485,7 +485,7 @@ async fn execute(
     credentials: &Credentials,
     directory: &Path,
     public: &str,
-    task: &Task,
+    run: &Run,
 ) -> Result<()> {
     let mut command = credentials.command(&[
         "worklet",
@@ -501,22 +501,22 @@ async fn execute(
         .success()
         .await?;
     let completed = OperatorClient::new(protocol::dial(public.to_owned()).await?)
-        .get_task(credentials.operator(GetTaskRequest {
-            task_id: task.task_id.clone(),
+        .get_run(credentials.operator(GetRunRequest {
+            run_id: run.run_id.clone(),
         })?)
         .await?
         .into_inner();
-    assert_eq!(completed.state(), TaskState::Succeeded);
+    assert_eq!(completed.state(), RunState::Succeeded);
     Ok(())
 }
-async fn settled(database: &str, task: &Task, expected: ReplyState) -> Result<Option<String>> {
+async fn settled(database: &str, run: &Run, expected: ReplyState) -> Result<Option<String>> {
     let mut connection = database::connect(database).await?;
     let deadline = Instant::now() + WAIT;
     loop {
         let row: Option<(i64, Option<String>)> = sqlx::query_as(
-            "SELECT state,provider_receipt FROM supertag_v2_replies WHERE task_id=$1",
+            "SELECT state,provider_receipt FROM supertag_v2_replies WHERE run_id=$1",
         )
-        .bind(&task.task_id)
+        .bind(&run.run_id)
         .fetch_optional(&mut connection)
         .await?;
         if let Some((state, receipt)) = row
@@ -589,7 +589,7 @@ async fn concurrent_linear_gateways_deduplicate_and_replay_saved_receipt_after_r
         signed(&http, "wrong-workspace", &wrong).await?,
         reqwest::StatusCode::FORBIDDEN
     );
-    assert_eq!(task_count(&database).await?, 0);
+    assert_eq!(run_count(&database).await?, 0);
     let mut stale = payload();
     stale["webhookTimestamp"] = 0.into();
     assert_eq!(
@@ -611,7 +611,7 @@ async fn concurrent_linear_gateways_deduplicate_and_replay_saved_receipt_after_r
             signed_once(&http, &format!("invalid-lookup-{mode}"), &payload()).await?,
             expected
         );
-        assert_eq!(task_count(&database).await?, 0);
+        assert_eq!(run_count(&database).await?, 0);
     }
     mock.lookup_mode.store(0, Ordering::SeqCst);
     let input = payload();
@@ -621,9 +621,9 @@ async fn concurrent_linear_gateways_deduplicate_and_replay_saved_receipt_after_r
     );
     assert_eq!(left?, reqwest::StatusCode::OK);
     assert_eq!(right?, reqwest::StatusCode::OK);
-    let task = receipt(&private, &credentials, "delivery-one", &input).await?;
-    assert_eq!(task_count(&database).await?, 1);
-    execute(&credentials, directory.path(), &public, &task).await?;
+    let run = receipt(&private, &credentials, "delivery-one", &input).await?;
+    assert_eq!(run_count(&database).await?, 1);
+    execute(&credentials, directory.path(), &public, &run).await?;
     mock.wait_for(1).await?;
     cp.stop().await?;
     mock.responses.add_permits(1);
@@ -639,7 +639,7 @@ async fn concurrent_linear_gateways_deduplicate_and_replay_saved_receipt_after_r
     let (mut second, _, second_http) =
         gateway(&credentials, directory.path(), &private, "second", &mock).await?;
     assert_eq!(
-        settled(&database, &task, ReplyState::Delivered)
+        settled(&database, &run, ReplyState::Delivered)
             .await?
             .as_deref(),
         Some(REPLY)
@@ -662,10 +662,10 @@ async fn concurrent_linear_gateways_deduplicate_and_replay_saved_receipt_after_r
     assert_eq!(
         receipt(&private, &credentials, "delivery-edit", &changed)
             .await?
-            .task_id,
-        task.task_id
+            .run_id,
+        run.run_id
     );
-    assert_eq!(task_count(&database).await?, 1);
+    assert_eq!(run_count(&database).await?, 1);
     assert_eq!(
         mock.requests.lock().await.len(),
         1,
@@ -692,23 +692,20 @@ async fn linear_post_interrupted_after_provider_acceptance_stays_uncertain_after
         signed(&http, "delivery-one", &input).await?,
         reqwest::StatusCode::OK
     );
-    let task = receipt(&private, &credentials, "delivery-one", &input).await?;
-    execute(&credentials, directory.path(), &public, &task).await?;
+    let run = receipt(&private, &credentials, "delivery-one", &input).await?;
+    execute(&credentials, directory.path(), &public, &run).await?;
     mock.wait_for(1).await?;
     saved_stage(directory.path(), &["gateway"], "sending").await?;
     gateway_process.crash()?;
     let (mut restarted, _, http) =
         gateway(&credentials, directory.path(), &private, "gateway", &mock).await?;
-    assert_eq!(
-        settled(&database, &task, ReplyState::Uncertain).await?,
-        None
-    );
+    assert_eq!(settled(&database, &run, ReplyState::Uncertain).await?, None);
     mock.responses.add_permits(1);
     assert_eq!(
         signed(&http, "delivery-one", &input).await?,
         reqwest::StatusCode::OK
     );
-    assert_eq!(task_count(&database).await?, 1);
+    assert_eq!(run_count(&database).await?, 1);
     assert_eq!(mock.requests.lock().await.len(), 1);
     restarted.stop().await?;
     cp.stop().await?;
@@ -739,8 +736,8 @@ async fn replacement_gateway_exposes_expired_reply_without_reposting_and_accepts
         signed(&http, "replacement", &input).await?,
         reqwest::StatusCode::OK
     );
-    let task = receipt(&private, &credentials, "replacement", &input).await?;
-    execute(&credentials, directory.path(), &public, &task).await?;
+    let run = receipt(&private, &credentials, "replacement", &input).await?;
+    execute(&credentials, directory.path(), &public, &run).await?;
     mock.wait_for(1).await?;
     saved_stage(directory.path(), &["lost-journal"], "sending").await?;
     let mut operator = OperatorClient::new(protocol::dial(public.clone()).await?);

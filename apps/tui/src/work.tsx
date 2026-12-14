@@ -1,7 +1,7 @@
 /**
  * Work Sessions (↑ on an empty message): the longer work the conversation's turns started, each
- * with its state, the latest selected. Enter expands one: its Session, its latest Task, the
- * commands and tools that Task ran, its report, and what it delivered. A Work Session that
+ * with its state, the latest selected. Enter expands one: its Session, its latest Run, the
+ * commands and tools that Run ran, its report, and what it delivered. A Work Session that
  * delivered a branch can be reviewed: `d` shows `git diff BASE...BRANCH` computed in the
  * directory the terminal UI started in (the Gateway keeps no repository contents), `o` opens its
  * pull request. Esc goes back, from a diff to the list.
@@ -83,25 +83,25 @@ export function WorkSessions({
   const at = Math.min(index ?? list.length - 1, list.length - 1);
   const selected = list[at];
 
-  // An expanded Work Session reads its activity, report and branch once per latest Task.
+  // An expanded Work Session reads its activity, report and branch once per latest Run.
   const open = list.find((work) => work.workSessionId === expanded);
   const openKey = open
-    ? `${open.workSessionId}:${open.latestTaskId}:${open.reportTaskState ?? ""}`
+    ? `${open.workSessionId}:${open.latestRunId}:${open.reportRunState ?? ""}`
     : "";
-  // biome-ignore lint/correctness/useExhaustiveDependencies: read again only when its Task moves.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: read again only when its Run moves.
   useEffect(() => {
     if (!open) return;
     let stopped = false;
     const id = open.workSessionId;
     const merge = (part: Detail) =>
       !stopped && setDetails((prior) => ({ ...prior, [id]: { ...prior[id], ...part } }));
-    void gateway.taskActivity(open.latestTaskId).then(
+    void gateway.runActivity(open.latestRunId).then(
       (activity) => merge({ activity }),
       () => {},
     );
-    if (open.reportTaskId)
-      void gateway.taskResult(open.reportTaskId).then(
-        (task) => merge({ report: task.result }),
+    if (open.reportRunId)
+      void gateway.runResult(open.reportRunId).then(
+        (run) => merge({ report: run.result }),
         () => {},
       );
     void gateway.workBranch(open).then(
@@ -169,7 +169,7 @@ export function WorkSessions({
       );
     else if (event.name === "d" && selected) void showDiff(selected);
     else if (event.name === "o" && selected) openPullRequest(selected);
-    else if (event.name === "s" && selected && selected.runningTaskId) {
+    else if (event.name === "s" && selected && selected.runningRunId) {
       setSteering(selected);
       setDraft("");
     }
@@ -179,14 +179,14 @@ export function WorkSessions({
     if (!steering || !text.trim() || sending) return;
     setSending(true);
     try {
-      const receipt = await gateway.steerTask(
-        steering.runningTaskId ?? steering.latestTaskId,
+      const receipt = await gateway.steerRun(
+        steering.runningRunId ?? steering.latestRunId,
         text.trim(),
       );
       setProblem(
         receipt.state === "pending"
-          ? "Message offered to the running Task."
-          : `Message ${receipt.state}; follow-up Task ${receipt.followerTaskId}.`,
+          ? "Message offered to the running Run."
+          : `Message ${receipt.state}; follow-up Run ${receipt.followerRunId}.`,
       );
       setSteering(undefined);
       setDraft("");
@@ -296,7 +296,7 @@ export function WorkSessions({
                   )}
                 </text>
                 <text fg={color.muted}>
-                  Latest Task {safe(work.latestTaskId)} · {work.latestTaskState}
+                  Latest Run {safe(work.latestRunId)} · {work.latestRunState}
                 </text>
                 {work.question ? <text fg={color.warning}>Asks: {safe(work.question)}</text> : null}
                 {(detail?.activity ?? []).slice(-8).map((line, index) => (

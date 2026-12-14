@@ -29,12 +29,12 @@ import {
   type NewTag,
   type Project,
   type ReadMessages,
+  type RunEvent,
   type Schedule,
   type ScheduleAction,
   type Tag,
   type TagActivity,
   type TagOptions,
-  type TaskEvent,
   type Team,
   type WatchUpdate,
   type WorkBranch,
@@ -357,7 +357,7 @@ export class Connections {
 
   /**
    * Restarts an older local Gateway with this release: `supertag down`, which interrupts its
-   * running Tasks, then `supertag up`, which migrates its database. One of this release or a
+   * running Runs, then `supertag up`, which migrates its database. One of this release or a
    * newer one is never touched.
    */
   async restartLocal(step: (step: RestartStep) => void): Promise<void> {
@@ -540,8 +540,8 @@ export class TuiGateway implements Gateway {
   async markRead(tagId: string, order: number): Promise<Conversation> {
     return this.state.markRead(await this.ready(), tagId, order);
   }
-  events = async (taskId: string, afterSequence: number): Promise<TaskEvent[]> =>
-    this.state.events(await this.ready(), taskId, afterSequence);
+  events = async (runId: string, afterSequence: number): Promise<RunEvent[]> =>
+    this.state.events(await this.ready(), runId, afterSequence);
   async hostPhases(): Promise<HostPhases> {
     return this.state.hostPhases(await this.ready());
   }
@@ -608,11 +608,11 @@ export class TuiGateway implements Gateway {
   async reviewProject(projectId: string, approved: boolean, feedback: string) {
     return this.state.reviewProject(await this.ready(), projectId, approved, feedback);
   }
-  async taskResult(taskId: string) {
-    return this.state.taskResult(await this.ready(), taskId);
+  async runResult(runId: string) {
+    return this.state.runResult(await this.ready(), runId);
   }
-  async steerTask(taskId: string, text: string) {
-    return this.state.steerTask(await this.ready(), taskId, text);
+  async steerRun(runId: string, text: string) {
+    return this.state.steerRun(await this.ready(), runId, text);
   }
   async inbox(): Promise<InboxItem[]> {
     return this.state.inbox(await this.ready());
@@ -620,20 +620,14 @@ export class TuiGateway implements Gateway {
   async approval(approvalId: string): Promise<ApprovalDetails> {
     return this.state.approval(await this.ready(), approvalId);
   }
-  async answerQuestion(taskId: string, text: string) {
-    return this.state.answerQuestion(await this.ready(), taskId, text);
+  async answerQuestion(runId: string, text: string) {
+    return this.state.answerQuestion(await this.ready(), runId, text);
   }
   async decideApproval(approvalId: string, approve: boolean, reason: string) {
     return this.state.decideApproval(await this.ready(), approvalId, approve, reason);
   }
-  async resolveAttempt(taskId: string, attemptId: string, decision: AttemptDecisionName) {
-    return this.state.resolveAttempt(
-      await this.ready(),
-      taskId,
-      attemptId,
-      decision,
-      "terminal UI",
-    );
+  async resolveAttempt(runId: string, attemptId: string, decision: AttemptDecisionName) {
+    return this.state.resolveAttempt(await this.ready(), runId, attemptId, decision, "terminal UI");
   }
   async teams(): Promise<Team[]> {
     return this.state.teams(await this.ready());
@@ -647,8 +641,8 @@ export class TuiGateway implements Gateway {
   async workBranch(work: WorkSession): Promise<WorkBranch | undefined> {
     return this.state.workBranch(await this.ready(), work);
   }
-  async taskActivity(taskId: string): Promise<string[]> {
-    return this.state.taskActivity(await this.ready(), taskId);
+  async runActivity(runId: string): Promise<string[]> {
+    return this.state.runActivity(await this.ready(), runId);
   }
   /** Where a delivery's diff is computed: the directory the terminal UI was started in. */
   workDirectory = process.cwd();

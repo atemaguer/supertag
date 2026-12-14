@@ -7,11 +7,11 @@ use sqlx::{Connection, Executor, Row};
 use std::future::Future;
 use supertag_control_plane::{HostAuthority, Store, StoreError};
 use supertag_protocol::v2::{
-    AcceptSlackEventRequest, AuditOutcome, DeleteSurfaceLocationRequest, FinishTaskRequest,
+    AcceptSlackEventRequest, AuditOutcome, DeleteSurfaceLocationRequest, FinishRunRequest,
     GetSurfaceLocationRequest, ListAuditEntriesRequest, ListProjectsRequest,
     ListSurfaceLocationsRequest, Project, ProjectSignal, ProjectStatus, PutSurfaceAccountRequest,
-    PutSurfaceLocationRequest, SlackSurfaceChannel, SlackSurfaceIdentity, StartTaskRequest,
-    SurfaceAccount, SurfaceAccountIdentity, SurfaceLocation, SurfaceLocationScope, Task, TaskState,
+    PutSurfaceLocationRequest, Run, RunState, SlackSurfaceChannel, SlackSurfaceIdentity,
+    StartRunRequest, SurfaceAccount, SurfaceAccountIdentity, SurfaceLocation, SurfaceLocationScope,
     surface_account_identity, surface_location_scope,
 };
 use uuid::Uuid;
@@ -33,12 +33,12 @@ fn event(id: &str, ts: &str, thread: &str, mention: bool, text: &str) -> AcceptS
     }
 }
 
-async fn accept(store: &Store, input: AcceptSlackEventRequest) -> Task {
+async fn accept(store: &Store, input: AcceptSlackEventRequest) -> Run {
     store
         .accept_slack_event(PRINCIPAL, &input)
         .await
         .unwrap()
-        .task
+        .run
         .expect("accepted Slack message")
 }
 
@@ -50,13 +50,13 @@ async fn projects(store: &Store) -> Vec<Project> {
         .projects
 }
 
-async fn reply_route(url: &str, task: &str) -> Option<(String, String, String)> {
+async fn reply_route(url: &str, run: &str) -> Option<(String, String, String)> {
     sqlx::any::install_default_drivers();
     let mut connection = sqlx::AnyConnection::connect(url).await.unwrap();
     let row = sqlx::query(
-        "SELECT conversation_id, thread_id, text FROM supertag_v2_replies WHERE task_id=$1",
+        "SELECT conversation_id, thread_id, text FROM supertag_v2_replies WHERE run_id=$1",
     )
-    .bind(task)
+    .bind(run)
     .fetch_optional(&mut connection)
     .await
     .unwrap();
@@ -109,18 +109,18 @@ async fn sql(url: &str, statement: &str) {
     connection.close().await.unwrap();
 }
 
-async fn finish(store: &Store, host: &HostAuthority, task: &str, signal: ProjectSignal) {
+async fn finish(store: &Store, host: &HostAuthority, run: &str, signal: ProjectSignal) {
     let assignment = store
-        .claim_task(host, &format!("claim-{task}"))
+        .claim_run(host, &format!("claim-{run}"))
         .await
         .unwrap()
-        .expect("queued Task");
-    assert_eq!(assignment.task.as_ref().unwrap().task_id, task);
+        .expect("queued Run");
+    assert_eq!(assignment.run.as_ref().unwrap().run_id, run);
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: task.into(),
+            &StartRunRequest {
+                run_id: run.into(),
                 attempt_id: assignment.attempt_id.clone(),
                 lease_token: assignment.lease_token.clone(),
             },
@@ -128,13 +128,13 @@ async fn finish(store: &Store, host: &HostAuthority, task: &str, signal: Project
         .await
         .unwrap();
     store
-        .finish_task(
+        .finish_run(
             host,
-            &FinishTaskRequest {
-                task_id: task.into(),
+            &FinishRunRequest {
+                run_id: run.into(),
                 attempt_id: assignment.attempt_id,
                 lease_token: assignment.lease_token,
-                result: format!("Result of {task}"),
+                result: format!("Result of {run}"),
                 succeeded: true,
                 project_signal: signal as i32,
                 ..Default::default()
@@ -145,13 +145,13 @@ async fn finish(store: &Store, host: &HostAuthority, task: &str, signal: Project
 }
 
 /// A settled Control Plane answer: no execution, and its reply is queued for the thread.
-async fn answered(store: &Store, url: &str, task: &Task, expected: &str) {
-    assert_eq!(task.state(), TaskState::Succeeded, "{task:?}");
-    assert!(task.allowed_actions.is_empty());
-    let stored = store.get_task(&task.task_id).await.unwrap();
+async fn answered(store: &Store, url: &str, run: &Run, expected: &str) {
+    assert_eq!(run.state(), RunState::Succeeded, "{run:?}");
+    assert!(run.allowed_actions.is_empty());
+    let stored = store.get_run(&run.run_id).await.unwrap();
     let text = stored.result.unwrap();
     assert!(text.starts_with(expected), "{text}");
-    let (channel, thread, reply) = reply_route(url, &task.task_id).await.unwrap();
+    let (channel, thread, reply) = reply_route(url, &run.run_id).await.unwrap();
     assert_eq!((channel.as_str(), thread.as_str()), ("CCHANNEL1", HOME));
     assert_eq!(reply, text);
 }
@@ -179,13 +179,13 @@ async fn contract(url: String) {
     .enumerate()
     {
         let ts = format!("1794460000.10000{index}");
-        let task = accept(
+        let run = accept(
             &store,
             event(&format!("EvORD{index}"), &ts, &ts, true, text),
         )
         .await;
-        assert!(task.session_id.starts_with("slack:"), "{text}");
-        finish(&store, &host, &task.task_id, ProjectSignal::Progress).await;
+        assert!(run.session_id.starts_with("slack:"), "{text}");
+        finish(&store, &host, &run.run_id, ProjectSignal::Progress).await;
     }
     // A plain thread message that mentions a colleague never starts a Project in an active ordinary thread.
     let ordinary_thread = "1794460000.100000";
@@ -201,8 +201,8 @@ async fn contract(url: String) {
     )
     .await;
     assert!(colleague.session_id.starts_with("slack:"));
-    assert_eq!(colleague.state(), TaskState::Queued);
-    finish(&store, &host, &colleague.task_id, ProjectSignal::Progress).await;
+    assert_eq!(colleague.state(), RunState::Queued);
+    finish(&store, &host, &colleague.run_id, ProjectSignal::Progress).await;
     assert!(projects(&store).await.is_empty());
 
     // An explicit invocation starts one Project whose home is this thread.
@@ -217,8 +217,8 @@ async fn contract(url: String) {
         store.accept_slack_event(PRINCIPAL, &start),
         store.accept_slack_event(PRINCIPAL, &start)
     );
-    let starting = left.unwrap().task.unwrap();
-    assert_eq!(right.unwrap().task.unwrap(), starting);
+    let starting = left.unwrap().run.unwrap();
+    assert_eq!(right.unwrap().run.unwrap(), starting);
     // Slack's message twin of the mention is the same logical input.
     let mut twin = start.clone();
     twin.event_id = "EvSTARTTWIN".into();
@@ -233,7 +233,7 @@ async fn contract(url: String) {
         "Validate scheduling; this is not approval to deploy"
     );
     assert_eq!(project.status(), ProjectStatus::Working);
-    assert_eq!(project.starting_task_id, starting.task_id);
+    assert_eq!(project.starting_run_id, starting.run_id);
     assert!(project.project_id.starts_with("validate-scheduling-this-"));
     // The thread hears at once which Project started.
     assert_eq!(
@@ -253,8 +253,8 @@ async fn contract(url: String) {
     assert!(!starting.session_id.starts_with("slack:"));
 
     // The starting turn answers in the home thread.
-    finish(&store, &host, &starting.task_id, ProjectSignal::Progress).await;
-    let (_, thread, _) = reply_route(&url, &starting.task_id).await.unwrap();
+    finish(&store, &host, &starting.run_id, ProjectSignal::Progress).await;
+    let (_, thread, _) = reply_route(&url, &starting.run_id).await.unwrap();
     assert_eq!(thread, HOME);
 
     // A plain reply in the home thread is the Project's next turn.
@@ -270,7 +270,7 @@ async fn contract(url: String) {
     )
     .await;
     assert_eq!(steer.session_id, starting.session_id);
-    assert_eq!(steer.state(), TaskState::Queued);
+    assert_eq!(steer.state(), RunState::Queued);
     // Survives a Control Plane restart. The restarted one also writes its entries to a log.
     store.close().await;
     let log_directory = tempfile::tempdir().unwrap();
@@ -310,7 +310,7 @@ async fn contract(url: String) {
         )
         .await;
         assert_eq!(colleague.session_id, starting.session_id, "{text}");
-        assert_eq!(colleague.state(), TaskState::Queued, "{text}");
+        assert_eq!(colleague.state(), RunState::Queued, "{text}");
     }
     let unchanged = store
         .get_project("operator:local", &project.project_id)
@@ -348,7 +348,7 @@ async fn contract(url: String) {
             .accept_slack_event(PRINCIPAL, &foreign)
             .await
             .unwrap()
-            .task
+            .run
             .is_none()
     );
     let mut other_account = event("EvOTHER", "1794470005.100000", HOME, false, "Pause");
@@ -358,7 +358,7 @@ async fn contract(url: String) {
             .accept_slack_event("connector:slack-other", &other_account)
             .await
             .unwrap()
-            .task
+            .run
             .is_none()
     );
 
@@ -409,14 +409,14 @@ async fn contract(url: String) {
     answered(&store, &url, &repeated, "Project").await;
     assert!(
         store
-            .get_task(&repeated.task_id)
+            .get_run(&repeated.run_id)
             .await
             .unwrap()
             .result
             .unwrap()
             .contains("already paused")
     );
-    // A message the paused Project refuses is answered once in the thread, with no Task, and
+    // A message the paused Project refuses is answered once in the thread, with no Run, and
     // its redeliveries replay as answered.
     let paused = event("EvPAUSED", "1794470009.100000", HOME, false, "Keep going");
     let mut paused_twin = paused.clone();
@@ -429,7 +429,7 @@ async fn contract(url: String) {
                 .accept_slack_event(PRINCIPAL, delivery)
                 .await
                 .unwrap()
-                .task
+                .run
                 .is_none()
         );
     }
@@ -458,16 +458,16 @@ async fn contract(url: String) {
     // not itself a surface message. Each answers in the home thread.
     let mut ran = Vec::new();
     while let Some(assignment) = store
-        .claim_task(&host, &format!("drain-{}", ran.len()))
+        .claim_run(&host, &format!("drain-{}", ran.len()))
         .await
         .unwrap()
     {
-        let task = assignment.task.unwrap().task_id;
+        let run = assignment.run.unwrap().run_id;
         store
-            .start_task(
+            .start_run(
                 &host,
-                &StartTaskRequest {
-                    task_id: task.clone(),
+                &StartRunRequest {
+                    run_id: run.clone(),
                     attempt_id: assignment.attempt_id.clone(),
                     lease_token: assignment.lease_token.clone(),
                 },
@@ -475,13 +475,13 @@ async fn contract(url: String) {
             .await
             .unwrap();
         store
-            .finish_task(
+            .finish_run(
                 &host,
-                &FinishTaskRequest {
-                    task_id: task.clone(),
+                &FinishRunRequest {
+                    run_id: run.clone(),
                     attempt_id: assignment.attempt_id,
                     lease_token: assignment.lease_token,
-                    result: format!("Result of {task}"),
+                    result: format!("Result of {run}"),
                     succeeded: true,
                     project_signal: ProjectSignal::ReadyForReview as i32,
                     ..Default::default()
@@ -489,18 +489,18 @@ async fn contract(url: String) {
             )
             .await
             .unwrap();
-        let (_, thread, text) = reply_route(&url, &task).await.unwrap();
+        let (_, thread, text) = reply_route(&url, &run).await.unwrap();
         assert_eq!(thread, HOME);
-        assert_eq!(text, format!("Result of {task}"));
-        ran.push(task);
+        assert_eq!(text, format!("Result of {run}"));
+        ran.push(run);
     }
     // A person's queued messages run, or join the run before them that answers them together.
     for message in [&steer, &mention] {
-        let result = store.get_task(&message.task_id).await.unwrap().result;
+        let result = store.get_run(&message.run_id).await.unwrap().result;
         assert!(
-            ran.contains(&message.task_id)
-                || ran.iter().any(|task| result.as_deref()
-                    == Some(format!("Input accepted by Task {task}.").as_str())),
+            ran.contains(&message.run_id)
+                || ran.iter().any(|run| result.as_deref()
+                    == Some(format!("Input accepted by Run {run}.").as_str())),
             "{result:?}"
         );
     }
@@ -549,7 +549,7 @@ async fn contract(url: String) {
         )
         .await
         .unwrap();
-    assert!(late.task.is_none());
+    assert!(late.run.is_none());
     let id = &project.project_id;
     assert_eq!(
         thread_replies(&url, HOME).await.last().unwrap(),
@@ -638,7 +638,7 @@ async fn contract(url: String) {
         ),
     )
     .await;
-    assert_eq!(empty.state(), TaskState::Succeeded);
+    assert_eq!(empty.state(), RunState::Succeeded);
     assert_eq!(projects(&store).await.len(), 1);
     store.close().await;
 }
@@ -744,7 +744,7 @@ async fn refused(store: &Store, project: &str, sequence: &mut u32, why: &str) {
                 &event(&format!("EvGATED{sequence}"), &ts, thread, mention, text),
             )
             .await;
-        assert_eq!(result.unwrap().task, None, "{why} {text}");
+        assert_eq!(result.unwrap().run, None, "{why} {text}");
     }
     let current = store.get_project("operator:local", project).await.unwrap();
     assert_eq!(current.status(), ProjectStatus::ReadyForReview, "{why}");
@@ -774,7 +774,7 @@ async fn gated(url: String) {
     finish(
         &store,
         &host,
-        &starting.task_id,
+        &starting.run_id,
         ProjectSignal::ReadyForReview,
     )
     .await;

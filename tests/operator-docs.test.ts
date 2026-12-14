@@ -24,11 +24,11 @@ describe("operator documentation discovery", () => {
   // The skill owns the procedure; the guide links to it.
   const content = readFileSync(resolve(root, skill), "utf8");
   it("guards pending-question replies in the skill", () => {
-    // The operator reads and quotes the pending question and answers the exact Task that asked,
+    // The operator reads and quotes the pending question and answers the exact Run that asked,
     // keeping the answer text in a private file.
     expect(content).toMatch(/quote\s+the\s+question/iu);
     expect(content).toMatch(/pending questions\s+\*{0,2}before\s+(?:sending|messaging)/iu);
-    expect(content).toContain("supertag question answer TASK_ID");
+    expect(content).toContain("supertag question answer RUN_ID");
     expect(content).toMatch(/text read from the\s+private file/u);
     expect(content).not.toMatch(/supertag message (?:tag|project)/u);
   });

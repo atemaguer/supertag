@@ -105,7 +105,7 @@ it("never writes Git metadata in the workspace or a read-write copy, in any case
   expect((await bridge.call("ls", { path: ".git" })).isError).toBe(false);
 }, 30_000);
 
-it("applies the Task's path scope to every file tool after symlinks resolve", async () => {
+it("applies the Run's path scope to every file tool after symlinks resolve", async () => {
   const directory = await realpath(await mkdtemp(join(tmpdir(), "supertag-bridge-scope-")));
   cleanups.push(() => rm(directory, { recursive: true, force: true }));
   const workspace = join(directory, "workspace");
@@ -188,7 +188,7 @@ it("applies the Task's path scope to every file tool after symlinks resolve", as
   expect((await bridge.call("ls", { path: "apps/web" })).text).not.toContain(".env");
 }, 30_000);
 
-it("always reaches the Tag's memory folder, and the Workspace only as the Task allows", async () => {
+it("always reaches the Tag's memory folder, and the Workspace only as the Run allows", async () => {
   const directory = await realpath(await mkdtemp(join(tmpdir(), "supertag-bridge-memory-")));
   cleanups.push(() => rm(directory, { recursive: true, force: true }));
   const workspace = join(directory, "workspace");
@@ -259,14 +259,14 @@ it("always reaches the Tag's memory folder, and the Workspace only as the Task a
     expect(await ok(refused())).toBe(false);
   expect(await exists(join(workspace, "new.txt"))).toBe(false);
   expect(await exists(join(directory, "outside", "planted.txt"))).toBe(false);
-  // A read-only Task reads the Workspace and still writes only the memory folder.
+  // A read-only Run reads the Workspace and still writes only the memory folder.
   const reading = bridge(true, false);
   expect(await ok(reading.call("read", { file_path: "README.md" }))).toBe(true);
   expect(await ok(reading.call("write", { file_path: "new.txt", content: "no\n" }))).toBe(false);
   expect(
     await ok(reading.call("write", { file_path: join(memory, "user_b.md"), content: "b\n" })),
   ).toBe(true);
-  // Without a memory folder, the tools are the Task's own, as before.
+  // Without a memory folder, the tools are the Run's own, as before.
   const plain = createWorkspaceToolBridge({
     environment: {
       rootDirectory: workspace,

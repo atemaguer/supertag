@@ -10,7 +10,7 @@
 //!   Markdown file but `MEMORY.md` is a memory; its frontmatter gives its title, description,
 //!   and type. A line of `MEMORY.md` that links no file is a memory too.
 //! - Codex: each ad hoc note (`extensions/ad_hoc/notes/`) is a memory, and each bullet or
-//!   paragraph of `memory_summary.md`, typed by its heading. Task groups (`MEMORY.md`), rollout
+//!   paragraph of `memory_summary.md`, typed by its heading. Run groups (`MEMORY.md`), rollout
 //!   summaries, and skills are Codex's own working files and are not listed.
 //!
 //! A turn that may not change the Tag's memory, such as a Work Session's own turn, leaves the
@@ -156,7 +156,7 @@ pub(crate) struct StoreKey {
 /// The turn whose changes a merge-back keeps.
 #[derive(Clone, Debug)]
 pub(crate) struct Writer {
-    pub(crate) task_id: String,
+    pub(crate) run_id: String,
     pub(crate) session_id: String,
     pub(crate) attempt_id: String,
     /// Whether the turn may write the Tag's trusted memory (`NativeMemoryGrant.trusted`);
@@ -201,7 +201,7 @@ pub enum Status {
 /// The turn that last changed a memory.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Provenance {
-    pub task_id: String,
+    pub run_id: String,
     pub session_id: String,
     pub attempt_id: String,
 }
@@ -682,7 +682,7 @@ pub(crate) fn refresh(
                             }
                         }),
                         writer.map(|writer| Provenance {
-                            task_id: writer.task_id.clone(),
+                            run_id: writer.run_id.clone(),
                             session_id: writer.session_id.clone(),
                             attempt_id: writer.attempt_id.clone(),
                         }),
@@ -861,7 +861,7 @@ pub(crate) fn propose(
                     trust: Some(Trust::ProposedOnly),
                     status: Status::Proposed,
                     provenance: Some(Provenance {
-                        task_id: writer.task_id.clone(),
+                        run_id: writer.run_id.clone(),
                         session_id: writer.session_id.clone(),
                         attempt_id: writer.attempt_id.clone(),
                     }),
@@ -923,7 +923,7 @@ pub(crate) fn review_section(proposals: &[Proposal]) -> (String, Vec<String>) {
         let from = record
             .provenance
             .as_ref()
-            .map(|turn| format!(" from Session {} (Task {})", turn.session_id, turn.task_id))
+            .map(|turn| format!(" from Session {} (Run {})", turn.session_id, turn.run_id))
             .unwrap_or_default();
         let entry = format!(
             "\n- {}{from}, {}: {}\n{}",
@@ -1670,7 +1670,7 @@ mod tests {
             ("memory_summary.md", SUMMARY),
             (
                 "MEMORY.md",
-                "# Task Group: payments\n## Task 1\nkeywords: x\n",
+                "# Run Group: payments\n## Run 1\nkeywords: x\n",
             ),
             ("rollout_summaries/a.md", "a rollout"),
             ("skills/deploy/SKILL.md", "a skill"),
@@ -1747,7 +1747,7 @@ mod tests {
         fs::write(turn.working_directory().join("MEMORY.md"), CLAUDE_INDEX)?;
         fs::write(turn.working_directory().join("feedback_squash.md"), SQUASH)?;
         turn.finish(Some(Writer {
-            task_id: "task-1".into(),
+            run_id: "run-1".into(),
             session_id: "conversation/abc".into(),
             attempt_id: "attempt-1".into(),
             trusted: Some(true),
@@ -1759,7 +1759,7 @@ mod tests {
             .find(|record| record.path == "feedback_squash.md")
             .unwrap();
         assert_eq!(squash.trust, Some(Trust::Trusted));
-        assert_eq!(squash.provenance.as_ref().unwrap().task_id, "task-1");
+        assert_eq!(squash.provenance.as_ref().unwrap().run_id, "run-1");
         assert_eq!(squash.status, Status::Owned);
         assert_eq!(squash.scope, "shared");
         assert_eq!(squash.revision, 1);
@@ -2080,7 +2080,7 @@ mod tests {
             &files(&[("MEMORY.md", CLAUDE_INDEX), ("feedback_squash.md", SQUASH)]),
         );
         let writer = |attempt: &str, trusted| Writer {
-            task_id: format!("task-{attempt}"),
+            run_id: format!("run-{attempt}"),
             session_id: "work/abc".into(),
             attempt_id: attempt.into(),
             trusted,
@@ -2168,7 +2168,7 @@ mod tests {
             "{section}"
         );
         assert!(
-            section.contains("from Session work/abc (Task task-attempt-w)"),
+            section.contains("from Session work/abc (Run run-attempt-w)"),
             "{section}"
         );
         assert!(section.contains("blame"), "{section}");
@@ -2179,7 +2179,7 @@ mod tests {
         )?;
         review.reviewed(&shown);
         let summary = review.finish(Some(Writer {
-            task_id: "task-r".into(),
+            run_id: "run-r".into(),
             session_id: "memory:tag".into(),
             attempt_id: "attempt-r".into(),
             trusted: Some(true),
@@ -2352,7 +2352,7 @@ mod tests {
                 )
             };
             let writer = |attempt: &str, session: &str, trusted| Writer {
-                task_id: format!("task-{attempt}"),
+                run_id: format!("run-{attempt}"),
                 session_id: session.into(),
                 attempt_id: attempt.into(),
                 trusted: Some(trusted),
@@ -2467,7 +2467,7 @@ mod tests {
     fn counters_follow_what_turns_teach_propose_and_review() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let writer = |attempt: &str, session: &str, trusted| Writer {
-            task_id: format!("task-{attempt}"),
+            run_id: format!("run-{attempt}"),
             session_id: session.into(),
             attempt_id: attempt.into(),
             trusted: Some(trusted),

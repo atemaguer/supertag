@@ -74,11 +74,11 @@ async fn on_postgres<F: std::future::Future<Output = ()> + 'static>(
     outcome.expect("PostgreSQL message store contract failed");
 }
 
-async fn task(store: &Store, tag: &str) -> String {
+async fn run(store: &Store, tag: &str) -> String {
     store
-        .submit_task(
+        .submit_run(
             OPERATOR,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 output_policy: None,
                 execution_limits: None,
                 tag_id: tag.into(),
@@ -90,7 +90,7 @@ async fn task(store: &Store, tag: &str) -> String {
         )
         .await
         .unwrap()
-        .task_id
+        .run_id
 }
 
 fn note<'a>(
@@ -104,10 +104,10 @@ fn note<'a>(
         sender,
         text,
         hops: 0,
-        source_task_id: None,
-        origin_task_id: None,
+        source_run_id: None,
+        origin_run_id: None,
         project_id: None,
-        task_id: None,
+        run_id: None,
         effect_digest: None,
         addressees,
         now: 1_000,
@@ -119,8 +119,8 @@ async fn contract(url: &str) {
     for tag in ["alice", "bob", "carol"] {
         store.put_tag(tag, "Coordinate", vec![]).await.unwrap();
     }
-    let source = task(&store, "alice").await;
-    let inbox = task(&store, "bob").await;
+    let source = run(&store, "alice").await;
+    let inbox = run(&store, "bob").await;
     let bob = vec!["bob".to_owned()];
     let carol = vec!["carol".to_owned()];
 
@@ -148,8 +148,8 @@ async fn contract(url: &str) {
     for round in 0..3 {
         let text = format!("note {round}");
         let mut message = note(&ab, Member::Tag("alice"), &text, &bob);
-        message.source_task_id = Some(&source);
-        message.origin_task_id = Some(&source);
+        message.source_run_id = Some(&source);
+        message.origin_run_id = Some(&source);
         let stored = insert_message_in(&mut tx, &message).await.unwrap();
         assert_eq!(stored.seq, round + 1);
         ids.push(stored.message_id);
@@ -171,7 +171,7 @@ async fn contract(url: &str) {
         (found.conversation_id.as_str(), found.seq),
         (ab.as_str(), 1)
     );
-    assert_eq!(found.source_task_id.as_deref(), Some(source.as_str()));
+    assert_eq!(found.source_run_id.as_deref(), Some(source.as_str()));
     assert!(
         message_by_id_in(&mut tx, "missing")
             .await
@@ -285,7 +285,7 @@ async fn contract(url: &str) {
         sender_tag_id: "alice",
         seq,
         hops: seq - 1,
-        origin_task_id: Some(&source),
+        origin_run_id: Some(&source),
         project_id: None,
         team_id: None,
         now,
@@ -302,7 +302,7 @@ async fn contract(url: &str) {
     wake_in(&mut tx, &request(2, 12_000)).await.unwrap();
     let wakes: Vec<(i64, i64, i64, i64)> = sqlx::query_as(
         "SELECT first_seq,last_seq,hops,not_before_ms FROM supertag_v2_session_inputs
-         WHERE tag_id='bob' AND kind=4 AND task_id IS NULL",
+         WHERE tag_id='bob' AND kind=4 AND run_id IS NULL",
     )
     .fetch_all(&mut *tx)
     .await
@@ -319,13 +319,13 @@ async fn contract(url: &str) {
             .is_empty()
     );
 
-    // A turn that was delivered a wake continues its chain; any other Task starts one.
+    // A turn that was delivered a wake continues its chain; any other Run starts one.
     assert_eq!(
         origin_in(&mut tx, &inbox).await.unwrap(),
         (0, inbox.clone())
     );
     sqlx::query(
-        "UPDATE supertag_v2_session_inputs SET task_id=$1,through_seq=last_seq,bound_at_ms=1 WHERE tag_id='bob' AND kind=4",
+        "UPDATE supertag_v2_session_inputs SET run_id=$1,through_seq=last_seq,bound_at_ms=1 WHERE tag_id='bob' AND kind=4",
     )
     .bind(&inbox)
     .execute(&mut *tx)
@@ -386,7 +386,7 @@ async fn contract(url: &str) {
     let to = vec!["bob".to_owned(), "alice".to_owned(), "bob".to_owned()];
     let mut post = note(&channel, Member::Tag("alice"), "Ready for review", &to);
     post.effect_digest = Some("effect");
-    post.source_task_id = Some(&source);
+    post.source_run_id = Some(&source);
     let stored = insert_message_in(&mut tx, &post).await.unwrap();
     assert_eq!(stored.seq, 1);
     let posted = message_by_id_in(&mut tx, &stored.message_id)
@@ -398,7 +398,7 @@ async fn contract(url: &str) {
         ["bob"],
         "the sender and repeats are skipped"
     );
-    // The same effect from the same Task is one post.
+    // The same effect from the same Run is one post.
     assert!(insert_message_in(&mut tx, &post).await.is_err());
     tx.rollback().await.unwrap();
 
@@ -487,16 +487,16 @@ async fn contract(url: &str) {
     .unwrap();
     assert_ne!(person, ab);
     let mut turn = note(&person, Member::Principal(OPERATOR), "", &[]);
-    turn.task_id = Some(&source);
+    turn.run_id = Some(&source);
     assert_eq!(insert_message_in(&mut tx, &turn).await.unwrap().seq, 1);
     let mut reply = note(&person, Member::Tag("alice"), "", &[]);
-    reply.task_id = Some(&inbox);
+    reply.run_id = Some(&inbox);
     assert_eq!(insert_message_in(&mut tx, &reply).await.unwrap().seq, 2);
     assert_eq!(move_to_end_in(&mut tx, &person, 1).await.unwrap(), 3);
     let page = page_in(&mut tx, &person, None, None, 10).await.unwrap();
     assert_eq!(
         page.iter()
-            .map(|m| (m.seq, m.task_id.clone().unwrap()))
+            .map(|m| (m.seq, m.run_id.clone().unwrap()))
             .collect::<Vec<_>>(),
         [(2, inbox.clone()), (3, source.clone())]
     );
@@ -619,7 +619,7 @@ async fn held_rows_and_backlog(url: &str) {
     // other row held, a message wakes the Tag and counts.
     sqlx::query(
         "UPDATE supertag_v2_session_inputs SET not_before_ms=NULL
-         WHERE tag_id='bob' AND task_id IS NULL",
+         WHERE tag_id='bob' AND run_id IS NULL",
     )
     .execute(&mut *tx)
     .await
@@ -655,7 +655,7 @@ type PendingRow = (String, String, i64, i64, Option<i64>);
 async fn pending_rows(tx: &mut Transaction<'_, Any>, conversation: &str) -> Vec<PendingRow> {
     sqlx::query_as(
         "SELECT session_id,requester,first_seq,last_seq,not_before_ms
-         FROM supertag_v2_session_inputs WHERE conversation_id=$1 AND task_id IS NULL",
+         FROM supertag_v2_session_inputs WHERE conversation_id=$1 AND run_id IS NULL",
     )
     .bind(conversation)
     .fetch_all(&mut **tx)
@@ -675,7 +675,7 @@ fn request<'a>(
         sender_tag_id,
         seq,
         hops: 0,
-        origin_task_id: None,
+        origin_run_id: None,
         project_id: None,
         team_id: None,
         now,

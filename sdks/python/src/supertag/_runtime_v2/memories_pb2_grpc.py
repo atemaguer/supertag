@@ -52,7 +52,7 @@ class MemoriesServicer:
 
     def ResetNative(self, request, context):
         """Operators only. Drops a Tag's harness-native memory (NativeMemoryStore): every Worker Host
-        deletes its copies before it next runs one of the Tag's Tasks, and the records go now.
+        deletes its copies before it next runs one of the Tag's Runs, and the records go now.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')

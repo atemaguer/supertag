@@ -123,8 +123,8 @@ it("badges the unread total, but the conversation in front", () => {
 });
 
 it("drops a turn that finished quietly from the conversation", () => {
-  const message = (taskId: string, order: number, extra = {}): Message => ({
-    task: { taskId, tagId: "lead", sessionId: "s", state: "succeeded", ...extra },
+  const message = (runId: string, order: number, extra = {}): Message => ({
+    run: { runId, tagId: "lead", sessionId: "s", state: "succeeded", ...extra },
     order,
   });
   const held = latestHistory(
@@ -134,11 +134,11 @@ it("drops a turn that finished quietly from the conversation", () => {
       messages: [message("check", 2, { state: "running" }), message("hello", 1)],
     },
   );
-  expect(held.messages.map(({ task }) => task.taskId)).toEqual(["hello", "check"]);
+  expect(held.messages.map(({ run }) => run.runId)).toEqual(["hello", "check"]);
   const after = latestHistory(held, {
     conversationId: "c",
     incremental: true,
     messages: [message("check", 2, { quiet: true, result: "CI is green" })],
   });
-  expect(after.messages.map(({ task }) => task.taskId)).toEqual(["hello"]);
+  expect(after.messages.map(({ run }) => run.runId)).toEqual(["hello"]);
 });

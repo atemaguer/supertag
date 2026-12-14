@@ -42,7 +42,7 @@ pub struct PutArgs {
     /// Display name. Defaults to the Tag ID for a new Tag.
     #[arg(long = "name")]
     display_name: Option<String>,
-    /// Standing instructions the Tag follows in every Task.
+    /// Standing instructions the Tag follows in every Run.
     #[arg(long)]
     instructions: String,
     /// Action the Tag may take, such as files:read. Repeat for each action.
@@ -86,11 +86,11 @@ pub struct PutArgs {
     /// defaults to 1 GiB (at most 20 GiB); access is read-only (default) or read-write.
     #[arg(long, requires = "workspace_id")]
     workspace_mounts: Option<PathBuf>,
-    /// A server the Workspace's `.mcp.json` declares that this Tag's Tasks may use, read
-    /// from the Task's base commit. May be repeated.
+    /// A server the Workspace's `.mcp.json` declares that this Tag's Runs may use, read
+    /// from the Run's base commit. May be repeated.
     #[arg(long = "workspace-mcp", requires = "workspace_id")]
     workspace_mcp: Vec<String>,
-    /// Another Workspace this Tag's Tasks read, checked out read-only beside its own and never
+    /// Another Workspace this Tag's Runs read, checked out read-only beside its own and never
     /// delivered: a Workspace a Worker Host maps, read at the branch its repository has checked
     /// out, or a remote Workspace, at the commit each Session pins. May be repeated.
     #[arg(
@@ -99,7 +99,7 @@ pub struct PutArgs {
         requires = "workspace_id"
     )]
     workspace_references: Vec<String>,
-    /// Required harness for Tasks accepted from this Tag.
+    /// Required harness for Runs accepted from this Tag.
     #[arg(long)]
     harness: Option<Harness>,
     /// Allowed model IDs, with the default first. May be repeated.
@@ -123,8 +123,8 @@ pub struct PutArgs {
     /// keeps no notes and does not review. Omit to keep it as it is; a new Tag keeps memory.
     #[arg(long, num_args = 0..=1, default_missing_value = "true")]
     memory: Option<bool>,
-    /// At most how many of the Tag's Task Attempts start per period, as STARTS/PERIOD such as
-    /// 10/1h (periods in m, h, or d, from 1m to 7d), or none to remove it. A Task over it waits;
+    /// At most how many of the Tag's Attempts start per period, as STARTS/PERIOD such as
+    /// 10/1h (periods in m, h, or d, from 1m to 7d), or none to remove it. A Run over it waits;
     /// a person's message always starts. Omit to keep it as it is; a new Tag has none.
     #[arg(long, value_parser = parse_start_rate)]
     start_rate: Option<StartRate>,

@@ -9,7 +9,7 @@ function gateway(fail: () => boolean) {
     if (fail()) throw new Error("The Gateway is unavailable.");
     return {
       order: 1,
-      task: { taskId: operationId, tagId, sessionId: "s", prompt: text, state: "queued" },
+      run: { runId: operationId, tagId, sessionId: "s", prompt: text, state: "queued" },
     };
   });
   const plane = {
@@ -36,7 +36,7 @@ it("keeps a failed message queued, on disk, and retries it with its operation ID
   const operationId = sent.mock.calls[0]?.[2] ?? "";
   failing = false;
   const accepted = await retry(plane, operationId);
-  expect(accepted?.task.taskId).toBe(operationId);
+  expect(accepted?.run.runId).toBe(operationId);
   expect(sent.mock.calls[1]?.[2]).toBe(operationId);
   expect(queued(disk)).toEqual([]);
 });

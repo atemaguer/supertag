@@ -112,7 +112,7 @@ export const SpendBudgetSchema: GenMessage<SpendBudget> = /*@__PURE__*/
  */
 export type SpendGroup = Message<"supertag.runtime.v2.SpendGroup"> & {
   /**
-   * Project ID ("unassigned" for Tasks outside a Project), Tag ID,
+   * Project ID ("unassigned" for Runs outside a Project), Tag ID,
    * YYYY-MM-DD ("undated" for Attempts claimed before claim times were recorded),
    * or Team ID ("no-home-team" for Tags with no home Team).
    *

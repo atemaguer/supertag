@@ -1,7 +1,7 @@
 //! `--journey`: the turns scripts/test_e2e_journeys.py drives, chosen by a prompt line.
 //!
 //! - `start: TITLE | INSTRUCTION` starts one Work Session on this Tag with that instruction.
-//! - `edit: LINE` appends LINE to `workspace.txt` in the Task's checkout, creating it.
+//! - `edit: LINE` appends LINE to `workspace.txt` in the Run's checkout, creating it.
 //! - A merge follow-up, whose prompt lists files with conflict markers, keeps both sides of each
 //!   conflict and removes the markers, as its prompt asks.
 //! - A check follow-up, whose prompt holds a `<check-failure>`, appends `fixed` to
@@ -15,12 +15,12 @@
 //! - Anything else, such as a Work Session's report, changes nothing.
 //!
 //! With `--journey-environment=DIR`, each turn first writes the environment it received to
-//! `DIR/TASK_ID.env`, so the script can check that no Workspace credential reached the harness.
+//! `DIR/RUN_ID.env`, so the script can check that no Workspace credential reached the harness.
 use anyhow::{Context, Result, ensure};
 use supertag_protocol::{
     authenticated_request,
     v2::{
-        AdapterBootstrap, HarnessRun, HarnessStartWorkSessionRequest, Task,
+        AdapterBootstrap, HarnessAttempt, HarnessStartWorkSessionRequest, Run,
         harness_work_sessions_client::HarnessWorkSessionsClient,
     },
 };
@@ -39,8 +39,8 @@ fn directive<'a>(prompt: &'a str, marker: &str) -> Option<&'a str> {
 
 pub async fn exercise(
     bootstrap: &AdapterBootstrap,
-    run: &HarnessRun,
-    task: &Task,
+    harness_attempt: &HarnessAttempt,
+    run: &Run,
 ) -> Result<String> {
     if let Some(directory) = std::env::args().find_map(|arg| {
         arg.strip_prefix("--journey-environment=")
@@ -51,14 +51,15 @@ pub async fn exercise(
                 format!("{}={}\n", name.to_string_lossy(), value.to_string_lossy())
             })
             .collect::<String>();
-        std::fs::write(directory.join(format!("{}.env", task.task_id)), received)?;
+        std::fs::write(directory.join(format!("{}.env", run.run_id)), received)?;
     }
-    if let Some(rest) = directive(&task.prompt, "start: ") {
+    if let Some(rest) = directive(&run.prompt, "start: ") {
         let (title, instruction) = rest
             .split_once(" | ")
             .context("start: TITLE | INSTRUCTION")?;
         ensure!(
-            run.coordination
+            harness_attempt
+                .coordination
                 .as_ref()
                 .is_some_and(|scope| scope.may_start_work_session),
             "this turn may not start a Work Session"
@@ -67,7 +68,7 @@ pub async fn exercise(
         let started = work
             .start(authenticated_request(
                 HarnessStartWorkSessionRequest {
-                    operation_id: format!("journey-{}", task.task_id),
+                    operation_id: format!("journey-{}", run.run_id),
                     title: title.trim().into(),
                     instruction: instruction.trim().into(),
                     harness: None,
@@ -79,7 +80,7 @@ pub async fn exercise(
             .into_inner();
         return Ok(format!("Started {}", started.work_session_id));
     }
-    if task.prompt.contains("<check-failure>") {
+    if run.prompt.contains("<check-failure>") {
         let workspace = std::env::var_os(supertag_worker_host::WORKSPACE_DIRECTORY)
             .map(std::path::PathBuf::from)
             .context("prepared workspace was not supplied")?;
@@ -91,7 +92,7 @@ pub async fn exercise(
             "the follow-up crashed"
         );
         std::fs::write(&path, format!("{before}fixed\n"))?;
-        let reported = task
+        let reported = run
             .prompt
             .split("<check-failure>")
             .nth(1)
@@ -103,16 +104,16 @@ pub async fn exercise(
             .unwrap_or_default();
         return Ok(format!("Fixed what the check reported: {reported}"));
     }
-    if let Some(rest) = directive(&task.prompt, "mascc-edit: ") {
+    if let Some(rest) = directive(&run.prompt, "mascc-edit: ") {
         return mascc_edit(rest).await;
     }
-    if directive(&task.prompt, "mascc-probe").is_some() {
+    if directive(&run.prompt, "mascc-probe").is_some() {
         let mut turn = MasccTurn::start().await?;
         turn.finish();
         return turn.answer();
     }
-    if let Some(line) = directive(&task.prompt, "edit: ") {
-        ensure!(task.workspace.is_some(), "an edit needs a bound Workspace");
+    if let Some(line) = directive(&run.prompt, "edit: ") {
+        ensure!(run.workspace.is_some(), "an edit needs a bound Workspace");
         let workspace = std::env::var_os(supertag_worker_host::WORKSPACE_DIRECTORY)
             .map(std::path::PathBuf::from)
             .context("prepared workspace was not supplied")?;
@@ -125,12 +126,12 @@ pub async fn exercise(
         std::fs::write(&path, format!("{before}{line}\n"))?;
         return Ok(line.to_owned());
     }
-    if task.prompt.contains("These files have conflict markers:") {
+    if run.prompt.contains("These files have conflict markers:") {
         let workspace = std::env::var_os(supertag_worker_host::WORKSPACE_DIRECTORY)
             .map(std::path::PathBuf::from)
             .context("prepared workspace was not supplied")?;
         let mut resolved = Vec::new();
-        for path in task
+        for path in run
             .prompt
             .lines()
             .filter_map(|line| line.strip_prefix("- "))
@@ -160,8 +161,8 @@ pub async fn exercise(
             resolved.join(", ")
         ));
     }
-    if task.prompt.starts_with("This is SuperTag's notice") {
-        return Ok(task.prompt.clone());
+    if run.prompt.starts_with("This is SuperTag's notice") {
+        return Ok(run.prompt.clone());
     }
     Ok("Noted".into())
 }
@@ -219,13 +220,13 @@ impl MasccTurn {
         );
     }
 
-    /// Reports one tool call, before and after `run` does it.
+    /// Reports one tool call, before and after `action` does it.
     async fn call(
         &mut self,
         tool: &str,
         path: &str,
         lines: (u32, u32),
-        run: impl FnOnce() -> Result<()>,
+        action: impl FnOnce() -> Result<()>,
     ) -> Result<()> {
         use serde_json::json;
         self.calls += 1;
@@ -239,7 +240,7 @@ impl MasccTurn {
             fields.insert("lines", json!([[lines.0, lines.1]]));
         }
         self.report("pre", fields.clone()).await;
-        run()?;
+        action()?;
         fields.insert("ok", json!(true));
         self.report("post", fields).await;
         self.report("batch", Default::default()).await;

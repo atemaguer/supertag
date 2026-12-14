@@ -1,7 +1,7 @@
 /**
  * An inbox item, opened in place: type the answer to a question and press Enter, and the owner
  * reads it in the same Session; on an approval request, `a` then Enter approves it once, `d`
- * denies it with a reason. Esc cancels either. On an uncertain Task Attempt, `r` runs its Task
+ * denies it with a reason. Esc cancels either. On an uncertain Attempt, `r` runs its Run
  * again and `f` records it as failed. Other items say what holds them and the command that shows
  * them in full.
  */
@@ -64,7 +64,7 @@ export function InboxView({
     const trimmed = text.trim();
     if (!trimmed) return;
     void act(async () => {
-      await gateway.answerQuestion(item.taskId, trimmed);
+      await gateway.answerQuestion(item.runId, trimmed);
       setAnswer("");
       return "Answered. The owner reads it in the same Session.";
     });
@@ -86,7 +86,7 @@ export function InboxView({
     const attemptId = item.attemptId;
     if (!attemptId || !gateway.resolveAttempt) return;
     void act(async () => {
-      await gateway.resolveAttempt?.(item.taskId, attemptId, decision);
+      await gateway.resolveAttempt?.(item.runId, attemptId, decision);
       return decision === "retry"
         ? "It runs again; the later turns follow."
         : "Marked failed; the later turns run.";
@@ -160,8 +160,8 @@ export function InboxView({
           <text fg={color.muted}>
             {safe(tagName(uncertain.tagId))} · cleanup {safe(uncertain.cleanup)}
             {uncertain.complete ? " · report complete" : ""}
-            {uncertain.blockedTasks > 0
-              ? ` · ${uncertain.blockedTasks} later ${uncertain.blockedTasks === 1 ? "turn waits" : "turns wait"}`
+            {uncertain.blockedRuns > 0
+              ? ` · ${uncertain.blockedRuns} later ${uncertain.blockedRuns === 1 ? "turn waits" : "turns wait"}`
               : ""}
           </text>
           {uncertain.autoResolveAtMs ? (

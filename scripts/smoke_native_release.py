@@ -49,13 +49,13 @@ def installed_bridge(package, node, fixture_source, scratch, *, cli_override=Non
             wait_until(ready, "installed bridge readiness")
             invoke("tag", "put", "packaged-opencode", "--instructions", "Installed packaging smoke",
                    "--harness", "opencode", "--allow", "files:read")
-            task = invoke("task", "submit", "--tag", "packaged-opencode", "--session", "default-discovery", "fixture:fresh")
+            run = invoke("run", "submit", "--tag", "packaged-opencode", "--session", "default-discovery", "fixture:fresh")
             def complete():
-                current = invoke("get", "task", task["task_id"])
-                return current if current["state"] in {"TASK_STATE_SUCCEEDED", "TASK_STATE_FAILED"} else None
-            completed = wait_until(complete, "installed bridge Task result")
-            require(completed["state"] == "TASK_STATE_SUCCEEDED" and "native-complete:" in completed["result"],
-                    "installed bridge Task failed")
+                current = invoke("get", "run", run["run_id"])
+                return current if current["state"] in {"RUN_STATE_SUCCEEDED", "RUN_STATE_FAILED"} else None
+            completed = wait_until(complete, "installed bridge Run result")
+            require(completed["state"] == "RUN_STATE_SUCCEEDED" and "native-complete:" in completed["result"],
+                    "installed bridge Run failed")
             require("synthetic-opencode-provider-key" not in completed["result"] and "[REDACTED]" in completed["result"],
                     "installed bridge did not redact synthetic provider evidence")
             calls = [json.loads(line) for line in (vendor / "calls.jsonl").read_text().splitlines()]
@@ -88,9 +88,9 @@ def smoke_release(archive, fixture, node, opencode_fixture=None):
     return {"archive_sha256": digest(archive), "source": manifest["source"], "platform": manifest["platform"],
             "version": manifest["version"], "profile": manifest["profile"],
             "node_helpers_bootstrap": sorted(PACKAGES), "provider_credentials": "external; not used",
-            "installed_opencode_task": True, "synthetic_native_fixture_sha256": digest(opencode_fixture),
+            "installed_opencode_run": True, "synthetic_native_fixture_sha256": digest(opencode_fixture),
             "fixture_adapter_sha256": round_trip["fixture_adapter_sha256"],
-            "real_cli_task_round_trip": round_trip["real_cli_task_round_trip"],
+            "real_cli_run_round_trip": round_trip["real_cli_run_round_trip"],
             "terminal_ui": round_trip["terminal_ui"],
             "clean_service_shutdown": round_trip["clean_service_shutdown"], "isolated_home_and_state": True}
 

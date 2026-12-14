@@ -7,14 +7,14 @@ use crate::{Connection, connect_operator, request};
 
 #[derive(Subcommand)]
 pub enum PlacementCommand {
-    /// Replace the labels a bound Worker Host must carry to run a Tag's Tasks.
+    /// Replace the labels a bound Worker Host must carry to run a Tag's Runs.
     RunsOn {
         tag_id: String,
         /// Required labels. Omit every label to allow any bound host.
         labels: Vec<String>,
     },
-    /// Explain which bound Worker Hosts can take a Task, and why others cannot.
-    Explain { task_id: String },
+    /// Explain which bound Worker Hosts can take a Run, and why others cannot.
+    Explain { run_id: String },
 }
 
 pub async fn run(connection: Connection, command: PlacementCommand) -> Result<()> {
@@ -36,18 +36,18 @@ pub async fn run(connection: Connection, command: PlacementCommand) -> Result<()
                 .into_inner();
             json!({ "tag_id": tag.tag_id, "runs_on": tag.runs_on })
         }
-        PlacementCommand::Explain { task_id } => {
+        PlacementCommand::Explain { run_id } => {
             let diagnosis = client
-                .diagnose_task(request(DiagnoseTaskPlacementRequest { task_id }, &token)?)
+                .diagnose_run(request(DiagnoseRunPlacementRequest { run_id }, &token)?)
                 .await?
                 .into_inner();
             let state = diagnosis
                 .state()
                 .as_str_name()
-                .trim_start_matches("TASK_STATE_")
+                .trim_start_matches("RUN_STATE_")
                 .to_ascii_lowercase();
             json!({
-                "task_id": diagnosis.task_id,
+                "run_id": diagnosis.run_id,
                 "tag_id": diagnosis.tag_id,
                 "state": state,
                 "required_labels": diagnosis.required_labels,

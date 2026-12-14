@@ -28,7 +28,7 @@ if _version_not_supported:
 class ProjectOverviewsStub:
     """One operator read of a Project: its record, budget pool, deadline, what
     needs a person, every Session of its work, the owner's conversation, and one
-    page of its Tasks.
+    page of its Runs.
     """
 
     def __init__(self, channel):
@@ -47,7 +47,7 @@ class ProjectOverviewsStub:
 class ProjectOverviewsServicer:
     """One operator read of a Project: its record, budget pool, deadline, what
     needs a person, every Session of its work, the owner's conversation, and one
-    page of its Tasks.
+    page of its Runs.
     """
 
     def GetProjectOverview(self, request, context):
@@ -75,7 +75,7 @@ def add_ProjectOverviewsServicer_to_server(servicer, server):
 class ProjectOverviews:
     """One operator read of a Project: its record, budget pool, deadline, what
     needs a person, every Session of its work, the owner's conversation, and one
-    page of its Tasks.
+    page of its Runs.
     """
 
     @staticmethod

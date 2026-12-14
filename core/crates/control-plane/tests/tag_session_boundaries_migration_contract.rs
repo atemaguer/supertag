@@ -1,11 +1,11 @@
 //! Upgrading to Tag Session boundaries drops the Project's Team and the Team's concurrency
 //! limit. A Work Session a Project delegated to another Tag before the upgrade keeps running:
-//! its Task still runs and settles, and its report still returns to the Project's Session.
+//! its Run still runs and settles, and its report still returns to the Project's Session.
 use std::future::Future;
 
 use sqlx::{AnyPool, Connection, Executor};
 use supertag_control_plane::Store;
-use supertag_protocol::v2::TaskState;
+use supertag_protocol::v2::RunState;
 use uuid::Uuid;
 
 /// The schema version just before `0124_tag_session_boundaries`.
@@ -110,7 +110,7 @@ async fn contract(url: String) {
         )
         .await
         .unwrap();
-    // The delegated Work Session is still open and its Task still running.
+    // The delegated Work Session is still open and its Run still running.
     let open: (Option<i64>, String) = sqlx::query_as(
         "SELECT w.closed_at_ms,w.tag_id FROM supertag_v2_work_sessions w WHERE w.work_session_id=$1",
     )
@@ -120,19 +120,19 @@ async fn contract(url: String) {
     .unwrap();
     assert_eq!(open, (None, "builder".to_owned()));
     assert_eq!(
-        store.get_task("child").await.unwrap().state(),
-        TaskState::Running
+        store.get_run("child").await.unwrap().state(),
+        RunState::Running
     );
     // When it settles, its report still returns to the Project's Session.
-    sqlx::query("UPDATE supertag_v2_tasks SET state=$1,result='Built' WHERE task_id='child'")
-        .bind(TaskState::Succeeded as i64)
+    sqlx::query("UPDATE supertag_v2_runs SET state=$1,result='Built' WHERE run_id='child'")
+        .bind(RunState::Succeeded as i64)
         .execute(&pool)
         .await
         .unwrap();
     store.sweep_work_sessions().await.unwrap();
     let report: (String, String, String) = sqlx::query_as(
         "SELECT t.tag_id,t.session_id,t.prompt FROM supertag_v2_work_session_reports r
-         JOIN supertag_v2_tasks t ON t.task_id=r.report_task_id WHERE r.child_task_id='child'",
+         JOIN supertag_v2_runs t ON t.run_id=r.report_run_id WHERE r.child_run_id='child'",
     )
     .fetch_one(&pool)
     .await

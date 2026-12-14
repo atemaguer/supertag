@@ -36,7 +36,7 @@ fn record(digest: &str, binding: char) -> WorkspaceMcpRecord {
 
 fn inspect(assignment: &Assignment) -> InspectAttemptRequest {
     InspectAttemptRequest {
-        task_id: assignment.task.as_ref().unwrap().task_id.clone(),
+        run_id: assignment.run.as_ref().unwrap().run_id.clone(),
         attempt_id: assignment.attempt_id.clone(),
         lease_token: assignment.lease_token.clone(),
     }
@@ -44,10 +44,10 @@ fn inspect(assignment: &Assignment) -> InspectAttemptRequest {
 
 async fn start(store: &Store, host: &HostAuthority, attempt: &InspectAttemptRequest) {
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -186,10 +186,10 @@ async fn workspace_contract(store: &Store, clock: &AtomicI64) {
         ["local", "zeta"]
     );
     grant(store, "mcp-tag", &["local/read_*"]).await;
-    let task = store
-        .submit_task(
+    let run = store
+        .submit_run(
             OPERATOR,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 tag_id: "mcp-tag".into(),
                 session_id: "workspace".into(),
                 operation_id: "submit-workspace".into(),
@@ -200,7 +200,7 @@ async fn workspace_contract(store: &Store, clock: &AtomicI64) {
         .await
         .unwrap();
     assert_eq!(
-        task.workspace.as_ref().unwrap().mcp_servers,
+        run.workspace.as_ref().unwrap().mcp_servers,
         ["local", "zeta"]
     );
 
@@ -219,14 +219,7 @@ async fn workspace_contract(store: &Store, clock: &AtomicI64) {
         let host = support::register_host(store, id).await;
         assert!(
             store
-                .claim_task_with_profile(
-                    &host,
-                    id,
-                    &["repo".into()],
-                    harness,
-                    &[],
-                    profile.as_ref()
-                )
+                .claim_run_with_profile(&host, id, &["repo".into()], harness, &[], profile.as_ref())
                 .await
                 .unwrap()
                 .is_none(),
@@ -236,7 +229,7 @@ async fn workspace_contract(store: &Store, clock: &AtomicI64) {
     // No host catalog declares `local`: the Workspace provides it.
     let host = support::register_host(store, "claude").await;
     let claimed = store
-        .claim_task_with_profile(
+        .claim_run_with_profile(
             &host,
             "first",
             &["repo".into()],
@@ -248,10 +241,10 @@ async fn workspace_contract(store: &Store, clock: &AtomicI64) {
         .unwrap()
         .unwrap();
     let first = inspect(&claimed);
-    assert_eq!(first.task_id, task.task_id);
+    assert_eq!(first.run_id, run.run_id);
     assert!(
         claimed
-            .task
+            .run
             .unwrap()
             .attempt_execution
             .unwrap()
@@ -320,18 +313,18 @@ async fn workspace_contract(store: &Store, clock: &AtomicI64) {
         Err(StoreError::PermissionDenied)
     ));
 
-    // The Attempt is lost; the operator retries the Task on another Attempt.
+    // The Attempt is lost; the operator retries the Run on another Attempt.
     clock.store(BASE + 2 * LEASE, Ordering::SeqCst);
     store.sweep_expired_attempts().await.unwrap();
     assert_eq!(
-        store.get_task(&task.task_id).await.unwrap().state(),
-        TaskState::Uncertain
+        store.get_run(&run.run_id).await.unwrap().state(),
+        RunState::Uncertain
     );
     store
         .resolve_attempt(
             OPERATOR,
             &ResolveAttemptRequest {
-                task_id: task.task_id.clone(),
+                run_id: run.run_id.clone(),
                 attempt_id: first.attempt_id.clone(),
                 operation_id: "retry".into(),
                 decision: AttemptDecision::Retry.into(),
@@ -342,7 +335,7 @@ async fn workspace_contract(store: &Store, clock: &AtomicI64) {
         .await
         .unwrap();
     let retried = store
-        .claim_task_with_profile(
+        .claim_run_with_profile(
             &host,
             "retry",
             &["repo".into()],
@@ -354,7 +347,7 @@ async fn workspace_contract(store: &Store, clock: &AtomicI64) {
         .unwrap()
         .unwrap();
     let second = inspect(&retried);
-    assert_eq!(second.task_id, task.task_id);
+    assert_eq!(second.run_id, run.run_id);
     assert_ne!(second.attempt_id, first.attempt_id);
     start(store, &host, &second).await;
     // The first Attempt's digest binds the retry: a changed `.mcp.json` entry is refused.
@@ -362,7 +355,7 @@ async fn workspace_contract(store: &Store, clock: &AtomicI64) {
         .await
         .unwrap_err();
     assert!(
-        matches!(&refused, StoreError::FailedPrecondition(message) if message.contains("changed since this Task's first Task Attempt")),
+        matches!(&refused, StoreError::FailedPrecondition(message) if message.contains("changed since this Run's first Attempt")),
         "{refused:?}"
     );
     assert!(matches!(
@@ -449,11 +442,11 @@ async fn login_contract(store: &Store) {
         .unwrap()
         .items;
     assert_eq!(items.len(), 1, "{items:?}");
-    assert_eq!(items[0].task_id, project.starting_task_id);
+    assert_eq!(items[0].run_id, project.starting_run_id);
     assert_eq!(items[0].project_id, "docs-project");
     assert_eq!(
         items[0].key,
-        format!("mcp_login:{}:docs", project.starting_task_id)
+        format!("mcp_login:{}:docs", project.starting_run_id)
     );
     assert!(items[0].reason.contains("supertag mcp login docs"));
     let since = items[0].actionable_since_ms;
@@ -471,10 +464,10 @@ async fn login_contract(store: &Store) {
         all.iter()
             .any(|item| item.key == items[0].key && item.actionable_since_ms == since)
     );
-    // The Task waits: the host does not offer the server while its login lapsed.
+    // The Run waits: the host does not offer the server while its login lapsed.
     assert!(
         store
-            .claim_task_with_profile(
+            .claim_run_with_profile(
                 &host,
                 "held",
                 &[],
@@ -503,7 +496,7 @@ async fn login_contract(store: &Store) {
             .is_empty()
     );
     let claimed = store
-        .claim_task_with_profile(
+        .claim_run_with_profile(
             &host,
             "restored",
             &[],
@@ -514,7 +507,7 @@ async fn login_contract(store: &Store) {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(claimed.task.unwrap().task_id, project.starting_task_id);
+    assert_eq!(claimed.run.unwrap().run_id, project.starting_run_id);
 }
 
 async fn contract(url: &str) {
@@ -530,7 +523,7 @@ async fn contract(url: &str) {
 }
 
 #[tokio::test]
-async fn sqlite_pins_workspace_mcp_and_holds_tasks_for_lapsed_logins() {
+async fn sqlite_pins_workspace_mcp_and_holds_runs_for_lapsed_logins() {
     let directory = tempfile::tempdir().unwrap();
     Box::pin(contract(&format!(
         "sqlite://{}?mode=rwc",
@@ -541,7 +534,7 @@ async fn sqlite_pins_workspace_mcp_and_holds_tasks_for_lapsed_logins() {
 
 #[tokio::test]
 #[ignore = "requires SUPERTAG_RUST_TEST_POSTGRES_URL_FILE for a dedicated PostgreSQL test server"]
-async fn postgres_pins_workspace_mcp_and_holds_tasks_for_lapsed_logins() {
+async fn postgres_pins_workspace_mcp_and_holds_runs_for_lapsed_logins() {
     let path = std::env::var_os("SUPERTAG_RUST_TEST_POSTGRES_URL_FILE")
         .expect("PostgreSQL test URL file required");
     let admin_url = std::fs::read_to_string(path).unwrap();

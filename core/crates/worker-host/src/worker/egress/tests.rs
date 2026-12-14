@@ -154,7 +154,7 @@ async fn injects_a_bound_credential_and_logs_each_decision() {
         [
             "credential github is not allowed for this origin and method",
             "the method or path is not allowed for this origin",
-            "origin is not in the Task's network scope",
+            "origin is not in the Run's network scope",
             "only https:// origins are allowed",
         ],
         "{log:?}"
@@ -244,7 +244,7 @@ fn public_addresses_exclude_local_private_and_reserved_ranges() {
     }
 }
 
-/// Claude Code's sandbox with the network settings its adapter gives a Task with a network
+/// Claude Code's sandbox with the network settings its adapter gives a Run with a network
 /// scope, run through Anthropic's sandbox runtime (the library inside Claude Code) and this proxy:
 /// the allowed origin passes, another origin is refused by the proxy, and a direct connection
 /// fails. Credential-free; Linux needs bubblewrap, socat, and ripgrep.

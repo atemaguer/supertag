@@ -47,7 +47,7 @@ message SpendBudget {
 }
 
 message SpendGroup {
-  // Project ID ("unassigned" for Tasks outside a Project), Tag ID,
+  // Project ID ("unassigned" for Runs outside a Project), Tag ID,
   // YYYY-MM-DD ("undated" for Attempts claimed before claim times were recorded),
   // or Team ID ("no-home-team" for Tags with no home Team).
   string key = 1;

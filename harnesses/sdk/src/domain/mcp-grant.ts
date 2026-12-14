@@ -1,4 +1,4 @@
-/** One `target: mcp` grant frozen into a Task's authorization snapshot. */
+/** One `target: mcp` grant frozen into a Run's authorization snapshot. */
 export interface TagMcpGrant {
   /** `server/tool`, where the tool part may contain `*`. */
   readonly action: string;

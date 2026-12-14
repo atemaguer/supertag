@@ -1,4 +1,4 @@
-//! The acknowledgement and progress message shown while a Slack Task runs.
+//! The acknowledgement and progress message shown while a Slack Run executes.
 //!
 //! The Control Plane owns the newest text, its revision, and the pace between writes. This loop
 //! journals each provider write before making it, exactly as final replies do, so a restarted
@@ -52,11 +52,11 @@ impl Connector {
                     return Ok(false);
                 };
                 ensure!(
-                    !update.task_id.is_empty() && !claim.lease_token.is_empty(),
+                    !update.run_id.is_empty() && !claim.lease_token.is_empty(),
                     "invalid Slack reply progress claim"
                 );
                 let target = Claim {
-                    reply_id: update.task_id.clone(),
+                    reply_id: update.run_id.clone(),
                     lease_token: claim.lease_token,
                 };
                 // The last pre-effect state: a restart here cannot prove Slack saw nothing.
@@ -89,7 +89,7 @@ impl Connector {
                 };
                 let request = self.request(
                     SettleReplyProgressRequest {
-                        task_id: target.reply_id,
+                        run_id: target.reply_id,
                         lease_token: target.lease_token,
                         state: state.into(),
                         provider_receipt,

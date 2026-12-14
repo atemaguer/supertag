@@ -1,5 +1,5 @@
 //! The environment a Worker starts with: an allowlist of its Worklet's variables, never the whole
-//! of it. Its harness's provider secrets and its Task's network credentials arrive in its
+//! of it. Its harness's provider secrets and its Run's network credentials arrive in its
 //! `Assign` instead.
 
 use std::ffi::OsString;

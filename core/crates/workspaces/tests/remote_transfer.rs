@@ -68,12 +68,12 @@ impl Fixture {
         })
         .unwrap()
     }
-    async fn prepare(&self, workspace: &Workspace, task: &str, pin: &str) -> Checkout {
+    async fn prepare(&self, workspace: &Workspace, run: &str, pin: &str) -> Checkout {
         workspace
             .prepare(
                 PrepareRequest {
-                    task_id: task.into(),
-                    attempt_id: format!("{task}-attempt"),
+                    run_id: run.into(),
+                    attempt_id: format!("{run}-attempt"),
                     session_id: "session".into(),
                     expected_head: Some(pin.into()),
                     setup: None,
@@ -248,7 +248,7 @@ async fn exports_runtime_only_ancestry_and_restores_data_with_exact_modes_and_de
 async fn rejects_untrusted_returns_before_mutating_the_owned_checkout() {
     let fixture = Fixture::new();
     let workspace = fixture.open();
-    let checkout = fixture.prepare(&workspace, "task", &fixture.base).await;
+    let checkout = fixture.prepare(&workspace, "run", &fixture.base).await;
     let invalid: Vec<Vec<(&str, &str, &[u8])>> = vec![
         vec![("../outside", "100644", b"bad")],
         vec![(".git/config", "100644", b"bad")],
@@ -460,7 +460,7 @@ async fn unchanged_tree_is_a_noop_and_empty_tree_removes_all_files() {
 async fn recovery_rechecks_staged_bytes_before_replacing_original_and_bounds_header() {
     let fixture = Fixture::new();
     let workspace = fixture.open();
-    let checkout = fixture.prepare(&workspace, "task", &fixture.base).await;
+    let checkout = fixture.prepare(&workspace, "run", &fixture.base).await;
     let export = workspace
         .export_prepared(&checkout, &CancellationToken::new())
         .await

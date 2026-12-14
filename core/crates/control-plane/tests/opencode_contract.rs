@@ -39,8 +39,8 @@ async fn version32(url: &str) -> i64 {
             .unwrap();
     }
     sqlx::raw_sql("INSERT INTO supertag_v2_tags (tag_id,instructions,allowed_actions,revision,harness_kind) VALUES ('existing','Frozen instructions','[]',1,1);
-    INSERT INTO supertag_v2_tasks (task_id,tag_id,session_id,prompt,instructions,allowed_actions,tag_revision,state,accepted_order,harness_kind,result) VALUES ('existing-task','existing','old-session','Old prompt','Frozen instructions','[]',1,3,1,2,'Saved result');
-    INSERT INTO supertag_v2_claims (principal,operation_id,task_id,attempt_id,lease_token,harness_kind) VALUES ('host:old-host','old-claim','existing-task','old-attempt','old-lease',3);
+    INSERT INTO supertag_v2_tasks (task_id,tag_id,session_id,prompt,instructions,allowed_actions,tag_revision,state,accepted_order,harness_kind,result) VALUES ('existing-run','existing','old-session','Old prompt','Frozen instructions','[]',1,3,1,2,'Saved result');
+    INSERT INTO supertag_v2_claims (principal,operation_id,task_id,attempt_id,lease_token,harness_kind) VALUES ('host:old-host','old-claim','existing-run','old-attempt','old-lease',3);
     INSERT INTO supertag_v2_hosts (host_id,token_digest,all_tags,generation,enrolled_at_ms) VALUES ('old-host','synthetic-digest',1,1,1900000000000);
     INSERT INTO supertag_v2_host_readiness (host_id,generation,sequence,request_digest,capacity,available_slots,readiness,reason,harness_kind,workspace_ids,last_seen_at_ms,presence_expires_at_ms) VALUES ('old-host',1,1,'old-report',1,1,1,0,1,'[]',1900000000000,1900000030000);
     UPDATE supertag_v2_write_order SET revision=1 WHERE singleton=1;").execute(&mut *tx).await.unwrap();
@@ -71,7 +71,7 @@ async fn contract(url: &str) {
     );
     for (table, column, id, kind) in [
         ("tags", "tag_id", "existing", 1_i64),
-        ("tasks", "task_id", "existing-task", 2),
+        ("runs", "run_id", "existing-run", 2),
         ("claims", "operation_id", "old-claim", 3),
         ("host_readiness", "host_id", "old-host", 1),
     ] {
@@ -96,7 +96,7 @@ async fn contract(url: &str) {
     }
     assert_eq!(
         store
-            .get_task("existing-task")
+            .get_run("existing-run")
             .await
             .unwrap()
             .result
@@ -194,9 +194,9 @@ async fn contract(url: &str) {
     ] {
         // A limit the harness cannot enforce is refused at admission instead of waiting forever.
         let refused = store
-            .submit_task(
+            .submit_run(
                 OP,
-                &SubmitTaskRequest {
+                &SubmitRunRequest {
                     output_policy: None,
                     tag_id: "direct".into(),
                     session_id: name.into(),
@@ -277,9 +277,9 @@ async fn contract(url: &str) {
         .unwrap();
     blocked.push(
         store
-            .submit_task(
+            .submit_run(
                 OP,
-                &SubmitTaskRequest {
+                &SubmitRunRequest {
                     tag_id: "required-skill".into(),
                     session_id: "skill".into(),
                     operation_id: "skill".into(),
@@ -291,9 +291,9 @@ async fn contract(url: &str) {
             .unwrap(),
     );
     let ready = store
-        .submit_task(
+        .submit_run(
             OP,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 tag_id: "role-tag".into(),
                 session_id: "ready".into(),
                 operation_id: "ready".into(),
@@ -317,7 +317,7 @@ async fn contract(url: &str) {
     );
     assert!(
         store
-            .claim_task_for_host(&host, "wrong-kind", &[], HarnessKind::Codex)
+            .claim_run_for_host(&host, "wrong-kind", &[], HarnessKind::Codex)
             .await
             .unwrap()
             .is_none()
@@ -336,16 +336,16 @@ async fn contract(url: &str) {
         remote_egress_relay: false,
         capabilities: vec![],
         workspace_mounts: vec![],
-        declared_task_outputs: false,
+        declared_run_outputs: false,
         model_ids: vec!["openai/fixture-model".into()],
         default_model: Some("openai/fixture-model".into()),
         allow_unsandboxed_commands: false,
         remote_file_workspace: false,
         mcp_servers: vec![],
-        task_artifact_inputs: false,
+        run_artifact_inputs: false,
     };
     let claim = store
-        .claim_task_with_profile(
+        .claim_run_with_profile(
             &host,
             "claim",
             &[],
@@ -356,10 +356,10 @@ async fn contract(url: &str) {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(claim.task.as_ref().unwrap().task_id, ready.task_id);
+    assert_eq!(claim.run.as_ref().unwrap().run_id, ready.run_id);
     assert_eq!(
         store
-            .claim_task_with_profile(
+            .claim_run_with_profile(
                 &host,
                 "claim",
                 &[],
@@ -373,36 +373,33 @@ async fn contract(url: &str) {
     );
     assert!(matches!(
         store
-            .claim_task_for_host(&host, "claim", &[], HarnessKind::Codex)
+            .claim_run_for_host(&host, "claim", &[], HarnessKind::Codex)
             .await,
         Err(StoreError::Conflict(_))
     ));
-    for task in blocked {
+    for run in blocked {
         assert_eq!(
-            store.get_task(&task.task_id).await.unwrap().state(),
-            TaskState::Queued
+            store.get_run(&run.run_id).await.unwrap().state(),
+            RunState::Queued
         );
     }
-    let task = store
-        .start_task(
+    let run = store
+        .start_run(
             &host,
-            &StartTaskRequest {
-                task_id: ready.task_id.clone(),
+            &StartRunRequest {
+                run_id: ready.run_id.clone(),
                 attempt_id: claim.attempt_id.clone(),
                 lease_token: claim.lease_token.clone(),
             },
         )
         .await
         .unwrap();
-    assert_eq!(
-        task.task.unwrap().harness_kind,
-        HarnessKind::Opencode as i32
-    );
+    assert_eq!(run.run.unwrap().harness_kind, HarnessKind::Opencode as i32);
     store
-        .finish_task(
+        .finish_run(
             &host,
-            &FinishTaskRequest {
-                task_id: ready.task_id.clone(),
+            &FinishRunRequest {
+                run_id: ready.run_id.clone(),
                 attempt_id: claim.attempt_id,
                 lease_token: claim.lease_token,
                 succeeded: true,
@@ -416,7 +413,7 @@ async fn contract(url: &str) {
     store.close().await;
     let store = Store::open(url).await.unwrap();
     assert_eq!(
-        store.get_task(&ready.task_id).await.unwrap().harness_kind,
+        store.get_run(&ready.run_id).await.unwrap().harness_kind,
         HarnessKind::Opencode as i32
     );
     store.close().await;
@@ -436,7 +433,7 @@ async fn history_contract(store: &Store, url: &str, host: &supertag_control_plan
     let mut eligible = vec![];
     // Older turns, beyond the recap's ten once the later ones are added.
     for index in 0..5 {
-        let task = store
+        let run = store
             .send_message(
                 OP,
                 &SendMessageRequest {
@@ -448,27 +445,27 @@ async fn history_contract(store: &Store, url: &str, host: &supertag_control_plan
             )
             .await
             .unwrap()
-            .task
+            .run
             .unwrap();
-        sqlx::query("UPDATE supertag_v2_tasks SET state=$1,result=$2 WHERE task_id=$3")
-            .bind(TaskState::Succeeded as i64)
+        sqlx::query("UPDATE supertag_v2_runs SET state=$1,result=$2 WHERE run_id=$3")
+            .bind(RunState::Succeeded as i64)
             .bind(format!("Earlier result {index}"))
-            .bind(&task.task_id)
+            .bind(&run.run_id)
             .execute(&mut connection)
             .await
             .unwrap();
-        eligible.push(task.task_id.clone());
+        eligible.push(run.run_id.clone());
     }
     // The recap carries the messages the Tag wrote during a turn, not its activity.
     for (sequence, kind, text) in [
-        (1i64, TaskEventKind::Message, "Looking now."),
-        (2, TaskEventKind::Activity, "Ran `ls`"),
-        (3, TaskEventKind::Message, "Found it."),
+        (1i64, RunEventKind::Message, "Looking now."),
+        (2, RunEventKind::Activity, "Ran `ls`"),
+        (3, RunEventKind::Message, "Found it."),
         // The final message is the result, which the entry carries once.
-        (4, TaskEventKind::Message, "Earlier result 4"),
+        (4, RunEventKind::Message, "Earlier result 4"),
     ] {
         sqlx::query(
-            "INSERT INTO supertag_v2_task_events (task_id,sequence,text,kind) VALUES ($1,$2,$3,$4)",
+            "INSERT INTO supertag_v2_run_events (run_id,sequence,text,kind) VALUES ($1,$2,$3,$4)",
         )
         .bind(&eligible[4])
         .bind(sequence)
@@ -490,7 +487,7 @@ async fn history_contract(store: &Store, url: &str, host: &supertag_control_plan
         } else {
             format!("Prior intent {index}")
         };
-        let task = store
+        let run = store
             .send_message(
                 principal,
                 &SendMessageRequest {
@@ -502,7 +499,7 @@ async fn history_contract(store: &Store, url: &str, host: &supertag_control_plan
             )
             .await
             .unwrap()
-            .task
+            .run
             .unwrap();
         let result = if index == 6 {
             "😀".repeat(2_100)
@@ -511,39 +508,39 @@ async fn history_contract(store: &Store, url: &str, host: &supertag_control_plan
         };
         // Seed terminal evidence independently of the execution path under test.
         let state = match index {
-            3 => TaskState::Failed,
-            4 => TaskState::Cancelled,
-            _ => TaskState::Succeeded,
+            3 => RunState::Failed,
+            4 => RunState::Cancelled,
+            _ => RunState::Succeeded,
         };
-        sqlx::query("UPDATE supertag_v2_tasks SET state=$1,result=$2 WHERE task_id=$3")
+        sqlx::query("UPDATE supertag_v2_runs SET state=$1,result=$2 WHERE run_id=$3")
             .bind(state as i64)
             .bind(&result)
-            .bind(&task.task_id)
+            .bind(&run.run_id)
             .execute(&mut connection)
             .await
             .unwrap();
         if index <= 6 {
-            eligible.push(task.task_id.clone());
+            eligible.push(run.run_id.clone());
         }
         if index == 9 {
-            sqlx::query("UPDATE supertag_v2_tasks SET result=NULL WHERE task_id=$1")
-                .bind(&task.task_id)
+            sqlx::query("UPDATE supertag_v2_runs SET result=NULL WHERE run_id=$1")
+                .bind(&run.run_id)
                 .execute(&mut connection)
                 .await
                 .unwrap();
         }
         if index == 10 {
-            // An orphaned private Task has no audience and cannot contribute history.
+            // An orphaned private Run has no audience and cannot contribute history.
             sqlx::query(
                 "DELETE FROM supertag_v2_message_operations WHERE message_id IN
-                     (SELECT message_id FROM supertag_v2_messages WHERE task_id=$1)",
+                     (SELECT message_id FROM supertag_v2_messages WHERE run_id=$1)",
             )
-            .bind(&task.task_id)
+            .bind(&run.run_id)
             .execute(&mut connection)
             .await
             .unwrap();
-            sqlx::query("DELETE FROM supertag_v2_messages WHERE task_id=$1")
-                .bind(&task.task_id)
+            sqlx::query("DELETE FROM supertag_v2_messages WHERE run_id=$1")
+                .bind(&run.run_id)
                 .execute(&mut connection)
                 .await
                 .unwrap();
@@ -561,16 +558,16 @@ async fn history_contract(store: &Store, url: &str, host: &supertag_control_plan
         )
         .await
         .unwrap()
-        .task
+        .run
         .unwrap();
     let claim = store
-        .claim_task_for_host(host, "history-current", &[], HarnessKind::Opencode)
+        .claim_run_for_host(host, "history-current", &[], HarnessKind::Opencode)
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(claim.task.as_ref().unwrap().task_id, current.task_id);
+    assert_eq!(claim.run.as_ref().unwrap().run_id, current.run_id);
     let attempt = InspectAttemptRequest {
-        task_id: current.task_id.clone(),
+        run_id: current.run_id.clone(),
         attempt_id: claim.attempt_id,
         lease_token: claim.lease_token,
     };
@@ -582,10 +579,10 @@ async fn history_contract(store: &Store, url: &str, host: &supertag_control_plan
         "claimed is not running"
     );
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -601,7 +598,7 @@ async fn history_contract(store: &Store, url: &str, host: &supertag_control_plan
         history
             .entries
             .iter()
-            .map(|entry| entry.task_id.clone())
+            .map(|entry| entry.run_id.clone())
             .collect::<Vec<_>>(),
         expected
     );
@@ -677,11 +674,11 @@ async fn history_contract(store: &Store, url: &str, host: &supertag_control_plan
         )
         .await
         .unwrap()
-        .task
+        .run
         .unwrap();
-    sqlx::query("UPDATE supertag_v2_tasks SET state=$1,result='Later result' WHERE task_id=$2")
-        .bind(TaskState::Succeeded as i64)
-        .bind(later.task_id)
+    sqlx::query("UPDATE supertag_v2_runs SET state=$1,result='Later result' WHERE run_id=$2")
+        .bind(RunState::Succeeded as i64)
+        .bind(later.run_id)
         .execute(&mut connection)
         .await
         .unwrap();
@@ -692,7 +689,7 @@ async fn history_contract(store: &Store, url: &str, host: &supertag_control_plan
             .unwrap(),
         history
     );
-    sqlx::query("UPDATE supertag_v2_tasks SET cleanup_pending=1 WHERE task_id=$1")
+    sqlx::query("UPDATE supertag_v2_runs SET cleanup_pending=1 WHERE run_id=$1")
         .bind(&eligible[11])
         .execute(&mut connection)
         .await
@@ -705,12 +702,12 @@ async fn history_contract(store: &Store, url: &str, host: &supertag_control_plan
         filtered
             .entries
             .iter()
-            .map(|entry| entry.task_id.clone())
+            .map(|entry| entry.run_id.clone())
             .collect::<Vec<_>>(),
         eligible[1..11]
     );
-    sqlx::query("UPDATE supertag_v2_tasks SET state=$1,cleanup_pending=0 WHERE task_id=$2")
-        .bind(TaskState::Queued as i64)
+    sqlx::query("UPDATE supertag_v2_runs SET state=$1,cleanup_pending=0 WHERE run_id=$2")
+        .bind(RunState::Queued as i64)
         .bind(&eligible[11])
         .execute(&mut connection)
         .await
@@ -722,18 +719,18 @@ async fn history_contract(store: &Store, url: &str, host: &supertag_control_plan
             .unwrap(),
         filtered
     );
-    sqlx::query("UPDATE supertag_v2_tasks SET state=$1 WHERE task_id=$2")
-        .bind(TaskState::Succeeded as i64)
+    sqlx::query("UPDATE supertag_v2_runs SET state=$1 WHERE run_id=$2")
+        .bind(RunState::Succeeded as i64)
         .bind(&eligible[11])
         .execute(&mut connection)
         .await
         .unwrap();
     connection.close().await.unwrap();
     store
-        .finish_task(
+        .finish_run(
             host,
-            &FinishTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &FinishRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
                 result: "Current done".into(),

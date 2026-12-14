@@ -50,14 +50,14 @@ const reply = (i: number) =>
   "```ts\nfunction view(model: Model): string {\n  return render(model);\n}\n```\n\n" +
   `That is all for step ${i}.\n\nmarker-${i}`;
 const seeded = (await state.messages(id, { tagId: TAG })).messages.some((message) =>
-  message.task.result?.includes(`marker-${TURNS - 1}`),
+  message.run.result?.includes(`marker-${TURNS - 1}`),
 );
 async function turn(text: string) {
   const sent = await state.send(id, TAG, text, crypto.randomUUID().replaceAll("-", ""));
   for (;;) {
     const page = await state.messages(id, { tagId: TAG });
-    const done = page.messages.find((message) => message.task.taskId === sent.task.taskId);
-    if (done && ["succeeded", "failed"].includes(done.task.state)) return;
+    const done = page.messages.find((message) => message.run.runId === sent.run.runId);
+    if (done && ["succeeded", "failed"].includes(done.run.state)) return;
     await Bun.sleep(20);
   }
 }

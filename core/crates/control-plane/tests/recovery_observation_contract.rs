@@ -39,12 +39,12 @@ fn report(sequence: u64) -> ReportHostRequest {
     }
 }
 
-/// Submit, claim and start one Task; returns its Task ID, Attempt ID and lease token.
+/// Submit, claim and start one Run; returns its Run ID, Attempt ID and lease token.
 async fn started(store: &Store, host: &HostAuthority, name: &str) -> (String, String, String) {
-    let task = store
-        .submit_task(
+    let run = store
+        .submit_run(
             OPERATOR,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 tag_id: "fixture".into(),
                 session_id: format!("session-{name}"),
                 operation_id: format!("submit-{name}"),
@@ -55,23 +55,23 @@ async fn started(store: &Store, host: &HostAuthority, name: &str) -> (String, St
         .await
         .unwrap();
     let claim = store
-        .claim_task(host, &format!("claim-{name}"))
+        .claim_run(host, &format!("claim-{name}"))
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(claim.task.as_ref().unwrap().task_id, task.task_id);
+    assert_eq!(claim.run.as_ref().unwrap().run_id, run.run_id);
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: task.task_id.clone(),
+            &StartRunRequest {
+                run_id: run.run_id.clone(),
                 attempt_id: claim.attempt_id.clone(),
                 lease_token: claim.lease_token.clone(),
             },
         )
         .await
         .unwrap();
-    (task.task_id, claim.attempt_id, claim.lease_token)
+    (run.run_id, claim.attempt_id, claim.lease_token)
 }
 
 async fn contract(url: String) {
@@ -81,15 +81,15 @@ async fn contract(url: String) {
     store.put_tag("fixture", "Fixture", vec![]).await.unwrap();
     store.report_host(&host, &report(1)).await.unwrap();
 
-    let (expired_task, expired_attempt, _) = started(&store, &host, "expired").await;
-    let (cancelled_task, cancelled_attempt, _) = started(&store, &host, "cancelled").await;
-    store.cancel_task(&cancelled_task).await.unwrap();
-    // A next Task in each Session waits behind the running and the uncleaned Attempt.
+    let (expired_run, expired_attempt, _) = started(&store, &host, "expired").await;
+    let (cancelled_run, cancelled_attempt, _) = started(&store, &host, "cancelled").await;
+    store.cancel_run(&cancelled_run).await.unwrap();
+    // A next Run in each Session waits behind the running and the uncleaned Attempt.
     for name in ["expired", "cancelled"] {
         store
-            .submit_task(
+            .submit_run(
                 OPERATOR,
-                &SubmitTaskRequest {
+                &SubmitRunRequest {
                     tag_id: "fixture".into(),
                     session_id: format!("session-{name}"),
                     operation_id: format!("next-{name}"),
@@ -116,7 +116,7 @@ async fn contract(url: String) {
     assert_eq!(recovery.blocked_sessions, 2);
     assert_eq!(recovery.unknown_live_inputs, 0);
     let scheduling = metrics.scheduling.unwrap();
-    assert_eq!(scheduling.placed_tasks, 2);
+    assert_eq!(scheduling.placed_runs, 2);
     assert_eq!(scheduling.started_attempts, 2);
     assert_eq!(scheduling.queued, 2);
     assert!(scheduling.oldest_queued_at_ms.is_some());
@@ -137,7 +137,7 @@ async fn contract(url: String) {
         .iter()
         .map(|attempt| {
             (
-                attempt.task_id.clone(),
+                attempt.run_id.clone(),
                 attempt.attempt_id.clone(),
                 attempt.cancelled,
                 attempt.cleanup_observed,
@@ -146,14 +146,14 @@ async fn contract(url: String) {
         })
         .collect();
     assert!(listed.contains(&(
-        expired_task.clone(),
+        expired_run.clone(),
         expired_attempt.clone(),
         false,
         false,
         HarnessKind::Unspecified
     )));
     assert!(listed.contains(&(
-        cancelled_task.clone(),
+        cancelled_run.clone(),
         cancelled_attempt.clone(),
         true,
         false,
@@ -180,8 +180,8 @@ async fn contract(url: String) {
 
     // The decisions the listed commands record free each slot and are counted.
     let resolve =
-        |task: &str, attempt: &str, decision: AttemptDecision, id: &str| ResolveAttemptRequest {
-            task_id: task.into(),
+        |run: &str, attempt: &str, decision: AttemptDecision, id: &str| ResolveAttemptRequest {
+            run_id: run.into(),
             attempt_id: attempt.into(),
             decision: decision as i32,
             evidence: "The process list shows nothing left.".into(),
@@ -193,7 +193,7 @@ async fn contract(url: String) {
             .resolve_attempt(
                 OPERATOR,
                 &resolve(
-                    &cancelled_task,
+                    &cancelled_run,
                     &cancelled_attempt,
                     AttemptDecision::Retry,
                     "retry-cancelled"
@@ -201,13 +201,13 @@ async fn contract(url: String) {
             )
             .await
             .is_err(),
-        "a cancelled Task is never retried by recovery"
+        "a cancelled Run is never retried by recovery"
     );
     store
         .resolve_attempt(
             OPERATOR,
             &resolve(
-                &cancelled_task,
+                &cancelled_run,
                 &cancelled_attempt,
                 AttemptDecision::Failed,
                 "fail-cancelled",
@@ -219,7 +219,7 @@ async fn contract(url: String) {
         .resolve_attempt(
             OPERATOR,
             &resolve(
-                &expired_task,
+                &expired_run,
                 &expired_attempt,
                 AttemptDecision::Retry,
                 "retry-expired",
@@ -243,7 +243,7 @@ async fn contract(url: String) {
             unknown_live_inputs: 0,
         }
     );
-    // The retried Task waits again, with its original acceptance time.
+    // The retried Run waits again, with its original acceptance time.
     let scheduling = metrics.scheduling.unwrap();
     assert_eq!(scheduling.queued, 3);
     assert!(scheduling.oldest_queued_at_ms.is_some());
@@ -293,9 +293,9 @@ async fn milestones(url: String) {
     let host = support::register_host(&store, "laptop").await;
     store.put_tag("fixture", "Fixture", vec![]).await.unwrap();
     store.report_host(&host, &report(1)).await.unwrap();
-    let (task_id, attempt_id, lease_token) = started(&store, &host, "timed").await;
+    let (run_id, attempt_id, lease_token) = started(&store, &host, "timed").await;
     let attempt = InspectAttemptRequest {
-        task_id: task_id.clone(),
+        run_id: run_id.clone(),
         attempt_id: attempt_id.clone(),
         lease_token: lease_token.clone(),
     };
@@ -353,7 +353,7 @@ async fn milestones(url: String) {
                 &supertag_control_plane::AttemptAccess::new(
                     &host,
                     &supertag_protocol::v2::InspectAttemptRequest {
-                        task_id: task_id.clone(),
+                        run_id: run_id.clone(),
                         attempt_id: attempt_id.clone(),
                         lease_token: lease_token.clone(),
                     },
@@ -361,7 +361,7 @@ async fn milestones(url: String) {
                 &AppendEventRequest {
                     sequence,
                     text: format!("event {sequence}"),
-                    kind: TaskEventKind::Activity as i32,
+                    kind: RunEventKind::Activity as i32,
                 },
             )
             .await
@@ -378,10 +378,10 @@ async fn milestones(url: String) {
         .unwrap();
     clock.store(NOW + 5_000, Ordering::SeqCst);
     store
-        .finish_task(
+        .finish_run(
             &host,
-            &FinishTaskRequest {
-                task_id: task_id.clone(),
+            &FinishRunRequest {
+                run_id: run_id.clone(),
                 attempt_id: attempt_id.clone(),
                 lease_token: lease_token.clone(),
                 result: "Done".into(),

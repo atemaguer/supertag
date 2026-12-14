@@ -1,4 +1,4 @@
-//! Presence runs independently of a Task's execution lease and native process: the Worklet
+//! Presence runs independently of a Run's execution lease and native process: the Worklet
 //! reports its pool, which its harnesses share, under the host's one registration.
 
 use std::{sync::Arc, time::Duration};
@@ -24,7 +24,7 @@ pub enum State {
 }
 
 /// This machine and user's identifier, read once. Empty when it can't be read or created, so
-/// clients simply can't read this host's Task files from its disk.
+/// clients simply can't read this host's Run files from its disk.
 pub(crate) fn machine_id() -> String {
     static ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     ID.get_or_init(|| supertag_local_state::machine_id().unwrap_or_default())
@@ -60,7 +60,7 @@ pub(crate) struct SlotState {
 }
 
 struct Pool {
-    /// The pool's size: how many Task Attempts the host runs at once across its harnesses.
+    /// The pool's size: how many Attempts the host runs at once across its harnesses.
     total: u32,
     /// Each harness's own limit within the pool, by its index in the host's harnesses.
     limits: Vec<Option<u32>>,

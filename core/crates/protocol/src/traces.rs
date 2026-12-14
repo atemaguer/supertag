@@ -1,4 +1,4 @@
-//! What every part of the trace store shares: the names of a Task Attempt's trace objects, where
+//! What every part of the trace store shares: the names of an Attempt's trace objects, where
 //! a Volume or a Worker Host keeps them, and the organization's choice of store.
 //!
 //! A harness adapter leaves its harness's own session records as JSONL files under `raw/` of the

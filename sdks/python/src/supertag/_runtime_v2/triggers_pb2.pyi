@@ -107,13 +107,13 @@ class ListTriggerDeliveriesResponse(_message.Message):
     def __init__(self, deliveries: _Optional[_Iterable[_Union[TriggerDelivery, _Mapping]]] = ...) -> None: ...
 
 class TriggerDelivery(_message.Message):
-    __slots__ = ("delivery_id", "trigger_id", "outcome", "received_at_ms", "dedupe_id", "task_id", "body_bytes", "reason")
+    __slots__ = ("delivery_id", "trigger_id", "outcome", "received_at_ms", "dedupe_id", "run_id", "body_bytes", "reason")
     DELIVERY_ID_FIELD_NUMBER: _ClassVar[int]
     TRIGGER_ID_FIELD_NUMBER: _ClassVar[int]
     OUTCOME_FIELD_NUMBER: _ClassVar[int]
     RECEIVED_AT_MS_FIELD_NUMBER: _ClassVar[int]
     DEDUPE_ID_FIELD_NUMBER: _ClassVar[int]
-    TASK_ID_FIELD_NUMBER: _ClassVar[int]
+    RUN_ID_FIELD_NUMBER: _ClassVar[int]
     BODY_BYTES_FIELD_NUMBER: _ClassVar[int]
     REASON_FIELD_NUMBER: _ClassVar[int]
     delivery_id: str
@@ -121,10 +121,10 @@ class TriggerDelivery(_message.Message):
     outcome: TriggerDeliveryOutcome
     received_at_ms: int
     dedupe_id: str
-    task_id: str
+    run_id: str
     body_bytes: int
     reason: str
-    def __init__(self, delivery_id: _Optional[str] = ..., trigger_id: _Optional[str] = ..., outcome: _Optional[_Union[TriggerDeliveryOutcome, str]] = ..., received_at_ms: _Optional[int] = ..., dedupe_id: _Optional[str] = ..., task_id: _Optional[str] = ..., body_bytes: _Optional[int] = ..., reason: _Optional[str] = ...) -> None: ...
+    def __init__(self, delivery_id: _Optional[str] = ..., trigger_id: _Optional[str] = ..., outcome: _Optional[_Union[TriggerDeliveryOutcome, str]] = ..., received_at_ms: _Optional[int] = ..., dedupe_id: _Optional[str] = ..., run_id: _Optional[str] = ..., body_bytes: _Optional[int] = ..., reason: _Optional[str] = ...) -> None: ...
 
 class DeliverTriggerEventRequest(_message.Message):
     __slots__ = ("trigger_id", "body", "signature_valid")

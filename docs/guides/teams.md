@@ -2,7 +2,7 @@
 
 A **Tag** is a persistent, proactive, multiplayer AI actor with its own identity, responsibilities, permissions, and work history. A **Team** is
 a group of member Tags and people, which may have a lead and sit under another Team. A **Project**
-is an outcome owned by a Tag, worked on in **Sessions**: threads of **Tasks**, one Task per turn.
+is an outcome owned by a Tag, worked on in **Sessions**: threads of **Runs**, one Run per turn.
 The **Control Plane** is the SuperTag service that stores and runs this work. See the
 [glossary](../reference/glossary.md) for other terms.
 
@@ -142,10 +142,10 @@ A halt reaches down the tree. It stops the Team's member Tags and the member Tag
 under it, so `supertag team halt engineering` stops `service-identity` too. While a Team is
 halted:
 
-- Those Tags start no Task Attempt (one run of a Task). Their queued Tasks wait, and
-  `supertag placement explain TASK_ID` names the halted Team.
-- Each running Task Attempt of those Tags is cancelled, and its Worker Host stops it. Once the
-  host confirms it stopped, the Task is queued again, so it runs after you resume.
+- Those Tags start no Attempt (one run of a Run). Their queued Runs wait, and
+  `supertag placement explain RUN_ID` names the halted Team.
+- Each running Attempt of those Tags is cancelled, and its Worker Host stops it. Once the
+  host confirms it stopped, the Run is queued again, so it runs after you resume.
 - Those Tags' open Projects are paused.
 
 `supertag get team engineering` shows `halted_at_ms` while the Team is halted. A Team under it
@@ -172,7 +172,7 @@ those, is halted. You may halt a Team under a halted Team and resume the two in 
 its Tags and their Projects wait until both are resumed.
 
 The rule follows the tree as it is now. A Tag you add to a Team under a halted Team, or a Team
-you move under one, starts no Task Attempt from then on; a Task Attempt already running finishes,
+you move under one, starts no Attempt from then on; an Attempt already running finishes,
 and its Projects stay open. A Tag that leaves, or a Team that moves out, starts work again at
 once. A Project the halt paused stays paused until you resume the halted Team, or resume the
 Project yourself with `supertag project resume PROJECT_ID`.
@@ -192,7 +192,7 @@ Team with Teams under it cannot be deleted until they move or go, as any Team wi
 ## Change how often Tags wake each other
 
 Wake limits stop the Team's Tags from waking each other in a loop. The defaults are 3 wakes
-between two Tags for one originating Task, 20 wakes of one Tag by other Tags per hour, and 60
+between two Tags for one originating Run, 20 wakes of one Tag by other Tags per hour, and 60
 wakes by one Project's Tags per hour. Over a limit nothing is dropped: messages are delivered
 late, and you get one Inbox item. See
 [Wake limits](tag-messaging.md#wake-limits).
@@ -208,7 +208,7 @@ metadata:
 spec:
   members: [lead, identity, migration, verification, rollout]
   wakeLimits:
-    mutualPerTask: 6
+    mutualPerRun: 6
     perTagPerHour: 40
 ```
 
@@ -238,7 +238,7 @@ addressed to Tags reaches their inboxes. See [Share a Team's Workstream](workstr
 - **An update fails with a revision conflict.** Read the Team again and retry with its current
   revision.
 - **A teammate's work waits.** The teammate takes it in a turn of its own. It must be active and
-  runnable by a Worker Host; `supertag placement explain TASK_ID` says why its Task waits.
+  runnable by a Worker Host; `supertag placement explain RUN_ID` says why its Run waits.
 - **A Tag cannot message another Tag.** They share no Team and there is no grant; see
   [Send messages between Tags](tag-messaging.md). A Team above or below gives no route.
 - **A post fails because the Tag is in several Teams.** Name its home Team with

@@ -11,16 +11,16 @@
 //! accepts the message.
 use sqlx::{Acquire, Any, Row, Transaction};
 use supertag_protocol::v2::{
-    ProjectActionRequest, ProjectStatus, ReplyDeliveryAudit, ReplyState, ReviewProjectRequest,
-    SurfaceAccount, Task, TaskState,
+    ProjectActionRequest, ProjectStatus, ReplyDeliveryAudit, ReplyState, ReviewProjectRequest, Run,
+    RunState, SurfaceAccount,
 };
 use uuid::Uuid;
 
 use crate::{
     StoreError, projects,
-    store::{Result, insert_task, insert_task_with_surface, next_order, task_in},
+    store::{Result, insert_run, insert_run_with_surface, next_order, run_in},
     surface_policy::{
-        AdmissionSurface, VerifiedConnectorOrigin, admit_connector_task_in, connector_surface_in,
+        AdmissionSurface, VerifiedConnectorOrigin, admit_connector_run_in, connector_surface_in,
     },
 };
 
@@ -177,9 +177,9 @@ pub(crate) enum Handled {
     /// Not a Project message: ordinary thread handling applies.
     Ordinary,
     /// Admitted work, or `None` when the surface admits no new work.
-    Work(Option<Task>),
+    Work(Option<Run>),
     /// A settled Control Plane answer. Its reply posts in the thread.
-    Status(Task),
+    Status(Run),
     /// The thread's Project refused the message. The caller answers it once in the thread.
     Refused(String),
 }
@@ -195,7 +195,7 @@ struct Home {
 }
 
 /// The Project a thread directs (TS `findProjectByHomeSession`): the Project the thread
-/// started, else the newest open Project whose operator-chosen notification Task is in it.
+/// started, else the newest open Project whose operator-chosen notification Run is in it.
 async fn home_in(
     tx: &mut Transaction<'_, Any>,
     account: &str,
@@ -206,7 +206,7 @@ async fn home_in(
         .bind(account).bind(conversation).bind(thread).fetch_optional(&mut **tx).await?;
     let (started, row) = match started {
         Some(row) => (true, Some(row)),
-        None => (false, sqlx::query("SELECT o.project_id, t.tag_id, o.owner_tag_id, o.session_id FROM supertag_v2_projects o JOIN supertag_v2_inbound_events e ON e.task_id=o.notification_task_id JOIN supertag_v2_tasks t ON t.task_id=e.task_id WHERE e.account_id=$1 AND e.conversation_id=$2 AND e.thread_id=$3 AND o.status NOT IN ($4,$5) ORDER BY o.updated_at_ms DESC, o.project_id DESC LIMIT 1")
+        None => (false, sqlx::query("SELECT o.project_id, t.tag_id, o.owner_tag_id, o.session_id FROM supertag_v2_projects o JOIN supertag_v2_inbound_events e ON e.run_id=o.notification_run_id JOIN supertag_v2_runs t ON t.run_id=e.run_id WHERE e.account_id=$1 AND e.conversation_id=$2 AND e.thread_id=$3 AND o.status NOT IN ($4,$5) ORDER BY o.updated_at_ms DESC, o.project_id DESC LIMIT 1")
             .bind(account).bind(conversation).bind(thread)
             .bind(ProjectStatus::Completed as i64).bind(ProjectStatus::Cancelled as i64)
             .fetch_optional(&mut **tx).await?),
@@ -288,7 +288,7 @@ pub(crate) async fn handle_in(
         None => {
             // Any other message in the home thread is the Project's next turn.
             let mut savepoint = tx.begin().await?;
-            match admit_connector_task_in(
+            match admit_connector_run_in(
                 &mut savepoint,
                 order,
                 origin,
@@ -299,12 +299,12 @@ pub(crate) async fn handle_in(
             )
             .await
             {
-                Ok(task) => {
+                Ok(run) => {
                     savepoint.commit().await?;
-                    if task.is_some() {
+                    if run.is_some() {
                         audit_in(tx, &message, "message", id, None, now_ms).await?;
                     }
-                    return Ok(Handled::Work(task));
+                    return Ok(Handled::Work(run));
                 }
                 Err(StoreError::FailedPrecondition(reason)) => {
                     savepoint.rollback().await?;
@@ -364,7 +364,7 @@ async fn create_in(
         "The Project just started.\n\n{outcome}\n\nA person started this Project from a surface thread. Your replies post in that thread, and their later messages there reach you as new turns.\n\nWhen the outcome is met, call report_project with ready_for_review or completed and a summary of the result."
     );
     // Admission checks already ran above; the new Project has no limits yet.
-    let mut task = Box::pin(insert_task_with_surface(
+    let mut run = Box::pin(insert_run_with_surface(
         tx,
         order,
         tag,
@@ -373,13 +373,13 @@ async fn create_in(
         surface.as_ref(),
     ))
     .await?;
-    crate::artifact_context::resolve_in(tx, &mut task, now_ms).await?;
-    projects::project_link_task_in(tx, &task).await?;
-    projects::set_starting_task_in(tx, &project_id, &task.task_id).await?;
+    crate::artifact_context::resolve_in(tx, &mut run, now_ms).await?;
+    projects::project_link_run_in(tx, &run).await?;
+    projects::set_starting_run_in(tx, &project_id, &run.run_id).await?;
     // The person's `/goal` message is the new Project Session's first input.
     crate::surface_policy::surface_input_in(
         tx,
-        &task,
+        &run,
         &message.origin,
         message.event_id,
         false,
@@ -404,7 +404,7 @@ async fn create_in(
         now_ms,
     ))
     .await?;
-    Ok(Handled::Work(Some(task)))
+    Ok(Handled::Work(Some(run)))
 }
 
 /// Anyone who may start Projects from this thread may steer its Project.
@@ -470,7 +470,7 @@ async fn directive_in(
     let changed = after.revision != before.revision;
     Ok(match action {
         "pause" if changed => format!(
-            "Paused. Project {id} starts no new work; running Task Attempts finish. Resume with @SuperTag resume."
+            "Paused. Project {id} starts no new work; running Attempts finish. Resume with @SuperTag resume."
         ),
         "pause" => format!("Project {id} is already paused. Resume with @SuperTag resume."),
         "resume" if changed => format!(
@@ -484,10 +484,10 @@ async fn directive_in(
     })
 }
 
-/// The Control Plane answered this message itself. Record it as a settled Task
+/// The Control Plane answered this message itself. Record it as a settled Run
 /// in its own Session so the message is deduplicated like any other and its
 /// answer reaches the thread through the durable reply outbox. The message is
-/// that Task's input, bound to it at once.
+/// that Run's input, bound to it at once.
 async fn message_status_in(
     tx: &mut Transaction<'_, Any>,
     order: i64,
@@ -495,21 +495,21 @@ async fn message_status_in(
     tag_id: &str,
     answer: &str,
     now_ms: i64,
-) -> Result<Task> {
-    let task = status_task_in(tx, order, tag_id, message.prompt).await?;
+) -> Result<Run> {
+    let run = status_run_in(tx, order, tag_id, message.prompt).await?;
     crate::surface_policy::surface_input_in(
         tx,
-        &task,
+        &run,
         &message.origin,
         message.event_id,
         true,
         now_ms,
     )
     .await?;
-    settle_in(tx, &task.task_id, answer, now_ms).await
+    settle_in(tx, &run.run_id, answer, now_ms).await
 }
 
-/// A Control Plane report posted in a thread, recorded as a settled Task in its own Session. It
+/// A Control Plane report posted in a thread, recorded as a settled Run in its own Session. It
 /// answers no message, so it is no Session's input.
 async fn status_in(
     tx: &mut Transaction<'_, Any>,
@@ -518,57 +518,57 @@ async fn status_in(
     prompt: &str,
     answer: &str,
     now_ms: i64,
-) -> Result<Task> {
-    let task = status_task_in(tx, order, tag_id, prompt).await?;
-    settle_in(tx, &task.task_id, answer, now_ms).await
+) -> Result<Run> {
+    let run = status_run_in(tx, order, tag_id, prompt).await?;
+    settle_in(tx, &run.run_id, answer, now_ms).await
 }
 
-async fn status_task_in(
+async fn status_run_in(
     tx: &mut Transaction<'_, Any>,
     order: i64,
     tag_id: &str,
     prompt: &str,
-) -> Result<Task> {
+) -> Result<Run> {
     let session = format!("surface-status:{}", Uuid::new_v4());
-    Box::pin(insert_task(tx, order, tag_id, &session, prompt)).await
+    Box::pin(insert_run(tx, order, tag_id, &session, prompt)).await
 }
 
-/// Settles a just-accepted Task with the Control Plane's own answer: it never runs.
+/// Settles a just-accepted Run with the Control Plane's own answer: it never runs.
 pub(crate) async fn settle_in(
     tx: &mut Transaction<'_, Any>,
-    task_id: &str,
+    run_id: &str,
     answer: &str,
     now_ms: i64,
-) -> Result<Task> {
-    sqlx::query("UPDATE supertag_v2_tasks SET state=$1, result=$2, allowed_actions='[]', completed_at_ms=$3, cleanup_pending=0, cleanup_observed=1 WHERE task_id=$4")
-        .bind(TaskState::Succeeded as i64).bind(answer).bind(now_ms).bind(task_id).execute(&mut **tx).await?;
-    task_in(tx, task_id).await
+) -> Result<Run> {
+    sqlx::query("UPDATE supertag_v2_runs SET state=$1, result=$2, allowed_actions='[]', completed_at_ms=$3, cleanup_pending=0, cleanup_observed=1 WHERE run_id=$4")
+        .bind(RunState::Succeeded as i64).bind(answer).bind(now_ms).bind(run_id).execute(&mut **tx).await?;
+    run_in(tx, run_id).await
 }
 
 /// Where a Project's notices post: a surface thread that still verifies.
 pub(crate) struct NoticeHome {
-    /// `task:ID` for a chosen surface Task, `thread` for the start thread.
+    /// `run:ID` for a chosen surface Run, `thread` for the start thread.
     pub(crate) id: String,
     account_id: String,
     conversation_id: String,
     thread_id: Option<String>,
 }
 
-/// TS `projectHome`: the surface Task an operator chose for the Project, then the thread
+/// TS `projectHome`: the surface Run an operator chose for the Project, then the thread
 /// that started it; the first whose Tag is active and whose Surface Account is still enabled.
 pub(crate) async fn notice_home_in(
     tx: &mut Transaction<'_, Any>,
     project_id: &str,
 ) -> Result<Option<NoticeHome>> {
     let chosen: Option<String> = sqlx::query_scalar(
-        "SELECT notification_task_id FROM supertag_v2_projects WHERE project_id=$1",
+        "SELECT notification_run_id FROM supertag_v2_projects WHERE project_id=$1",
     )
     .bind(project_id)
     .fetch_optional(&mut **tx)
     .await?
     .flatten();
-    if let Some(task) = chosen
-        && let Some(home) = task_home_in(tx, &task).await?
+    if let Some(run) = chosen
+        && let Some(home) = run_home_in(tx, &run).await?
     {
         return Ok(Some(home));
     }
@@ -588,21 +588,21 @@ pub(crate) async fn notice_home_in(
     Ok(None)
 }
 
-/// Event ID prefixes of system Tasks that copy a person's thread route to post a notice there.
+/// Event ID prefixes of system Runs that copy a person's thread route to post a notice there.
 pub(crate) const SYSTEM_ROUTE_EVENTS: [&str; 3] = [
     "approval-budget-stop:",
     "work-session-approval-stop:",
     "work-session-report:",
 ];
 
-/// The thread of a surface Task a person's message started, while it verifies (TS
-/// `getVerifiedSurfaceTask`).
-pub(crate) async fn task_home_in(
+/// The thread of a surface Run a person's message started, while it verifies (TS
+/// `getVerifiedSurfaceRun`).
+pub(crate) async fn run_home_in(
     tx: &mut Transaction<'_, Any>,
-    task_id: &str,
+    run_id: &str,
 ) -> Result<Option<NoticeHome>> {
-    let Some(row) = sqlx::query("SELECT e.event_id, e.account_id, e.conversation_id, e.thread_id, t.tag_id FROM supertag_v2_inbound_events e JOIN supertag_v2_tasks t ON t.task_id=e.task_id WHERE e.task_id=$1")
-        .bind(task_id).fetch_optional(&mut **tx).await? else {
+    let Some(row) = sqlx::query("SELECT e.event_id, e.account_id, e.conversation_id, e.thread_id, t.tag_id FROM supertag_v2_inbound_events e JOIN supertag_v2_runs t ON t.run_id=e.run_id WHERE e.run_id=$1")
+        .bind(run_id).fetch_optional(&mut **tx).await? else {
         return Ok(None);
     };
     // A person's message started it (TS `notificationSource`, `actor.kind === "user"`), not a
@@ -619,7 +619,7 @@ pub(crate) async fn task_home_in(
         return Ok(None);
     }
     Ok(Some(NoticeHome {
-        id: format!("task:{task_id}"),
+        id: format!("run:{run_id}"),
         account_id,
         conversation_id: row.try_get("conversation_id")?,
         thread_id: row.try_get("thread_id")?,
@@ -668,7 +668,7 @@ pub(crate) async fn home_report_in(
     };
     let notice_key = format!("report:{key}@{}", home.id);
     let prior: Option<String> = sqlx::query_scalar(
-        "SELECT task_id FROM supertag_v2_project_notices WHERE project_id=$1 AND notice_key=$2",
+        "SELECT run_id FROM supertag_v2_project_notices WHERE project_id=$1 AND notice_key=$2",
     )
     .bind(project_id)
     .bind(&notice_key)
@@ -679,7 +679,7 @@ pub(crate) async fn home_report_in(
     }
     let mut savepoint = tx.begin().await?;
     let order = next_order(&mut savepoint).await?;
-    let task = match Box::pin(status_in(
+    let run = match Box::pin(status_in(
         &mut savepoint,
         order,
         tag_id,
@@ -689,7 +689,7 @@ pub(crate) async fn home_report_in(
     ))
     .await
     {
-        Ok(task) => task,
+        Ok(run) => run,
         Err(
             StoreError::FailedPrecondition(_)
             | StoreError::InvalidArgument(_)
@@ -701,10 +701,10 @@ pub(crate) async fn home_report_in(
         }
         Err(error) => return Err(error),
     };
-    sqlx::query("INSERT INTO supertag_v2_project_notices (project_id,notice_key,task_id,home,limit_key) VALUES ($1,$2,$3,$4,$5)")
-        .bind(project_id).bind(&notice_key).bind(&task.task_id).bind(&home.id).bind(limit_key).execute(&mut *savepoint).await?;
-    sqlx::query("INSERT INTO supertag_v2_replies (reply_id, task_id, account_id, conversation_id, thread_id, text, state, ready_order) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)")
-        .bind(Uuid::new_v4().to_string()).bind(&task.task_id)
+    sqlx::query("INSERT INTO supertag_v2_project_notices (project_id,notice_key,run_id,home,limit_key) VALUES ($1,$2,$3,$4,$5)")
+        .bind(project_id).bind(&notice_key).bind(&run.run_id).bind(&home.id).bind(limit_key).execute(&mut *savepoint).await?;
+    sqlx::query("INSERT INTO supertag_v2_replies (reply_id, run_id, account_id, conversation_id, thread_id, text, state, ready_order) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)")
+        .bind(Uuid::new_v4().to_string()).bind(&run.run_id)
         .bind(&home.account_id).bind(&home.conversation_id)
         .bind(&home.thread_id).bind(text)
         .bind(ReplyState::Pending as i64).bind(order).execute(&mut *savepoint).await?;
@@ -722,7 +722,7 @@ pub(crate) async fn withdraw_stale_notice_in(
     reply_id: &str,
     now_ms: i64,
 ) -> Result<bool> {
-    let Some(notice) = sqlx::query("SELECT n.project_id, n.home, n.limit_key FROM supertag_v2_replies r JOIN supertag_v2_project_notices n ON n.task_id=r.task_id WHERE r.reply_id=$1 AND n.limit_key IS NOT NULL")
+    let Some(notice) = sqlx::query("SELECT n.project_id, n.home, n.limit_key FROM supertag_v2_replies r JOIN supertag_v2_project_notices n ON n.run_id=r.run_id WHERE r.reply_id=$1 AND n.limit_key IS NOT NULL")
         .bind(reply_id).fetch_optional(&mut **tx).await? else {
         return Ok(false);
     };
@@ -755,10 +755,10 @@ pub(crate) async fn withdraw_stale_notice_in(
     Ok(true)
 }
 
-/// Queue the status answer once the thread route of its Task is recorded.
-pub(crate) async fn reply_in(tx: &mut Transaction<'_, Any>, task: &Task) -> Result<()> {
+/// Queue the status answer once the thread route of its Run is recorded.
+pub(crate) async fn reply_in(tx: &mut Transaction<'_, Any>, run: &Run) -> Result<()> {
     let order = next_order(tx).await?;
-    crate::store::enqueue_reply(tx, task, order).await
+    crate::store::enqueue_reply(tx, run, order).await
 }
 
 #[cfg(test)]

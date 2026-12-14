@@ -37,7 +37,7 @@ impl inbox_server::Inbox for Api {
     async fn answer_question(
         &self,
         request: Request<AnswerQuestionRequest>,
-    ) -> Result<Response<Task>, Status> {
+    ) -> Result<Response<Run>, Status> {
         self.forward(request, |channel, request| async {
             client(channel).answer_question(request).await
         })

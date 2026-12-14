@@ -7,7 +7,7 @@ export interface TagOptions {
   workspaces: string[];
   /** Offered harnesses no host runs commands for: a Tag on one reads and edits files only. */
   noCommands?: string[];
-  /** Offered harnesses whose every host runs Tasks in a sandbox without network: web access off. */
+  /** Offered harnesses whose every host runs Runs in a sandbox without network: web access off. */
   noWeb?: string[];
 }
 
@@ -93,7 +93,7 @@ export function offeredHarnesses(options: TagOptions | undefined): string[] {
 export interface NewTagRules {
   /** No host here runs commands for the harness: the Tag reads and edits files only. */
   noCommands: boolean;
-  /** Every host of the harness runs Tasks in a sandbox without network. */
+  /** Every host of the harness runs Runs in a sandbox without network. */
   noWeb: boolean;
   /** Cursor has no tool for reading web pages, so it never gets Web access. */
   webless: boolean;

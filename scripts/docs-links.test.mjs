@@ -63,8 +63,8 @@ test("first-reply diagnostic keeps init services and the bound host running", ()
     "supertag get host",
     "supertag describe tag lead",
     "supertag get surface-location",
-    "supertag watch task",
-    "supertag describe task TASK_ID",
+    "supertag watch run",
+    "supertag describe run RUN_ID",
     "supertag logs",
   ]) {
     assert.ok(diagnostic.includes(command), `diagnostic includes ${command}`);

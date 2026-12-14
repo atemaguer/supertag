@@ -259,7 +259,7 @@ fn delivery_json(delivery: &TriggerDelivery) -> Value {
             .to_ascii_lowercase(),
         "received_at": at(delivery.received_at_ms),
         "dedupe_id": delivery.dedupe_id,
-        "task_id": delivery.task_id,
+        "run_id": delivery.run_id,
         "body_bytes": delivery.body_bytes,
         "reason": (!delivery.reason.is_empty()).then_some(&delivery.reason),
     })

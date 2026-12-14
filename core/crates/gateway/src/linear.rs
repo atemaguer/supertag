@@ -1,4 +1,4 @@
-//! Signed Linear events and journaled issue comments. No credentials reach Tasks.
+//! Signed Linear events and journaled issue comments. No credentials reach Runs.
 mod delivery;
 #[cfg(test)]
 mod tests;

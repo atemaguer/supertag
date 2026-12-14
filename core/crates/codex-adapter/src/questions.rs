@@ -58,9 +58,9 @@ pub(crate) struct Tools {
     /// `list_sessions`, `search_sessions`, `read_session`, `read_turn`, `read_trace`,
     /// `search_traces`, `list_projects`, and `read_project` for a root turn; `read_session`,
     /// `read_turn`, `read_trace`, and `search_traces` of its own Session for a Work Session's
-    /// own Task.
+    /// own Run.
     pub(crate) tag_sessions: crate::tag_sessions::Reads,
-    /// `set_session_summary`, for a root turn and a Work Session's own Task.
+    /// `set_session_summary`, for a root turn and a Work Session's own Run.
     pub(crate) session_summary: bool,
     /// `schedule` and `cancel_schedule`, for a root turn.
     pub(crate) schedule: bool,
@@ -237,7 +237,7 @@ pub(crate) struct Bridge {
     client: HarnessQuestionsClient<Channel>,
     artifacts: HarnessArtifactsClient<Channel>,
     token: String,
-    task_id: String,
+    run_id: String,
     tag_id: String,
     session_id: String,
     attempt_id: String,
@@ -259,7 +259,7 @@ impl Bridge {
     pub(crate) fn new(
         (channel, artifact_channel): (Channel, Channel),
         token: &str,
-        task: &supertag_protocol::v2::Task,
+        run: &supertag_protocol::v2::Run,
         attempt_id: &str,
         capabilities: AttemptCapabilities,
         tools: Tools,
@@ -273,9 +273,9 @@ impl Bridge {
                 .max_encoding_message_size(MAX_MESSAGE_BYTES)
                 .max_decoding_message_size(MAX_MESSAGE_BYTES),
             token: token.into(),
-            task_id: task.task_id.clone(),
-            tag_id: task.tag_id.clone(),
-            session_id: task.session_id.clone(),
+            run_id: run.run_id.clone(),
+            tag_id: run.tag_id.clone(),
+            session_id: run.session_id.clone(),
             attempt_id: attempt_id.into(),
             capabilities,
             tools,
@@ -430,7 +430,7 @@ impl Bridge {
     pub(crate) async fn call(&mut self, params: &Value) -> Result<Value> {
         ensure!(
             self.enabled(),
-            "Codex coordination tools were not admitted for this Task"
+            "Codex coordination tools were not admitted for this Run"
         );
         let arguments = match self.tools.arguments(params) {
             Ok(arguments) => arguments,
@@ -475,7 +475,7 @@ impl Bridge {
                     .invoke(
                         &mut self.artifacts,
                         operation_id,
-                        (&self.task_id, &self.attempt_id),
+                        (&self.run_id, &self.attempt_id),
                         params["threadId"].as_str(),
                         &self.token,
                         &self.secrets,
@@ -492,7 +492,7 @@ impl Bridge {
                     .ask_work_session(
                         operation_id,
                         crate::auth::redact(text.clone(), &self.secrets),
-                        (&self.task_id, &self.attempt_id, &self.session_id),
+                        (&self.run_id, &self.attempt_id, &self.session_id),
                         &self.token,
                         &self.secrets,
                     )
@@ -524,7 +524,7 @@ impl Bridge {
                     .post(
                         post,
                         operation_id,
-                        &self.task_id,
+                        &self.run_id,
                         &self.attempt_id,
                         &self.token,
                         &self.secrets,
@@ -556,7 +556,7 @@ impl Bridge {
                     .send(
                         message,
                         operation_id,
-                        (&self.task_id, &self.attempt_id, &self.tag_id),
+                        (&self.run_id, &self.attempt_id, &self.tag_id),
                         &self.token,
                         &self.secrets,
                     )
@@ -567,7 +567,7 @@ impl Bridge {
                     .message_session(
                         message,
                         operation_id,
-                        (&self.task_id, &self.attempt_id, &self.tag_id),
+                        (&self.run_id, &self.attempt_id, &self.tag_id),
                         &self.token,
                         &self.secrets,
                     )
@@ -582,7 +582,7 @@ impl Bridge {
                     .start_session(
                         start,
                         operation_id,
-                        (&self.task_id, &self.tag_id, &self.session_id),
+                        (&self.run_id, &self.tag_id, &self.session_id),
                         &self.token,
                         &self.secrets,
                     )
@@ -597,7 +597,7 @@ impl Bridge {
                     .continue_session(
                         continuation,
                         operation_id,
-                        (&self.task_id, &self.tag_id, &self.session_id),
+                        (&self.run_id, &self.tag_id, &self.session_id),
                         &self.token,
                         &self.secrets,
                     )
@@ -694,13 +694,13 @@ impl Bridge {
                 Ok(response) => {
                     let question = response.into_inner();
                     ensure!(
-                        question.task_id == self.task_id
+                        question.run_id == self.run_id
                             && question.attempt_id == self.attempt_id
                             && question.text == text,
                         "question receipt has mismatched identity"
                     );
                     result = Some(
-                        json!({"success":true,"contentItems":[{"type":"inputText","text":"Your question was recorded. End this turn with a short reply and make no further tool calls. The answer arrives in this Session's next Task."}]}),
+                        json!({"success":true,"contentItems":[{"type":"inputText","text":"Your question was recorded. End this turn with a short reply and make no further tool calls. The answer arrives in this Session's next Run."}]}),
                     );
                     break;
                 }
@@ -740,7 +740,7 @@ pub(crate) fn tool_specs(inventory: Inventory, reach: Reach) -> Value {
         )
     } else {
         (
-            "Ask the Project's creator, or this Tag's Sponsor (the person accountable for it), one question. After this returns, end your turn with a short reply and make no further tool calls. The answer arrives in this Session's next Task.",
+            "Ask the Project's creator, or this Tag's Sponsor (the person accountable for it), one question. After this returns, end your turn with a short reply and make no further tool calls. The answer arrives in this Session's next Run.",
             16000,
         )
     };
@@ -762,7 +762,7 @@ pub(crate) fn tool_specs(inventory: Inventory, reach: Reach) -> Value {
     }
     json!([{
         "type":"namespace", "name":"supertag",
-        "description":"Coordination through this Task's supervised execution.",
+        "description":"Coordination through this Run's supervised execution.",
         "tools":tools
     }])
 }

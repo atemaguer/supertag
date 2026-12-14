@@ -18,7 +18,7 @@ use supertag_protocol::{
     output_policy::{OutputSelection, REQUIRED_OUTPUT_MISSING},
     v2::{
         ArtifactDescription, ArtifactSelection, GitOutputSnapshot, HarnessCaptureArtifactRequest,
-        HarnessKind, OutputGitMode, Task, TaskOutputPolicy,
+        HarnessKind, OutputGitMode, Run, RunOutputPolicy,
     },
 };
 use tokio_util::sync::CancellationToken;
@@ -49,22 +49,22 @@ pub(crate) struct PendingOutputs {
 
 impl PendingOutputs {
     pub(crate) fn prepare(
-        task: &Task,
+        run: &Run,
         checkout: Option<&Path>,
         attempt: &Attempt,
         harness: HarnessKind,
     ) -> Result<Option<Self>> {
         let Some(checkout) = checkout.filter(|_| {
             matches!(harness, HarnessKind::Codex | HarnessKind::ClaudeCode)
-                && (task.output_policy.is_some()
-                    || task
+                && (run.output_policy.is_some()
+                    || run
                         .allowed_actions
                         .iter()
                         .any(|action| action == "files:write"))
         }) else {
             return Ok(None);
         };
-        let directory = if let Some(policy) = &task.output_policy {
+        let directory = if let Some(policy) = &run.output_policy {
             let directory = policy.directory.as_deref().unwrap_or("outputs");
             supertag_workspaces::prepare_declared_output_directory(checkout, directory)?;
             directory.into()
@@ -73,17 +73,17 @@ impl PendingOutputs {
             supertag_workspaces::create_output_directory(checkout, &directory)?;
             directory
         };
-        Ok(Some(Self::intent(directory, task)))
+        Ok(Some(Self::intent(directory, run)))
     }
 
-    fn intent(directory: String, task: &Task) -> Self {
+    fn intent(directory: String, run: &Run) -> Self {
         Self {
             directory,
-            operation_id: format!("task-outputs:{}", Uuid::new_v4()),
+            operation_id: format!("run-outputs:{}", Uuid::new_v4()),
             paths: Vec::new(),
             artifact_id: None,
             frozen: false,
-            declared_policy: task.output_policy.as_ref().map(Message::encode_to_vec),
+            declared_policy: run.output_policy.as_ref().map(Message::encode_to_vec),
         }
     }
 
@@ -97,15 +97,15 @@ impl PendingOutputs {
             .then_some(self.directory.as_str())
     }
 
-    fn policy(&self) -> Result<Option<TaskOutputPolicy>> {
+    fn policy(&self) -> Result<Option<RunOutputPolicy>> {
         Ok(self
             .declared_policy
             .as_deref()
-            .map(TaskOutputPolicy::decode)
+            .map(RunOutputPolicy::decode)
             .transpose()?)
     }
 
-    fn select(&self, checkout: &Path, policy: Option<&TaskOutputPolicy>) -> Result<Vec<String>> {
+    fn select(&self, checkout: &Path, policy: Option<&RunOutputPolicy>) -> Result<Vec<String>> {
         if let Some(policy) = policy {
             let rules = OutputSelection::new(policy)?;
             return supertag_workspaces::list_selected_output_files(
@@ -179,7 +179,7 @@ impl PendingOutputs {
                     None
                 };
                 if cancel.is_cancelled() {
-                    return Err(Status::cancelled("Task output capture cancelled").into());
+                    return Err(Status::cancelled("Run output capture cancelled").into());
                 }
                 let checkout = workspace.checkout.clone();
                 let maximum = policy.max_bytes.unwrap_or(MAX_ARTIFACT_BYTES);
@@ -229,7 +229,7 @@ impl PendingOutputs {
     ) -> Result<()> {
         ensure!(
             files.len() <= limit,
-            "Task output including Git manifest exceeds its file limit"
+            "Run output including Git manifest exceeds its file limit"
         );
         self.paths = files.keys().cloned().collect();
         Snapshots::open(state, &attempt.attempt_id)?.freeze_collected_outputs(
@@ -247,7 +247,7 @@ impl PendingOutputs {
         checkout: &Path,
         state: &Path,
         attempt: &Attempt,
-        policy: Option<&TaskOutputPolicy>,
+        policy: Option<&RunOutputPolicy>,
         paths: Vec<String>,
     ) -> Result<()> {
         if let Some(policy) = policy {
@@ -300,7 +300,7 @@ impl PendingOutputs {
         let (snapshots, capture) = tokio::task::spawn_blocking(move || {
             let snapshots = Snapshots::open(&state, &identity.attempt_id).map_err(|error| {
                 crate::failures::noted(
-                    Status::data_loss("Task output snapshot is unavailable"),
+                    Status::data_loss("Run output snapshot is unavailable"),
                     &error,
                 )
             })?;
@@ -320,7 +320,7 @@ impl PendingOutputs {
         .await
         .map_err(|error| {
             crate::failures::noted(
-                Status::internal("Task output snapshot could not be opened"),
+                Status::internal("Run output snapshot could not be opened"),
                 &error,
             )
         })??;
@@ -350,22 +350,22 @@ impl PendingOutputs {
                 if receipt.files != manifest.files
                     || receipt.summary.as_ref().is_none_or(|summary| {
                         summary.description != manifest.description
-                            || summary.declared_task_output != manifest.declared_task_output
+                            || summary.declared_run_output != manifest.declared_run_output
                             || summary.producer.as_ref().is_none_or(|producer| {
-                                producer.task_id != attempt.task_id
+                                producer.run_id != attempt.run_id
                                     || producer.attempt_id != attempt.attempt_id
                             })
                     })
                 {
                     return Err(Status::data_loss(
-                        "Task output receipt does not match the snapshot",
+                        "Run output receipt does not match the snapshot",
                     ));
                 }
                 let operation = self.operation_id.clone();
                 tokio::task::spawn_blocking(move || {
                     snapshots.commit(&operation, &receipt).map_err(|error| {
                         crate::failures::noted(
-                            Status::data_loss("Task output receipt could not be saved"),
+                            Status::data_loss("Run output receipt could not be saved"),
                             &error,
                         )
                     })?;
@@ -374,7 +374,7 @@ impl PendingOutputs {
                 .await
                 .map_err(|error| {
                     crate::failures::noted(
-                        Status::internal("Task output receipt could not be saved"),
+                        Status::internal("Run output receipt could not be saved"),
                         &error,
                     )
                 })??
@@ -385,7 +385,7 @@ impl PendingOutputs {
                 .summary
                 .map(|summary| summary.artifact_id)
                 .filter(|id| !id.is_empty())
-                .ok_or_else(|| Status::data_loss("Task output receipt has no artifact ID"))?,
+                .ok_or_else(|| Status::data_loss("Run output receipt has no artifact ID"))?,
         );
         Ok(())
     }
@@ -394,8 +394,8 @@ impl PendingOutputs {
         HarnessCaptureArtifactRequest {
             operation_id: self.operation_id.clone(),
             description: Some(ArtifactDescription {
-                title: "Task outputs".into(),
-                kind: "task-output".into(),
+                title: "Run outputs".into(),
+                kind: "run-output".into(),
                 summary: None,
             }),
             paths: self.paths.clone(),
@@ -414,7 +414,7 @@ fn collect_git_outputs(
 ) -> Result<BTreeMap<String, CollectedOutput>> {
     ensure!(
         !paths.iter().any(|path| path == MANIFEST_PATH),
-        "Task output collides with the generated Git manifest"
+        "Run output collides with the generated Git manifest"
     );
     let mut files = BTreeMap::new();
     let mut referenced_paths = Vec::new();
@@ -470,7 +470,7 @@ mod tests {
         let state = tempfile::tempdir()?;
         let owned_checkout = tempfile::tempdir()?;
         let checkout = owned_checkout.path().canonicalize()?;
-        let task = Task {
+        let run = Run {
             allowed_actions: vec!["files:write".into()],
             ..Default::default()
         };
@@ -479,7 +479,7 @@ mod tests {
             trace_search_index: false,
             attempt_credential: String::new(),
             native_memory: None,
-            task_id: "task".into(),
+            run_id: "run".into(),
             attempt_id: "attempt".into(),
             lease_token: "lease".into(),
             execution_selection: None,
@@ -489,8 +489,8 @@ mod tests {
             volume: None,
         };
         let mut pending =
-            PendingOutputs::prepare(&task, Some(&checkout), &attempt, HarnessKind::ClaudeCode)?
-                .expect("managed outputs for a writable Task");
+            PendingOutputs::prepare(&run, Some(&checkout), &attempt, HarnessKind::ClaudeCode)?
+                .expect("managed outputs for a writable Run");
         let output = pending.absolute(&checkout);
         fs::write(output.join("report.txt"), b"durable output")?;
         fs::write(output.join(".env"), b"excluded")?;
@@ -519,7 +519,7 @@ mod tests {
         else {
             anyhow::bail!("expected the unfinished transfer");
         };
-        assert!(manifest.managed_task_output);
+        assert!(manifest.managed_run_output);
         assert_eq!(manifest.files.len(), 1);
         assert_eq!(
             manifest.files[0].path,

@@ -500,7 +500,7 @@ impl Store {
                 transaction.rollback().await?;
                 return Ok(());
             }
-            // Only a Gateway's: a host's recorded credential also fences its running Task
+            // Only a Gateway's: a host's recorded credential also fences its running
             // Attempts, so a different one stays a conflict for its operator to resolve.
             if role != Role::Gateway
                 || row.try_get::<Option<String>, _>("auth_key_name")?.is_some()

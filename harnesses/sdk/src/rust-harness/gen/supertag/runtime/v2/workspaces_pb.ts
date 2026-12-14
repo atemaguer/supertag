@@ -54,7 +54,7 @@ export type Workspace = Message<"supertag.runtime.v2.Workspace"> & {
   revision: bigint;
 
   /**
-   * Set only on a Task's copy: the commit its Session started from, and the branch the
+   * Set only on a Run's copy: the commit its Session started from, and the branch the
    * Control Plane read it from.
    *
    * @generated from field: string commit = 7;
@@ -137,7 +137,7 @@ export const WorkspaceCredentialNamesSchema: GenMessage<WorkspaceCredentialNames
 
 /**
  * Where a Session's changes land.
- * Every delivered Task updates the Session's branch `supertag/session/ID` on the remote; `land`
+ * Every delivered Run updates the Session's branch `supertag/session/ID` on the remote; `land`
  * adds a merge or a review.
  *
  * @generated from message supertag.runtime.v2.WorkspaceLand
@@ -157,7 +157,7 @@ export type WorkspaceLand = Message<"supertag.runtime.v2.WorkspaceLand"> & {
   } | {
     /**
      * A draft pull request from the Session's branch against `base` is opened or updated for
-     * each delivered Task. Needs a forge.
+     * each delivered Run. Needs a forge.
      *
      * @generated from field: supertag.runtime.v2.WorkspaceLandReview review = 3;
      */

@@ -2,7 +2,7 @@
 //!
 //! The Gateway checks the event's HMAC-SHA256 signature with the secret `secret` names, a
 //! file on its own machine or a credential in its credential store, and delivers the event here.
-//! The database holds only that reference, never the secret. Each delivery is recorded; an accepted one queues an ordinary Task in the Tag's
+//! The database holds only that reference, never the secret. Each delivery is recorded; an accepted one queues an ordinary Run in the Tag's
 //! Session through the Session input queue, as a surface event does, so the queue, the Project's
 //! limits, and the Tag's own Permission Sets all apply. A Trigger grants nothing.
 //!
@@ -18,7 +18,7 @@ use uuid::Uuid;
 
 use crate::{
     ControlPlane, Store, StoreError,
-    store::{Result, insert_task, invalid, name, next_order, resource_id},
+    store::{Result, insert_run, invalid, name, next_order, resource_id},
 };
 
 const PROMPT_MAX_CHARS: usize = 4_000;
@@ -36,8 +36,8 @@ const SESSION_PREFIX: &str = "trigger/";
 const REQUESTER_PREFIX: &str = "trigger:";
 
 /// Whether an event posted to a Trigger started the turn.
-pub(crate) async fn started_in(tx: &mut Transaction<'_, Any>, task: &Task) -> Result<bool> {
-    Ok(crate::session_inputs::own_in(tx, &task.task_id)
+pub(crate) async fn started_in(tx: &mut Transaction<'_, Any>, run: &Run) -> Result<bool> {
+    Ok(crate::session_inputs::own_in(tx, &run.run_id)
         .await?
         .is_some_and(|input| input.requester.starts_with(REQUESTER_PREFIX)))
 }
@@ -279,7 +279,7 @@ fn delivery_row(row: &AnyRow) -> Result<TriggerDelivery> {
         outcome: row.try_get::<i64, _>("outcome")? as i32,
         received_at_ms: row.try_get("received_at_ms")?,
         dedupe_id: row.try_get("dedupe_id")?,
-        task_id: row.try_get("task_id")?,
+        run_id: row.try_get("run_id")?,
         body_bytes: row.try_get::<i64, _>("body_bytes")? as u32,
         reason: row
             .try_get::<Option<String>, _>("reason")?
@@ -495,7 +495,7 @@ impl Store {
             outcome: TriggerDeliveryOutcome::BadSignature as i32,
             received_at_ms: now,
             dedupe_id: None,
-            task_id: None,
+            run_id: None,
             body_bytes: input.body.len() as u32,
             reason: String::new(),
         };
@@ -521,8 +521,8 @@ impl Store {
                     .queue_trigger_turn_in(&mut tx, &trigger, event, &delivery.delivery_id, now)
                     .await?
                 {
-                    Ok(task) => {
-                        delivery.task_id = Some(task.task_id);
+                    Ok(run) => {
+                        delivery.run_id = Some(run.run_id);
                         TriggerDeliveryOutcome::Accepted
                     }
                     Err(reason) => {
@@ -532,9 +532,9 @@ impl Store {
                 }
             } as i32;
         }
-        sqlx::query("INSERT INTO supertag_v2_trigger_deliveries (delivery_id,trigger_id,outcome,received_at_ms,dedupe_id,task_id,body_bytes,reason) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)")
+        sqlx::query("INSERT INTO supertag_v2_trigger_deliveries (delivery_id,trigger_id,outcome,received_at_ms,dedupe_id,run_id,body_bytes,reason) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)")
             .bind(&delivery.delivery_id).bind(&delivery.trigger_id).bind(i64::from(delivery.outcome))
-            .bind(now).bind(&delivery.dedupe_id).bind(&delivery.task_id).bind(i64::from(delivery.body_bytes))
+            .bind(now).bind(&delivery.dedupe_id).bind(&delivery.run_id).bind(i64::from(delivery.body_bytes))
             .bind((!delivery.reason.is_empty()).then_some(delivery.reason.as_str()))
             .execute(&mut *tx).await?;
         // A flood of refused or dropped events cannot grow the table without bound.
@@ -554,7 +554,7 @@ impl Store {
         event: &Value,
         delivery_id: &str,
         now: i64,
-    ) -> Result<std::result::Result<Task, String>> {
+    ) -> Result<std::result::Result<Run, String>> {
         crate::tags::require_active(tx, &trigger.tag_id).await?;
         // The Project's conversation, the Trigger's Session, or a new Session.
         let (session, project) = match &trigger.project_id {
@@ -590,12 +590,12 @@ impl Store {
         }
         let prompt = prompt(trigger, event)?;
         let order = next_order(tx).await?;
-        let task = Box::pin(insert_task(tx, order, &trigger.tag_id, &session, &prompt)).await?;
-        crate::projects::project_link_task_in(tx, &task).await?;
+        let run = Box::pin(insert_run(tx, order, &trigger.tag_id, &session, &prompt)).await?;
+        crate::projects::project_link_run_in(tx, &run).await?;
         let requester = format!("{REQUESTER_PREFIX}{}", trigger.trigger_id);
         crate::session_inputs::admit_in(
             tx,
-            &task,
+            &run,
             crate::session_inputs::NewInput {
                 kind: crate::session_inputs::InputKind::SurfaceEvent,
                 source_key: crate::session_inputs::key(&[
@@ -609,7 +609,7 @@ impl Store {
             now,
         )
         .await?;
-        Ok(Ok(task))
+        Ok(Ok(run))
     }
 }
 

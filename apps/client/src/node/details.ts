@@ -4,8 +4,8 @@
  */
 
 import type {
+  RunNetworkLog,
   Tag,
-  TaskNetworkLog,
 } from "../../../../harnesses/sdk/src/rust-harness/gen/supertag/runtime/v2/runtime_pb";
 import {
   type Schedule as ProtoSchedule,
@@ -39,11 +39,11 @@ export function activity(tag: Tag): TagActivity {
   } as TagActivity);
 }
 
-/** One Task Attempt's network log: counts, and only what the proxy recorded. */
-export function networkLog(value: TaskNetworkLog): NetworkLog {
+/** One Attempt's network log: counts, and only what the proxy recorded. */
+export function networkLog(value: RunNetworkLog): NetworkLog {
   const log = value.log;
   return {
-    taskId: value.taskId,
+    runId: value.runId,
     attemptId: value.attemptId,
     allowed: num(log?.allowed ?? 0n),
     denied: num(log?.denied ?? 0n),

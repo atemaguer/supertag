@@ -17,8 +17,8 @@ mod holding_host;
 mod mcp_runtime;
 #[path = "support/python_artifacts_runtime.rs"]
 mod python_artifacts_runtime;
-#[path = "support/task_artifact_inputs_runtime.rs"]
-mod task_artifact_inputs_runtime;
+#[path = "support/run_artifact_inputs_runtime.rs"]
+mod run_artifact_inputs_runtime;
 
 use std::{
     net::SocketAddr, os::unix::fs::PermissionsExt, path::Path, process::Stdio, time::Duration,
@@ -36,7 +36,7 @@ use uuid::Uuid;
 const BINARY: &str = env!("CARGO_BIN_EXE_supertag");
 const ADAPTER: &str = env!("CARGO_BIN_EXE_supertag-fixture-adapter");
 const WAIT: Duration = Duration::from_secs(20);
-/// A `worklet --once` run is a whole Task turn: host start, claim, the adapter's runtime, the
+/// A `worklet --once` run is a whole Run turn: host start, claim, the adapter's runtime, the
 /// harness fixture, and finalization. Its time grows with the machine's load, unlike a single
 /// operator call, so it gets a longer deadline.
 const TURN_WAIT: Duration = Duration::from_secs(60);
@@ -170,7 +170,7 @@ exec "$program"
 
 database_tests! {
     #[tokio::test]
-    language_profiles_route_tasks_and_limit_credentials_and_scratch;
+    language_profiles_route_runs_and_limit_credentials_and_scratch;
     #[tokio::test]
     #[ignore = "requires SUPERTAG_RUST_TEST_NODE and a built Claude Code language adapter"]
     claude_sdk_calls_only_the_frozen_scoped_http_mcp_tool;
@@ -191,7 +191,7 @@ database_tests! {
     volume_journey_continues_a_session_on_another_host_after_the_first_is_gone;
     #[tokio::test]
     #[ignore = "requires SUPERTAG_RUST_TEST_NODE and a built Claude Code language adapter"]
-    claude_keeps_native_memory_on_its_host_across_tasks;
+    claude_keeps_native_memory_on_its_host_across_runs;
     #[tokio::test]
     #[ignore = "requires SUPERTAG_RUST_TEST_NODE and a built Claude Code language adapter"]
     claude_keeps_native_memory_on_its_tags_volume_across_hosts;
@@ -218,7 +218,7 @@ database_tests! {
     claude_runs_commands_in_a_local_vm_container;
     #[tokio::test]
     #[ignore = "requires SUPERTAG_RUST_TEST_NODE and a built Claude Code language adapter"]
-    claude_keeps_its_remote_task_output;
+    claude_keeps_its_remote_run_output;
     #[tokio::test]
     #[ignore = "requires SUPERTAG_RUST_TEST_NODE and a built Claude Code language adapter"]
     claude_captures_selected_workspace_files_for_the_operator;
@@ -230,7 +230,7 @@ database_tests! {
     claude_sdk_applies_accepted_usd_budget_and_records_the_stop_usage;
 }
 
-async fn language_profiles_route_tasks_and_limit_credentials_and_scratch(
+async fn language_profiles_route_runs_and_limit_credentials_and_scratch(
     database: String,
 ) -> Result<()> {
     let directory = tempfile::tempdir()?;
@@ -246,7 +246,7 @@ async fn language_profiles_route_tasks_and_limit_credentials_and_scratch(
     control.env("SUPERTAG_OPERATOR_TOKEN", &operator_token);
     let (mut control, public) = service(control).await?;
 
-    let mut tasks = Vec::new();
+    let mut runs = Vec::new();
     for (tag, harness) in [("python", "openai-agents"), ("node", "claude-code")] {
         operator(
             &[
@@ -262,9 +262,9 @@ async fn language_profiles_route_tasks_and_limit_credentials_and_scratch(
             &operator_token,
         )
         .await?;
-        let task = operator(
+        let run = operator(
             &[
-                "task",
+                "run",
                 "submit",
                 "--tag",
                 tag,
@@ -276,12 +276,7 @@ async fn language_profiles_route_tasks_and_limit_credentials_and_scratch(
             &operator_token,
         )
         .await?;
-        tasks.push(
-            task["task_id"]
-                .as_str()
-                .context("Task ID missing")?
-                .to_owned(),
-        );
+        runs.push(run["run_id"].as_str().context("Run ID missing")?.to_owned());
     }
 
     let launcher = directory.path().join("runtime-fixture.sh");
@@ -315,17 +310,17 @@ async fn language_profiles_route_tasks_and_limit_credentials_and_scratch(
             .env("CODEX_API_KEY", "unused-codex-key")
             .env("PYTHONPATH", directory.path());
         success(host).await?;
-        let task = operator(&["get", "task", &tasks[selected]], &public, &operator_token).await?;
-        assert_eq!(task["state"], "TASK_STATE_SUCCEEDED", "{task}");
+        let run = operator(&["get", "run", &runs[selected]], &public, &operator_token).await?;
+        assert_eq!(run["state"], "RUN_STATE_SUCCEEDED", "{run}");
         assert!(
-            task["result"]
+            run["result"]
                 .as_str()
                 .unwrap_or_default()
                 .contains("matching adapter")
         );
         if selected == 1 {
-            let pending = operator(&["get", "task", &tasks[0]], &public, &operator_token).await?;
-            assert_eq!(pending["state"], "TASK_STATE_QUEUED");
+            let pending = operator(&["get", "run", &runs[0]], &public, &operator_token).await?;
+            assert_eq!(pending["state"], "RUN_STATE_QUEUED");
         }
         assert!(std::fs::read_dir(host_state)?.all(|entry| {
             !entry
@@ -442,12 +437,12 @@ fn claude_fixture(directory: &Path) -> Result<std::path::PathBuf> {
     Ok(native)
 }
 
-async fn last_usage(services: &LanguageServices, task: &Value) -> Result<Value> {
+async fn last_usage(services: &LanguageServices, run: &Value) -> Result<Value> {
     let mut command = command(&[
-        "task",
+        "run",
         "usage",
-        task["task_id"].as_str().context("Task ID missing")?,
-        task["attempt_id"].as_str().context("Attempt ID missing")?,
+        run["run_id"].as_str().context("Run ID missing")?,
+        run["attempt_id"].as_str().context("Attempt ID missing")?,
         "--gateway",
         &services.public,
     ]);
@@ -542,9 +537,9 @@ async fn claude_sdk_calls_only_the_frozen_scoped_http_mcp_tool(database: String)
     services
         .operator(&["role-assignment", "create", "mcp-role", "mcp-reader"])
         .await?;
-    let task = services
+    let run = services
         .operator(&[
-            "task",
+            "run",
             "submit",
             "--tag",
             "mcp-reader",
@@ -553,7 +548,7 @@ async fn claude_sdk_calls_only_the_frozen_scoped_http_mcp_tool(database: String)
             "scoped-http-mcp",
         ])
         .await?;
-    let task_id = task["task_id"].as_str().context("Task ID")?;
+    let run_id = run["run_id"].as_str().context("Run ID")?;
     let worker = |state: &str| {
         let mut host = services.worker(
             "claude-code",
@@ -567,8 +562,8 @@ async fn claude_sdk_calls_only_the_frozen_scoped_http_mcp_tool(database: String)
         host
     };
     success(worker("no-catalog")).await?;
-    let pending = services.operator(&["get", "task", task_id]).await?;
-    assert_eq!(pending["state"], "TASK_STATE_QUEUED");
+    let pending = services.operator(&["get", "run", run_id]).await?;
+    assert_eq!(pending["state"], "RUN_STATE_QUEUED");
     assert!(pending["attempt_id"].is_null());
     assert!(!journal.exists());
     let catalog_worker = |state: &str| {
@@ -580,8 +575,8 @@ async fn claude_sdk_calls_only_the_frozen_scoped_http_mcp_tool(database: String)
         host
     };
     success(catalog_worker("catalog-host")).await?;
-    let completed = services.operator(&["get", "task", task_id]).await?;
-    assert_eq!(completed["state"], "TASK_STATE_SUCCEEDED", "{completed}");
+    let completed = services.operator(&["get", "run", run_id]).await?;
+    assert_eq!(completed["state"], "RUN_STATE_SUCCEEDED", "{completed}");
     assert_eq!(completed["result"], "fixture used one scoped MCP tool");
     let provider_receipts = std::fs::read_to_string(&journal)?;
     let receipts = provider_receipts
@@ -636,13 +631,13 @@ async fn claude_sdk_calls_only_the_frozen_scoped_http_mcp_tool(database: String)
             "approve-exact-mcp",
         ])
         .await?;
-    let resumed_id = decision["continuation_task_id"]
+    let resumed_id = decision["continuation_run_id"]
         .as_str()
-        .context("MCP continuation Task")?;
+        .context("MCP continuation Run")?;
     // The host that wrote the Session's checkpoint resumes it; another host would start fresh.
     success(catalog_worker("catalog-host")).await?;
-    let resumed = services.operator(&["get", "task", resumed_id]).await?;
-    assert_eq!(resumed["state"], "TASK_STATE_SUCCEEDED", "{resumed}");
+    let resumed = services.operator(&["get", "run", resumed_id]).await?;
+    assert_eq!(resumed["state"], "RUN_STATE_SUCCEEDED", "{resumed}");
     assert_eq!(resumed["session_id"], completed["session_id"]);
     assert_eq!(
         resumed["result"],
@@ -754,9 +749,9 @@ async fn exercise_stdio_mcp(directory: &Path, database: &str) -> Result<()> {
     services
         .operator(&["role-assignment", "create", "mcp-role", "mcp-reader"])
         .await?;
-    let task = services
+    let run = services
         .operator(&[
-            "task",
+            "run",
             "submit",
             "--tag",
             "mcp-reader",
@@ -765,7 +760,7 @@ async fn exercise_stdio_mcp(directory: &Path, database: &str) -> Result<()> {
             "scoped-http-mcp",
         ])
         .await?;
-    let task_id = task["task_id"].as_str().context("Task ID")?;
+    let run_id = run["run_id"].as_str().context("Run ID")?;
     let configure = |host: &mut Command| {
         host.arg("--claude-path")
             .arg(&native)
@@ -786,8 +781,8 @@ async fn exercise_stdio_mcp(directory: &Path, database: &str) -> Result<()> {
         host
     };
     success(catalog_worker("catalog-host")).await?;
-    let completed = services.operator(&["get", "task", task_id]).await?;
-    assert_eq!(completed["state"], "TASK_STATE_SUCCEEDED", "{completed}");
+    let completed = services.operator(&["get", "run", run_id]).await?;
+    assert_eq!(completed["state"], "RUN_STATE_SUCCEEDED", "{completed}");
     assert_eq!(completed["result"], "fixture used one scoped MCP tool");
     let receipts = std::fs::read_to_string(&journal)?
         .lines()
@@ -835,9 +830,9 @@ async fn exercise_stdio_mcp(directory: &Path, database: &str) -> Result<()> {
             "approve-exact-stdio-mcp",
         ])
         .await?;
-    let resumed_id = decision["continuation_task_id"]
+    let resumed_id = decision["continuation_run_id"]
         .as_str()
-        .context("MCP continuation Task")?;
+        .context("MCP continuation Run")?;
     // This Worker Host keeps running after the Attempt, and so does the server it started.
     let mut serving = services.serving_worker(
         "claude-code",
@@ -848,7 +843,7 @@ async fn exercise_stdio_mcp(directory: &Path, database: &str) -> Result<()> {
     );
     configure(&mut serving);
     let mut serving = serving.stderr(Stdio::null()).spawn()?;
-    let resumed = wait_for_state(&services, resumed_id, "TASK_STATE_SUCCEEDED").await?;
+    let resumed = wait_for_state(&services, resumed_id, "RUN_STATE_SUCCEEDED").await?;
     assert_eq!(
         resumed["result"],
         "fixture resumed and dispatched one approved MCP effect"
@@ -927,17 +922,17 @@ async fn exercise_stdio_mcp(directory: &Path, database: &str) -> Result<()> {
     services.stop().await
 }
 
-/// Polls a Task until it reaches `state`.
-async fn wait_for_state(services: &LanguageServices, task_id: &str, state: &str) -> Result<Value> {
+/// Polls a Run until it reaches `state`.
+async fn wait_for_state(services: &LanguageServices, run_id: &str, state: &str) -> Result<Value> {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
     loop {
-        let task = services.operator(&["get", "task", task_id]).await?;
-        if task["state"] == state {
-            return Ok(task);
+        let run = services.operator(&["get", "run", run_id]).await?;
+        if run["state"] == state {
+            return Ok(run);
         }
         ensure!(
             tokio::time::Instant::now() < deadline,
-            "Task {task_id} did not reach {state}: {task}"
+            "Run {run_id} did not reach {state}: {run}"
         );
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
@@ -967,12 +962,12 @@ async fn python_agents_sdk_resumes_the_session_on_its_holder(database: String) -
         .await?;
 
     for expected in [
-        "SDK fixture completed first Task.",
+        "SDK fixture completed first Run.",
         "SDK fixture resumed the Session.",
     ] {
-        let task = services
+        let run = services
             .operator(&[
-                "task",
+                "run",
                 "submit",
                 "--tag",
                 "python",
@@ -981,7 +976,7 @@ async fn python_agents_sdk_resumes_the_session_on_its_holder(database: String) -
                 "Continue this Session",
             ])
             .await?;
-        let task_id = task["task_id"].as_str().context("Task ID missing")?;
+        let run_id = run["run_id"].as_str().context("Run ID missing")?;
         // The host that ran the first turn holds the Session checkpoint, so it resumes it.
         let mut host = services.worker(
             "openai-agents",
@@ -991,10 +986,10 @@ async fn python_agents_sdk_resumes_the_session_on_its_holder(database: String) -
         );
         host.env("OPENAI_API_KEY", "fixture-provider-key");
         success(host).await?;
-        let task = services.operator(&["get", "task", task_id]).await?;
-        assert_eq!(task["state"], "TASK_STATE_SUCCEEDED", "{task}");
-        assert_eq!(task["result"], expected);
-        let usage = last_usage(&services, &task).await?;
+        let run = services.operator(&["get", "run", run_id]).await?;
+        assert_eq!(run["state"], "RUN_STATE_SUCCEEDED", "{run}");
+        assert_eq!(run["result"], expected);
+        let usage = last_usage(&services, &run).await?;
         assert_eq!(usage["input_tokens"], 11);
         assert_eq!(usage["cached_input_tokens"], 2);
         assert_eq!(usage["output_tokens"], 5);
@@ -1047,9 +1042,9 @@ async fn claude_code_sdk_resumes_from_its_tags_volume_on_any_host(database: Stri
         ("first-host", "fixture first turn"),
         ("second-host", "fixture resumed turn"),
     ] {
-        let task = services
+        let run = services
             .operator(&[
-                "task",
+                "run",
                 "submit",
                 "--tag",
                 "claude",
@@ -1058,7 +1053,7 @@ async fn claude_code_sdk_resumes_from_its_tags_volume_on_any_host(database: Stri
                 "Continue this Session",
             ])
             .await?;
-        let task_id = task["task_id"].as_str().context("Task ID missing")?;
+        let run_id = run["run_id"].as_str().context("Run ID missing")?;
         let mut host = services.worker(
             "claude-code",
             &root.join(state),
@@ -1071,9 +1066,9 @@ async fn claude_code_sdk_resumes_from_its_tags_volume_on_any_host(database: Stri
             .arg(format!("vault={}", vault.display()))
             .env("ANTHROPIC_API_KEY", "fixture-provider-key");
         success(host).await?;
-        let task = services.operator(&["get", "task", task_id]).await?;
-        assert_eq!(task["state"], "TASK_STATE_SUCCEEDED", "{task}");
-        assert_eq!(task["result"], expected);
+        let run = services.operator(&["get", "run", run_id]).await?;
+        assert_eq!(run["state"], "RUN_STATE_SUCCEEDED", "{run}");
+        assert_eq!(run["result"], expected);
     }
     let tag = format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(b"claude"));
     let session = format!(
@@ -1095,7 +1090,7 @@ async fn claude_code_sdk_resumes_from_its_tags_volume_on_any_host(database: Stri
 }
 
 /// The Volume-backed journey. A Tag names a file Volume. Its first turn, on host A, leaves a
-/// Task output: the capture's copy and the Session checkpoint both land on the Volume, and host
+/// Run output: the capture's copy and the Session checkpoint both land on the Volume, and host
 /// A keeps no checkpoint of its own. Host A then goes away with all its storage. Host B, which
 /// maps the same Volume, continues the Session from the checkpoint there, and once that turn
 /// supersedes the first checkpoint, a host that maps the Volume deletes the old object.
@@ -1189,7 +1184,7 @@ async fn volume_journey_continues_a_session_on_another_host_after_the_first_is_g
     let turn = |prompt: &'static str| async move {
         shared
             .operator(&[
-                "task",
+                "run",
                 "submit",
                 "--tag",
                 "journey",
@@ -1216,12 +1211,12 @@ async fn volume_journey_continues_a_session_on_another_host_after_the_first_is_g
         Ok(names)
     };
 
-    // Host A's turn leaves a Task output; the capture and the checkpoint land on the Volume.
+    // Host A's turn leaves a Run output; the capture and the checkpoint land on the Volume.
     let first = turn("volume-journey-output").await?;
-    let first_id = first["task_id"].as_str().context("Task ID missing")?;
+    let first_id = first["run_id"].as_str().context("Run ID missing")?;
     success(host("host-a")).await.context("host A turn")?;
-    let first = services.operator(&["get", "task", first_id]).await?;
-    assert_eq!(first["state"], "TASK_STATE_SUCCEEDED", "{first}");
+    let first = services.operator(&["get", "run", first_id]).await?;
+    assert_eq!(first["state"], "RUN_STATE_SUCCEEDED", "{first}");
     assert_eq!(first["result"], "fixture first turn");
     let copies = services
         .operator(&["get", "volume-copies", "--volume-id", "vault"])
@@ -1234,7 +1229,7 @@ async fn volume_journey_continues_a_session_on_another_host_after_the_first_is_g
                 .as_str()
                 .is_some_and(|path| path.ends_with("journey.txt"))
         })
-        .with_context(|| format!("the Task output has no Volume copy: {copies:?}"))?;
+        .with_context(|| format!("the Run output has no Volume copy: {copies:?}"))?;
     assert_eq!(
         copy["state"], "ARTIFACT_VOLUME_COPY_STATE_VERIFIED",
         "{copy}"
@@ -1263,10 +1258,10 @@ async fn volume_journey_continues_a_session_on_another_host_after_the_first_is_g
 
     // Host B continues the Session from the Volume: the fixture checks the resumed transcript.
     let second = turn("Continue this Session").await?;
-    let second_id = second["task_id"].as_str().context("Task ID missing")?;
+    let second_id = second["run_id"].as_str().context("Run ID missing")?;
     success(host("host-b")).await.context("host B turn")?;
-    let second = services.operator(&["get", "task", second_id]).await?;
-    assert_eq!(second["state"], "TASK_STATE_SUCCEEDED", "{second}");
+    let second = services.operator(&["get", "run", second_id]).await?;
+    assert_eq!(second["state"], "RUN_STATE_SUCCEEDED", "{second}");
     assert_eq!(second["result"], "fixture resumed turn");
     // The capture outlives host A on the Volume.
     assert_eq!(
@@ -1362,9 +1357,9 @@ async fn claude_keeps_native_memory_on_its_tags_volume_across_hosts(
         async move {
             // Each turn is its own Session: native memory is the Tag's, not one Session's.
             let session = Uuid::new_v4().to_string();
-            let task = services
+            let run = services
                 .operator(&[
-                    "task",
+                    "run",
                     "submit",
                     "--tag",
                     "keeper",
@@ -1373,7 +1368,7 @@ async fn claude_keeps_native_memory_on_its_tags_volume_across_hosts(
                     prompt,
                 ])
                 .await?;
-            let task_id = task["task_id"].as_str().context("Task ID")?.to_owned();
+            let run_id = run["run_id"].as_str().context("Run ID")?.to_owned();
             let mut host = services.worker(
                 "claude-code",
                 &root.join(state),
@@ -1386,9 +1381,9 @@ async fn claude_keeps_native_memory_on_its_tags_volume_across_hosts(
                 .arg(format!("vault={}", vault.display()))
                 .env("ANTHROPIC_API_KEY", "fixture-provider-key");
             success(host).await?;
-            let task = services.operator(&["get", "task", &task_id]).await?;
-            assert_eq!(task["state"], "TASK_STATE_SUCCEEDED", "{task}");
-            anyhow::Ok(task["result"].as_str().unwrap_or_default().to_owned())
+            let run = services.operator(&["get", "run", &run_id]).await?;
+            assert_eq!(run["state"], "RUN_STATE_SUCCEEDED", "{run}");
+            anyhow::Ok(run["result"].as_str().unwrap_or_default().to_owned())
         }
     };
     let written: Value = serde_json::from_str(&run("first-host", "remember-native").await?)?;
@@ -1477,9 +1472,9 @@ async fn claude_code_sdk_resumes_on_its_holder_and_starts_fresh_elsewhere(
         ("host", "fixture resumed turn"),
         ("fresh-host", "fixture first turn"),
     ] {
-        let task = services
+        let run = services
             .operator(&[
-                "task",
+                "run",
                 "submit",
                 "--tag",
                 "claude",
@@ -1488,7 +1483,7 @@ async fn claude_code_sdk_resumes_on_its_holder_and_starts_fresh_elsewhere(
                 "Continue this Session",
             ])
             .await?;
-        let task_id = task["task_id"].as_str().context("Task ID missing")?;
+        let run_id = run["run_id"].as_str().context("Run ID missing")?;
         let mut host = services.worker(
             "claude-code",
             &directory.path().join(state),
@@ -1499,10 +1494,10 @@ async fn claude_code_sdk_resumes_on_its_holder_and_starts_fresh_elsewhere(
             .arg(&native)
             .env("ANTHROPIC_API_KEY", "fixture-provider-key");
         success(host).await?;
-        let task = services.operator(&["get", "task", task_id]).await?;
-        assert_eq!(task["state"], "TASK_STATE_SUCCEEDED", "{task}");
-        assert_eq!(task["result"], expected);
-        let usage = last_usage(&services, &task).await?;
+        let run = services.operator(&["get", "run", run_id]).await?;
+        assert_eq!(run["state"], "RUN_STATE_SUCCEEDED", "{run}");
+        assert_eq!(run["result"], expected);
+        let usage = last_usage(&services, &run).await?;
         assert_eq!(usage["input_tokens"], 15);
         assert_eq!(usage["cached_input_tokens"], 3);
         assert_eq!(usage["output_tokens"], 4);
@@ -1510,10 +1505,10 @@ async fn claude_code_sdk_resumes_on_its_holder_and_starts_fresh_elsewhere(
     services.stop().await
 }
 
-/// Claude Code's auto-memory lasts across a Tag's Tasks on one Worker Host: a read-only turn
+/// Claude Code's auto-memory lasts across a Tag's Runs on one Worker Host: a read-only turn
 /// writes it, the Control Plane records what the host holds, a later turn reads it, and an
 /// operator's reset drops it before the next turn.
-async fn claude_keeps_native_memory_on_its_host_across_tasks(database: String) -> Result<()> {
+async fn claude_keeps_native_memory_on_its_host_across_runs(database: String) -> Result<()> {
     let Some(interpreter) = crate::prerequisites::env("node", "SUPERTAG_RUST_TEST_NODE")? else {
         return Ok(());
     };
@@ -1544,9 +1539,9 @@ async fn claude_keeps_native_memory_on_its_host_across_tasks(database: String) -
         async move {
             // Each turn is its own Session: native memory is the Tag's, not one Session's.
             let session = Uuid::new_v4().to_string();
-            let task = services
+            let run = services
                 .operator(&[
-                    "task",
+                    "run",
                     "submit",
                     "--tag",
                     "keeper",
@@ -1555,10 +1550,7 @@ async fn claude_keeps_native_memory_on_its_host_across_tasks(database: String) -
                     prompt,
                 ])
                 .await?;
-            let task_id = task["task_id"]
-                .as_str()
-                .context("Task ID missing")?
-                .to_owned();
+            let run_id = run["run_id"].as_str().context("Run ID missing")?.to_owned();
             let mut host = services.worker("claude-code", &state, Path::new(&interpreter), &entry);
             // A configured artifact storage outside the state directory, as lanes of one host
             // share: the store must follow it.
@@ -1568,9 +1560,9 @@ async fn claude_keeps_native_memory_on_its_host_across_tasks(database: String) -
                 .arg(&storage)
                 .env("ANTHROPIC_API_KEY", "fixture-provider-key");
             success(host).await?;
-            let task = services.operator(&["get", "task", &task_id]).await?;
-            assert_eq!(task["state"], "TASK_STATE_SUCCEEDED", "{task}");
-            anyhow::Ok(task["result"].as_str().unwrap_or_default().to_owned())
+            let run = services.operator(&["get", "run", &run_id]).await?;
+            assert_eq!(run["state"], "RUN_STATE_SUCCEEDED", "{run}");
+            anyhow::Ok(run["result"].as_str().unwrap_or_default().to_owned())
         }
     };
     let written = run("remember-native").await?;
@@ -1685,9 +1677,9 @@ async fn claude_holds_only_a_placeholder_key_on_an_unsandboxed_host(
             "commands:execute",
         ])
         .await?;
-    let task = services
+    let run = services
         .operator(&[
-            "task",
+            "run",
             "submit",
             "--tag",
             "runner",
@@ -1696,7 +1688,7 @@ async fn claude_holds_only_a_placeholder_key_on_an_unsandboxed_host(
             "provider-env",
         ])
         .await?;
-    let task_id = task["task_id"].as_str().context("Task ID missing")?;
+    let run_id = run["run_id"].as_str().context("Run ID missing")?;
     let mut host = services.worker(
         "claude-code",
         &directory.path().join("host"),
@@ -1721,9 +1713,9 @@ async fn claude_holds_only_a_placeholder_key_on_an_unsandboxed_host(
         !credentials.exists(),
         "the host deletes its provider credentials file"
     );
-    let task = services.operator(&["get", "task", task_id]).await?;
-    assert_eq!(task["state"], "TASK_STATE_SUCCEEDED", "{task}");
-    let result = task["result"].as_str().context("result")?;
+    let run = services.operator(&["get", "run", run_id]).await?;
+    assert_eq!(run["state"], "RUN_STATE_SUCCEEDED", "{run}");
+    let result = run["result"].as_str().context("result")?;
     assert!(
         !result.contains(SECRET),
         "the key reached the harness: {result}"
@@ -1820,7 +1812,7 @@ async fn real_claude_code_sends_its_requests_through_the_provider_proxy(
         .await?;
     services
         .operator(&[
-            "task",
+            "run",
             "submit",
             "--tag",
             "runner",
@@ -1863,7 +1855,7 @@ async fn real_claude_code_sends_its_requests_through_the_provider_proxy(
 
 /// The README's first question, to the lead `supertag init` sets up for Claude Code on a machine
 /// with no Docker and no unsandboxed opt-in: its Permission Set has no `commands:execute`, so the
-/// Task is not held for a host that may run commands, and the reply arrives.
+/// Run is not held for a host that may run commands, and the reply arrives.
 async fn a_first_run_claude_code_lead_replies_without_docker_or_the_unsandboxed_opt_in(
     database: String,
 ) -> Result<()> {
@@ -1892,9 +1884,9 @@ async fn a_first_run_claude_code_lead_replies_without_docker_or_the_unsandboxed_
             "schedule:create",
         ])
         .await?;
-    let task = services
+    let run = services
         .operator(&[
-            "task",
+            "run",
             "submit",
             "--tag",
             "lead",
@@ -1903,7 +1895,7 @@ async fn a_first_run_claude_code_lead_replies_without_docker_or_the_unsandboxed_
             "Read this repository and tell me what you would improve first.",
         ])
         .await?;
-    let task_id = task["task_id"].as_str().context("Task ID missing")?;
+    let run_id = run["run_id"].as_str().context("Run ID missing")?;
     let mut host = services.worker(
         "claude-code",
         &directory.path().join("host"),
@@ -1914,18 +1906,18 @@ async fn a_first_run_claude_code_lead_replies_without_docker_or_the_unsandboxed_
         .arg(&native)
         .env("ANTHROPIC_API_KEY", "fixture-provider-key");
     success(host).await?;
-    let task = services.operator(&["get", "task", task_id]).await?;
-    assert_eq!(task["state"], "TASK_STATE_SUCCEEDED", "{task}");
+    let run = services.operator(&["get", "run", run_id]).await?;
+    assert_eq!(run["state"], "RUN_STATE_SUCCEEDED", "{run}");
     ensure!(
-        task["result"]
+        run["result"]
             .as_str()
             .is_some_and(|result| result.contains("fixture first turn")),
-        "{task}"
+        "{run}"
     );
     services.stop().await
 }
 
-/// Claude Code has no command sandbox, so a Task granted `commands:execute` waits for a host
+/// Claude Code has no command sandbox, so a Run granted `commands:execute` waits for a host
 /// that opted in with `--allow-unsandboxed-commands` and then runs its command as the host user.
 async fn claude_runs_commands_only_with_the_hosts_unsandboxed_opt_in(
     database: String,
@@ -1952,9 +1944,9 @@ async fn claude_runs_commands_only_with_the_hosts_unsandboxed_opt_in(
             "commands:execute",
         ])
         .await?;
-    let task = services
+    let run = services
         .operator(&[
-            "task",
+            "run",
             "submit",
             "--tag",
             "runner",
@@ -1963,7 +1955,7 @@ async fn claude_runs_commands_only_with_the_hosts_unsandboxed_opt_in(
             "run-command",
         ])
         .await?;
-    let task_id = task["task_id"].as_str().context("Task ID missing")?;
+    let run_id = run["run_id"].as_str().context("Run ID missing")?;
     for (index, opt_in) in [false, true].into_iter().enumerate() {
         let mut host = services.worker(
             "claude-code",
@@ -1978,13 +1970,13 @@ async fn claude_runs_commands_only_with_the_hosts_unsandboxed_opt_in(
             host.arg("--allow-unsandboxed-commands");
         }
         success(host).await?;
-        let task = services.operator(&["get", "task", task_id]).await?;
+        let run = services.operator(&["get", "run", run_id]).await?;
         if opt_in {
-            assert_eq!(task["state"], "TASK_STATE_SUCCEEDED", "{task}");
-            assert_eq!(task["result"], "fixture ran an admitted command", "{task}");
+            assert_eq!(run["state"], "RUN_STATE_SUCCEEDED", "{run}");
+            assert_eq!(run["result"], "fixture ran an admitted command", "{run}");
         } else {
-            assert_eq!(task["state"], "TASK_STATE_QUEUED", "{task}");
-            assert!(task["attempt_id"].is_null(), "{task}");
+            assert_eq!(run["state"], "RUN_STATE_QUEUED", "{run}");
+            assert!(run["attempt_id"].is_null(), "{run}");
         }
     }
     services.stop().await
@@ -2080,9 +2072,9 @@ async fn claude_keeps_native_memory_in_remote_workspaces_across_hosts(
         let (interpreter, entry, native) = (interpreter.clone(), entry.clone(), native.clone());
         async move {
             let session = Uuid::new_v4().to_string();
-            let task = services
+            let run = services
                 .operator(&[
-                    "task",
+                    "run",
                     "submit",
                     "--tag",
                     "keeper",
@@ -2091,7 +2083,7 @@ async fn claude_keeps_native_memory_in_remote_workspaces_across_hosts(
                     prompt,
                 ])
                 .await?;
-            let task_id = task["task_id"].as_str().context("Task ID")?.to_owned();
+            let run_id = run["run_id"].as_str().context("Run ID")?.to_owned();
             let mut host = services.worker(
                 "claude-code",
                 &root.join(state),
@@ -2121,9 +2113,9 @@ async fn claude_keeps_native_memory_in_remote_workspaces_across_hosts(
                 "{}",
                 String::from_utf8_lossy(&output.stderr)
             );
-            let task = services.operator(&["get", "task", &task_id]).await?;
-            assert_eq!(task["state"], "TASK_STATE_SUCCEEDED", "{task}");
-            anyhow::Ok(task["result"].as_str().unwrap_or_default().to_owned())
+            let run = services.operator(&["get", "run", &run_id]).await?;
+            assert_eq!(run["state"], "RUN_STATE_SUCCEEDED", "{run}");
+            anyhow::Ok(run["result"].as_str().unwrap_or_default().to_owned())
         }
     };
     let written = run("first-host", "remember-native").await?;
@@ -2148,16 +2140,16 @@ async fn claude_keeps_native_memory_in_remote_workspaces_across_hosts(
     services.stop().await
 }
 
-/// A Claude Code Task run on a remote Workspace host through the Cursor suite's fixture provider.
+/// A Claude Code Run executed on a remote Workspace host through the Cursor suite's fixture provider.
 struct ClaudeRemote {
     _directory: tempfile::TempDir,
     root: std::path::PathBuf,
     source: std::path::PathBuf,
     services: LanguageServices,
-    task_id: String,
+    run_id: String,
 }
 
-/// Runs one Claude Code Task, with `allow`ed actions and `prompt`, on a remote Workspace host through the
+/// Runs one Claude Code Run, with `allow`ed actions and `prompt`, on a remote Workspace host through the
 /// fixture provider, and waits for the host to finish it. `None` when no Node runtime is set.
 async fn claude_remote(
     database: &str,
@@ -2220,9 +2212,9 @@ async fn claude_remote(
     }
     tag.extend(["--workspace", "remote", "--workspace-base", base.trim()]);
     services.operator(&tag).await?;
-    let task = services
+    let run = services
         .operator(&[
-            "task",
+            "run",
             "submit",
             "--tag",
             "runner",
@@ -2231,10 +2223,7 @@ async fn claude_remote(
             prompt,
         ])
         .await?;
-    let task_id = task["task_id"]
-        .as_str()
-        .context("Task ID missing")?
-        .to_owned();
+    let run_id = run["run_id"].as_str().context("Run ID missing")?.to_owned();
     let mut host = services.worker(
         "claude-code",
         &root.join("host"),
@@ -2258,10 +2247,10 @@ async fn claude_remote(
     // The remote round trip (allocate, stage, capture, stop) outlasts WAIT under load.
     let output = timeout(Duration::from_secs(120), host.output()).await??;
     if !output.status.success() {
-        let task = services.operator(&["get", "task", &task_id]).await?;
+        let run = services.operator(&["get", "run", &run_id]).await?;
         let trace = std::fs::read_to_string(root.join("provider-calls.jsonl")).unwrap_or_default();
         anyhow::bail!(
-            "{}; task: {task}; provider: {trace}",
+            "{}; run: {run}; provider: {trace}",
             String::from_utf8_lossy(&output.stderr)
         );
     }
@@ -2270,7 +2259,7 @@ async fn claude_remote(
         root,
         source,
         services,
-        task_id,
+        run_id,
     }))
 }
 
@@ -2289,18 +2278,18 @@ async fn claude_runs_remote_workspace_commands_in_the_sandbox_without_the_opt_in
     else {
         return Ok(());
     };
-    let task = remote
+    let run = remote
         .services
-        .operator(&["get", "task", &remote.task_id])
+        .operator(&["get", "run", &remote.run_id])
         .await?;
-    assert_eq!(task["state"], "TASK_STATE_SUCCEEDED", "{task}");
-    let result: Value = serde_json::from_str(task["result"].as_str().context("result")?)?;
+    assert_eq!(run["state"], "RUN_STATE_SUCCEEDED", "{run}");
+    let result: Value = serde_json::from_str(run["result"].as_str().context("result")?)?;
     assert_eq!(
         result["listed"],
         serde_json::json!(["read", "write", "edit", "glob", "grep", "ls", "command"]),
-        "{task}"
+        "{run}"
     );
-    assert_eq!(result["isError"], false, "{task}");
+    assert_eq!(result["isError"], false, "{run}");
     let trace: Vec<Value> = std::fs::read_to_string(remote.root.join("provider-calls.jsonl"))?
         .lines()
         .map(serde_json::from_str)
@@ -2326,29 +2315,29 @@ async fn claude_runs_remote_workspace_commands_in_the_sandbox_without_the_opt_in
     remote.services.stop().await
 }
 
-/// Claude Code on a remote Workspace host writes a file to its Task output directory through the sandbox's
-/// workspace tools; Capture returns it and the Worker Host commits it as the Task's output, as for
+/// Claude Code on a remote Workspace host writes a file to its Run output directory through the sandbox's
+/// workspace tools; Capture returns it and the Worker Host commits it as the Run's output, as for
 /// Cursor.
-async fn claude_keeps_its_remote_task_output(database: String) -> Result<()> {
+async fn claude_keeps_its_remote_run_output(database: String) -> Result<()> {
     let Some(remote) =
         claude_remote(&database, &["files:read", "files:write"], "remote-output").await?
     else {
         return Ok(());
     };
-    let task = remote
+    let run = remote
         .services
-        .operator(&["get", "task", &remote.task_id])
+        .operator(&["get", "run", &remote.run_id])
         .await?;
-    assert_eq!(task["state"], "TASK_STATE_SUCCEEDED", "{task}");
-    let result: Value = serde_json::from_str(task["result"].as_str().context("result")?)?;
-    assert_eq!(result["isError"], false, "{task}");
-    let attempt = task["attempt_id"].as_str().context("Attempt ID")?;
+    assert_eq!(run["state"], "RUN_STATE_SUCCEEDED", "{run}");
+    let result: Value = serde_json::from_str(run["result"].as_str().context("result")?)?;
+    assert_eq!(result["isError"], false, "{run}");
+    let attempt = run["attempt_id"].as_str().context("Attempt ID")?;
     let directory = supertag_protocol::artifacts::managed_output_directory(attempt);
-    assert_eq!(result["directory"], directory.as_str(), "{task}");
+    assert_eq!(result["directory"], directory.as_str(), "{run}");
     let path = format!("{directory}/report.md");
-    let selections = task["artifacts"].as_array().context("Task artifacts")?;
-    assert_eq!(selections.len(), 1, "{task}");
-    assert_eq!(selections[0]["paths"], serde_json::json!([path]), "{task}");
+    let selections = run["artifacts"].as_array().context("Run artifacts")?;
+    assert_eq!(selections.len(), 1, "{run}");
+    assert_eq!(selections[0]["paths"], serde_json::json!([path]), "{run}");
     let artifact_id = selections[0]["artifact_id"]
         .as_str()
         .context("artifact ID")?;
@@ -2357,8 +2346,8 @@ async fn claude_keeps_its_remote_task_output(database: String) -> Result<()> {
         .operator(&["get", "artifact", artifact_id])
         .await?;
     assert_eq!(
-        artifact["summary"]["producer"]["task_id"],
-        remote.task_id.as_str(),
+        artifact["summary"]["producer"]["run_id"],
+        remote.run_id.as_str(),
         "{artifact}"
     );
     assert_eq!(
@@ -2447,9 +2436,9 @@ async fn claude_runs_commands_in_a_local_vm_container(database: String) -> Resul
             base.trim(),
         ])
         .await?;
-    let task = services
+    let run = services
         .operator(&[
-            "task",
+            "run",
             "submit",
             "--tag",
             "runner",
@@ -2458,7 +2447,7 @@ async fn claude_runs_commands_in_a_local_vm_container(database: String) -> Resul
             "local-vm-command",
         ])
         .await?;
-    let task_id = task["task_id"].as_str().context("Task ID missing")?;
+    let run_id = run["run_id"].as_str().context("Run ID missing")?;
     let mut host = services.worker(
         "claude-code",
         &root.join("host"),
@@ -2491,15 +2480,15 @@ async fn claude_runs_commands_in_a_local_vm_container(database: String) -> Resul
     }
     // The first allocation on a machine builds the base image.
     let output = timeout(Duration::from_secs(1_200), host.output()).await??;
-    let task = services.operator(&["get", "task", task_id]).await?;
+    let run = services.operator(&["get", "run", run_id]).await?;
     anyhow::ensure!(
         output.status.success(),
-        "{}; task: {task}",
+        "{}; run: {run}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert_eq!(task["state"], "TASK_STATE_SUCCEEDED", "{task}");
-    let result: Value = serde_json::from_str(task["result"].as_str().context("result")?)?;
-    assert_eq!(result["isError"], false, "{task}");
+    assert_eq!(run["state"], "RUN_STATE_SUCCEEDED", "{run}");
+    let result: Value = serde_json::from_str(run["result"].as_str().context("result")?)?;
+    assert_eq!(result["isError"], false, "{run}");
     let text = result["text"].as_str().context("command output")?;
     let lines: Vec<&str> = text.lines().collect();
     assert!(
@@ -2511,11 +2500,11 @@ async fn claude_runs_commands_in_a_local_vm_container(database: String) -> Resul
         "ps",
         "-aq",
         "--filter",
-        &format!("label=supertag.taskId={task_id}"),
+        &format!("label=supertag.runId={run_id}"),
     ])?;
     assert!(
         left.stdout.is_empty(),
-        "the Task's container was left running"
+        "the Run's container was left running"
     );
     services.stop().await
 }
@@ -2575,9 +2564,9 @@ async fn claude_captures_selected_workspace_files_for_the_operator(database: Str
             base.trim(),
         ])
         .await?;
-    let task = services
+    let run = services
         .operator(&[
-            "task",
+            "run",
             "submit",
             "--tag",
             "producer",
@@ -2586,7 +2575,7 @@ async fn claude_captures_selected_workspace_files_for_the_operator(database: Str
             "capture-evidence",
         ])
         .await?;
-    let task_id = task["task_id"].as_str().context("Task ID missing")?;
+    let run_id = run["run_id"].as_str().context("Run ID missing")?;
     // Each run is a fresh host incarnation, and a state directory carries its incarnation.
     let runs = std::cell::Cell::new(0);
     let worker = || {
@@ -2609,16 +2598,16 @@ async fn claude_captures_selected_workspace_files_for_the_operator(database: Str
         host
     };
     success(worker()).await?;
-    let task = services.operator(&["get", "task", task_id]).await?;
-    assert_eq!(task["state"], "TASK_STATE_SUCCEEDED", "{task}");
+    let run = services.operator(&["get", "run", run_id]).await?;
+    assert_eq!(run["state"], "RUN_STATE_SUCCEEDED", "{run}");
     let page = services
-        .operator(&["get", "artifacts", "--task", task_id])
+        .operator(&["get", "artifacts", "--run", run_id])
         .await?;
     assert!(
-        task["result"]
+        run["result"]
             .as_str()
             .is_some_and(|result| result.starts_with("Captured artifact ")),
-        "{task}"
+        "{run}"
     );
     let records = page["artifacts"]
         .as_array()
@@ -2630,12 +2619,12 @@ async fn claude_captures_selected_workspace_files_for_the_operator(database: Str
         .context("explicit artifact missing")?;
     let managed = records
         .iter()
-        .find(|record| record["description"]["kind"] == "task-output")
-        .context("managed Task output missing")?;
+        .find(|record| record["description"]["kind"] == "run-output")
+        .context("managed Run output missing")?;
     let artifact_id = explicit["artifact_id"]
         .as_str()
         .context("artifact ID missing")?;
-    assert_eq!(task["result"], format!("Captured artifact {artifact_id}"));
+    assert_eq!(run["result"], format!("Captured artifact {artifact_id}"));
     assert_eq!(explicit["producer"]["tag_id"], "producer");
     assert_eq!(explicit["producer"]["harness"], "HARNESS_KIND_CLAUDE_CODE");
     assert_eq!(
@@ -2662,13 +2651,13 @@ async fn claude_captures_selected_workspace_files_for_the_operator(database: Str
     let output_path = format!(
         "{}/deliverable.txt",
         supertag_protocol::artifacts::managed_output_directory(
-            task["attempt_id"]
+            run["attempt_id"]
                 .as_str()
                 .context("producing Attempt missing")?
         )
     );
     assert_eq!(
-        task["artifacts"],
+        run["artifacts"],
         serde_json::json!([{"artifact_id": managed_id, "paths": [&output_path]}])
     );
     let managed_artifact = services.operator(&["get", "artifact", managed_id]).await?;
@@ -2684,9 +2673,9 @@ async fn claude_captures_selected_workspace_files_for_the_operator(database: Str
         services
             .held_file(directory.path(), managed_id, &output_path)
             .await?,
-        b"managed Task output\n"
+        b"managed Run output\n"
     );
-    assert_eq!(task["workspace_delivery"]["changed_files"], 0);
+    assert_eq!(run["workspace_delivery"]["changed_files"], 0);
     assert!(success(git(&["status", "--porcelain"])).await?.is_empty());
     declared_output_cases(&services, directory.path(), &worker).await?;
     let remote = directory.path().join("verified-remote.git");
@@ -2726,7 +2715,7 @@ async fn verify_git_output_case(
     let session = format!("git-output-{mode}-{advertised}");
     let submitted = services
         .operator(&[
-            "task",
+            "run",
             "submit",
             "--tag",
             "producer",
@@ -2737,11 +2726,11 @@ async fn verify_git_output_case(
             "git-output-fixture",
         ])
         .await?;
-    let task_id = submitted["task_id"].as_str().context("Task ID missing")?;
+    let run_id = submitted["run_id"].as_str().context("Run ID missing")?;
     success(worker()).await?;
-    let task = services.operator(&["get", "task", task_id]).await?;
-    assert_eq!(task["state"], "TASK_STATE_SUCCEEDED", "{task}");
-    let selection = &task["artifacts"][0];
+    let run = services.operator(&["get", "run", run_id]).await?;
+    assert_eq!(run["state"], "RUN_STATE_SUCCEEDED", "{run}");
+    let selection = &run["artifacts"][0];
     let expected = if advertised {
         serde_json::json!(["report.txt", "supertag-git-output.json"])
     } else {
@@ -2768,7 +2757,7 @@ async fn verify_git_output_case(
         snapshot["paths"],
         serde_json::json!(["empty.txt", "report.txt"])
     );
-    assert_eq!(snapshot["head"], task["workspace_delivery"]["start_commit"]);
+    assert_eq!(snapshot["head"], run["workspace_delivery"]["start_commit"]);
     assert_eq!(snapshot["head"], snapshot["baseCommit"]);
     assert_eq!(snapshot["partial"], true);
     assert_eq!(snapshot["remoteDurable"], advertised);
@@ -2803,16 +2792,16 @@ async fn declared_output_cases(
             "declared",
             "deliverables/**/deliverable.txt",
             "capture",
-            "TASK_STATE_SUCCEEDED",
+            "RUN_STATE_SUCCEEDED",
         ),
         (
             "missing",
             "deliverables/never-created.txt",
             "capture",
-            "TASK_STATE_FAILED",
+            "RUN_STATE_FAILED",
         ),
-        ("tracked", "report.txt", "ignore", "TASK_STATE_FAILED"),
-        ("mixed-tracked", "**/*.txt", "ignore", "TASK_STATE_FAILED"),
+        ("tracked", "report.txt", "ignore", "RUN_STATE_FAILED"),
+        ("mixed-tracked", "**/*.txt", "ignore", "RUN_STATE_FAILED"),
     ] {
         std::fs::write(
             &policy_file,
@@ -2826,7 +2815,7 @@ async fn declared_output_cases(
         )?;
         let accepted = services
             .operator(&[
-                "task",
+                "run",
                 "submit",
                 "--tag",
                 "producer",
@@ -2837,12 +2826,12 @@ async fn declared_output_cases(
                 "capture-evidence",
             ])
             .await?;
-        let task_id = accepted["task_id"].as_str().context("Task ID missing")?;
+        let run_id = accepted["run_id"].as_str().context("Run ID missing")?;
         success(worker()).await?;
-        let result = services.operator(&["get", "task", task_id]).await?;
+        let result = services.operator(&["get", "run", run_id]).await?;
         assert_eq!(result["state"], expected, "{result}");
-        if expected == "TASK_STATE_FAILED" {
-            assert_eq!(result["result"], "Required Task output is missing");
+        if expected == "RUN_STATE_FAILED" {
+            assert_eq!(result["result"], "Required Run output is missing");
             assert_eq!(result["artifacts"], serde_json::json!([]));
         } else {
             let selection = &result["artifacts"][0];
@@ -2858,7 +2847,7 @@ async fn declared_output_cases(
                 services
                     .held_file(directory, artifact_id, "deliverables/deliverable.txt")
                     .await?,
-                b"managed Task output\n"
+                b"managed Run output\n"
             );
         }
     }
@@ -2921,7 +2910,7 @@ async fn claude_sdk_approves_one_workstream_post_that_wakes_nobody(database: Str
         .await?;
     let source = services
         .operator(&[
-            "task",
+            "run",
             "submit",
             "--tag",
             "claude",
@@ -2930,10 +2919,10 @@ async fn claude_sdk_approves_one_workstream_post_that_wakes_nobody(database: Str
             "Process fixture Workstream approval",
         ])
         .await?;
-    let source_id = source["task_id"].as_str().context("source Task ID")?;
+    let source_id = source["run_id"].as_str().context("source Run ID")?;
     success(worker("first-host")).await?;
-    let first = services.operator(&["get", "task", source_id]).await?;
-    assert_eq!(first["state"], "TASK_STATE_SUCCEEDED", "{first}");
+    let first = services.operator(&["get", "run", source_id]).await?;
+    assert_eq!(first["state"], "RUN_STATE_SUCCEEDED", "{first}");
     assert_eq!(
         first["result"],
         "fixture first turn awaiting Workstream approval"
@@ -2946,7 +2935,7 @@ async fn claude_sdk_approves_one_workstream_post_that_wakes_nobody(database: Str
         1
     );
     let item = &waiting["items"][0];
-    assert_eq!(item["task_id"], source_id);
+    assert_eq!(item["run_id"], source_id);
     assert_eq!(item["approval"]["action"], "workstream:post");
     assert_eq!(item["approval"]["resource"], "release");
     let approval_id = item["approval"]["approval_id"]
@@ -2982,14 +2971,14 @@ async fn claude_sdk_approves_one_workstream_post_that_wakes_nobody(database: Str
     let decision = services.operator(&approve).await?;
     assert_eq!(decision["scope"], "once");
     assert_eq!(services.operator(&approve).await?, decision);
-    let continued_id = decision["continuation_task_id"]
+    let continued_id = decision["continuation_run_id"]
         .as_str()
-        .context("continuation Task ID")?;
+        .context("continuation Run ID")?;
     assert_ne!(source_id, continued_id);
     // The host that wrote the Session's checkpoint resumes it; another host would start fresh.
     success(worker("first-host")).await?;
-    let continued = services.operator(&["get", "task", continued_id]).await?;
-    assert_eq!(continued["state"], "TASK_STATE_SUCCEEDED", "{continued}");
+    let continued = services.operator(&["get", "run", continued_id]).await?;
+    assert_eq!(continued["state"], "RUN_STATE_SUCCEEDED", "{continued}");
     assert_eq!(continued["session_id"], first["session_id"]);
     assert_eq!(continued["result"], "fixture resumed and posted one update");
     let workstream = services
@@ -3003,7 +2992,7 @@ async fn claude_sdk_approves_one_workstream_post_that_wakes_nobody(database: Str
         1
     );
     let post = &workstream["posts"][0];
-    assert_eq!(post["source_task_id"], continued_id);
+    assert_eq!(post["source_run_id"], continued_id);
     assert_eq!(post["body"], body);
     let approval = services.operator(&["get", "approval", approval_id]).await?;
     assert!(approval["consumed_at_ms"].is_i64());
@@ -3024,7 +3013,7 @@ async fn claude_sdk_approves_one_workstream_post_that_wakes_nobody(database: Str
     assert_eq!(message["sender_tag_id"], "claude");
     assert_eq!(message["recipient_tag_id"], "recipient");
     assert_eq!(message["state"], "TAG_MESSAGE_STATE_PENDING");
-    assert!(message["task_id"].is_null(), "{message}");
+    assert!(message["run_id"].is_null(), "{message}");
     services.stop().await
 }
 
@@ -3053,7 +3042,7 @@ async fn claude_sdk_applies_accepted_usd_budget_and_records_the_stop_usage(
         .await?;
     let accepted = services
         .operator(&[
-            "task",
+            "run",
             "submit",
             "--tag",
             "claude",
@@ -3066,7 +3055,7 @@ async fn claude_sdk_applies_accepted_usd_budget_and_records_the_stop_usage(
             "budget-overrun",
         ])
         .await?;
-    let id = accepted["task_id"].as_str().context("accepted Task ID")?;
+    let id = accepted["run_id"].as_str().context("accepted Run ID")?;
     assert_eq!(
         accepted["execution_limits"]["max_reported_cost"],
         serde_json::json!({"currency":"USD","amount_minor":50})
@@ -3081,8 +3070,8 @@ async fn claude_sdk_applies_accepted_usd_budget_and_records_the_stop_usage(
         .arg(&native)
         .env("ANTHROPIC_API_KEY", "fixture-provider-key");
     success(host).await?;
-    let stopped = services.operator(&["get", "task", id]).await?;
-    assert_eq!(stopped["state"], "TASK_STATE_FAILED", "{stopped}");
+    let stopped = services.operator(&["get", "run", id]).await?;
+    assert_eq!(stopped["state"], "RUN_STATE_FAILED", "{stopped}");
     assert!(
         stopped["result"]
             .as_str()

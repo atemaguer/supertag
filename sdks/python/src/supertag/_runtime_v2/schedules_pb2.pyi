@@ -31,7 +31,7 @@ class ScheduleRecurrence(_message.Message):
     def __init__(self, cron: _Optional[str] = ..., time_zone: _Optional[str] = ...) -> None: ...
 
 class Schedule(_message.Message):
-    __slots__ = ("schedule_id", "tag_id", "session_id", "note", "at_ms", "every", "state", "next_due_at_ms", "created_by", "created_at_ms", "project_id", "fire_count", "missed_count", "last_task_id", "last_fired_at_ms", "audience", "revision")
+    __slots__ = ("schedule_id", "tag_id", "session_id", "note", "at_ms", "every", "state", "next_due_at_ms", "created_by", "created_at_ms", "project_id", "fire_count", "missed_count", "last_run_id", "last_fired_at_ms", "audience", "revision")
     SCHEDULE_ID_FIELD_NUMBER: _ClassVar[int]
     TAG_ID_FIELD_NUMBER: _ClassVar[int]
     SESSION_ID_FIELD_NUMBER: _ClassVar[int]
@@ -45,7 +45,7 @@ class Schedule(_message.Message):
     PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
     FIRE_COUNT_FIELD_NUMBER: _ClassVar[int]
     MISSED_COUNT_FIELD_NUMBER: _ClassVar[int]
-    LAST_TASK_ID_FIELD_NUMBER: _ClassVar[int]
+    LAST_RUN_ID_FIELD_NUMBER: _ClassVar[int]
     LAST_FIRED_AT_MS_FIELD_NUMBER: _ClassVar[int]
     AUDIENCE_FIELD_NUMBER: _ClassVar[int]
     REVISION_FIELD_NUMBER: _ClassVar[int]
@@ -62,11 +62,11 @@ class Schedule(_message.Message):
     project_id: str
     fire_count: int
     missed_count: int
-    last_task_id: str
+    last_run_id: str
     last_fired_at_ms: int
     audience: str
     revision: int
-    def __init__(self, schedule_id: _Optional[str] = ..., tag_id: _Optional[str] = ..., session_id: _Optional[str] = ..., note: _Optional[str] = ..., at_ms: _Optional[int] = ..., every: _Optional[_Union[ScheduleRecurrence, _Mapping]] = ..., state: _Optional[_Union[ScheduleState, str]] = ..., next_due_at_ms: _Optional[int] = ..., created_by: _Optional[str] = ..., created_at_ms: _Optional[int] = ..., project_id: _Optional[str] = ..., fire_count: _Optional[int] = ..., missed_count: _Optional[int] = ..., last_task_id: _Optional[str] = ..., last_fired_at_ms: _Optional[int] = ..., audience: _Optional[str] = ..., revision: _Optional[int] = ...) -> None: ...
+    def __init__(self, schedule_id: _Optional[str] = ..., tag_id: _Optional[str] = ..., session_id: _Optional[str] = ..., note: _Optional[str] = ..., at_ms: _Optional[int] = ..., every: _Optional[_Union[ScheduleRecurrence, _Mapping]] = ..., state: _Optional[_Union[ScheduleState, str]] = ..., next_due_at_ms: _Optional[int] = ..., created_by: _Optional[str] = ..., created_at_ms: _Optional[int] = ..., project_id: _Optional[str] = ..., fire_count: _Optional[int] = ..., missed_count: _Optional[int] = ..., last_run_id: _Optional[str] = ..., last_fired_at_ms: _Optional[int] = ..., audience: _Optional[str] = ..., revision: _Optional[int] = ...) -> None: ...
 
 class CreateScheduleRequest(_message.Message):
     __slots__ = ("operation_id", "tag_id", "note", "at", "every", "time_zone", "project_id")
@@ -117,14 +117,14 @@ class BackfillScheduleRequest(_message.Message):
     def __init__(self, schedule_id: _Optional[str] = ..., from_ms: _Optional[int] = ...) -> None: ...
 
 class BackfillScheduleResponse(_message.Message):
-    __slots__ = ("schedule", "task_ids", "skipped")
+    __slots__ = ("schedule", "run_ids", "skipped")
     SCHEDULE_FIELD_NUMBER: _ClassVar[int]
-    TASK_IDS_FIELD_NUMBER: _ClassVar[int]
+    RUN_IDS_FIELD_NUMBER: _ClassVar[int]
     SKIPPED_FIELD_NUMBER: _ClassVar[int]
     schedule: Schedule
-    task_ids: _containers.RepeatedScalarFieldContainer[str]
+    run_ids: _containers.RepeatedScalarFieldContainer[str]
     skipped: int
-    def __init__(self, schedule: _Optional[_Union[Schedule, _Mapping]] = ..., task_ids: _Optional[_Iterable[str]] = ..., skipped: _Optional[int] = ...) -> None: ...
+    def __init__(self, schedule: _Optional[_Union[Schedule, _Mapping]] = ..., run_ids: _Optional[_Iterable[str]] = ..., skipped: _Optional[int] = ...) -> None: ...
 
 class ListSchedulesRequest(_message.Message):
     __slots__ = ("tag_id", "include_finished")

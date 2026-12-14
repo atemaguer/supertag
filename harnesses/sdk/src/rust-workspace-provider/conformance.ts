@@ -75,7 +75,7 @@ export interface ConformanceOptions {
   /** Each case's time limit; 60 seconds by default. */
   readonly timeoutMs?: number;
   /**
-   * The provider carries a network-scoped Task's connections over its egress relay
+   * The provider carries a network-scoped Run's connections over its egress relay
    * (`RemoteWorkspaceAllocateRequest.egress`). Needs `commands`.
    */
   readonly egress?: boolean;
@@ -187,7 +187,7 @@ interface Harness {
   readonly owner: {
     hostId: string;
     hostGeneration: bigint;
-    taskId: string;
+    runId: string;
     attemptId: string;
     allocationId: string;
   };
@@ -227,7 +227,7 @@ async function withHarness(
       owner: {
         hostId,
         hostGeneration: 1n,
-        taskId: `task-${id}`,
+        runId: `run-${id}`,
         attemptId: `attempt-${id}`,
         allocationId: `allocation-${id}`,
       },
@@ -503,7 +503,7 @@ export function sandboxProviderConformance(
       }),
   });
 
-  add("refuses commands to a Task without commands:execute", async (harness) => {
+  add("refuses commands to a Run without commands:execute", async (harness) => {
     await staged(harness, READ_WRITE);
     assert.equal(
       await tool(harness, { case: "command", value: { command: "true" } }),

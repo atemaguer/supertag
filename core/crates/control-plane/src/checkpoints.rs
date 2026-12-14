@@ -20,8 +20,8 @@ impl Store {
     ) -> Result<GetCheckpointResponse> {
         let now = self.execution_now_ms();
         let mut tx = self.pool.begin().await?;
-        let task = require_running(&mut tx, host, attempt, now).await?;
-        let row = current_in(&mut tx, &task).await?;
+        let run = require_running(&mut tx, host, attempt, now).await?;
+        let row = current_in(&mut tx, &run).await?;
         tx.commit().await?;
         let Some(row) = row else {
             return Ok(GetCheckpointResponse::default());
@@ -42,9 +42,9 @@ impl Store {
             });
         }
         let (mut tx, _) = self.write().await?;
-        let task = require_running(&mut tx, host, attempt, now).await?;
-        let tag: String = task.try_get("tag_id")?;
-        let session: String = task.try_get("session_id")?;
+        let run = require_running(&mut tx, host, attempt, now).await?;
+        let tag: String = run.try_get("tag_id")?;
+        let session: String = run.try_get("session_id")?;
         sqlx::query(
             "DELETE FROM supertag_v2_session_checkpoints WHERE tag_id=$1 AND session_id=$2 AND attempt_id=$3",
         )
@@ -109,13 +109,13 @@ impl Store {
         let mut tx = self.pool.begin().await?;
         let digests: Vec<String> = sqlx::query_scalar(&format!(
             "SELECT DISTINCT c.sha256 FROM supertag_v2_checkpoints c
-             JOIN supertag_v2_tasks t ON t.task_id=c.task_id
+             JOIN supertag_v2_runs t ON t.run_id=c.run_id
              WHERE c.holder_host_id=$2 AND c.sha256>$3
                AND (EXISTS (SELECT 1 FROM supertag_v2_session_checkpoints s WHERE s.attempt_id=c.attempt_id)
                     OR NOT {NOT_RUNNING})
              ORDER BY c.sha256 LIMIT $4"
         ))
-        .bind(TaskState::Running as i64)
+        .bind(RunState::Running as i64)
         .bind(host.id())
         .bind(&input.after_sha256)
         .bind(i64::from(limit) + 1)
@@ -142,9 +142,9 @@ impl Store {
             check_reference(&prior, reference)?;
         } else {
             // The caller holds the bytes: only it can resume them.
-            sqlx::query("INSERT INTO supertag_v2_checkpoints (attempt_id,task_id,harness,format,byte_length,sha256,holder_host_id) VALUES ($1,$2,$3,$4,$5,$6,$7)")
+            sqlx::query("INSERT INTO supertag_v2_checkpoints (attempt_id,run_id,harness,format,byte_length,sha256,holder_host_id) VALUES ($1,$2,$3,$4,$5,$6,$7)")
                 .bind(&attempt.attempt_id)
-                .bind(&attempt.task_id)
+                .bind(&attempt.run_id)
                 .bind(&reference.harness)
                 .bind(&reference.format)
                 .bind(reference.byte_length as i64)
@@ -163,10 +163,10 @@ impl Store {
     ) -> Result<CheckpointReference> {
         let (attempt, reference) = checkpoint_input(input)?;
         let (mut tx, _) = self.write().await?;
-        let task = owned(
+        let run = owned(
             &mut tx,
             host,
-            &attempt.task_id,
+            &attempt.run_id,
             &attempt.attempt_id,
             &attempt.lease_token,
         )
@@ -176,12 +176,12 @@ impl Store {
         })?;
         check_reference(&reservation, reference)?;
         if reservation.try_get::<i64, _>("committed")? == 0 {
-            require_running_row(&task, self.execution_now_ms())?;
+            require_running_row(&run, self.execution_now_ms())?;
             sqlx::query(
-                "UPDATE supertag_v2_checkpoints SET committed=1 WHERE attempt_id=$1 AND task_id=$2",
+                "UPDATE supertag_v2_checkpoints SET committed=1 WHERE attempt_id=$1 AND run_id=$2",
             )
             .bind(&attempt.attempt_id)
-            .bind(&attempt.task_id)
+            .bind(&attempt.run_id)
             .execute(&mut *tx)
             .await?;
         }
@@ -190,30 +190,30 @@ impl Store {
     }
 }
 
-/// How long another Worker Host leaves a queued Task to the host holding its Session's
-/// checkpoint, from when the Task could first run. After that, another host starts it fresh.
+/// How long another Worker Host leaves a queued Run to the host holding its Session's
+/// checkpoint, from when the Run could first run. After that, another host starts it fresh.
 pub const HOLDER_WAIT_MS: i64 = 10 * 60 * 1000;
 
-/// The Worker Host a queued Task waits for, and until when: the host holding its Session's
+/// The Worker Host a queued Run waits for, and until when: the host holding its Session's
 /// checkpoint, while that host is ready (connected, not draining), bound to the Tag, and runs
-/// the Task's harness, for up to [`HOLDER_WAIT_MS`]. `None` when `claimer` is the holder, the
+/// the Run's harness, for up to [`HOLDER_WAIT_MS`]. `None` when `claimer` is the holder, the
 /// checkpoint would be dropped anyway, or no wait applies, so any eligible host may take it.
 pub(crate) async fn holder_wait_in(
     tx: &mut Transaction<'_, Any>,
-    task: &Task,
+    run: &Run,
     claimer: Option<&str>,
     now: i64,
 ) -> Result<Option<(String, i64)>> {
     let Some(row) = sqlx::query(
-        "SELECT c.holder_host_id,c.byte_length,t.completed_at_ms,(SELECT accepted_at_ms FROM supertag_v2_tasks q WHERE q.task_id=$3) AS accepted_at_ms
+        "SELECT c.holder_host_id,c.byte_length,t.completed_at_ms,(SELECT accepted_at_ms FROM supertag_v2_runs q WHERE q.run_id=$3) AS accepted_at_ms
          FROM supertag_v2_session_checkpoints s
          JOIN supertag_v2_checkpoints c ON c.attempt_id=s.attempt_id
-         JOIN supertag_v2_tasks t ON t.task_id=c.task_id
+         JOIN supertag_v2_runs t ON t.run_id=c.run_id
          WHERE s.tag_id=$1 AND s.session_id=$2 AND c.committed=1",
     )
-    .bind(&task.tag_id)
-    .bind(&task.session_id)
-    .bind(&task.task_id)
+    .bind(&run.tag_id)
+    .bind(&run.session_id)
+    .bind(&run.run_id)
     .fetch_optional(&mut **tx)
     .await?
     else {
@@ -234,25 +234,25 @@ pub(crate) async fn holder_wait_in(
     if now >= until {
         return Ok(None);
     }
-    Ok(crate::placement::ready_for_in(tx, &holder, task, now)
+    Ok(crate::placement::ready_for_in(tx, &holder, run, now)
         .await?
         .then_some((holder, until)))
 }
 
 pub(crate) async fn finish_in(
     tx: &mut Transaction<'_, Any>,
-    task: &Task,
-    input: &FinishTaskRequest,
+    run: &Run,
+    input: &FinishRunRequest,
 ) -> Result<()> {
     if let Some(digest) = &input.checkpoint_sha256 {
         if !valid_sha256(digest) {
             return Err(invalid("invalid checkpoint digest"));
         }
         let committed: Option<String> = sqlx::query_scalar(
-            "SELECT sha256 FROM supertag_v2_checkpoints WHERE attempt_id=$1 AND task_id=$2 AND committed=1",
+            "SELECT sha256 FROM supertag_v2_checkpoints WHERE attempt_id=$1 AND run_id=$2 AND committed=1",
         )
         .bind(&input.attempt_id)
-        .bind(&input.task_id)
+        .bind(&input.run_id)
         .fetch_optional(&mut **tx)
         .await?;
         if committed.as_ref() != Some(digest) {
@@ -261,16 +261,16 @@ pub(crate) async fn finish_in(
             ));
         }
         sqlx::query("INSERT INTO supertag_v2_session_checkpoints (tag_id,session_id,attempt_id) VALUES ($1,$2,$3) ON CONFLICT(tag_id,session_id) DO UPDATE SET attempt_id=excluded.attempt_id")
-            .bind(&task.tag_id)
-            .bind(&task.session_id)
+            .bind(&run.tag_id)
+            .bind(&run.session_id)
             .bind(&input.attempt_id)
             .execute(&mut **tx).await?;
     } else {
         sqlx::query(
             "DELETE FROM supertag_v2_session_checkpoints WHERE tag_id=$1 AND session_id=$2",
         )
-        .bind(&task.tag_id)
-        .bind(&task.session_id)
+        .bind(&run.tag_id)
+        .bind(&run.session_id)
         .execute(&mut **tx)
         .await?;
     }
@@ -278,7 +278,7 @@ pub(crate) async fn finish_in(
         .checkpoint_sha256
         .as_ref()
         .map(|_| input.attempt_id.as_str());
-    prune_session_in(tx, &task.tag_id, &task.session_id, keep).await
+    prune_session_in(tx, &run.tag_id, &run.session_id, keep).await
 }
 
 /// A Session resumes a checkpoint for at most this long after its last finished turn.
@@ -289,19 +289,19 @@ pub const ENDED_PROJECT_MS: i64 = 3 * 24 * 60 * 60 * 1000;
 const SWEEP_BATCH: i64 = 200;
 /// The most digests one `ListHeldCheckpoints` page returns.
 const HELD_PAGE: u32 = 1000;
-/// A checkpoint row still in use: the reservation or commit of its Task's running Attempt.
+/// A checkpoint row still in use: the reservation or commit of its Run's running Attempt.
 /// A Session no Attempt is about to resume or running in now.
-const IDLE_SESSION: &str = "NOT EXISTS (SELECT 1 FROM supertag_v2_tasks r WHERE r.tag_id=s.tag_id AND r.session_id=s.session_id AND r.state IN ($5,$6))";
+const IDLE_SESSION: &str = "NOT EXISTS (SELECT 1 FROM supertag_v2_runs r WHERE r.tag_id=s.tag_id AND r.session_id=s.session_id AND r.state IN ($5,$6))";
 const NOT_RUNNING: &str = "NOT (t.state=$1 AND t.attempt_id=c.attempt_id)";
 
 /// The checkpoint a Session points at, with when its turn finished.
 pub(crate) async fn current_in(
     tx: &mut Transaction<'_, Any>,
-    task: &AnyRow,
+    run: &AnyRow,
 ) -> Result<Option<AnyRow>> {
-    Ok(sqlx::query("SELECT c.*,t.completed_at_ms AS checkpoint_completed_at_ms FROM supertag_v2_session_checkpoints s JOIN supertag_v2_checkpoints c ON s.attempt_id=c.attempt_id JOIN supertag_v2_tasks t ON t.task_id=c.task_id WHERE s.tag_id=$1 AND s.session_id=$2 AND c.committed=1")
-        .bind(task.try_get::<String, _>("tag_id")?)
-        .bind(task.try_get::<String, _>("session_id")?)
+    Ok(sqlx::query("SELECT c.*,t.completed_at_ms AS checkpoint_completed_at_ms FROM supertag_v2_session_checkpoints s JOIN supertag_v2_checkpoints c ON s.attempt_id=c.attempt_id JOIN supertag_v2_runs t ON t.run_id=c.run_id WHERE s.tag_id=$1 AND s.session_id=$2 AND c.committed=1")
+        .bind(run.try_get::<String, _>("tag_id")?)
+        .bind(run.try_get::<String, _>("session_id")?)
         .fetch_optional(&mut **tx).await?)
 }
 
@@ -311,7 +311,7 @@ async fn expired_in(tx: &mut Transaction<'_, Any>, now: i64) -> Result<Vec<AnyRo
     Ok(sqlx::query(&format!(
         "SELECT s.tag_id,s.session_id FROM supertag_v2_session_checkpoints s
          JOIN supertag_v2_checkpoints c ON c.attempt_id=s.attempt_id
-         JOIN supertag_v2_tasks t ON t.task_id=c.task_id
+         JOIN supertag_v2_runs t ON t.run_id=c.run_id
          WHERE (t.completed_at_ms IS NULL OR t.completed_at_ms<$1) AND {IDLE_SESSION}
          UNION
          SELECT s.tag_id,s.session_id FROM supertag_v2_session_checkpoints s
@@ -325,8 +325,8 @@ async fn expired_in(tx: &mut Transaction<'_, Any>, now: i64) -> Result<Vec<AnyRo
     .bind(ProjectStatus::Completed as i64)
     .bind(ProjectStatus::Cancelled as i64)
     .bind(SWEEP_BATCH)
-    .bind(TaskState::Claimed as i64)
-    .bind(TaskState::Running as i64)
+    .bind(RunState::Claimed as i64)
+    .bind(RunState::Running as i64)
     .bind(now - ENDED_PROJECT_MS)
     .fetch_all(&mut **tx)
     .await?)
@@ -336,11 +336,11 @@ async fn expired_in(tx: &mut Transaction<'_, Any>, now: i64) -> Result<Vec<AnyRo
 async fn orphans_in(tx: &mut Transaction<'_, Any>) -> Result<Vec<AnyRow>> {
     Ok(sqlx::query(&format!(
         "SELECT c.attempt_id,c.sha256 FROM supertag_v2_checkpoints c
-         JOIN supertag_v2_tasks t ON t.task_id=c.task_id
+         JOIN supertag_v2_runs t ON t.run_id=c.run_id
          WHERE NOT EXISTS (SELECT 1 FROM supertag_v2_session_checkpoints s WHERE s.attempt_id=c.attempt_id)
            AND {NOT_RUNNING} LIMIT $2"
     ))
-    .bind(TaskState::Running as i64)
+    .bind(RunState::Running as i64)
     .bind(SWEEP_BATCH)
     .fetch_all(&mut **tx)
     .await?)
@@ -356,11 +356,11 @@ async fn prune_session_in(
 ) -> Result<()> {
     let rows = sqlx::query(&format!(
         "SELECT c.attempt_id,c.sha256 FROM supertag_v2_checkpoints c
-         JOIN supertag_v2_tasks t ON t.task_id=c.task_id
+         JOIN supertag_v2_runs t ON t.run_id=c.run_id
          WHERE t.tag_id=$2 AND t.session_id=$3 AND c.attempt_id<>$4 AND {NOT_RUNNING}
            AND NOT EXISTS (SELECT 1 FROM supertag_v2_session_checkpoints s WHERE s.attempt_id=c.attempt_id)"
     ))
-    .bind(TaskState::Running as i64)
+    .bind(RunState::Running as i64)
     .bind(tag)
     .bind(session)
     .bind(keep.unwrap_or_default())
@@ -403,9 +403,9 @@ pub(crate) async fn reservation_in(
     attempt: &InspectAttemptRequest,
 ) -> Result<Option<AnyRow>> {
     Ok(
-        sqlx::query("SELECT * FROM supertag_v2_checkpoints WHERE attempt_id=$1 AND task_id=$2")
+        sqlx::query("SELECT * FROM supertag_v2_checkpoints WHERE attempt_id=$1 AND run_id=$2")
             .bind(&attempt.attempt_id)
-            .bind(&attempt.task_id)
+            .bind(&attempt.run_id)
             .fetch_optional(&mut **tx)
             .await?,
     )
@@ -429,7 +429,7 @@ async fn require_running(
     let row = owned(
         tx,
         host,
-        &attempt.task_id,
+        &attempt.run_id,
         &attempt.attempt_id,
         &attempt.lease_token,
     )
@@ -439,7 +439,7 @@ async fn require_running(
 }
 
 fn require_running_row(row: &AnyRow, now: i64) -> Result<()> {
-    if row.try_get::<i64, _>("state")? != TaskState::Running as i64 || !lease_is_live(row, now)? {
+    if row.try_get::<i64, _>("state")? != RunState::Running as i64 || !lease_is_live(row, now)? {
         return Err(StoreError::FailedPrecondition(
             "Attempt is not running with current authority".into(),
         ));

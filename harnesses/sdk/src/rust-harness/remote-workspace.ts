@@ -102,7 +102,7 @@ function workspaceRequest(name: string, input: unknown): WorkspaceRequest {
 
 /**
  * Workspace tools whose calls go to the Worker Host's Harness.Workspace, which forwards them to
- * the Task's sandbox: the split-execution tool surface every remote harness shares. Calls never
+ * the Run's sandbox: the split-execution tool surface every remote harness shares. Calls never
  * fall back to the harness's host; an unreachable sandbox is a tool error.
  */
 export function createRemoteWorkspaceExecutor(

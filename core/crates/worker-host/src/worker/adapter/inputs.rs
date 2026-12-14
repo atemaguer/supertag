@@ -72,7 +72,7 @@ impl InputLane {
         let Some(input) = &response.input else {
             return Ok(Response::new(TakeInputResponse::default()));
         };
-        if input.task_id != attempt.task_id
+        if input.run_id != attempt.run_id
             || input.attempt_id != attempt.attempt_id
             || input.state() != LiveInputState::Dispatching
         {
@@ -160,7 +160,7 @@ impl InputLane {
             })
             .await?;
         let input = response.get_ref();
-        if input.task_id != attempt.task_id
+        if input.run_id != attempt.run_id
             || input.attempt_id != attempt.attempt_id
             || input.input_id != request.input_id
         {
@@ -281,9 +281,9 @@ mod tests {
     fn input(state: LiveInputState) -> LiveInput {
         LiveInput {
             input_id: "input-1".into(),
-            task_id: "task-1".into(),
+            run_id: "run-1".into(),
             attempt_id: "attempt-1".into(),
-            follower_task_id: "follower-1".into(),
+            follower_run_id: "follower-1".into(),
             text: "Check the API".into(),
             state: state.into(),
             order: 1,
@@ -344,7 +344,7 @@ mod tests {
 
     fn attempt() -> InspectAttemptRequest {
         InspectAttemptRequest {
-            task_id: "task-1".into(),
+            run_id: "run-1".into(),
             attempt_id: "attempt-1".into(),
             lease_token: "lease-1".into(),
         }

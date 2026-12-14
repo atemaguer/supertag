@@ -3,7 +3,7 @@
 Connect a Slack workspace so a **Tag**, a persistent, proactive, multiplayer AI actor with its own identity, responsibilities, permissions, and
 work history, replies when someone mentions it in a channel. The **Gateway**, the SuperTag service
 that carries collaboration surface traffic, receives Slack's events and replies in the thread. By
-default it opens an outbound Socket Mode connection to Slack, so it needs no public URL. Each mention becomes a **Task**, one request accepted for a Tag. See the
+default it opens an outbound Socket Mode connection to Slack, so it needs no public URL. Each mention becomes a **Run**, one request accepted for a Tag. See the
 [glossary](../reference/glossary.md) for other terms.
 
 ## Before you start
@@ -140,7 +140,7 @@ Worker Host. See [MCP tools](worker-tools.md).
 
 ## Rules
 
-- A channel without a Tag location starts no Task.
+- A channel without a Tag location starts no Run.
 - Bot messages, messages in unrelated threads, and replies in inactive threads do not invoke the
   Tag.
 - Each message goes through the channel's current location and authorization.
@@ -158,11 +158,11 @@ Worker Host. See [MCP tools](worker-tools.md).
 - A redelivery under the same event ID with different content, and a malformed event, are
   acknowledged and never admitted. The Gateway log notes them.
 - The Control Plane keeps each event ID for 7 days; Slack redelivers for about an hour. A message
-  itself is remembered for good, so a later redelivery still reaches the same Task.
+  itself is remembered for good, so a later redelivery still reaches the same Run.
 - Over Socket Mode, the Gateway reconnects when Slack asks it to or the connection drops. It stops
   with an error when Slack refuses the app-level token or Socket Mode is turned off for the app.
 - Editing or deleting a message changes nothing: an edit isn't sent to the Tag again, and a deleted
-  message's Task still runs. To change what you asked, send a new message in the thread.
+  message's Run still runs. To change what you asked, send a new message in the thread.
 - The starter manifest does not subscribe to private channel messages.
 
 ## If something goes wrong

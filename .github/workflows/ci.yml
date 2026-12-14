@@ -134,7 +134,7 @@ jobs:
           key: local-vm-base-docker-${{ steps.base.outputs.tag }}
       - if: steps.cache.outputs.cache-hit == 'true'
         run: docker load -i "$RUNNER_TEMP/local-vm-base.tar"
-      # The verbose reporter keeps what passing cases print, such as the Task capability sets.
+      # The verbose reporter keeps what passing cases print, such as the Run capability sets.
       - run: >-
           pnpm exec vitest run --reporter=verbose
           harnesses/environments/local-vm

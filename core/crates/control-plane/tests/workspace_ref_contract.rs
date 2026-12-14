@@ -1,5 +1,5 @@
 //! A Tag whose local Workspace follows a branch: each new Session resolves it once, on the host
-//! running its first Attempt, and every Task of the Session keeps the recorded commit.
+//! running its first Attempt, and every Run of the Session keeps the recorded commit.
 mod support;
 
 use sqlx::{Connection, Executor};
@@ -31,11 +31,11 @@ async fn put(store: &Store, workspace: WorkspaceSpec) -> Result<Tag, StoreError>
         .await
 }
 
-async fn submit(store: &Store, session_id: &str) -> Result<Task, StoreError> {
+async fn submit(store: &Store, session_id: &str) -> Result<Run, StoreError> {
     store
-        .submit_task(
+        .submit_run(
             OPERATOR,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 tag_id: "engineer".into(),
                 session_id: session_id.into(),
                 operation_id: Uuid::new_v4().to_string(),
@@ -48,21 +48,21 @@ async fn submit(store: &Store, session_id: &str) -> Result<Task, StoreError> {
 
 async fn start(store: &Store, host: &HostAuthority, expected: &str) -> InspectAttemptRequest {
     let assignment = store
-        .claim_task_with_workspaces(host, &Uuid::new_v4().to_string(), &[REPOSITORY.into()])
+        .claim_run_with_workspaces(host, &Uuid::new_v4().to_string(), &[REPOSITORY.into()])
         .await
         .unwrap()
         .unwrap_or_else(|| panic!("no claim for {expected}"));
-    assert_eq!(assignment.task.unwrap().task_id, expected);
+    assert_eq!(assignment.run.unwrap().run_id, expected);
     let attempt = InspectAttemptRequest {
-        task_id: expected.into(),
+        run_id: expected.into(),
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     };
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -79,8 +79,8 @@ fn resolve(attempt: &InspectAttemptRequest, commit: &str) -> ResolveWorkspaceRef
     }
 }
 
-fn base(task: &Task) -> &str {
-    &task.workspace.as_ref().unwrap().base_commit
+fn base(run: &Run) -> &str {
+    &run.workspace.as_ref().unwrap().base_commit
 }
 
 async fn exercise(url: &str) {
@@ -137,7 +137,7 @@ async fn exercise(url: &str) {
     assert_eq!(first.workspace, Some(following("main")));
     assert_eq!(queued.workspace, Some(following("main")));
 
-    let attempt = start(&store, &host, &first.task_id).await;
+    let attempt = start(&store, &host, &first.run_id).await;
     assert!(matches!(
         store
             .resolve_workspace_ref(&host, &resolve(&attempt, "main"))
@@ -172,8 +172,8 @@ async fn exercise(url: &str) {
         .await
         .unwrap();
     assert_eq!(base(&repeated), FIRST);
-    // A queued Task of the Session takes the commit the first Attempt resolved.
-    assert_eq!(base(&store.get_task(&queued.task_id).await.unwrap()), FIRST);
+    // A queued Run of the Session takes the commit the first Attempt resolved.
+    assert_eq!(base(&store.get_run(&queued.run_id).await.unwrap()), FIRST);
     // One admitted later, while the Session has delivered nothing, looks the branch up again: a
     // conversation that only directs work follows the branch rather than its first day's code.
     let later = submit(&store, "alpha").await.unwrap();
@@ -197,16 +197,16 @@ async fn exercise(url: &str) {
         )
         .await
         .unwrap();
-    let child = store.get_task(&work.latest_task_id).await.unwrap();
+    let child = store.get_run(&work.latest_run_id).await.unwrap();
     assert_eq!(base(&child), "");
     assert_eq!(child.workspace.as_ref().unwrap().base_ref, "main");
-    store.cancel_task(&child.task_id).await.unwrap();
+    store.cancel_run(&child.run_id).await.unwrap();
 
-    // A pinned Task has nothing to resolve.
-    store.cancel_task(&first.task_id).await.unwrap();
-    store.cancel_task(&queued.task_id).await.unwrap();
-    store.cancel_task(&later.task_id).await.unwrap();
-    store.cancel_task(&fresh.task_id).await.unwrap();
+    // A pinned Run has nothing to resolve.
+    store.cancel_run(&first.run_id).await.unwrap();
+    store.cancel_run(&queued.run_id).await.unwrap();
+    store.cancel_run(&later.run_id).await.unwrap();
+    store.cancel_run(&fresh.run_id).await.unwrap();
     let pinned = WorkspaceSpec {
         workspace_id: REPOSITORY.into(),
         base_commit: MOVED.into(),
@@ -218,9 +218,9 @@ async fn exercise(url: &str) {
         submit(&store, "alpha").await,
         Err(StoreError::FailedPrecondition(_))
     ));
-    let task = submit(&store, "gamma").await.unwrap();
-    assert_eq!(task.workspace, Some(pinned));
-    let attempt = start(&store, &other, &task.task_id).await;
+    let run = submit(&store, "gamma").await.unwrap();
+    assert_eq!(run.workspace, Some(pinned));
+    let attempt = start(&store, &other, &run.run_id).await;
     assert!(matches!(
         store
             .resolve_workspace_ref(&other, &resolve(&attempt, FIRST))
@@ -231,14 +231,14 @@ async fn exercise(url: &str) {
 }
 
 /// A Session whose only delivery changed nothing follows the branch to where it moved: its next
-/// Task resolves the new commit and starts from it, with no continuation from the old commit's
+/// Run resolves the new commit and starts from it, with no continuation from the old commit's
 /// empty delivery.
 async fn empty_delivery_follows_the_branch(url: &str) {
     let store = Store::open(url).await.unwrap();
     let host = support::register_host(&store, "primary").await;
     put(&store, following("main")).await.unwrap();
     let empty = submit(&store, "gamma").await.unwrap();
-    let attempt = start(&store, &host, &empty.task_id).await;
+    let attempt = start(&store, &host, &empty.run_id).await;
     store
         .resolve_workspace_ref(&host, &resolve(&attempt, FIRST))
         .await
@@ -252,7 +252,7 @@ async fn empty_delivery_follows_the_branch(url: &str) {
         delivery_id: format!(
             "{:x}",
             <sha2::Sha256 as sha2::Digest>::digest(
-                serde_json::to_vec(&(&attempt.task_id, &attempt.attempt_id)).unwrap()
+                serde_json::to_vec(&(&attempt.run_id, &attempt.attempt_id)).unwrap()
             )
         ),
         base_commit: FIRST.into(),
@@ -276,10 +276,10 @@ async fn empty_delivery_follows_the_branch(url: &str) {
         .await
         .unwrap();
     store
-        .finish_task(
+        .finish_run(
             &host,
-            &FinishTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &FinishRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
                 result: "Nothing to change".into(),
@@ -292,7 +292,7 @@ async fn empty_delivery_follows_the_branch(url: &str) {
         .unwrap();
     let next = submit(&store, "gamma").await.unwrap();
     assert_eq!(next.workspace, Some(following("main")));
-    let attempt = start(&store, &host, &next.task_id).await;
+    let attempt = start(&store, &host, &next.run_id).await;
     let resolved = store
         .resolve_workspace_ref(&host, &resolve(&attempt, MOVED))
         .await
@@ -326,7 +326,7 @@ async fn deliver(
         delivery_id: format!(
             "{:x}",
             <sha2::Sha256 as sha2::Digest>::digest(
-                serde_json::to_vec(&(&attempt.task_id, &attempt.attempt_id)).unwrap()
+                serde_json::to_vec(&(&attempt.run_id, &attempt.attempt_id)).unwrap()
             )
         ),
         base_commit: base.into(),
@@ -350,10 +350,10 @@ async fn deliver(
         .await
         .unwrap();
     store
-        .finish_task(
+        .finish_run(
             host,
-            &FinishTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &FinishRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
                 result: "Done".into(),
@@ -368,22 +368,22 @@ async fn deliver(
 
 /// A Session that followed the branch to a later commit before its first commit continues from
 /// that commit on the base it was made on, not on the commit the Session first resolved. Pinning
-/// it to its first base left every later Task unable to continue ("approved continuation belongs
+/// it to its first base left every later Run unable to continue ("approved continuation belongs
 /// to another workspace"), as the dogfood's lead Session found.
 async fn delivered_session_keeps_its_delivery_base(url: &str) {
     let store = Store::open(url).await.unwrap();
     let host = support::register_host(&store, "primary").await;
     put(&store, following("main")).await.unwrap();
     let first = submit(&store, "delta").await.unwrap();
-    let attempt = start(&store, &host, &first.task_id).await;
+    let attempt = start(&store, &host, &first.run_id).await;
     store
         .resolve_workspace_ref(&host, &resolve(&attempt, FIRST))
         .await
         .unwrap();
     deliver(&store, &host, &attempt, FIRST, FIRST).await;
-    // Nothing delivered yet: the next Task follows the branch to where it moved, and commits there.
+    // Nothing delivered yet: the next Run follows the branch to where it moved, and commits there.
     let second = submit(&store, "delta").await.unwrap();
-    let attempt = start(&store, &host, &second.task_id).await;
+    let attempt = start(&store, &host, &second.run_id).await;
     store
         .resolve_workspace_ref(&host, &resolve(&attempt, MOVED))
         .await
@@ -393,7 +393,7 @@ async fn delivered_session_keeps_its_delivery_base(url: &str) {
     // The third continues that commit, on its base.
     let third = submit(&store, "delta").await.unwrap();
     assert_eq!(base(&third), MOVED);
-    let attempt = start(&store, &host, &third.task_id).await;
+    let attempt = start(&store, &host, &third.run_id).await;
     let continuation = store
         .get_workspace_continuation(&host, &attempt)
         .await

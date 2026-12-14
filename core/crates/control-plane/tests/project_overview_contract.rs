@@ -86,21 +86,21 @@ async fn create(store: &Store, id: &str, budget: Option<u64>) -> Project {
 
 async fn claim(store: &Store, host: &HostAuthority, expected: &str) -> InspectAttemptRequest {
     let assignment = store
-        .claim_task(host, &Uuid::new_v4().to_string())
+        .claim_run(host, &Uuid::new_v4().to_string())
         .await
         .unwrap()
-        .expect("a queued Task");
-    assert_eq!(assignment.task.unwrap().task_id, expected);
+        .expect("a queued Run");
+    assert_eq!(assignment.run.unwrap().run_id, expected);
     let attempt = InspectAttemptRequest {
-        task_id: expected.into(),
+        run_id: expected.into(),
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     };
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -118,10 +118,10 @@ async fn finish(
     signal: ProjectSignal,
 ) {
     store
-        .finish_task(
+        .finish_run(
             host,
-            &FinishTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &FinishRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
                 succeeded: true,
@@ -178,7 +178,7 @@ fn complete(id: &str, operation: &str, summary: &str) -> CompleteProjectRequest 
 /// and an operator's own completion, post nothing.
 async fn completion_reports(store: &Store, url: &str, host: &HostAuthority) {
     let shipped = surface_project(store, HOME, "Ship the release").await;
-    let starting = claim(store, host, &shipped.starting_task_id).await;
+    let starting = claim(store, host, &shipped.starting_run_id).await;
     let summary = format!("Released 1.0. {}", "x".repeat(2000));
     finish(store, host, &starting, &summary, ProjectSignal::Completed).await;
     let completed = store
@@ -212,7 +212,7 @@ async fn completion_reports(store: &Store, url: &str, host: &HostAuthority) {
     // Approval completes with the owner's submitted assessment and reports it.
     let thread = "1794470100.100000";
     let reviewed = surface_project(store, thread, "Tidy the docs").await;
-    let turn = claim(store, host, &reviewed.starting_task_id).await;
+    let turn = claim(store, host, &reviewed.starting_run_id).await;
     finish(
         store,
         host,
@@ -308,7 +308,7 @@ async fn completion_reports(store: &Store, url: &str, host: &HostAuthority) {
     // A Project without a home thread completes and reports nowhere.
     let before = home_replies(url, "").await.len();
     let quiet = create(store, "quiet", None).await;
-    let quiet_turn = claim(store, host, &quiet.starting_task_id).await;
+    let quiet_turn = claim(store, host, &quiet.starting_run_id).await;
     finish(
         store,
         host,
@@ -372,14 +372,14 @@ async fn operator_completion(store: &Store, host: &HostAuthority) {
         store.complete_project(OPERATOR, &changed).await,
         Err(StoreError::Conflict(_))
     ));
-    // The open starting Task is cancelled; nothing of the Project runs again.
+    // The open starting Run is cancelled; nothing of the Project runs again.
     assert_eq!(
         store
-            .get_task(&project.starting_task_id)
+            .get_run(&project.starting_run_id)
             .await
             .unwrap()
             .state(),
-        TaskState::Cancelled
+        RunState::Cancelled
     );
     // Get and a list page both carry the summary; a page stays bounded by its size instead.
     assert_eq!(
@@ -410,12 +410,12 @@ async fn operator_completion(store: &Store, host: &HostAuthority) {
         )
         .await
         .unwrap();
-    let turn = claim(store, host, &ongoing.starting_task_id).await;
+    let turn = claim(store, host, &ongoing.starting_run_id).await;
     store
-        .finish_task(
+        .finish_run(
             host,
-            &FinishTaskRequest {
-                task_id: turn.task_id.clone(),
+            &FinishRunRequest {
+                run_id: turn.run_id.clone(),
                 attempt_id: turn.attempt_id.clone(),
                 lease_token: turn.lease_token.clone(),
                 succeeded: true,
@@ -472,7 +472,7 @@ async fn operator_completion(store: &Store, host: &HostAuthority) {
 
 /// The overview leads with the owner's Session, then every Work Session; it
 /// reports one pool for all of them, what needs a person, and pages over every
-/// Task while keeping the totals.
+/// Run while keeping the totals.
 async fn project_overview(store: &Store, host: &HostAuthority, clock: &AtomicI64) {
     let project = create(store, "overview", Some(1000)).await;
     let id = project.project_id.as_str();
@@ -481,7 +481,7 @@ async fn project_overview(store: &Store, host: &HostAuthority, clock: &AtomicI64
     let owner = &start.sessions[0];
     assert!(owner.owner);
     assert_eq!(owner.status(), ProjectSessionStatus::Queued);
-    assert_eq!(owner.latest_task_id, project.starting_task_id);
+    assert_eq!(owner.latest_run_id, project.starting_run_id);
     let pool = start.pool.as_ref().unwrap();
     assert_eq!(pool.measure(), ProjectBudgetMeasure::ProviderReportedCost);
     assert_eq!(
@@ -491,10 +491,10 @@ async fn project_overview(store: &Store, host: &HostAuthority, clock: &AtomicI64
     assert!(start.attention.is_empty(), "{:?}", start.attention);
     assert_eq!(start.conversation.len(), 1);
     assert_eq!(start.conversation[0].kind, "start");
-    assert_eq!(start.total_tasks, 1);
+    assert_eq!(start.total_runs, 1);
 
     // The owner's turn runs, starts a Work Session on its own Tag, and reports cost.
-    let turn = claim(store, host, &project.starting_task_id).await;
+    let turn = claim(store, host, &project.starting_run_id).await;
     let running = overview(store, id).await;
     assert_eq!(running.sessions[0].status(), ProjectSessionStatus::Running);
     let work = store
@@ -564,15 +564,15 @@ async fn project_overview(store: &Store, host: &HostAuthority, clock: &AtomicI64
     assert_eq!(helper.title, "Build the exporter");
     assert_eq!(helper.parent_session_id, project.session_id);
     assert_eq!(helper.status(), ProjectSessionStatus::Queued);
-    assert_eq!(helper.task_count, 1);
+    assert_eq!(helper.run_count, 1);
     let question = &view.attention[0];
     assert_eq!(question.kind(), ProjectAttentionKind::Question);
-    assert_eq!(question.task_id, project.starting_task_id);
+    assert_eq!(question.run_id, project.starting_run_id);
     assert_eq!(
         question.next_actions,
         [format!(
             "supertag question answer {} TEXT",
-            project.starting_task_id
+            project.starting_run_id
         )]
     );
     // One pool: the owner's reported cost counts against the Project's budget.
@@ -591,8 +591,8 @@ async fn project_overview(store: &Store, host: &HostAuthority, clock: &AtomicI64
         "Handing the build to the helper."
     );
 
-    // Pages cover every Task of every Session while the totals stay whole.
-    assert_eq!(view.total_tasks, 2);
+    // Pages cover every Run of every Session while the totals stay whole.
+    assert_eq!(view.total_runs, 2);
     let first = store
         .project_overview(
             "operator:local",
@@ -606,11 +606,11 @@ async fn project_overview(store: &Store, host: &HostAuthority, clock: &AtomicI64
         .unwrap();
     assert_eq!(
         first
-            .tasks
+            .runs
             .iter()
-            .map(|t| t.task_id.as_str())
+            .map(|t| t.run_id.as_str())
             .collect::<Vec<_>>(),
-        [project.starting_task_id.as_str()]
+        [project.starting_run_id.as_str()]
     );
     assert_eq!(first.next_offset, Some(1));
     assert_eq!(first.conversation.len(), 1);
@@ -626,9 +626,9 @@ async fn project_overview(store: &Store, host: &HostAuthority, clock: &AtomicI64
         )
         .await
         .unwrap();
-    assert_eq!(second.tasks.len(), 1);
-    assert_eq!(second.tasks[0].kind, "work");
-    assert_eq!(second.tasks[0].tag_id, "owner");
+    assert_eq!(second.runs.len(), 1);
+    assert_eq!(second.runs[0].kind, "work");
+    assert_eq!(second.runs[0].tag_id, "owner");
     assert_eq!(second.next_offset, None);
 
     // A paused Project says how to resume it.
@@ -698,7 +698,7 @@ async fn budget_notice(store: &Store, url: &str, host: &HostAuthority) {
         )
         .await
         .unwrap();
-    let turn = claim(store, host, &project.starting_task_id).await;
+    let turn = claim(store, host, &project.starting_run_id).await;
     let usage = |sequence: u64, amount: u64| ReportAttemptUsageRequest {
         sequence,
         native_usage: Some(NativeTokenUsage {
@@ -803,7 +803,7 @@ async fn deadline_notices(store: &Store, url: &str, clock: &AtomicI64) {
     assert!(
         posted
             .iter()
-            .filter(|text| text.contains("passed. New Tasks and continuations are refused"))
+            .filter(|text| text.contains("passed. New Runs and continuations are refused"))
             .count()
             == 1,
         "{posted:?}"
@@ -821,7 +821,7 @@ async fn deadline_notices(store: &Store, url: &str, clock: &AtomicI64) {
 /// Project, so the test retires it directly to reach this defensive path.
 async fn skipped_report(store: &Store, url: &str, host: &HostAuthority) {
     let project = surface_project(store, "1794470500.100000", "Archive the logs").await;
-    let turn = claim(store, host, &project.starting_task_id).await;
+    let turn = claim(store, host, &project.starting_run_id).await;
     sqlx::any::install_default_drivers();
     let mut connection = sqlx::AnyConnection::connect(url).await.unwrap();
     sqlx::query("UPDATE supertag_v2_tags SET retired_at_ms=$1 WHERE tag_id='owner'")
@@ -853,7 +853,7 @@ async fn skipped_report(store: &Store, url: &str, host: &HostAuthority) {
     );
 }
 
-/// Each part runs on its own database so no part's queued Tasks reach another's claims.
+/// Each part runs on its own database so no part's queued Runs reach another's claims.
 async fn contract(url: String, part: usize) {
     let clock = Arc::new(AtomicI64::new(NOW));
     let now = Arc::clone(&clock);

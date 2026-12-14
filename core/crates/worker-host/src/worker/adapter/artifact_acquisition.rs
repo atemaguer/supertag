@@ -7,7 +7,7 @@ use supertag_protocol::{
     CHECKPOINT_CHUNK_BYTES,
     artifacts::{MAX_ARTIFACT_BYTES, MAX_ARTIFACT_FILE_BYTES, materialized_artifact_directory},
     authenticated_request,
-    task_artifact_inputs::OPERATION_PREFIX,
+    run_artifact_inputs::OPERATION_PREFIX,
     v2::*,
 };
 use tokio_stream::{Stream, StreamExt};
@@ -35,7 +35,7 @@ impl Bridge {
             FindAttemptArtifactsRequest {
                 query: input.query,
                 kind: input.kind,
-                task_id: input.task_id,
+                run_id: input.run_id,
                 limit: input.limit,
                 before_order: input.before_order,
             },
@@ -201,7 +201,7 @@ impl AcquisitionClient<'_> {
             .into_inner();
         let mut paths = expected.paths;
         paths.sort();
-        if result.task_id != self.attempt.task_id
+        if result.run_id != self.attempt.run_id
             || result.attempt_id != self.attempt.attempt_id
             || result.operation_id != expected.operation_id
             || result.artifact_id != expected.artifact_id
@@ -246,7 +246,7 @@ impl AcquisitionClient<'_> {
             .map(Response::into_inner)?;
         if receipt.state() != state
             || receipt.acquisition_id != acquisition.acquisition_id
-            || receipt.task_id != acquisition.task_id
+            || receipt.run_id != acquisition.run_id
             || receipt.attempt_id != acquisition.attempt_id
             || receipt.operation_id != acquisition.operation_id
             || receipt.artifact_id != acquisition.artifact_id

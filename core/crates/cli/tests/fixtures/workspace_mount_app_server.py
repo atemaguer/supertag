@@ -9,7 +9,7 @@ if sys.argv[1:] == ["--version"]:
     print("codex-cli 0.163.0")
     sys.exit(0)
 assert sys.argv[1:4] == ["app-server", "--listen", "stdio://"]
-# A Task that only reads runs under SuperTag's profile from :read-only, writing nowhere.
+# A Run that only reads runs under SuperTag's profile from :read-only, writing nowhere.
 READ_ONLY = 'permissions.supertag.extends=":read-only"' in sys.argv
 # A read-write copy is the only writable root besides the checkout.
 WRITE_GRANTS = [arg for arg in sys.argv if arg.startswith("permissions.supertag.filesystem=")]
@@ -88,7 +88,7 @@ for line in sys.stdin:
     elif method == "skills/list":
         reply(request, {"data": [{"cwd": str(Path.cwd()), "skills": [], "errors": []}]})
     elif method in ("thread/start", "thread/resume"):
-        # Every Task runs under SuperTag's own profile: a reader's grants hold no write.
+        # Every Run runs under SuperTag's own profile: a reader's grants hold no write.
         assert "sandbox" not in request["params"]
         grants = request["params"]["config"]["permissions.supertag.filesystem"]
         assert ("write" in grants.values()) != READ_ONLY, grants

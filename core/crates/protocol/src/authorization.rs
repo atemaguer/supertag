@@ -24,7 +24,7 @@ pub const ENROLL: u16 = 1 << 6;
 pub const INTERNAL: u16 = 1 << 7;
 /// Served by a Worker Host or Gateway on its own listener; never by the Control Plane.
 pub const PEER_LOCAL: u16 = 1 << 8;
-/// An Attempt credential: the data calls of the one Task Attempt it names, while its lease lives.
+/// An Attempt credential: the data calls of the one Attempt it names, while its lease lives.
 pub const ATTEMPT: u16 = 1 << 9;
 
 const O: u16 = OPERATOR;
@@ -54,16 +54,16 @@ pub const TABLE: &[(&str, &str, u16)] = &[
     // A User writes their own personal Tag's instructions, harness, and Workspace.
     ("Operator", "PutTag", OC),
     ("Operator", "ListTags", OC),
-    // A User's device starts Tasks for its User, in its User's own Sessions.
-    ("Operator", "SubmitTask", OC),
+    // A User's device starts Runs for its User, in its User's own Sessions.
+    ("Operator", "SubmitRun", OC),
     // The directory, cut to what the caller may see.
     ("Operator", "GetOrganization", OC),
-    ("Operator", "GetTask", OC),
-    ("Operator", "ListTasks", OC),
+    ("Operator", "GetRun", OC),
+    ("Operator", "ListRuns", OC),
     ("Operator", "GetSessionDelivery", OC),
     ("Operator", "ListNativeUsage", OC),
     ("Operator", "ListEvents", OC),
-    ("Operator", "CancelTask", OC),
+    ("Operator", "CancelRun", OC),
     ("Placement", "*", O),
     ("PolicyCatalog", "*", O),
     ("SurfacePolicyCatalog", "*", O),
@@ -115,9 +115,9 @@ pub const TABLE: &[(&str, &str, u16)] = &[
     ("Triggers", "Deliver", GATEWAY),
     // A client lists and deletes the shared notes and its own conversations' notes.
     ("Memories", "*", O),
-    // A network log names the origins and paths of other people's Tasks.
+    // A network log names the origins and paths of other people's Runs.
     ("NetworkLogs", "List", O),
-    ("TaskFiles", "Locate", OC),
+    ("RunFiles", "Locate", OC),
     ("ProjectOverviews", "*", O),
     ("ProjectOverviews", "GetProjectOverview", OC),
     ("OperatorEvents", "*", O),
@@ -150,7 +150,7 @@ pub const TABLE: &[(&str, &str, u16)] = &[
     ("WorkspaceGitAccess", "*", HOST),
     // The artifact storage a Worker Host serves its peers from, for the host as a whole.
     ("ArtifactSources", "*", HOST),
-    // A running Attempt's data calls, with the Attempt credential StartTask returned. Each names
+    // A running Attempt's data calls, with the Attempt credential StartRun returned. Each names
     // that one Attempt, and none takes or changes a lease.
     ("WorkerHost", "AppendEvent", ATTEMPT),
     ("WorkerHost", "PublishText", ATTEMPT),
@@ -175,7 +175,7 @@ pub const TABLE: &[(&str, &str, u16)] = &[
     ("AttemptEffects", "*", ATTEMPT),
     // Includes a read-write Workspace copy's write-back summary.
     ("AttemptWorkspaceMounts", "*", ATTEMPT),
-    ("AttemptTaskFiles", "*", ATTEMPT),
+    ("AttemptRunFiles", "*", ATTEMPT),
     ("AttemptArtifacts", "*", ATTEMPT),
     // Surfaces.
     ("Connector", "*", GATEWAY),
@@ -241,7 +241,7 @@ pub fn path_access(path: &str) -> Option<u16> {
 
 /// Whether a Gateway forwards a call on `path` from its listener to the Control Plane: protocol
 /// negotiation and health, every RPC that an operator, a client, or an Auth Key (enrollment) may
-/// call, and a running Task Attempt's data calls under its Attempt credential. Worker Host lease
+/// call, and a running Attempt's data calls under its Attempt credential. Worker Host lease
 /// and host operations, Gateway, internal, and peer-local RPCs are not served there. Forwarding
 /// grants nothing: the Control Plane authorizes each call as its caller's own principal.
 pub fn gateway_forwards(path: &str) -> bool {
@@ -309,20 +309,20 @@ mod tests {
         assert_eq!(roles("OperatorAccess/ListAuditEntries"), ["operator"]);
         // A User writes only their own personal Tag; the Control Plane checks the owner.
         assert_eq!(roles("Operator/PutTag"), ["operator", "client"]);
-        assert_eq!(roles("Operator/SubmitTask"), ["operator", "client"]);
+        assert_eq!(roles("Operator/SubmitRun"), ["operator", "client"]);
         assert_eq!(roles("Operator/ListHosts"), ["operator"]);
         assert_eq!(roles("Operator/GetTag"), ["operator", "client"]);
         assert_eq!(roles("Conversations/SendMessage"), ["operator", "client"]);
         assert_eq!(roles("Projects/CreateProject"), ["operator", "client"]);
         assert_eq!(roles("Projects/SetLimits"), ["operator"]);
         assert_eq!(roles("Inbox/DecideApproval"), ["operator", "client"]);
-        assert_eq!(roles("WorkerHost/ClaimTask"), ["host"]);
+        assert_eq!(roles("WorkerHost/ClaimRun"), ["host"]);
         assert_eq!(roles("WorkerHost/ReclaimAttempt"), ["host"]);
         assert_eq!(roles("WorkerHost/ReportAppliedLimits"), ["host"]);
         assert_eq!(roles("WorkerHost/ReportCleanupFailure"), ["host"]);
-        assert_eq!(roles("WorkerHost/StartTask"), ["host"]);
+        assert_eq!(roles("WorkerHost/StartRun"), ["host"]);
         assert_eq!(roles("WorkerHost/RenewAttempt"), ["host"]);
-        assert_eq!(roles("WorkerHost/FinishTask"), ["host"]);
+        assert_eq!(roles("WorkerHost/FinishRun"), ["host"]);
         assert_eq!(roles("WorkerHost/ReportNetworkLog"), ["attempt"]);
         assert_eq!(roles("WorkerHost/AppendEvent"), ["attempt"]);
         assert_eq!(roles("WorkerHost/GetContextPins"), ["attempt"]);
@@ -413,10 +413,10 @@ mod tests {
         assert!(gateway_forwards("/grpc.health.v1.Health/Check"));
         for path in [
             "WorkerHost/RegisterHost",
-            "WorkerHost/ClaimTask",
-            "WorkerHost/StartTask",
+            "WorkerHost/ClaimRun",
+            "WorkerHost/StartRun",
             "WorkerHost/RenewAttempt",
-            "WorkerHost/FinishTask",
+            "WorkerHost/FinishRun",
             "WorkerHost/GetCheckpoint",
             "HostLandings/Claim",
             "Transfers/CommitWorkspace",

@@ -10,7 +10,7 @@ import {
 import type { RemoteWorkspaceHandlers } from "./transport.js";
 
 /** How a Codex exec-server's call ends when the provider confirmed its sandbox gone. */
-export const SANDBOX_GONE = "the Task's sandbox no longer exists";
+export const SANDBOX_GONE = "the Run's sandbox no longer exists";
 
 const CHUNK_SIZE = 256 * 1024;
 type Session = ReturnType<typeof createSandboxWorkspaceSession>;
@@ -62,7 +62,7 @@ function workspaceOperation(input: HarnessWorkspaceRequest): WorkspaceOperation 
       }
     }
     case "command": {
-      // The session admits commands only when the Task allows them and its sandbox can be sealed.
+      // The session admits commands only when the Run allows them and its sandbox can be sealed.
       const { command, timeoutMs } = operation.value;
       return { kind: "command", command, ...(timeoutMs !== undefined ? { timeoutMs } : {}) };
     }
@@ -299,7 +299,7 @@ export function createWorkspaceHandlers(session: Session): RemoteWorkspaceHandle
         const operation = workspaceOperation(request);
         if (operation.kind === "command" && !session.admitsCommands())
           throw new ConnectError(
-            "Remote Workspace commands are not admitted for this Task",
+            "Remote Workspace commands are not admitted for this Run",
             Code.PermissionDenied,
           );
         return session.execute(operation, context.signal);

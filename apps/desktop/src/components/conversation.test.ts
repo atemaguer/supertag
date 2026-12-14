@@ -59,7 +59,7 @@ function type(text: string) {
 it("shows a sent message at once, keeps it with a retry when it fails, and retries it once", async () => {
   const sent: Message = {
     order: 1,
-    task: { taskId: "t1", tagId: "lead", sessionId: "s", prompt: "Ship it", state: "queued" },
+    run: { runId: "t1", tagId: "lead", sessionId: "s", prompt: "Ship it", state: "queued" },
   };
   let accepted = false;
   const send = vi
@@ -136,11 +136,11 @@ it("moves a message that was not delivered back to the composer to edit", async 
   expect(host.querySelector(".delivery")).toBeNull();
 });
 
-it("resizes the Task activity pane between its limits, remembers it, and resets on double-click", async () => {
+it("resizes the Run activity pane between its limits, remembers it, and resets on double-click", async () => {
   localStorage.clear();
   const done: Message = {
     order: 1,
-    task: { taskId: "t1", tagId: "lead", sessionId: "s", prompt: "Ship it", state: "succeeded" },
+    run: { runId: "t1", tagId: "lead", sessionId: "s", prompt: "Ship it", state: "succeeded" },
   };
   const gateway: Gateway = {
     tags: async () => [tag],
@@ -159,7 +159,7 @@ it("resizes the Task activity pane between its limits, remembers it, and resets 
     act(() => root.render(createElement(Pane, { gateway })));
     await flush();
     Object.defineProperty(host.querySelector(".work-area"), "clientWidth", { value: 1000 });
-    act(() => (host.querySelector(".task-status") as HTMLButtonElement).click());
+    act(() => (host.querySelector(".run-status") as HTMLButtonElement).click());
     await flush();
   };
   await open();
@@ -219,7 +219,7 @@ it("shows the Tag's messages and its result as the conversation's follow pushes 
   const turn = (state: string, events: Message["events"] = [], result?: string): Message => ({
     order: 1,
     events,
-    task: { taskId: "t1", tagId: "lead", sessionId: "c1", prompt: "Fix the build", state, result },
+    run: { runId: "t1", tagId: "lead", sessionId: "c1", prompt: "Fix the build", state, result },
   });
   let push:
     | ((update: Parameters<Parameters<NonNullable<Gateway["follow"]>>[1]>[0]) => void)
@@ -258,17 +258,17 @@ it("shows the Tag's messages and its result as the conversation's follow pushes 
     );
   act(() => push?.({ kind: "ready" }));
   act(() =>
-    push?.({ kind: "changed", waits: [{ taskId: "t1", reason: "No Worker Host is bound" }] }),
+    push?.({ kind: "changed", waits: [{ runId: "t1", reason: "No Worker Host is bound" }] }),
   );
-  expect(host.querySelector(".task-wait")?.textContent).toBe("No Worker Host is bound");
+  expect(host.querySelector(".run-wait")?.textContent).toBe("No Worker Host is bound");
   const intent = { sequence: 1, kind: "message" as const, text: "I'll look at the build." };
   changed(turn("running", [intent]));
-  expect(host.querySelector(".task-wait")).toBeNull();
+  expect(host.querySelector(".run-wait")).toBeNull();
   expect(host.textContent).toContain("I'll look at the build.");
   // The answer streams into its own bubble as it is written, until it is recorded.
-  act(() => push?.({ kind: "changed", texts: [{ taskId: "t1", text: "The build " }] }));
+  act(() => push?.({ kind: "changed", texts: [{ runId: "t1", text: "The build " }] }));
   expect(host.querySelector(".writing")?.textContent).toContain("The build");
-  act(() => push?.({ kind: "changed", texts: [{ taskId: "t1", text: "The build passes" }] }));
+  act(() => push?.({ kind: "changed", texts: [{ runId: "t1", text: "The build passes" }] }));
   expect(host.querySelector(".writing")?.textContent).toContain("The build passes");
   const answer = { sequence: 2, kind: "message" as const, text: "The build passes." };
   act(() =>
@@ -279,7 +279,7 @@ it("shows the Tag's messages and its result as the conversation's follow pushes 
         incremental: true,
         messages: [turn("running", [intent, answer])],
       },
-      texts: [{ taskId: "t1", text: "" }],
+      texts: [{ runId: "t1", text: "" }],
     }),
   );
   expect(host.querySelector(".writing")).toBeNull();
@@ -295,16 +295,16 @@ it("shows the Tag's messages and its result as the conversation's follow pushes 
 });
 
 it("shows a turn's reply after the messages that joined it, in the order they were sent", async () => {
-  const turn = (taskId: string, order: number, prompt: string, extra: Partial<Message> = {}) =>
+  const turn = (runId: string, order: number, prompt: string, extra: Partial<Message> = {}) =>
     ({
       order,
-      task: { taskId, tagId: "lead", sessionId: "c1", prompt, state: "succeeded" },
+      run: { runId, tagId: "lead", sessionId: "c1", prompt, state: "succeeded" },
       ...extra,
     }) as Message;
   const first = turn("t1", 1, "Fix the build");
-  first.task.result = "Fixed the build and the tests.";
-  const joined = (taskId: string, order: number, prompt: string) =>
-    turn(taskId, order, prompt, { liveInput: { taskId: "t1", state: "accepted" } });
+  first.run.result = "Fixed the build and the tests.";
+  const joined = (runId: string, order: number, prompt: string) =>
+    turn(runId, order, prompt, { liveInput: { runId: "t1", state: "accepted" } });
   const page = [first, joined("t2", 2, "Also the tests"), joined("t3", 3, "Thanks")];
   const gateway: Gateway = {
     tags: async () => [tag],

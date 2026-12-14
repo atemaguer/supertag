@@ -5,7 +5,7 @@
 //! a spurious one costs one read.
 //!
 //! One tail per Control Plane replica reads the operator watch feed, where every conversation
-//! message, Task event, Task result, and watch notice lands, and fans each new notice out to the
+//! message, Run event, Run result, and watch notice lands, and fans each new notice out to the
 //! streams subscribed to it: a conversation follow by its Tag, an operator Watch by its scope. A
 //! hint wakes the tail; without one it reads every [`Bus::poll`] anyway. Streams read the store
 //! only when the tail tells them something they follow changed, so an idle stream costs nothing.
@@ -54,7 +54,7 @@ pub(crate) struct Bus {
     state: Mutex<State>,
     /// Wakes the tail.
     hinted: Notify,
-    /// Moves with every hint, for the Worker Host claims held while they wait for a Task.
+    /// Moves with every hint, for the Worker Host claims held while they wait for a Run.
     pub(crate) changes: tokio::sync::watch::Sender<u64>,
     poll_ms: AtomicU64,
     /// Where the tail listens for other replicas' commits, on PostgreSQL.
@@ -236,7 +236,7 @@ impl State {
             position = notice.position;
             let notice = Arc::new(notice);
             let kind = notice.change.kind;
-            if kind == WatchKind::Task as i32 || kind == WatchKind::ConversationMessage as i32 {
+            if kind == WatchKind::Run as i32 || kind == WatchKind::ConversationMessage as i32 {
                 for signal in self
                     .follows
                     .get(&notice.change.tag_id)

@@ -11,7 +11,7 @@ import {
 import type { harnessClient } from "./client.js";
 import { HarnessMcpApprovalState } from "./gen/supertag/runtime/v2/mcp_pb.js";
 import { PolicyPermissionTarget } from "./gen/supertag/runtime/v2/policy_pb.js";
-import type { Task } from "./gen/supertag/runtime/v2/runtime_pb.js";
+import type { Run } from "./gen/supertag/runtime/v2/runtime_pb.js";
 import { redact } from "./redact.js";
 
 const HOST = "127.0.0.1";
@@ -19,15 +19,15 @@ const MAX_TOOLS = 128;
 const MAX_REQUEST_BYTES = 256 * 1024;
 const MAX_PENDING_APPROVALS = 32;
 const CALL_TIMEOUT_MS = 13_000;
-const REFUSED = "MCP tool or resource is outside accepted Task permissions";
+const REFUSED = "MCP tool or resource is outside accepted Run permissions";
 
-export interface TaskMcpScope {
+export interface RunMcpScope {
   readonly signal: AbortSignal;
   readonly active: () => boolean;
   readonly secrets: readonly string[];
 }
 
-export interface TaskMcpHttpServer {
+export interface RunMcpHttpServer {
   readonly type: "http";
   readonly url: string;
   readonly headers: Readonly<Record<string, string>>;
@@ -58,15 +58,15 @@ async function requestBody(request: IncomingMessage): Promise<unknown> {
 }
 
 /**
- * A native harness that speaks HTTP MCP reaches the Task's granted MCP tools here, one
+ * A native harness that speaks HTTP MCP reaches the Run's granted MCP tools here, one
  * authenticated loopback endpoint per server. Every call crosses the Worker Host's HarnessMcp
  * service, which checks grants, resources, and approvals, and runs the server: a Workspace
- * stdio server of a remote Workspace runs inside the Task's sandbox.
+ * stdio server of a remote Workspace runs inside the Run's sandbox.
  */
-export async function startTaskMcpHttp(
+export async function startRunMcpHttp(
   bridge: ReturnType<typeof harnessClient>,
-  task: Task,
-  scope: TaskMcpScope,
+  run: Run,
+  scope: RunMcpScope,
 ) {
   scope.signal.throwIfAborted();
   const pending = new Set<string>();
@@ -76,13 +76,13 @@ export async function startTaskMcpHttp(
     return [...pending].sort();
   };
   const empty = {
-    servers: {} as Record<string, TaskMcpHttpServer>,
+    servers: {} as Record<string, RunMcpHttpServer>,
     secrets: [] as string[],
     waitingApprovalIds,
     async close() {},
   };
   if (
-    !task.policySnapshot?.permissionSets.some(({ permissions }) =>
+    !run.policySnapshot?.permissionSets.some(({ permissions }) =>
       permissions.some(({ target }) => target === PolicyPermissionTarget.MCP),
     )
   )
@@ -244,7 +244,7 @@ export async function startTaskMcpHttp(
     const address = server.address();
     if (address === null || typeof address === "string")
       throw new Error("MCP listener unavailable");
-    const servers: Record<string, TaskMcpHttpServer> = Object.create(null);
+    const servers: Record<string, RunMcpHttpServer> = Object.create(null);
     for (const [name, inventory] of byServer)
       servers[name] = {
         type: "http",

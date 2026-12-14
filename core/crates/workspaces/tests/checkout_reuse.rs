@@ -82,7 +82,7 @@ impl Fixture {
         self.workspace
             .prepare(
                 PrepareRequest {
-                    task_id: format!("task-{attempt}"),
+                    run_id: format!("run-{attempt}"),
                     attempt_id: attempt.into(),
                     session_id: "session".into(),
                     expected_head: head.map(str::to_owned),

@@ -110,8 +110,8 @@ async fn contract(url: String) {
         )
         .await
         .unwrap();
-    let task = store.get_task(&project.starting_task_id).await.unwrap();
-    assert!(task.allowed_actions.contains(&"commands:execute".into()));
+    let run = store.get_run(&project.starting_run_id).await.unwrap();
+    assert!(run.allowed_actions.contains(&"commands:execute".into()));
 
     // Only a harness that checks each call may run a gated native action.
     let profile = HarnessExecutionProfile {
@@ -121,7 +121,7 @@ async fn contract(url: String) {
     let codex = support::register_host(&store, "codex").await;
     assert!(
         store
-            .claim_task_with_profile(
+            .claim_run_with_profile(
                 &codex,
                 "codex",
                 &[],
@@ -135,7 +135,7 @@ async fn contract(url: String) {
     );
     let host = support::register_host(&store, "claude").await;
     let claimed = store
-        .claim_task_with_profile(
+        .claim_run_with_profile(
             &host,
             "claude",
             &[],
@@ -147,15 +147,15 @@ async fn contract(url: String) {
         .unwrap()
         .expect("Claude Code checks each call");
     let attempt = InspectAttemptRequest {
-        task_id: task.task_id.clone(),
+        run_id: run.run_id.clone(),
         attempt_id: claimed.attempt_id,
         lease_token: claimed.lease_token,
     };
     store
-        .start_task(
+        .start_run(
             &host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -226,9 +226,9 @@ async fn contract(url: String) {
     invalid.action = "mcp:slack/post".into();
     assert!(store.gate_tool(&access, &invalid).await.is_err());
 
-    // A renewal names the accepted actions a mid-Task Permission Set change removed.
+    // A renewal names the accepted actions a mid-Run Permission Set change removed.
     let renewed = store.renew_attempt(&host, &attempt).await.unwrap();
-    assert!(renewed.task.unwrap().revoked_actions.is_empty());
+    assert!(renewed.run.unwrap().revoked_actions.is_empty());
     store
         .put_permission_set(
             OP,
@@ -254,10 +254,10 @@ async fn contract(url: String) {
         .renew_attempt(&host, &attempt)
         .await
         .unwrap()
-        .task
+        .run
         .unwrap();
     assert_eq!(renewed.revoked_actions, vec!["commands:execute".to_owned()]);
-    // An addition never widens the running Task.
+    // An addition never widens the running Run.
     assert!(!renewed.allowed_actions.contains(&"web:fetch".into()));
     store.close().await;
 }

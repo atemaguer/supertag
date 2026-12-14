@@ -1,5 +1,5 @@
-//! Path scopes and placement: a host lane claims a scoped Task only when its harness can apply
-//! the scope with the strength the Task needs, and `placement explain` names the `file-scope`
+//! Path scopes and placement: a host lane claims a scoped Run only when its harness can apply
+//! the scope with the strength the Run needs, and `placement explain` names the `file-scope`
 //! requirement, or `unsandboxed-commands` when no bound host allows a harness's commands.
 
 mod support;
@@ -39,8 +39,8 @@ async fn report(
         .unwrap();
 }
 
-/// A Tag on `harness` with direct `actions` and the `guard` Role, and one queued Task.
-async fn scoped_task(store: &Store, tag: &str, harness: HarnessKind, actions: &[&str]) -> String {
+/// A Tag on `harness` with direct `actions` and the `guard` Role, and one queued Run.
+async fn scoped_run(store: &Store, tag: &str, harness: HarnessKind, actions: &[&str]) -> String {
     store
         .put_tag_spec(PutTagRequest {
             tag_id: tag.into(),
@@ -63,9 +63,9 @@ async fn scoped_task(store: &Store, tag: &str, harness: HarnessKind, actions: &[
         .await
         .unwrap();
     store
-        .submit_task(
+        .submit_run(
             OP,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 tag_id: tag.into(),
                 session_id: tag.into(),
                 operation_id: tag.into(),
@@ -75,7 +75,7 @@ async fn scoped_task(store: &Store, tag: &str, harness: HarnessKind, actions: &[
         )
         .await
         .unwrap()
-        .task_id
+        .run_id
 }
 
 async fn claim(
@@ -85,7 +85,7 @@ async fn claim(
     profile: &HarnessExecutionProfile,
 ) -> Option<String> {
     store
-        .claim_task_with_profile(
+        .claim_run_with_profile(
             host,
             &Uuid::new_v4().to_string(),
             &[],
@@ -95,7 +95,7 @@ async fn claim(
         )
         .await
         .unwrap()
-        .map(|assignment| assignment.task.unwrap().task_id)
+        .map(|assignment| assignment.run.unwrap().run_id)
 }
 
 async fn contract(url: &str) {
@@ -154,12 +154,12 @@ async fn contract(url: &str) {
         unsandboxed.clone(),
     )
     .await;
-    let task = scoped_task(&store, "claude-tag", HarnessKind::ClaudeCode, &commands).await;
+    let run = scoped_run(&store, "claude-tag", HarnessKind::ClaudeCode, &commands).await;
     assert_eq!(
         claim(&store, &claude, HarnessKind::ClaudeCode, &unsandboxed).await,
         None
     );
-    let waiting = store.diagnose_task_placement(&task).await.unwrap();
+    let waiting = store.diagnose_run_placement(&run).await.unwrap();
     assert_eq!(waiting.requirement, "file-scope");
     assert!(
         waiting
@@ -168,7 +168,7 @@ async fn contract(url: &str) {
         "{}",
         waiting.summary
     );
-    // Each bound host reports what keeps its own lanes from the Task.
+    // Each bound host reports what keeps its own lanes from the Run.
     let [host] = &waiting.hosts[..] else {
         panic!("{:?}", waiting.hosts)
     };
@@ -176,8 +176,8 @@ async fn contract(url: &str) {
         (host.requirement.as_str(), host.reason.as_str()),
         (waiting.requirement.as_str(), waiting.summary.as_str())
     );
-    // Without commands the hook enforces the scope, so the same host claims the Task.
-    let tools = scoped_task(
+    // Without commands the hook enforces the scope, so the same host claims the Run.
+    let tools = scoped_run(
         &store,
         "claude-tools",
         HarnessKind::ClaudeCode,
@@ -186,7 +186,7 @@ async fn contract(url: &str) {
     .await;
     assert_eq!(
         store
-            .diagnose_task_placement(&tools)
+            .diagnose_run_placement(&tools)
             .await
             .unwrap()
             .requirement,
@@ -201,10 +201,10 @@ async fn contract(url: &str) {
     let codex = support::register_host(&store, "codex").await;
     let sandboxed = HarnessExecutionProfile::default();
     report(&store, &codex, HarnessKind::Codex, sandboxed.clone()).await;
-    let task = scoped_task(&store, "codex-tag", HarnessKind::Codex, &commands).await;
+    let run = scoped_run(&store, "codex-tag", HarnessKind::Codex, &commands).await;
     assert_eq!(
         store
-            .diagnose_task_placement(&task)
+            .diagnose_run_placement(&run)
             .await
             .unwrap()
             .requirement,
@@ -212,10 +212,10 @@ async fn contract(url: &str) {
     );
     assert_eq!(
         claim(&store, &codex, HarnessKind::Codex, &sandboxed).await,
-        Some(task)
+        Some(run)
     );
     // With web:fetch too: the network grant lives on the same permission profile.
-    let task = scoped_task(
+    let run = scoped_run(
         &store,
         "codex-fetch",
         HarnessKind::Codex,
@@ -224,7 +224,7 @@ async fn contract(url: &str) {
     .await;
     assert_eq!(
         store
-            .diagnose_task_placement(&task)
+            .diagnose_run_placement(&run)
             .await
             .unwrap()
             .requirement,
@@ -232,19 +232,19 @@ async fn contract(url: &str) {
     );
     assert_eq!(
         claim(&store, &codex, HarnessKind::Codex, &sandboxed).await,
-        Some(task)
+        Some(run)
     );
 
     // Local Cursor refuses any scope; the reason depends on the host, so explain reports it
     // when no bound host's Cursor lane can apply it.
     let cursor = support::register_host(&store, "cursor").await;
     report(&store, &cursor, HarnessKind::Cursor, sandboxed.clone()).await;
-    let task = scoped_task(&store, "cursor-tag", HarnessKind::Cursor, &["files:read"]).await;
+    let run = scoped_run(&store, "cursor-tag", HarnessKind::Cursor, &["files:read"]).await;
     assert_eq!(
         claim(&store, &cursor, HarnessKind::Cursor, &sandboxed).await,
         None
     );
-    let waiting = store.diagnose_task_placement(&task).await.unwrap();
+    let waiting = store.diagnose_run_placement(&run).await.unwrap();
     assert_eq!(waiting.requirement, "file-scope");
     assert!(
         waiting.summary.contains("local tools"),
@@ -282,10 +282,10 @@ async fn contract(url: &str) {
         })
         .await
         .unwrap();
-    let task = store
-        .submit_task(
+    let run = store
+        .submit_run(
             OP,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 tag_id: "opencode-tag".into(),
                 session_id: "tests".into(),
                 operation_id: "opencode-tests".into(),
@@ -295,8 +295,8 @@ async fn contract(url: &str) {
         )
         .await
         .unwrap()
-        .task_id;
-    let waiting = store.diagnose_task_placement(&task).await.unwrap();
+        .run_id;
+    let waiting = store.diagnose_run_placement(&run).await.unwrap();
     assert_eq!(waiting.requirement, "unsandboxed-commands");
     assert!(
         waiting

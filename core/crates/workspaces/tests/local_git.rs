@@ -75,9 +75,9 @@ impl Fixture {
     }
 }
 
-fn request(task: &str, attempt: &str, head: Option<String>) -> PrepareRequest {
+fn request(run: &str, attempt: &str, head: Option<String>) -> PrepareRequest {
     PrepareRequest {
-        task_id: task.into(),
+        run_id: run.into(),
         attempt_id: attempt.into(),
         session_id: "session".into(),
         expected_head: head,
@@ -97,12 +97,12 @@ fn complete() -> FinalizeRequest {
 }
 async fn prepare(
     workspace: &Workspace,
-    task: &str,
+    run: &str,
     attempt: &str,
     head: Option<String>,
 ) -> Checkout {
     workspace
-        .prepare(request(task, attempt, head), &CancellationToken::new())
+        .prepare(request(run, attempt, head), &CancellationToken::new())
         .await
         .unwrap()
 }
@@ -126,13 +126,13 @@ async fn isolated_capture_is_durable_exact_and_continues_only_an_explicit_pin() 
         })
         .is_err()
     );
-    let checkout = prepare(&workspace, "task-1", "attempt-1", None).await;
+    let checkout = prepare(&workspace, "run-1", "attempt-1", None).await;
     assert_eq!(
         fs::read_to_string(checkout.path.join("README.md")).unwrap(),
         "original\n"
     );
     assert!(!checkout.path.join("operator.txt").exists());
-    fs::write(checkout.path.join("README.md"), "task change\n").unwrap();
+    fs::write(checkout.path.join("README.md"), "run change\n").unwrap();
     fs::write(checkout.path.join("binary.bin"), [0, 255, 2, 0, 4]).unwrap();
     fs::write(checkout.path.join("ignored.log"), "not delivered\n").unwrap();
     fs::write(checkout.path.join("script.sh"), "#!/bin/sh\necho done\n").unwrap();
@@ -170,7 +170,7 @@ async fn isolated_capture_is_durable_exact_and_continues_only_an_explicit_pin() 
     drop(workspace);
     let workspace = fixture.workspace();
     assert_eq!(
-        workspace.delivery("task-1", "attempt-1").unwrap(),
+        workspace.delivery("run-1", "attempt-1").unwrap(),
         Some(delivery.clone())
     );
     assert_eq!(
@@ -198,7 +198,7 @@ async fn isolated_capture_is_durable_exact_and_continues_only_an_explicit_pin() 
     assert!(
         workspace
             .prepare(
-                request("task-2", "attempt-2", None),
+                request("run-2", "attempt-2", None),
                 &CancellationToken::new()
             )
             .await
@@ -206,14 +206,14 @@ async fn isolated_capture_is_durable_exact_and_continues_only_an_explicit_pin() 
     );
     let next = prepare(
         &workspace,
-        "task-2",
+        "run-2",
         "attempt-2",
         Some(delivery.head_commit.clone()),
     )
     .await;
     assert_eq!(
         fs::read_to_string(next.path.join("README.md")).unwrap(),
-        "task change\n"
+        "run change\n"
     );
     assert!(!next.path.join("ignored.log").exists());
     assert_eq!(
@@ -256,7 +256,7 @@ async fn isolated_capture_is_durable_exact_and_continues_only_an_explicit_pin() 
             &imported,
             &["show", &format!("{}:README.md", delivery.head_commit)]
         ),
-        "task change"
+        "run change"
     );
     assert_eq!(
         git(
@@ -266,7 +266,7 @@ async fn isolated_capture_is_durable_exact_and_continues_only_an_explicit_pin() 
         "Add the requested behavior"
     );
     fs::write(&delivery.patch_path, "tampered").unwrap();
-    assert!(workspace.delivery("task-1", "attempt-1").is_err());
+    assert!(workspace.delivery("run-1", "attempt-1").is_err());
 }
 
 #[tokio::test]
@@ -293,7 +293,7 @@ async fn source_and_harness_git_configuration_cannot_execute_during_capture() {
     poisoned.extend_from_slice(evil.as_bytes());
     fs::write(&config, &poisoned).unwrap();
     let workspace = fixture.workspace();
-    let checkout = prepare(&workspace, "task", "attempt", None).await;
+    let checkout = prepare(&workspace, "run", "attempt", None).await;
     fs::write(checkout.path.join(".git/config"), evil).unwrap();
     fs::create_dir_all(checkout.path.join(".git/hooks")).unwrap();
     fs::write(
@@ -389,7 +389,7 @@ async fn harness_written_checkout_git_metadata_cannot_execute_when_reading_chang
         }
     };
     // The checkout's own configuration, rewritten.
-    let checkout = prepare(&workspace, "task", "config", None).await;
+    let checkout = prepare(&workspace, "run", "config", None).await;
     poison(&checkout);
     fs::write(checkout.path.join(".git/config"), &evil).unwrap();
     assert_eq!(
@@ -398,7 +398,7 @@ async fn harness_written_checkout_git_metadata_cannot_execute_when_reading_chang
     );
 
     // An unchanged configuration whose common directory is redirected to one with a filter.
-    let checkout = prepare(&workspace, "task", "commondir", None).await;
+    let checkout = prepare(&workspace, "run", "commondir", None).await;
     poison(&checkout);
     let redirected = fixture._root.path().join("redirected");
     let copied = Command::new("/bin/cp")
@@ -420,7 +420,7 @@ async fn harness_written_checkout_git_metadata_cannot_execute_when_reading_chang
     );
 
     // `.git` replaced by a pointer to a Git directory the harness controls.
-    let checkout = prepare(&workspace, "task", "pointer", None).await;
+    let checkout = prepare(&workspace, "run", "pointer", None).await;
     poison(&checkout);
     fs::rename(
         checkout.path.join(".git"),
@@ -443,7 +443,7 @@ async fn harness_written_checkout_git_metadata_cannot_execute_when_reading_chang
 async fn symlinks_hardlinks_and_forged_checkout_paths_fail_without_external_reads_or_mutation() {
     let fixture = Fixture::new();
     let workspace = fixture.workspace();
-    let checkout = prepare(&workspace, "task", "attempt", None).await;
+    let checkout = prepare(&workspace, "run", "attempt", None).await;
     let outside = fixture._root.path().join("outside");
     fs::write(&outside, "do not capture\n").unwrap();
     symlink(&outside, checkout.path.join("escape")).unwrap();
@@ -471,7 +471,7 @@ async fn symlinks_hardlinks_and_forged_checkout_paths_fail_without_external_read
             .is_err()
     );
     assert_eq!(fs::read_to_string(&outside).unwrap(), "do not capture\n");
-    assert!(workspace.delivery("task", "attempt").unwrap().is_none());
+    assert!(workspace.delivery("run", "attempt").unwrap().is_none());
 }
 
 #[tokio::test]
@@ -482,19 +482,19 @@ async fn changed_requests_cancellation_and_failed_outputs_never_select_a_session
     cancelled.cancel();
     assert!(
         workspace
-            .prepare(request("task", "attempt", None), &cancelled)
+            .prepare(request("run", "attempt", None), &cancelled)
             .await
             .is_err()
     );
-    let checkout = prepare(&workspace, "task", "attempt", None).await;
+    let checkout = prepare(&workspace, "run", "attempt", None).await;
     assert_eq!(
         workspace
-            .prepare(request("task", "attempt", None), &CancellationToken::new())
+            .prepare(request("run", "attempt", None), &CancellationToken::new())
             .await
             .unwrap(),
         checkout
     );
-    let mut changed = request("task", "attempt", None);
+    let mut changed = request("run", "attempt", None);
     changed.session_id = "other".into();
     assert!(
         workspace
@@ -709,7 +709,7 @@ async fn sha256_repositories_keep_their_object_format() {
         base_commit: base,
     })
     .unwrap();
-    let checkout = prepare(&workspace, "task", "attempt", None).await;
+    let checkout = prepare(&workspace, "run", "attempt", None).await;
     fs::write(checkout.path.join("file.txt"), "second\n").unwrap();
     let delivery = workspace
         .finalize(&checkout, complete(), &CancellationToken::new())
@@ -769,7 +769,7 @@ async fn stopped_checkout_discard_reopens_without_source_and_preserves_receipts_
 async fn changed_paths_cover_edits_untracked_files_renames_and_commits_but_not_git_metadata() {
     let fixture = Fixture::new();
     let workspace = fixture.workspace();
-    let checkout = prepare(&workspace, "task", "attempt", None).await;
+    let checkout = prepare(&workspace, "run", "attempt", None).await;
     let cancel = CancellationToken::new();
     let keep = |path: &str| supertag_protocol_path(path);
     assert_eq!(
@@ -823,14 +823,14 @@ fn supertag_protocol_path(path: &str) -> bool {
             .all(|part| !matches!(part, "" | "." | ".." | ".git"))
 }
 
-fn setup_request(task: &str, attempt: &str, command: &str) -> PrepareRequest {
+fn setup_request(run: &str, attempt: &str, command: &str) -> PrepareRequest {
     PrepareRequest {
         setup: Some(command.into()),
         merge_commit: None,
         author: None,
         title: None,
-        session_id: task.into(),
-        ..request(task, attempt, None)
+        session_id: run.into(),
+        ..request(run, attempt, None)
     }
 }
 
@@ -859,7 +859,7 @@ async fn setup_runs_in_each_checkout_and_leaves_private_ignored_outputs() {
     // SAFETY: the test sets a variable before any thread reads it.
     unsafe { std::env::set_var("SUPERTAG_SECRET_FIXTURE", "withheld") };
     let checkout = workspace
-        .prepare(setup_request("task-1", "attempt-1", &command), &cancel)
+        .prepare(setup_request("run-1", "attempt-1", &command), &cancel)
         .await
         .unwrap();
     let modules = checkout.path.join("node_modules");
@@ -876,12 +876,12 @@ async fn setup_runs_in_each_checkout_and_leaves_private_ignored_outputs() {
         fs::read_link(modules.join(".bin/env")).unwrap(),
         Path::new("/usr/bin/env")
     );
-    // Setup ran in the Task checkout itself, so outputs that embed their path keep working.
+    // Setup ran in the Run checkout itself, so outputs that embed their path keep working.
     assert_eq!(
         Path::new(fs::read_to_string(modules.join("where")).unwrap().trim()),
         checkout.path.canonicalize().unwrap()
     );
-    // Setup's tracked edits and unignored files never reach the Task.
+    // Setup's tracked edits and unignored files never reach the Run.
     assert_eq!(
         fs::read_to_string(checkout.path.join("README.md")).unwrap(),
         "original\n"
@@ -894,7 +894,7 @@ async fn setup_runs_in_each_checkout_and_leaves_private_ignored_outputs() {
         copied.ino(),
         fs::metadata(outside.join("shared.js")).unwrap().ino()
     );
-    fs::write(modules.join("dep/shared.js"), "task edit\n").unwrap();
+    fs::write(modules.join("dep/shared.js"), "run edit\n").unwrap();
     assert_eq!(
         fs::read_to_string(outside.join("shared.js")).unwrap(),
         "store\n"
@@ -906,14 +906,14 @@ async fn setup_runs_in_each_checkout_and_leaves_private_ignored_outputs() {
 
     // Like TypeScript, each new checkout runs setup again.
     let second = workspace
-        .prepare(setup_request("task-2", "attempt-2", &command), &cancel)
+        .prepare(setup_request("run-2", "attempt-2", &command), &cancel)
         .await
         .unwrap();
     assert!(second.path.join("node_modules/dep/index.js").exists());
     assert_eq!(fs::read_to_string(&runs).unwrap().lines().count(), 2);
 
-    // Delivery ignores setup outputs; only the Task's own change is captured.
-    fs::write(checkout.path.join("README.md"), "task change\n").unwrap();
+    // Delivery ignores setup outputs; only the Run's own change is captured.
+    fs::write(checkout.path.join("README.md"), "run change\n").unwrap();
     let delivery = workspace
         .finalize(&checkout, complete(), &cancel)
         .await
@@ -930,7 +930,7 @@ async fn failed_setup_fails_preparation_with_its_untrusted_output() {
     let error = workspace
         .prepare(
             setup_request(
-                "task-1",
+                "run-1",
                 "attempt-1",
                 "echo installing; echo broken >&2; exit 3",
             ),
@@ -979,27 +979,27 @@ async fn delivery_refuses_changes_outside_the_path_scope() {
         (
             "add",
             |root| fs::write(root.join("new.txt"), "x\n").unwrap(),
-            Some("new.txt (outside the paths the Task may write)"),
+            Some("new.txt (outside the paths the Run may write)"),
         ),
         (
             "modify",
             |root| fs::write(root.join("README.md"), "x\n").unwrap(),
-            Some("README.md (outside the paths the Task may write)"),
+            Some("README.md (outside the paths the Run may write)"),
         ),
         (
             "delete",
             |root| fs::remove_file(root.join("docs/old.md")).unwrap(),
-            Some("docs/old.md (outside the paths the Task may write)"),
+            Some("docs/old.md (outside the paths the Run may write)"),
         ),
         (
             "read-only",
             |root| fs::write(root.join("src/generated/schema.rs"), "x\n").unwrap(),
-            Some("src/generated/schema.rs (read-only in the Task's path scope)"),
+            Some("src/generated/schema.rs (read-only in the Run's path scope)"),
         ),
         (
             "hidden",
             |root| fs::write(root.join("src/.env"), "KEY=x\n").unwrap(),
-            Some("src/.env (hidden by the Task's path scope)"),
+            Some("src/.env (hidden by the Run's path scope)"),
         ),
         (
             "hard link",
@@ -1026,7 +1026,7 @@ async fn delivery_refuses_changes_outside_the_path_scope() {
             ..fixture
         };
         let workspace = fixture.workspace();
-        let checkout = prepare(&workspace, "task", "attempt", None).await;
+        let checkout = prepare(&workspace, "run", "attempt", None).await;
         change(&checkout.path);
         let delivered = workspace
             .finalize(&checkout, scoped(), &CancellationToken::new())
@@ -1048,7 +1048,7 @@ async fn delivery_refuses_changes_outside_the_path_scope() {
     // A failed Attempt delivers nothing, so it is not checked.
     let fixture = Fixture::new();
     let workspace = fixture.workspace();
-    let checkout = prepare(&workspace, "task", "attempt", None).await;
+    let checkout = prepare(&workspace, "run", "attempt", None).await;
     fs::write(checkout.path.join("README.md"), "x\n").unwrap();
     let failed = FinalizeRequest {
         outcome: Outcome::Failed,
@@ -1143,7 +1143,7 @@ async fn a_delivery_leaves_out_untracked_caches_but_keeps_tracked_ones() {
     );
     fixture.base = git(&fixture.source, &["rev-parse", "HEAD"]);
     let workspace = fixture.workspace();
-    let checkout = prepare(&workspace, "task-1", "attempt-1", None).await;
+    let checkout = prepare(&workspace, "run-1", "attempt-1", None).await;
     fs::write(
         checkout.path.join("calc.py"),
         "def add(a, b):\n    return a + b\n",
@@ -1217,7 +1217,7 @@ async fn deliveries_exclude_caches_like_a_gitignore_and_keep_look_alikes() {
         base_commit: base,
     })
     .unwrap();
-    let checkout = prepare(&workspace, "task-1", "attempt-1", None).await;
+    let checkout = prepare(&workspace, "run-1", "attempt-1", None).await;
     let write = |path: &str, text: &str| {
         let path = checkout.path.join(path);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -1371,7 +1371,7 @@ async fn a_delivery_keeps_the_harness_commit_message_when_it_committed_everythin
     let repository = fixture.state.join("repository.git");
     let message = |head: &str| git(&repository, &["log", "-1", "--format=%B", head]);
 
-    let checkout = prepare(&workspace, "task-1", "attempt-1", None).await;
+    let checkout = prepare(&workspace, "run-1", "attempt-1", None).await;
     fs::write(checkout.path.join("README.md"), "rewrapped\n").unwrap();
     git(&checkout.path, &["add", "-A"]);
     git(
@@ -1389,17 +1389,11 @@ async fn a_delivery_keeps_the_harness_commit_message_when_it_committed_everythin
         .unwrap();
     assert_eq!(
         message(&delivery.head_commit),
-        "Rewrap the README\n\nNo words changed.\n\nSuperTag-Task: task-1"
+        "Rewrap the README\n\nNo words changed.\n\nSuperTag-Run: run-1"
     );
 
     // Work left out of the harness's commit: its message would not describe the delivery.
-    let checkout = prepare(
-        &workspace,
-        "task-2",
-        "attempt-2",
-        Some(delivery.head_commit),
-    )
-    .await;
+    let checkout = prepare(&workspace, "run-2", "attempt-2", Some(delivery.head_commit)).await;
     fs::write(checkout.path.join("README.md"), "committed\n").unwrap();
     git(
         &checkout.path,
@@ -1412,6 +1406,6 @@ async fn a_delivery_keeps_the_harness_commit_message_when_it_committed_everythin
         .unwrap();
     assert_eq!(
         message(&delivery.head_commit),
-        "Add the requested behavior\n\nSuperTag-Task: task-2"
+        "Add the requested behavior\n\nSuperTag-Run: run-2"
     );
 }

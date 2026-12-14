@@ -6,7 +6,7 @@ use supertag_protocol::v2::commit_review_submission::Kind as ReviewKind;
 use super::*;
 use crate::{commit_reviews, messages::OperationScope, messages::wakes::WakeRequest};
 
-pub(super) const SENDS_PER_TASK: i64 = 3;
+pub(super) const SENDS_PER_RUN: i64 = 3;
 
 fn operator(principal: &str) -> Result<()> {
     let id = principal
@@ -91,7 +91,7 @@ async fn may_send_in(tx: &mut Transaction<'_, Any>, sender: &str, recipient: &st
 }
 async fn record_operation_in(
     tx: &mut Transaction<'_, Any>,
-    task_id: &str,
+    run_id: &str,
     operation_id: &str,
     digest: &str,
     message_id: &str,
@@ -99,7 +99,7 @@ async fn record_operation_in(
     messages::record_operation_in(
         tx,
         OperationScope::Mailbox,
-        task_id,
+        run_id,
         operation_id,
         digest,
         message_id,
@@ -107,26 +107,26 @@ async fn record_operation_in(
     .await
 }
 
-/// The messages the Task has sent other Tags and Sessions: direct messages, and messages to a
+/// The messages the Run has sent other Tags and Sessions: direct messages, and messages to a
 /// Session a conflict warning named. Its asks of its own Tag are counted apart.
-pub(super) async fn sent_in(tx: &mut Transaction<'_, Any>, task_id: &str) -> Result<i64> {
+pub(super) async fn sent_in(tx: &mut Transaction<'_, Any>, run_id: &str) -> Result<i64> {
     Ok(sqlx::query_scalar(
         "SELECT COUNT(*) FROM supertag_v2_messages m
          JOIN supertag_v2_conversations c ON c.conversation_id=m.conversation_id AND c.kind=1
-         WHERE m.source_task_id=$1 AND m.sender_kind=1 AND substr(c.direct_key,1,2)<>'o:'",
+         WHERE m.source_run_id=$1 AND m.sender_kind=1 AND substr(c.direct_key,1,2)<>'o:'",
     )
-    .bind(task_id)
+    .bind(run_id)
     .fetch_one(&mut **tx)
     .await?)
 }
 
-/// The Team whose wake limits a Task's direct messages use: its Workstream's, if it has one.
+/// The Team whose wake limits a Run's direct messages use: its Workstream's, if it has one.
 pub(super) async fn limits_team_in(
     tx: &mut Transaction<'_, Any>,
-    task_id: &str,
+    run_id: &str,
     sender: &str,
 ) -> Result<Option<String>> {
-    match crate::teams::workstreams::workstream_for_task_in(tx, task_id, sender).await {
+    match crate::teams::workstreams::workstream_for_run_in(tx, run_id, sender).await {
         Ok(team) => Ok(Some(team.team_id)),
         Err(StoreError::FailedPrecondition(_) | StoreError::PermissionDenied) => Ok(None),
         Err(error) => Err(error),
@@ -316,26 +316,25 @@ impl Store {
         };
         let (mut tx, order) = self.write().await?;
         let now = self.execution_now_ms();
-        let task = owned(
+        let run = owned(
             &mut tx,
             host,
-            &attempt.task_id,
+            &attempt.run_id,
             &attempt.attempt_id,
             &attempt.lease_token,
         )
         .await?;
-        if task.try_get::<i64, _>("state")? != TaskState::Running as i64
-            || !lease_is_live(&task, now)?
+        if run.try_get::<i64, _>("state")? != RunState::Running as i64 || !lease_is_live(&run, now)?
         {
             return Err(StoreError::FailedPrecondition(
                 "direct messaging requires a live running Attempt".into(),
             ));
         }
-        let sender: String = task.try_get("tag_id")?;
-        let session: String = task.try_get("session_id")?;
+        let sender: String = run.try_get("tag_id")?;
+        let session: String = run.try_get("session_id")?;
         // Only the inbox Session and person conversations reach other Tags: a Work Session's
-        // Tasks and a Project's Session do not.
-        if crate::work_sessions::task_kind_in(&mut tx, &attempt.task_id)
+        // Runs and a Project's Session do not.
+        if crate::work_sessions::run_kind_in(&mut tx, &attempt.run_id)
             .await?
             .is_some()
             || super::project_asks::project_session_in(&mut tx, &sender, &session)
@@ -358,7 +357,7 @@ impl Store {
         let prior = messages::operation_in(
             &mut tx,
             OperationScope::Mailbox,
-            &attempt.task_id,
+            &attempt.run_id,
             &input.operation_id,
         )
         .await?;
@@ -396,7 +395,7 @@ impl Store {
         }
         let source = review
             .as_ref()
-            .map(|_| crate::store::task_row(&task))
+            .map(|_| crate::store::run_row(&run))
             .transpose()?;
         let validated_request = match (&review, &source) {
             (Some(ReviewKind::Commit(commit)), Some(source)) => Some(
@@ -430,7 +429,7 @@ impl Store {
                     .await?;
                     record_operation_in(
                         &mut tx,
-                        &attempt.task_id,
+                        &attempt.run_id,
                         &input.operation_id,
                         &digest,
                         &response.request_id,
@@ -458,14 +457,14 @@ impl Store {
                 .await?
         };
         let (is_verdict, (hops, origin)) = if matches!(review, Some(ReviewKind::Response(_))) {
-            (true, (0, attempt.task_id.clone()))
+            (true, (0, attempt.run_id.clone()))
         } else {
-            if sent_in(&mut tx, &attempt.task_id).await? >= SENDS_PER_TASK {
+            if sent_in(&mut tx, &attempt.run_id).await? >= SENDS_PER_RUN {
                 return Err(StoreError::FailedPrecondition(
-                    "this Task already sent three direct messages".into(),
+                    "this Run already sent three direct messages".into(),
                 ));
             }
-            (false, wakes::origin_in(&mut tx, &attempt.task_id).await?)
+            (false, wakes::origin_in(&mut tx, &attempt.run_id).await?)
         };
         let authorization =
             crate::approvals::gate_in(&mut tx, host, &approval_request, now, order).await?;
@@ -493,7 +492,7 @@ impl Store {
             .await?;
             record_operation_in(
                 &mut tx,
-                &attempt.task_id,
+                &attempt.run_id,
                 &input.operation_id,
                 &digest,
                 &response.request_id,
@@ -513,9 +512,9 @@ impl Store {
             Some(request) => Some(request.project_id().to_owned()),
             None => {
                 sqlx::query_scalar(
-                    "SELECT project_id FROM supertag_v2_project_tasks WHERE task_id=$1",
+                    "SELECT project_id FROM supertag_v2_project_runs WHERE run_id=$1",
                 )
-                .bind(&attempt.task_id)
+                .bind(&attempt.run_id)
                 .fetch_optional(&mut *tx)
                 .await?
             }
@@ -534,10 +533,10 @@ impl Store {
                 sender: Member::Tag(&sender),
                 text,
                 hops,
-                source_task_id: Some(&attempt.task_id),
-                origin_task_id: Some(&origin),
+                source_run_id: Some(&attempt.run_id),
+                origin_run_id: Some(&origin),
                 project_id: project.as_deref(),
-                task_id: None,
+                run_id: None,
                 effect_digest: None,
                 addressees: std::slice::from_ref(&input.recipient_tag_id),
                 now,
@@ -548,16 +547,16 @@ impl Store {
         if let Some(request) = validated_request {
             commit_reviews::insert_request_in(&mut tx, &id, &request, now, order).await?;
         }
-        record_operation_in(&mut tx, &attempt.task_id, &input.operation_id, &digest, &id).await?;
-        super::replies::asked_in(&mut tx, &id, &sender, &session, &attempt.task_id, now).await?;
-        let team = limits_team_in(&mut tx, &attempt.task_id, &sender).await?;
+        record_operation_in(&mut tx, &attempt.run_id, &input.operation_id, &digest, &id).await?;
+        super::replies::asked_in(&mut tx, &id, &sender, &session, &attempt.run_id, now).await?;
+        let team = limits_team_in(&mut tx, &attempt.run_id, &sender).await?;
         let wake = WakeRequest {
             tag_id: &input.recipient_tag_id,
             conversation_id: &conversation,
             sender_tag_id: &sender,
             seq: stored.seq,
             hops,
-            origin_task_id: Some(&origin),
+            origin_run_id: Some(&origin),
             project_id: project.as_deref(),
             team_id: team.as_deref(),
             now,

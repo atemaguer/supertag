@@ -170,7 +170,7 @@ impl Fixture {
     ) -> WorkspaceLanding {
         WorkspaceLanding {
             landing_id: "landing".into(),
-            task_id: "task-1".into(),
+            run_id: "run-1".into(),
             tag_id: "docs".into(),
             session_id: "work/notes".into(),
             workspace_id: "handbook".into(),

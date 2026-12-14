@@ -1,9 +1,9 @@
-//! Workspace references: other Workspaces a Tag's Tasks read beside their own.
+//! Workspace references: other Workspaces a Tag's Runs read beside their own.
 //!
 //! A reference names an existing Workspace: one Worker Hosts map from a local repository, or a
 //! cataloged remote one. The Tag keeps its references as configured. Admission copies each remote
-//! one from the catalog, and its Session pins its commit as it pins the Task's own Workspace (see
-//! `remote_workspaces::pins`). A Worker Host checks each out read-only outside the Task's
+//! one from the catalog, and its Session pins its commit as it pins the Run's own Workspace (see
+//! `remote_workspaces::pins`). A Worker Host checks each out read-only outside the Run's
 //! checkout, so nothing in a reference is ever delivered.
 use prost::Message;
 use sqlx::{Any, Transaction};
@@ -17,7 +17,7 @@ use crate::{
 /// The most references one Tag's Workspace names.
 pub const MAX_REFERENCES: usize = 8;
 
-/// The directory name a Task sees a reference under.
+/// The directory name a Run sees a reference under.
 pub fn path(reference: &WorkspaceReference) -> &str {
     if reference.path.is_empty() {
         &reference.workspace_id
@@ -117,7 +117,7 @@ pub(crate) async fn validate_binding_in(
     Ok(())
 }
 
-/// Copies each cataloged reference into a Task's Workspace. Its commit is pinned per Session.
+/// Copies each cataloged reference into a Run's Workspace. Its commit is pinned per Session.
 pub(crate) async fn admission_in(
     tx: &mut Transaction<'_, Any>,
     spec: &mut WorkspaceSpec,
@@ -140,7 +140,7 @@ pub(crate) async fn admission_in(
     Ok(())
 }
 
-/// Whether a Worker Host may run a Task's references: it checks references out, maps every
+/// Whether a Worker Host may run a Run's references: it checks references out, maps every
 /// local one, reads remote Workspaces for every remote one, and each remote one is pinned.
 pub(crate) fn admitted(
     spec: &WorkspaceSpec,
@@ -222,7 +222,7 @@ mod tests {
             ..spec.clone()
         };
         assert!(!admitted(&unpinned, true, (&local, &remote)));
-        // A Task without references runs anywhere its Workspace does.
+        // A Run without references runs anywhere its Workspace does.
         let plain = WorkspaceSpec {
             references: vec![],
             ..spec

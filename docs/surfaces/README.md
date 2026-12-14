@@ -83,7 +83,7 @@ activate`. See [Manage Control Plane resources](../operations/resources.md).
 
 Gateway credentials, for events and replies, are separate from the credentials a Worker Host's Worklet uses
 for optional provider MCP tools. Neither grants authority by itself: the Tag's active Permission
-Sets still decide what a Task may use. See [credential storage](../reference/credential-storage.md).
+Sets still decide what a Run may use. See [credential storage](../reference/credential-storage.md).
 
 If a Tag's agent must read collaboration surface data beyond its originating thread, continue to
 [MCP tools for GitHub, Slack, Linear, Teams, and Lark](worker-tools.md).

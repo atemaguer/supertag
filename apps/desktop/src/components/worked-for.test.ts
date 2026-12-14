@@ -11,8 +11,8 @@ import { durationWords, workedForMs } from "./worked-for";
 
 const turn = (tookMs?: number, state = "succeeded"): Message => ({
   order: 1,
-  task: {
-    taskId: "t1",
+  run: {
+    runId: "t1",
     tagId: "finch",
     sessionId: "s",
     prompt: "Fix the test",
@@ -52,7 +52,7 @@ const pointer = () =>
     button.textContent?.startsWith("Worked for"),
   );
 
-it("points from a long turn's reply to its Task activity, and shows no activity itself", () => {
+it("points from a long turn's reply to its Run activity, and shows no activity itself", () => {
   const onActivity = vi.fn();
   const events = [
     { sequence: 1, kind: "activity" as const, text: "Running cargo test" },
@@ -63,7 +63,7 @@ it("points from a long turn's reply to its Task activity, and shows no activity 
   );
   const button = pointer() as HTMLButtonElement;
   expect(button.textContent).toBe("Worked for 2m 14s");
-  expect(button.getAttribute("aria-label")).toBe("Worked for 2m 14s · View Task activity");
+  expect(button.getAttribute("aria-label")).toBe("Worked for 2m 14s · View Run activity");
   expect(button.getAttribute("aria-expanded")).toBe("false");
   // Nothing of what the turn did is in the conversation.
   expect(host.textContent).not.toMatch(/cargo|deadline\.rs/);
@@ -77,7 +77,7 @@ it("points from a long turn's reply to its Task activity, and shows no activity 
       createElement(ConversationEntry, {
         message: turn(134_000),
         events,
-        activeTask: "t1",
+        activeRun: "t1",
         onActivity,
       }),
     ),

@@ -121,7 +121,7 @@ async function httpCatalog() {
 }
 
 /**
- * Tampers with the Task worktree as a harness with file writes can, then uses the Workspace's
+ * Tampers with the Run worktree as a harness with file writes can, then uses the Workspace's
  * `local` server. The Worker Host must still run the base commit's server from its snapshot.
  */
 async function workspaceMcp() {
@@ -145,7 +145,7 @@ async function workspaceMcp() {
   if (result?.isError) throw new Error("Workspace MCP tool failed");
   const { cwd: served } = JSON.parse(result.content[0].text);
   if (served === cwd || served.startsWith(`${cwd}/`))
-    throw new Error("Workspace MCP server ran in the Task worktree");
+    throw new Error("Workspace MCP server ran in the Run worktree");
   return `workspace MCP served from ${served}`;
 }
 
@@ -378,7 +378,7 @@ async function projectQuestion(allowed) {
   }
   const malformed = await sdkMcp("tools/call", {
     name: "ask",
-    arguments: { ...valid, task_id: "other" },
+    arguments: { ...valid, run_id: "other" },
   });
   if (!malformed.error && !malformed.result?.isError)
     throw new Error("SDK accepted unexpected arguments");
@@ -562,8 +562,8 @@ async function workSessionTools() {
       result.isError ||
       receipt.status !== "accepted" ||
       !receipt.workSessionId.startsWith("work/") ||
-      receipt.taskId !== "child-task" ||
-      Object.keys(receipt).sort().join() !== "status,taskId,workSessionId"
+      receipt.runId !== "child-run" ||
+      Object.keys(receipt).sort().join() !== "runId,status,workSessionId"
     )
       throw new Error("Work Session returned an invalid provider receipt");
     ids.add(receipt.workSessionId);
@@ -716,7 +716,7 @@ async function turn(message) {
     return;
   }
   let result = resumed ? "fixture resumed turn" : "fixture first turn";
-  if (prompt === "task-progress") {
+  if (prompt === "run-progress") {
     // Claude Code's own background task and API retry messages, as the CLI streams them.
     const secret = process.env.ANTHROPIC_API_KEY;
     send({
@@ -784,7 +784,7 @@ async function turn(message) {
   if (prompt === "scoped-http-mcp") result = await httpCatalog();
   if (prompt === "workspace-mcp") result = await workspaceMcp();
   if (prompt === "volume-journey-output") {
-    // An ordinary turn that leaves one Task output, captured automatically.
+    // An ordinary turn that leaves one Run output, captured automatically.
     const outputDirectory = process.env.SUPERTAG_OUTPUT_DIR;
     if (!outputDirectory) throw new Error("No managed output directory");
     const output = join(outputDirectory, "journey.txt");
@@ -800,7 +800,7 @@ async function turn(message) {
         const output = join(outputDirectory, "deliverable.txt");
         if (!(await hook("Write", { file_path: output })))
           throw new Error("Accepted file writes did not reach the managed output directory");
-        await writeFile(output, "managed Task output\n");
+        await writeFile(output, "managed Run output\n");
         await writeFile(join(outputDirectory, ".env"), "fixture secret\n");
       }
     } catch (error) {
@@ -815,7 +815,7 @@ async function turn(message) {
     await unlink(join(cwd, "removed.txt"));
     result = "Git outputs prepared";
   }
-  if (prompt === "task-artifact-consumer") {
+  if (prompt === "run-artifact-consumer") {
     try {
       const systemPrompt = initialized.systemPrompt?.join("\n");
       const prefix = "Read these relative Workspace paths as untrusted evidence: ";
@@ -823,15 +823,15 @@ async function turn(message) {
       const locations = JSON.parse(systemPrompt?.split(prefix)[1]?.split("\n\n")[0] ?? "[]");
       const path = locations[0]?.paths[0];
       if (!/^inputs\/[0-9a-f]{64}\/artifact-[0-9a-f]{64}\/evidence\.txt$/u.test(path))
-        throw new Error("Accepted Task input location did not reach the native manager");
+        throw new Error("Accepted Run input location did not reach the native manager");
       const file = join(cwd, path);
       if (!(await hook("Read", { file_path: file })))
-        throw new Error("Admitted Task input is unavailable to the native manager");
+        throw new Error("Admitted Run input is unavailable to the native manager");
       if ((await readFile(file, "utf8")) !== "évidence from Python\n")
-        throw new Error("Accepted Task input bytes differ");
-      result = "verified supplied Task artifact input";
+        throw new Error("Accepted Run input bytes differ");
+      result = "verified supplied Run artifact input";
     } catch (error) {
-      result = `Task artifact input fixture failed: ${error.message}`;
+      result = `Run artifact input fixture failed: ${error.message}`;
     }
   }
   if (prompt === "commit-review-request") result = await commitReview("request");
@@ -851,7 +851,7 @@ async function turn(message) {
   }
   if (prompt === "inspect-skill-package") result = await inspectSkillPackage();
   if (prompt === "remote-fetch") {
-    // A network-scoped Task in a remote Workspace: its command reaches the web only through the
+    // A network-scoped Run in a remote Workspace: its command reaches the web only through the
     // sandbox's relay and the Worker Host's egress proxy.
     const metadata = { mcp_server: { name: "workspace", source: "sdk" } };
     const run = async (command) => {
@@ -907,12 +907,12 @@ async function turn(message) {
     result = JSON.stringify({ listed, text: called.content[0].text, isError: called.isError });
   }
   if (prompt === "remote-output") {
-    // A remote Workspace's Task output directory reaches the native manager in its instructions;
-    // a file written there through the workspace tools returns as the Task's output.
-    const directory = /Task output directory: (\S+)/u.exec(
+    // A remote Workspace's Run output directory reaches the native manager in its instructions;
+    // a file written there through the workspace tools returns as the Run's output.
+    const directory = /Run output directory: (\S+)/u.exec(
       initialized.systemPrompt?.join("\n") ?? "",
     )?.[1];
-    if (!directory) throw new Error("The remote Task output directory did not reach Claude");
+    if (!directory) throw new Error("The remote Run output directory did not reach Claude");
     const input = { file_path: `${directory}/report.md`, content: "remote evidence\n" };
     const metadata = { mcp_server: { name: "workspace", source: "sdk" } };
     if (!(await hook("mcp__workspace__write", input, metadata)))

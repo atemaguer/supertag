@@ -61,7 +61,7 @@ impl RemoteWorkspaceProvider for Provider {
     ) -> Result<Response<RemoteWorkspaceAllocation>, Status> {
         let owner = request.into_inner().owner.unwrap_or_default();
         Ok(Response::new(RemoteWorkspaceAllocation {
-            sandbox_id: format!("sandbox-for-{}", owner.task_id),
+            sandbox_id: format!("sandbox-for-{}", owner.run_id),
         }))
     }
 
@@ -496,7 +496,7 @@ async fn exercise(
     let allocation = client
         .allocate(RemoteWorkspaceAllocateRequest {
             owner: Some(RemoteWorkspaceOwner {
-                task_id: "task-1".into(),
+                run_id: "task-1".into(),
                 ..Default::default()
             }),
             ..Default::default()

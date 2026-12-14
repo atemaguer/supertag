@@ -102,9 +102,9 @@ impl Store {
              u.amount_minor, u.currency, u.estimated, \
              n.input_tokens, n.cached_input_tokens, n.output_tokens, n.observed_model, n.total_tokens \
              FROM supertag_v2_claims c \
-             JOIN supertag_v2_tasks t ON t.task_id=c.task_id \
+             JOIN supertag_v2_runs t ON t.run_id=c.run_id \
              JOIN supertag_v2_tags tag ON tag.tag_id=t.tag_id \
-             LEFT JOIN supertag_v2_project_tasks ot ON ot.task_id=c.task_id \
+             LEFT JOIN supertag_v2_project_runs ot ON ot.run_id=c.run_id \
              LEFT JOIN supertag_v2_projects o ON o.project_id=ot.project_id \
              LEFT JOIN supertag_v2_attempt_usage u ON u.attempt_id=c.attempt_id \
              LEFT JOIN supertag_v2_native_usage n ON n.attempt_id=c.attempt_id AND n.sequence=\

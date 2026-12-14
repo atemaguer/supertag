@@ -1,8 +1,8 @@
 //! How one Control Plane holds up under hundreds of Work Sessions. Synthetic and model-free: TAGS
 //! Tags each get a conversation turn that starts SESSIONS Work Sessions (320 by default), and
-//! HOSTS Worker Hosts claim, start, and finish every Task at once: the parent turns, each Work
-//! Session's Task, and the report turns that follow. The run prints each call's latency
-//! percentiles, the Tasks finished per second, and the database's size, and checks that every
+//! HOSTS Worker Hosts claim, start, and finish every Run at once: the parent turns, each Work
+//! Session's Run, and the report turns that follow. The run prints each call's latency
+//! percentiles, the Runs finished per second, and the database's size, and checks that every
 //! Work Session ran and reported.
 //!
 //! A benchmark, not a contract: CI runs ignored tests, so it also needs
@@ -84,7 +84,7 @@ impl Timings {
     }
 }
 
-struct Run {
+struct Benchmark {
     store: Store,
     timings: Timings,
     sessions: usize,
@@ -96,41 +96,43 @@ struct Run {
     begun: Instant,
 }
 
-async fn host_loop(run: Arc<Run>, host: HostAuthority) {
+async fn host_loop(bench: Arc<Benchmark>, host: HostAuthority) {
     loop {
-        let claim = run
+        let claim = bench
             .timings
             .time(
-                "claim_task",
-                run.store.claim_task(&host, &Uuid::new_v4().to_string()),
+                "claim_run",
+                bench.store.claim_run(&host, &Uuid::new_v4().to_string()),
             )
             .await
             .unwrap();
         let Some(claim) = claim else {
-            let idle =
-                run.begun.elapsed().as_millis() as u64 - run.last_claim_ms.load(Ordering::SeqCst);
-            if run.finished.load(Ordering::SeqCst) > 0 && idle > QUIET.as_millis() as u64 {
+            let idle = bench.begun.elapsed().as_millis() as u64
+                - bench.last_claim_ms.load(Ordering::SeqCst);
+            if bench.finished.load(Ordering::SeqCst) > 0 && idle > QUIET.as_millis() as u64 {
                 return;
             }
-            assert!(run.begun.elapsed() < LIMIT, "the run took too long");
+            assert!(bench.begun.elapsed() < LIMIT, "the run took too long");
             tokio::time::sleep(Duration::from_millis(25)).await;
             continue;
         };
-        run.last_claim_ms
-            .store(run.begun.elapsed().as_millis() as u64, Ordering::SeqCst);
-        let task = claim.task.unwrap();
+        bench
+            .last_claim_ms
+            .store(bench.begun.elapsed().as_millis() as u64, Ordering::SeqCst);
+        let run = claim.run.unwrap();
         let attempt = InspectAttemptRequest {
-            task_id: task.task_id.clone(),
+            run_id: run.run_id.clone(),
             attempt_id: claim.attempt_id,
             lease_token: claim.lease_token,
         };
-        run.timings
+        bench
+            .timings
             .time(
-                "start_task",
-                run.store.start_task(
+                "start_run",
+                bench.store.start_run(
                     &host,
-                    &StartTaskRequest {
-                        task_id: attempt.task_id.clone(),
+                    &StartRunRequest {
+                        run_id: attempt.run_id.clone(),
                         attempt_id: attempt.attempt_id.clone(),
                         lease_token: attempt.lease_token.clone(),
                     },
@@ -138,16 +140,17 @@ async fn host_loop(run: Arc<Run>, host: HostAuthority) {
             )
             .await
             .unwrap();
-        if task.prompt == PARENT {
-            run.parents.fetch_add(1, Ordering::SeqCst);
-            for index in 0..run.sessions {
-                run.timings
+        if run.prompt == PARENT {
+            bench.parents.fetch_add(1, Ordering::SeqCst);
+            for index in 0..bench.sessions {
+                bench
+                    .timings
                     .time(
                         "start_work_session",
-                        run.store.start_work_session(
+                        bench.store.start_work_session(
                             &AttemptAccess::new(&host, &attempt),
                             &StartWorkSessionRequest {
-                                operation_id: format!("{}-{index}", task.task_id),
+                                operation_id: format!("{}-{index}", run.run_id),
                                 title: format!("Scale session {index}"),
                                 instruction: "Change nothing and report".into(),
                                 ..Default::default()
@@ -156,16 +159,17 @@ async fn host_loop(run: Arc<Run>, host: HostAuthority) {
                     )
                     .await
                     .unwrap();
-                run.started_sessions.fetch_add(1, Ordering::SeqCst);
+                bench.started_sessions.fetch_add(1, Ordering::SeqCst);
             }
         }
-        run.timings
+        bench
+            .timings
             .time(
-                "finish_task",
-                run.store.finish_task(
+                "finish_run",
+                bench.store.finish_run(
                     &host,
-                    &FinishTaskRequest {
-                        task_id: attempt.task_id.clone(),
+                    &FinishRunRequest {
+                        run_id: attempt.run_id.clone(),
                         attempt_id: attempt.attempt_id.clone(),
                         lease_token: attempt.lease_token.clone(),
                         succeeded: true,
@@ -176,7 +180,7 @@ async fn host_loop(run: Arc<Run>, host: HostAuthority) {
             )
             .await
             .unwrap();
-        run.finished.fetch_add(1, Ordering::SeqCst);
+        bench.finished.fetch_add(1, Ordering::SeqCst);
     }
 }
 
@@ -200,7 +204,7 @@ async fn benchmark(url: &str, size: impl AsyncFnOnce() -> u64) {
             .await
             .unwrap();
     }
-    let run = Arc::new(Run {
+    let bench = Arc::new(Benchmark {
         store: store.clone(),
         timings: Timings::default(),
         sessions,
@@ -211,12 +215,13 @@ async fn benchmark(url: &str, size: impl AsyncFnOnce() -> u64) {
         begun: Instant::now(),
     });
     for index in 0..tags {
-        run.timings
+        bench
+            .timings
             .time(
-                "submit_task",
-                store.submit_task(
+                "submit_run",
+                store.submit_run(
                     OPERATOR,
-                    &SubmitTaskRequest {
+                    &SubmitRunRequest {
                         tag_id: format!("tag-{index}"),
                         session_id: format!("scale-{index}"),
                         operation_id: format!("scale-{index}"),
@@ -230,29 +235,29 @@ async fn benchmark(url: &str, size: impl AsyncFnOnce() -> u64) {
     }
     let workers: Vec<_> = authorities
         .into_iter()
-        .map(|host| tokio::spawn(host_loop(Arc::clone(&run), host)))
+        .map(|host| tokio::spawn(host_loop(Arc::clone(&bench), host)))
         .collect();
     for worker in workers {
         worker.await.unwrap();
     }
-    let elapsed = run.begun.elapsed() - QUIET;
-    let finished = run.finished.load(Ordering::SeqCst);
-    run.timings.print().await;
+    let elapsed = bench.begun.elapsed() - QUIET;
+    let finished = bench.finished.load(Ordering::SeqCst);
+    bench.timings.print().await;
     println!(
-        "{finished} Tasks finished in {:.1} s: {:.1} per second; database {} MB",
+        "{finished} Runs finished in {:.1} s: {:.1} per second; database {} MB",
         elapsed.as_secs_f64(),
         finished as f64 / elapsed.as_secs_f64(),
         size().await / 1_000_000
     );
-    assert_eq!(run.parents.load(Ordering::SeqCst), tags as u64);
+    assert_eq!(bench.parents.load(Ordering::SeqCst), tags as u64);
     assert_eq!(
-        run.started_sessions.load(Ordering::SeqCst),
+        bench.started_sessions.load(Ordering::SeqCst),
         (tags * sessions) as u64
     );
-    // Each parent turn, each Work Session's Task, and each report turn ran.
+    // Each parent turn, each Work Session's Run, and each report turn ran.
     assert!(
         finished >= (tags + 2 * tags * sessions) as u64,
-        "{finished} Tasks finished"
+        "{finished} Runs finished"
     );
     store.close().await;
 }

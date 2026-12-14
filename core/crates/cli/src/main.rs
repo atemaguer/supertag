@@ -45,6 +45,8 @@ mod remote_workspaces;
 mod removed_hosts;
 mod replies;
 mod resources;
+mod run_artifact_inputs;
+mod runs;
 mod schedules;
 mod service_manager;
 mod status;
@@ -52,8 +54,6 @@ mod surface_policy;
 mod surface_setup;
 mod tag_policy;
 mod tags;
-mod task_artifact_inputs;
-mod tasks;
 mod teams;
 mod traces;
 mod triggers;
@@ -68,9 +68,9 @@ mod workspace_mounts;
 
 const SKILL_CATALOG_HELP: &str = r#"Private host allowlist of Skill packages.
 
-A directory holds one directory per Skill. A JSON file lists them: {"version":1,"skills":[{"id":"review","path":"skills/review","version":"1"}]}. Its "github" list names Skills in a GitHub repository, fetched at an exact commit when a Task needs one: {"repository":"acme/skills","path":"catalog","revision":"main","skills":["review"]}. A new Task pins the revision's current commit and its retries keep it, on this host or another. Git on this host must be able to read the repository.
+A directory holds one directory per Skill. A JSON file lists them: {"version":1,"skills":[{"id":"review","path":"skills/review","version":"1"}]}. Its "github" list names Skills in a GitHub repository, fetched at an exact commit when a Run needs one: {"repository":"acme/skills","path":"catalog","revision":"main","skills":["review"]}. A new Run pins the revision's current commit and its retries keep it, on this host or another. Git on this host must be able to read the repository.
 
-Edits take effect for the Task Attempts that start afterwards: the Worklet reads the catalog again when it changes, and SIGHUP forces a reload. A catalog that fails its checks leaves the one in use."#;
+Edits take effect for the Attempts that start afterwards: the Worklet reads the catalog again when it changes, and SIGHUP forces a reload. A catalog that fails its checks leaves the one in use."#;
 
 use std::{
     ffi::OsString,
@@ -100,7 +100,7 @@ use supertag_protocol::{
     MAX_MESSAGE_BYTES, authenticated_request,
     negotiation::{Negotiator, ProtocolChannel, connect, fence},
     v2::{
-        LarkDomain, ServiceRole, Tag, Task, WorkspaceReference,
+        LarkDomain, Run, ServiceRole, Tag, WorkspaceReference,
         artifact_directory_server::ArtifactDirectoryServer,
         artifact_volume_directory_server::ArtifactVolumeDirectoryServer,
         attempt_inputs_server::AttemptInputsServer, connector_server::ConnectorServer,
@@ -174,8 +174,8 @@ enum Command {
     ///
     /// Running services are left alone when nothing changed. When only hosts changed, up starts
     /// the new ones, stops the removed ones, and restarts each changed one after its running
-    /// Task Attempts finish; the other services keep running. A changed Control Plane, Gateway
-    /// or file-wide setting restarts every service once no Task Attempt runs; so does another
+    /// Attempts finish; the other services keep running. A changed Control Plane, Gateway
+    /// or file-wide setting restarts every service once no Attempt runs; so does another
     /// build of SuperTag, such as the release before an upgrade, which up stops and starts
     /// again with this CLI's executable. A state directory has one supervisor: `supertag up
     /// --foreground`, as a service unit runs it, refuses to start while another supervisor runs
@@ -196,7 +196,7 @@ enum Command {
         /// Run in this terminal with each service's logs here until interrupted.
         #[arg(long)]
         foreground: bool,
-        /// Stop and restart changed services at once, without waiting for running Task Attempts.
+        /// Stop and restart changed services at once, without waiting for running Attempts.
         #[arg(long, conflicts_with = "foreground")]
         force: bool,
     },
@@ -234,7 +234,7 @@ enum Command {
     ///
     /// When the Control Plane cannot be reached or speaks another protocol, as after an
     /// upgrade, down stops the services without draining. Worklets still stop gracefully,
-    /// and their running Task Attempts follow the recovery rules.
+    /// and their running Attempts follow the recovery rules.
     Down(lifecycle::DownArgs),
     /// Check a public or private gRPC service using the configured TLS trust.
     Health(health::HealthArgs),
@@ -337,14 +337,14 @@ enum Command {
         #[command(subcommand)]
         command: host_status::HostCommand,
     },
-    /// Choose which labelled Worker Hosts run a Tag, and explain waiting Tasks.
+    /// Choose which labelled Worker Hosts run a Tag, and explain waiting Runs.
     Placement {
         #[command(flatten)]
         connection: Connection,
         #[command(subcommand)]
         command: placement::PlacementCommand,
     },
-    /// Answer questions Project Tasks ask the operator.
+    /// Answer questions Project Runs ask the operator.
     Question {
         #[command(flatten)]
         connection: Connection,
@@ -408,7 +408,7 @@ enum Command {
     /// Downloads the release the install script would, checks it against the release's
     /// SHA256SUMS, installs it beside the running one, and switches the supertag link once its
     /// supertag and supertag-tui report the release's version. When the local services run an
-    /// older release from supertag.yaml and no Task Attempt is running, they restart on the new
+    /// older release from supertag.yaml and no Attempt is running, they restart on the new
     /// one; otherwise update says what to run later. The desktop app and a supertag built from
     /// source update another way, which update names.
     Update(update::UpdateArgs),
@@ -450,7 +450,7 @@ enum Command {
         /// file path, created owner-only. The database keeps every entry either way.
         #[arg(long, value_name = "stderr|PATH")]
         audit_log: Option<String>,
-        /// Where the organization keeps the traces of its Task Attempts: `database` (this
+        /// Where the organization keeps the traces of its Attempts: `database` (this
         /// Control Plane's own database), `host` (the artifact storage of the Worker Host that
         /// ran the Attempt), or `volume=NAME` (a registered Volume).
         #[arg(
@@ -537,12 +537,12 @@ enum Command {
         )]
         notify: Vec<String>,
     },
-    /// Run this Worker Host's Worklet, which connects the host and runs accepted Tasks.
+    /// Run this Worker Host's Worklet, which connects the host and runs accepted Runs.
     ///
-    /// The Worklet registers the host, claims Tasks, and runs each Task Attempt in a Worker
+    /// The Worklet registers the host, claims Runs, and runs each Attempt in a Worker
     /// process of its own, which runs the harness adapter.
     Worklet(Box<worker_host::WorkerHostArgs>),
-    /// One Task Attempt, run by the Worklet that starts it.
+    /// One Attempt, run by the Worklet that starts it.
     #[command(name = "__worker", hide = true)]
     Worker(Box<worker_host::WorkerHostArgs>),
     /// Revoke client devices and rotate their credentials.
@@ -631,12 +631,12 @@ enum Command {
         #[command(subcommand)]
         command: tags::TagCommand,
     },
-    /// Submit, cancel, and steer Tasks, and read their events, usage, and published results.
-    Task {
+    /// Submit, cancel, and steer Runs, and read their events, usage, and published results.
+    Run {
         #[command(flatten)]
         connection: Connection,
         #[command(subcommand)]
-        command: tasks::TaskCommand,
+        command: runs::RunCommand,
     },
     /// Register Volumes and copy immutable artifact files into explicitly mapped storage.
     Volume {
@@ -645,7 +645,7 @@ enum Command {
         #[command(subcommand)]
         command: volumes::VolumeCommand,
     },
-    /// Register a Volume whose files Tasks receive as Workspace copies.
+    /// Register a Volume whose files Runs receive as Workspace copies.
     WorkspaceVolume {
         #[command(flatten)]
         connection: Connection,
@@ -674,7 +674,7 @@ enum Command {
         #[command(subcommand)]
         command: triggers::TriggerCommand,
     },
-    /// Resolve a message whose delivery to a running Task is uncertain.
+    /// Resolve a message whose delivery to a running Run is uncertain.
     Input {
         #[command(flatten)]
         connection: Connection,
@@ -693,7 +693,7 @@ enum Command {
         #[command(flatten)]
         args: observe::SpendArgs,
     },
-    /// Read an operational snapshot: resource and Task counts, usage, Worker Host capacity,
+    /// Read an operational snapshot: resource and Run counts, usage, Worker Host capacity,
     /// Mailbox and reply backlogs, and how Tags' memory is used on this machine's Worker Hosts.
     Metrics {
         #[command(flatten)]
@@ -881,7 +881,7 @@ fn dispatch(gateway: Option<String>, command: Command) -> Result<()> {
             .build()?
             .block_on(harness::run_codex(args)),
         Command::CodexExecBridge { socket } => supertag_worker_host::run_codex_exec_bridge(&socket),
-        // A Worklet runs its pool's slots, and a Worker its Attempt, as tasks on the runtime's
+        // A Worklet runs its pool's slots, and a Worker its Attempt, as runs on the runtime's
         // threads, whose large futures need more than the default stack in debug builds.
         command => tokio::runtime::Builder::new_multi_thread()
             .enable_all()
@@ -1186,10 +1186,10 @@ async fn run(command: Command) -> Result<()> {
             connection,
             command,
         } => tags::run(connection, command).await?,
-        Command::Task {
+        Command::Run {
             connection,
             command,
-        } => tasks::run(connection, command).await?,
+        } => runs::run(connection, command).await?,
         Command::Volume {
             connection,
             command,
@@ -1330,7 +1330,7 @@ async fn control_plane(
         required_env("SUPERTAG_OPERATOR_TOKEN")?,
         operator_principal,
     )?;
-    // A Gateway that forwards Task Attempts' data calls here, named to each Worker Host when it
+    // A Gateway that forwards Attempts' data calls here, named to each Worker Host when it
     // registers. It takes the URL forms a Worklet dials.
     if let Some(endpoint) = nonempty_env("SUPERTAG_DATA_ENDPOINT") {
         network::endpoint(endpoint.clone())
@@ -1663,8 +1663,8 @@ async fn state_owner(
         .add_service(plane.triggers_service())
         .add_service(plane.memories_service())
         .add_service(plane.network_logs_service())
-        .add_service(plane.task_files_service())
-        .add_service(plane.attempt_task_files_service())
+        .add_service(plane.run_files_service())
+        .add_service(plane.attempt_run_files_service())
         .add_service(plane.attempt_memory_service())
         .add_service(plane.attempt_mcp_effects_service())
         .add_service(plane.attempt_changed_paths_service())
@@ -1816,7 +1816,7 @@ async fn gateway(
         client_api
     };
     // Refuse every call from a peer that skipped protocol negotiation, then forward client calls
-    // and Task Attempts' data calls to the Control Plane, which authorizes each as its caller.
+    // and Attempts' data calls to the Control Plane, which authorizes each as its caller.
     let address = match &listen {
         GatewayListen::Bind(address) => *address,
         GatewayListen::Inherited(listener) => listener.local_addr()?,
@@ -1940,7 +1940,7 @@ async fn gateway(
     }
     let router = builder
         .add_service(health_service)
-        // Clients, and Worker Hosts' Workers sending a Task Attempt's data calls.
+        // Clients, and Worker Hosts' Workers sending an Attempt's data calls.
         .add_service(
             Negotiator::new(
                 ServiceRole::Gateway,
@@ -2842,7 +2842,7 @@ fn tag_json(tag: &Tag) -> serde_json::Value {
         "open_work_sessions": tag.open_work_sessions,
         "memory": tag.memory,
         "memory_reviewed_at_ms": tag.memory_reviewed_at_ms,
-        // At most how many Task Attempts start per period, and how many started in the current
+        // At most how many Attempts start per period, and how many started in the current
         // window; only `describe tag` reads the count.
         "start_rate": tag.start_rate.as_ref().map(|rate| json!({
             "starts": rate.starts,
@@ -2888,7 +2888,7 @@ fn tag_json(tag: &Tag) -> serde_json::Value {
     })
 }
 
-/// A Workspace's references: each one's Workspace, the directory the Task sees it under, the
+/// A Workspace's references: each one's Workspace, the directory the Run sees it under, the
 /// branch a local one reads, and the commit a remote one's Session pinned.
 pub(crate) fn describe_references(references: &[WorkspaceReference]) -> Vec<serde_json::Value> {
     references
@@ -2904,23 +2904,23 @@ pub(crate) fn describe_references(references: &[WorkspaceReference]) -> Vec<serd
         .collect()
 }
 
-fn print_task(task: &Task) -> Result<()> {
-    Ok(crate::terminal::print_json(&task_json(task))?)
+fn print_run(run: &Run) -> Result<()> {
+    Ok(crate::terminal::print_json(&run_json(run))?)
 }
 
-fn task_json(task: &Task) -> serde_json::Value {
+fn run_json(run: &Run) -> serde_json::Value {
     json!({
-        "task_id": task.task_id, "tag_id": task.tag_id, "session_id": task.session_id,
-        "state": task.state().as_str_name(), "result": task.result, "quiet": task.quiet, "attempt_id": task.attempt_id,
-        "harness": task.harness_kind().as_str_name(),
-        // When the Task was accepted, first claimed and started, and when it ended.
-        "accepted_at_ms": task.accepted_at_ms,
-        "claimed_at_ms": task.claimed_at_ms,
-        "started_at_ms": task.started_at_ms,
-        "finished_at_ms": task.finished_at_ms,
-        // Each Attempt, oldest first, with the cost its harness reported (`get task ID` only).
-        "attempts": task.attempts.iter().map(attempt_json).collect::<Vec<_>>(),
-        "file_scope": supertag_protocol::file_scope::of_task(task).map(|scope| json!({
+        "run_id": run.run_id, "tag_id": run.tag_id, "session_id": run.session_id,
+        "state": run.state().as_str_name(), "result": run.result, "quiet": run.quiet, "attempt_id": run.attempt_id,
+        "harness": run.harness_kind().as_str_name(),
+        // When the Run was accepted, first claimed and started, and when it ended.
+        "accepted_at_ms": run.accepted_at_ms,
+        "claimed_at_ms": run.claimed_at_ms,
+        "started_at_ms": run.started_at_ms,
+        "finished_at_ms": run.finished_at_ms,
+        // Each Attempt, oldest first, with the cost its harness reported (`get run ID` only).
+        "attempts": run.attempts.iter().map(attempt_json).collect::<Vec<_>>(),
+        "file_scope": supertag_protocol::file_scope::of_run(run).map(|scope| json!({
             "summary": supertag_protocol::file_scope::summary(scope),
             "write": scope.write,
             "read_only": scope.read_only,
@@ -2928,7 +2928,7 @@ fn task_json(task: &Task) -> serde_json::Value {
             "outside_write": scope.outside_write,
             "outside_read": scope.outside_read,
         })),
-        "network_scope": supertag_protocol::network_scope::of_task(task).map(|scope| json!({
+        "network_scope": supertag_protocol::network_scope::of_run(run).map(|scope| json!({
             "summary": supertag_protocol::network_scope::summary(scope),
             "any_origin": scope.any_origin,
             "rules": scope.rules.iter().map(|rule| json!({
@@ -2937,7 +2937,7 @@ fn task_json(task: &Task) -> serde_json::Value {
                 "credential": (!rule.credential.is_empty()).then_some(&rule.credential),
             })).collect::<Vec<_>>(),
         })),
-        "network_log": task.network_logs.iter().map(|attempt| {
+        "network_log": run.network_logs.iter().map(|attempt| {
             let log = attempt.log.clone().unwrap_or_default();
             json!({
                 "attempt_id": attempt.attempt_id,
@@ -2956,9 +2956,9 @@ fn task_json(task: &Task) -> serde_json::Value {
                 })).collect::<Vec<_>>(),
             })
         }).collect::<Vec<_>>(),
-        "workspace": task.workspace.as_ref().map(|spec| json!({
+        "workspace": run.workspace.as_ref().map(|spec| json!({
             "workspace_id": spec.workspace_id,
-            // The commit the Task starts from: pinned by its Tag, or resolved from `ref` when the
+            // The commit the Run starts from: pinned by its Tag, or resolved from `ref` when the
             // Session's first Attempt started (empty until then).
             "base_commit": spec.base_commit,
             "ref": (!spec.base_ref.is_empty()).then_some(&spec.base_ref),
@@ -2968,15 +2968,15 @@ fn task_json(task: &Task) -> serde_json::Value {
             "merge_commit": (!spec.merge_commit.is_empty()).then_some(&spec.merge_commit),
             "references": describe_references(&spec.references),
         })),
-        "workspace_mount_writes": workspace_mounts::describe_writes(&task.workspace_mount_writes),
-        "workspace_delivery": task.workspace_delivery.as_ref().map(artifacts::describe),
-        "artifacts": task.artifacts.iter().map(|selection| json!({
+        "workspace_mount_writes": workspace_mounts::describe_writes(&run.workspace_mount_writes),
+        "workspace_delivery": run.workspace_delivery.as_ref().map(artifacts::describe),
+        "artifacts": run.artifacts.iter().map(|selection| json!({
             "artifact_id": selection.artifact_id,
             "paths": selection.paths,
         })).collect::<Vec<_>>(),
-        "input_artifacts": task.input_artifacts.iter().map(|input| json!({
+        "input_artifacts": run.input_artifacts.iter().map(|input| json!({
             "artifact_id": input.artifact_id,
-            "source_task_id": input.source_task_id,
+            "source_run_id": input.source_run_id,
             "source_attempt_id": input.source_attempt_id,
             "files": input.files.iter().map(|file| json!({
                 "path": file.path,
@@ -2986,8 +2986,8 @@ fn task_json(task: &Task) -> serde_json::Value {
                 })),
             })).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
-        "execution_limits": task.execution_limits.as_ref().map(limits_json),
-        "applied_execution_limits": task.applied_execution_limits.as_ref().map(|applied| {
+        "execution_limits": run.execution_limits.as_ref().map(limits_json),
+        "applied_execution_limits": run.applied_execution_limits.as_ref().map(|applied| {
             let method = |value: i32, present: bool| {
                 present.then(|| {
                     supertag_protocol::v2::ExecutionLimitEnforcement::try_from(value)
@@ -3007,15 +3007,15 @@ fn task_json(task: &Task) -> serde_json::Value {
                 },
             })
         }),
-        "execution_report": task.execution_report.as_ref().map(execution_report_json),
-        // The trace of each Task Attempt that stored one (what its harness reasoned, called, and
-        // said), oldest first: where it is kept and how much. `supertag task trace` prints one.
-        "traces": task.traces.iter().map(traces::describe).collect::<Vec<_>>(),
+        "execution_report": run.execution_report.as_ref().map(execution_report_json),
+        // The trace of each Attempt that stored one (what its harness reasoned, called, and
+        // said), oldest first: where it is kept and how much. `supertag run trace` prints one.
+        "traces": run.traces.iter().map(traces::describe).collect::<Vec<_>>(),
     })
 }
 
-/// One Task Attempt: when it ran, and the cost its harness reported, or `unknown`.
-fn attempt_json(attempt: &supertag_protocol::v2::TaskAttempt) -> serde_json::Value {
+/// One Attempt: when it ran, and the cost its harness reported, or `unknown`.
+fn attempt_json(attempt: &supertag_protocol::v2::Attempt) -> serde_json::Value {
     let cost = match (attempt.cost_amount_minor, &attempt.cost_currency) {
         (Some(amount_minor), Some(currency)) => json!({
             "amount_minor": amount_minor,
@@ -3033,8 +3033,8 @@ fn attempt_json(attempt: &supertag_protocol::v2::TaskAttempt) -> serde_json::Val
     })
 }
 
-/// The Task execution report's classifications, as lower-case words without their prefixes.
-fn execution_report_json(report: &supertag_protocol::v2::TaskExecutionReport) -> serde_json::Value {
+/// The Run execution report's classifications, as lower-case words without their prefixes.
+fn execution_report_json(report: &supertag_protocol::v2::RunExecutionReport) -> serde_json::Value {
     use supertag_protocol::v2::ExecutionThreshold;
     let word = |name: &str, prefix: &str| name.trim_start_matches(prefix).to_ascii_lowercase();
     let threshold = |value: ExecutionThreshold| {
@@ -3075,11 +3075,11 @@ mod tests {
     use super::{Cli, error_text, usage_error_text};
     use crate::{observe::WATCH_EVENT_STREAMS, resources::KINDS};
 
-    /// A Task shows when it ran, and each Attempt its times and reported cost, or `unknown`.
+    /// A Run shows when it ran, and each Attempt its times and reported cost, or `unknown`.
     #[test]
-    fn a_task_shows_its_times_and_each_attempts_cost() {
-        use supertag_protocol::v2::{Task, TaskAttempt};
-        let attempt = TaskAttempt {
+    fn a_run_shows_its_times_and_each_attempts_cost() {
+        use supertag_protocol::v2::{Attempt, Run};
+        let attempt = Attempt {
             attempt_id: "a1".into(),
             claimed_at_ms: Some(1_000),
             started_at_ms: Some(1_500),
@@ -3088,14 +3088,14 @@ mod tests {
             cost_currency: Some("USD".into()),
             cost_estimated: true,
         };
-        let task = Task {
+        let run = Run {
             accepted_at_ms: Some(500),
             claimed_at_ms: Some(1_000),
             started_at_ms: Some(1_500),
             finished_at_ms: Some(9_000),
             attempts: vec![
                 attempt.clone(),
-                TaskAttempt {
+                Attempt {
                     attempt_id: "a2".into(),
                     cost_amount_minor: None,
                     cost_currency: None,
@@ -3105,7 +3105,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        let shown = super::task_json(&task);
+        let shown = super::run_json(&run);
         assert_eq!(
             [
                 &shown["accepted_at_ms"],
@@ -3175,10 +3175,10 @@ mod tests {
         let error = anyhow::Error::new(tonic::Status::failed_precondition("Tag lead is paused"));
         assert_eq!(error_text(&error), "Tag lead is paused");
         let error =
-            anyhow::Error::new(tonic::Status::not_found("no Task t-1")).context("read the Task");
+            anyhow::Error::new(tonic::Status::not_found("no Run t-1")).context("read the Run");
         assert_eq!(
             error_text(&error),
-            "read the Task\n\nCaused by:\n    no Task t-1"
+            "read the Run\n\nCaused by:\n    no Run t-1"
         );
         let error = anyhow::anyhow!("innermost")
             .context("middle")
@@ -3229,9 +3229,9 @@ mod tests {
     /// `delete`, and `watch`: no `team list`, `surface-location show`, or `delete-location`.
     const READ_VERBS: [&str; 6] = ["get", "list", "show", "describe", "delete", "watch"];
 
-    /// Verbs that must never start a top-level command, as in the removed `get-task`,
+    /// Verbs that must never start a top-level command, as in the removed `get-run`,
     /// `create-auth-key`, `update tag`, or `activate`: a resource-specific action goes after its
-    /// noun, `supertag task cancel`.
+    /// noun, `supertag run cancel`.
     const VERBS: [&str; 33] = [
         "get",
         "list",
@@ -3319,9 +3319,9 @@ mod tests {
     /// Tag, while `get messages` lists Mailbox messages between Tags.
     const OPERATIONS_NAMED_AFTER_KINDS: [&str; 1] = ["message"];
 
-    /// RESOURCE VERB actions named after another kind, because they create it: `task input`
+    /// RESOURCE VERB actions named after another kind, because they create it: `run input`
     /// sends the Input that `get input` reads.
-    const ACTIONS_NAMED_AFTER_KINDS: [[&str; 2]; 1] = [["task", "input"]];
+    const ACTIONS_NAMED_AFTER_KINDS: [[&str; 2]; 1] = [["run", "input"]];
 
     fn names(command: &clap::Command) -> Vec<String> {
         let mut names = vec![command.get_name().to_owned()];
@@ -3703,7 +3703,7 @@ mod tests {
             &["supertag", "get", "inbox-items", "--project", "o"],
             &["supertag", "get", "approvals", "--pending"],
             &["supertag", "describe", "approval", "a1"],
-            &["supertag", "get", "question", "task-1"],
+            &["supertag", "get", "question", "run-1"],
             &["supertag", "get", "workstream-posts", "--team", "release"],
             &[
                 "supertag",
@@ -3721,7 +3721,7 @@ mod tests {
             &["supertag", "workspace", "credential", "list"],
             &["supertag", "get", "landings", "--session-id", "s"],
             &["supertag", "approval", "deny", "a1", "--reason", "no"],
-            &["supertag", "question", "answer", "task-1", "yes"],
+            &["supertag", "question", "answer", "run-1", "yes"],
             &[
                 "supertag",
                 "role-assignment",
@@ -3744,8 +3744,8 @@ mod tests {
             &["supertag", "get", "tag", "builder", "--gateway", "local"],
             &["supertag", "describe", "hosts", "laptop"],
             &["supertag", "delete", "teams", "release", "--gateway", "g"],
-            &["supertag", "watch", "tasks", "project"],
-            &["supertag", "task", "cancel", "task-1", "--gateway", "g"],
+            &["supertag", "watch", "runs", "project"],
+            &["supertag", "run", "cancel", "run-1", "--gateway", "g"],
             &["supertag", "host", "drain", "laptop", "--gateway", "g"],
         ] {
             Cli::try_parse_from(arguments).unwrap_or_else(|error| panic!("{arguments:?}: {error}"));
@@ -3780,9 +3780,9 @@ mod tests {
         }
         assert!(enroll.gateway.is_none(), "no root --gateway was given");
         for arguments in [
-            ["supertag", "get", "task", "task-1", "--limit", "5"].as_slice(),
+            ["supertag", "get", "run", "run-1", "--limit", "5"].as_slice(),
             &["supertag", "get", "tag", "builder", "--include-retired"],
-            &["supertag", "get-task", "task-1"],
+            &["supertag", "get-run", "run-1"],
             &["supertag", "list-tags"],
         ] {
             assert!(

@@ -1,6 +1,6 @@
 //! An operator's `mascc`, a separate tool that tracks what each agent reads and writes in a
 //! repository to warn about overlapping work. A local Workspace may name its executable; SuperTag
-//! then tells it of each Task checkout and of each landing, has it check open work when the
+//! then tells it of each Run checkout and of each landing, has it check open work when the
 //! branch Sessions merge into moves, reads the warnings it holds for Sessions that are not
 //! running, and tells it when a Session waits on a person. mascc keeps its records in its own
 //! store for the mapped repository and writes nothing into a checkout.
@@ -12,7 +12,7 @@
 //!
 //! Every call is best effort: it runs for at most [`TIMEOUT`] (a sync [`SYNC_TIMEOUT`]) with only
 //! `PATH` and `HOME` from the host, plus the store's variables for a remote Workspace, and its
-//! failure is the caller's to log, never a Task's or a landing's.
+//! failure is the caller's to log, never a Run's or a landing's.
 use std::{
     collections::BTreeSet,
     ffi::OsStr,
@@ -253,7 +253,7 @@ pub fn task_key(tag_id: &str, session_id: &str) -> String {
     format!("{tag_id}/{session_id}")
 }
 
-/// One Task checkout to attach to its Session's work in mascc.
+/// One Run checkout to attach to its Session's work in mascc.
 #[derive(Clone, Copy, Debug)]
 pub struct Attach<'a> {
     pub checkout: &'a Path,

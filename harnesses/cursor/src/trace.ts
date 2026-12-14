@@ -10,7 +10,7 @@ import {
 } from "@supertag/worker-sdk/internal/rust-harness";
 
 /**
- * The trace of one Cursor turn, left in the Task Attempt's trace directory for the Worker to
+ * The trace of one Cursor turn, left in the Attempt's trace directory for the Worker to
  * ship.
  *
  * - `raw/events.jsonl`: each event of the Cursor SDK's run stream, whole, written by the runner
@@ -70,12 +70,12 @@ function count(value: unknown): number {
  *   each in pieces, which are joined; a step ends when one of its tool calls has finished and
  *   Cursor reasons or writes again.
  * - `tool_call`: a tool call of the step, when it starts, and its result as the observation,
- *   when it completes or fails. A call of one of this Task's own tools arrives as Cursor's `mcp`
+ *   when it completes or fails. A call of one of this Run's own tools arrives as Cursor's `mcp`
  *   tool, and is named by the tool it called.
  * - `system`: the model. `usage`: the turn's tokens, which Cursor reports once for the whole
  *   turn, so they are the trace's totals and no step has metrics.
  *
- * `status`, `task`, and `request` events are left out, and so is the `tool_use` block of an
+ * `status`, `run`, and `request` events are left out, and so is the `tool_use` block of an
  * assistant message, which repeats a `tool_call`. A subagent's own steps are not in the
  * stream: only the call that started it and its result are.
  */
@@ -141,7 +141,7 @@ export function cursorTrace(lines: string, version = "unknown"): Trajectory | un
         if (!caller) {
           caller = agent(true);
           const args = record(event["args"]);
-          // One of this Task's own tools: Cursor's `mcp` tool, given the tool's name.
+          // One of this Run's own tools: Cursor's `mcp` tool, given the tool's name.
           const custom =
             event["name"] === "mcp" && typeof args?.["toolName"] === "string" ? args : undefined;
           caller.tool_calls ??= [];

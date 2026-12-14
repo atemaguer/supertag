@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use crate::{
     ControlPlane, StoreError, policy, projects,
-    store::{Result, insert_surface_message_task, invalid, name},
+    store::{Result, insert_surface_message_run, invalid, name},
 };
 
 use surface_account_identity::Provider as Identity;
@@ -130,7 +130,7 @@ impl VerifiedScope<'_> {
 }
 
 /// Exact delivery and logical-source receipts are replayed by the caller first.
-/// This only admits a fresh Task and does not modify the connector's reply route.
+/// This only admits a fresh Run and does not modify the connector's reply route.
 /// The verified origin's surface policy. `None` means the origin admits no new
 /// work (a deleted or disabled location, or an inactive Tag).
 pub(crate) async fn connector_surface_in(
@@ -186,7 +186,7 @@ pub(crate) async fn connector_surface_in(
     Ok(Some(surface))
 }
 
-pub(crate) async fn admit_connector_task_in(
+pub(crate) async fn admit_connector_run_in(
     tx: &mut Transaction<'_, Any>,
     order: i64,
     verified: VerifiedConnectorOrigin<'_>,
@@ -194,12 +194,12 @@ pub(crate) async fn admit_connector_task_in(
     event_id: &str,
     prompt: &str,
     now_ms: i64,
-) -> Result<Option<Task>> {
+) -> Result<Option<Run>> {
     let Some(surface) = connector_surface_in(tx, &verified).await? else {
         return Ok(None);
     };
     projects::project_admission_in(tx, verified.tag_id, session_id, now_ms).await?;
-    let mut task = insert_surface_message_task(
+    let mut run = insert_surface_message_run(
         tx,
         order,
         verified.tag_id,
@@ -208,24 +208,24 @@ pub(crate) async fn admit_connector_task_in(
         surface.as_ref(),
     )
     .await?;
-    crate::artifact_context::resolve_in(tx, &mut task, now_ms).await?;
-    projects::project_link_task_in(tx, &task).await?;
-    let own = surface_input_in(tx, &task, &verified, event_id, false, now_ms).await?;
+    crate::artifact_context::resolve_in(tx, &mut run, now_ms).await?;
+    projects::project_link_run_in(tx, &run).await?;
+    let own = surface_input_in(tx, &run, &verified, event_id, false, now_ms).await?;
     // A chat message sent while its thread's Session runs goes into that run. GitHub and Linear
     // events are separate events with their own context, so each keeps its own turn.
     if verified.scope.is_chat() {
-        crate::inputs::fold_in(tx, &task, &own, now_ms).await?;
+        crate::inputs::fold_in(tx, &run, &own, now_ms).await?;
     }
-    Ok(Some(task))
+    Ok(Some(run))
 }
 
-/// Records a verified surface message as the next input of `task`'s Session: a person's message
+/// Records a verified surface message as the next input of `run`'s Session: a person's message
 /// in a chat thread, or a GitHub or Linear event. It acts for the connector account that admitted
-/// it, since surface policy is the account's, and its reply goes to the Task's audience (none for
-/// a thread). `bound` binds it to `task` at once, for an answer the Control Plane settled itself.
+/// it, since surface policy is the account's, and its reply goes to the Run's audience (none for
+/// a thread). `bound` binds it to `run` at once, for an answer the Control Plane settled itself.
 pub(crate) async fn surface_input_in(
     tx: &mut Transaction<'_, Any>,
-    task: &Task,
+    run: &Run,
     verified: &VerifiedConnectorOrigin<'_>,
     event_id: &str,
     bound: bool,
@@ -234,7 +234,7 @@ pub(crate) async fn surface_input_in(
     use crate::session_inputs::{InputKind, NewInput};
     let account = verified.connector_account_id;
     let requester = format!("connector:{account}");
-    let (_, audience) = crate::session_inputs::requester_of_in(tx, &task.task_id).await?;
+    let (_, audience) = crate::session_inputs::requester_of_in(tx, &run.run_id).await?;
     let input = NewInput {
         kind: if verified.scope.is_chat() {
             InputKind::Person
@@ -246,16 +246,16 @@ pub(crate) async fn surface_input_in(
         audience: &audience,
     };
     if bound {
-        crate::session_inputs::admit_bound_in(tx, task, input, now_ms).await
+        crate::session_inputs::admit_bound_in(tx, run, input, now_ms).await
     } else {
-        crate::session_inputs::admit_in(tx, task, input, now_ms).await
+        crate::session_inputs::admit_in(tx, run, input, now_ms).await
     }
 }
 
-/// A chat message's admission: its Task (`None` when the surface admits no new work) and whether
-/// that Task is a settled Control Plane answer, or the refusal to answer once in its thread.
+/// A chat message's admission: its Run (`None` when the surface admits no new work) and whether
+/// that Run is a settled Control Plane answer, or the refusal to answer once in its thread.
 pub(crate) enum Admission {
-    Admitted(Box<Option<Task>>, bool),
+    Admitted(Box<Option<Run>>, bool),
     Refused(String),
 }
 
@@ -264,8 +264,8 @@ impl Admission {
         use crate::surface_projects::Handled;
         match handled {
             Handled::Ordinary => None,
-            Handled::Work(task) => Some(Self::Admitted(Box::new(task), false)),
-            Handled::Status(task) => Some(Self::Admitted(Box::new(Some(task)), true)),
+            Handled::Work(run) => Some(Self::Admitted(Box::new(run), false)),
+            Handled::Status(run) => Some(Self::Admitted(Box::new(Some(run)), true)),
             Handled::Refused(text) => Some(Self::Refused(text)),
         }
     }

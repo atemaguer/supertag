@@ -12,7 +12,7 @@ export const REMOTE_WORKSPACE_PREFIX = `mcp__${REMOTE_WORKSPACE_SERVER}__`;
 const CALL_TIMEOUT_MS = 140_000;
 
 /**
- * The Task's Workspace tools as an in-process MCP server. Each call goes to the Worker Host's
+ * The Run's Workspace tools as an in-process MCP server. Each call goes to the Worker Host's
  * Harness.Workspace, which forwards it to the sandbox. A call never runs on this host: an
  * unreachable sandbox is a tool error, and Claude Code has no built-in tool to fall back to.
  */

@@ -205,7 +205,7 @@ async fn cli_enrollment_replays_pending_credential_and_limits_assignment_until_r
     let submit = |tag| {
         operator(
             &[
-                "task",
+                "run",
                 "submit",
                 "--tag",
                 tag,
@@ -219,21 +219,21 @@ async fn cli_enrollment_replays_pending_credential_and_limits_assignment_until_r
     };
     let excluded = json(submit("other-team")).await?;
     let included = json(submit("reviewer")).await?;
-    let excluded_id = field(&excluded, "task_id")?;
-    let included_id = field(&included, "task_id")?;
+    let excluded_id = field(&excluded, "run_id")?;
+    let included_id = field(&included, "run_id")?;
     let executed = output(worker(&public, &state)).await?;
     ensure!(
         executed.status.success(),
         "enrolled Worker Host failed: {}",
         String::from_utf8_lossy(&executed.stderr)
     );
-    let read_task = |id| operator(&["get", "task", id], &public, &operator_token);
-    let completed = json(read_task(included_id)).await?;
-    assert_eq!(completed["state"], "TASK_STATE_SUCCEEDED");
+    let read_run = |id| operator(&["get", "run", id], &public, &operator_token);
+    let completed = json(read_run(included_id)).await?;
+    assert_eq!(completed["state"], "RUN_STATE_SUCCEEDED");
     assert_eq!(completed["result"], "Review the change: Check the diff []");
     assert_eq!(
-        json(read_task(excluded_id)).await?["state"],
-        "TASK_STATE_QUEUED"
+        json(read_run(excluded_id)).await?["state"],
+        "RUN_STATE_QUEUED"
     );
 
     let revoked = json(operator(

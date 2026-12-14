@@ -228,7 +228,7 @@ export const AcknowledgeNativeMemorySeedsResponseSchema: GenMessage<AcknowledgeN
 export const Memories: GenService<{
   /**
    * Operators only. Drops a Tag's harness-native memory (NativeMemoryStore): every Worker Host
-   * deletes its copies before it next runs one of the Tag's Tasks, and the records go now.
+   * deletes its copies before it next runs one of the Tag's Runs, and the records go now.
    *
    * @generated from rpc supertag.runtime.v2.Memories.ResetNative
    */

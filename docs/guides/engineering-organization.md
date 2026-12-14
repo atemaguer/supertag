@@ -78,7 +78,7 @@ supertag get host
 
 The five can share one machine. All map the same clone of `app`, so each Tag sees the others'
 branches. A Tag's `runsOn` names the label its host must carry; see
-[Keep a Tag's Tasks on the right hosts](workers.md#keep-a-tags-tasks-on-the-right-hosts).
+[Keep a Tag's Runs on the right hosts](workers.md#keep-a-tags-runs-on-the-right-hosts).
 
 ## 1. Give each function a Role and a Permission Set
 
@@ -121,7 +121,7 @@ A **Permission Set** lists the actions a Tag may take. Anything it doesn't list 
 | `release-gate` | GitHub pull requests; each merge waits for an operator | No one yet; see [Where people approve](#where-people-approve) |
 
 The reviewers can run git and the tests but have no edit tools. On `review-host`, Claude Code
-runs their commands in its own sandbox. There, a Task without `files:write` can write only a
+runs their commands in its own sandbox. There, a Run without `files:write` can write only a
 temporary folder, so they can't change the code they review.
 
 **Check:** preview the file. On a fresh Control Plane, every line creates, assigns, adds, or
@@ -340,7 +340,7 @@ To let the release manager merge a release pull request, but only with your appr
 `supertag get approval` lists it with its exact arguments, and `supertag approval approve ID`
 lets that one call run. This needs the `github` MCP server on the release manager's host. That
 host must run `supertag worklet --mcp-catalog`, because `supertag.yaml` has no catalog setting.
-Until it does, a Task granted `release-gate` waits for the server, so the example leaves it off.
+Until it does, a Run granted `release-gate` waits for the server, so the example leaves it off.
 See [MCP tools](../surfaces/worker-tools.md).
 
 ## Run the teams on different coding agents and machines
@@ -367,13 +367,13 @@ Session's branch is pushed. See
 ## What SuperTag does for you
 
 - **It keeps the organization running.** Every brief, message, report, and Schedule becomes a
-  queued Task. A Worker Host with the right label claims it when free. An interrupted Task runs
+  queued Run. A Worker Host with the right label claims it when free. An interrupted Run executes
   again, within retry limits.
-- **It keeps each Tag in its lane.** Every Task runs with its Tag's Permission Sets. A reviewer
+- **It keeps each Tag in its lane.** Every Run executes with its Tag's Permission Sets. A reviewer
   has no edit tools; `support` can only read.
 - **It bounds the conversation.** A turn sends at most 3 messages, and wake limits stop Tags
   from waking each other in a loop. See [Wake limits](tag-messaging.md#wake-limits).
-- **It records the work.** `supertag describe task ID` shows what a turn did, the Workstreams
+- **It records the work.** `supertag describe run ID` shows what a turn did, the Workstreams
   hold each team's decisions, and `supertag audit` shows who changed the configuration.
 - **It remembers.** Each Tag keeps **Memory** across its Sessions by default. `reliability`
   recalls under one Project what it learned under the other.
@@ -409,18 +409,18 @@ To build on SuperTag itself:
   none, so they answer only by message, and the leads use grants.
 - **A chain of messages passes through at most four inboxes.** A longer relay is refused, and the
   Tag must answer in its reply. Keep briefs flowing through work Sessions, as the Roles say.
-- **Approval-gated release steps need an MCP host.** Only Claude Code Tasks get MCP tools, and
+- **Approval-gated release steps need an MCP host.** Only Claude Code Runs get MCP tools, and
   only from a host started with `supertag worklet --mcp-catalog`.
 - **Reports don't arrive by themselves.** SuperTag doesn't poll Sentry or CI. You run the relay.
 
 ## Troubleshooting
 
-- **A Tag never starts.** Run `supertag placement explain TASK_ID`. `No Worker Host has labels`
+- **A Tag never starts.** Run `supertag placement explain RUN_ID`. `No Worker Host has labels`
   means no running host carries the Tag's `runsOn` label. Check the host services and run
   `supertag up`.
 - **A Codex Tag can't run commands.** It needs `web:fetch` on gpt-6-sol. Check that its team Role
   still lists `registries`.
-- **A reviewer's Task waits.** A Claude Code Task with `commands:execute` runs only on a host with
+- **A reviewer's Run waits.** A Claude Code Run with `commands:execute` runs only on a host with
   `sandbox-commands` or `allow-unsandboxed-commands`. Check `review-host`.
 - **Apply refuses a Tag's Roles.** Two Roles set one execution field to different values. Set the
   field on the Tag, or move it to one Role.

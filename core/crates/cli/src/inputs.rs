@@ -69,10 +69,10 @@ pub async fn run(connection: Connection, command: InputCommand) -> Result<()> {
     Ok(())
 }
 
-/// Sends a message to a running Task, with a queued fallback if it cannot take it.
+/// Sends a message to a running Run, with a queued fallback if it cannot take it.
 pub(crate) async fn queue(
     connection: Connection,
-    task_id: String,
+    run_id: String,
     text: String,
     operation_id: Option<String>,
 ) -> Result<()> {
@@ -80,7 +80,7 @@ pub(crate) async fn queue(
     let input = client(channel)
         .queue_input(request(
             QueueInputRequest {
-                task_id,
+                run_id,
                 text,
                 operation_id: operation_id.unwrap_or_else(|| Uuid::new_v4().to_string()),
             },
@@ -92,7 +92,7 @@ pub(crate) async fn queue(
     Ok(())
 }
 
-/// The delivery status and fallback Task of a message.
+/// The delivery status and fallback Run of a message.
 pub(crate) async fn fetch(
     channel: ProtocolChannel,
     token: &str,
@@ -109,9 +109,9 @@ pub(crate) async fn fetch(
 fn input_json(input: &LiveInput) -> Value {
     json!({
         "input_id": input.input_id,
-        "task_id": input.task_id,
+        "run_id": input.run_id,
         "attempt_id": input.attempt_id,
-        "follower_task_id": input.follower_task_id,
+        "follower_run_id": input.follower_run_id,
         "text": input.text,
         "state": input.state().as_str_name(),
         "order": input.order,

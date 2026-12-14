@@ -259,7 +259,7 @@ fn try_lock(file: &std::fs::File) -> io::Result<bool> {
 
 /// Removes the adapter state directories in `parent` that no running guardian holds and that are
 /// older than [`ORPHANED_STATE_AGE`]: what an adapter whose guardian was killed, or whose cleanup
-/// failed, left behind, such as a database a Task started. Best effort; returns what it removed.
+/// failed, left behind, such as a database a Run started. Best effort; returns what it removed.
 pub(crate) fn remove_orphaned_adapter_state(parent: &Path, now: SystemTime) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(parent) else {
         return Vec::new();
@@ -387,7 +387,7 @@ mod tests {
             Ok(path)
         };
         let orphan = directory("adapter-attempt-orphan")?;
-        // What a Task left: a database's data directory, and a tool's read-only cache.
+        // What a Run left: a database's data directory, and a tool's read-only cache.
         std::fs::create_dir_all(orphan.join("claude-tmp/pg/base"))?;
         std::fs::write(orphan.join("claude-tmp/pg/base/1"), "data")?;
         let cache = orphan.join("home/go/pkg/mod");

@@ -4,7 +4,7 @@
 
 import type { GenEnum, GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
 import { enumDesc, fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
-import type { HarnessKind, Project, TaskState } from "./runtime_pb.js";
+import type { HarnessKind, Project, RunState } from "./runtime_pb.js";
 import { file_supertag_runtime_v2_runtime } from "./runtime_pb.js";
 import type { Message } from "@bufbuild/protobuf";
 
@@ -12,7 +12,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file supertag/runtime/v2/project_overview.proto.
  */
 export const file_supertag_runtime_v2_project_overview: GenFile = /*@__PURE__*/
-  fileDesc("CipzdXBlcnRhZy9ydW50aW1lL3YyL3Byb2plY3Rfb3ZlcnZpZXcucHJvdG8SE3N1cGVydGFnLnJ1bnRpbWUudjIiTgoZR2V0UHJvamVjdE92ZXJ2aWV3UmVxdWVzdBISCgpwcm9qZWN0X2lkGAEgASgJEg0KBWxpbWl0GAIgASgNEg4KBm9mZnNldBgDIAEoDSKnBQoPUHJvamVjdE92ZXJ2aWV3Ei0KB3Byb2plY3QYASABKAsyHC5zdXBlcnRhZy5ydW50aW1lLnYyLlByb2plY3QSEAoIYXNfb2ZfbXMYAiABKAMSNAoEcG9vbBgEIAEoCzImLnN1cGVydGFnLnJ1bnRpbWUudjIuUHJvamVjdEJ1ZGdldFBvb2wSOgoIZGVhZGxpbmUYBSABKAsyKC5zdXBlcnRhZy5ydW50aW1lLnYyLlByb2plY3REZWFkbGluZVZpZXcSOAoJYXR0ZW50aW9uGAYgAygLMiUuc3VwZXJ0YWcucnVudGltZS52Mi5Qcm9qZWN0QXR0ZW50aW9uEjkKCHNlc3Npb25zGAcgAygLMicuc3VwZXJ0YWcucnVudGltZS52Mi5Qcm9qZWN0U2Vzc2lvblZpZXcSNgoMY29udmVyc2F0aW9uGAggAygLMiAuc3VwZXJ0YWcucnVudGltZS52Mi5Qcm9qZWN0VHVybhIvCgV0YXNrcxgKIAMoCzIgLnN1cGVydGFnLnJ1bnRpbWUudjIuUHJvamVjdFR1cm4SEwoLdG90YWxfdGFza3MYCyABKA0SGAoLbmV4dF9vZmZzZXQYDCABKA1IAIgBARI4Cgdub3RpY2VzGA0gAygLMicuc3VwZXJ0YWcucnVudGltZS52Mi5Qcm9qZWN0TGltaXROb3RpY2USGQoRcGVuZGluZ19hcHByb3ZhbHMYDiABKA0SFgoOdG90YWxfc2Vzc2lvbnMYDyABKA0SHgoVcHJvamVjdF9jcmVhdGVkX2F0X21zGJgqIAEoAxIeChVwcm9qZWN0X3VwZGF0ZWRfYXRfbXMYmSogASgDQg4KDF9uZXh0X29mZnNldEoECAMQBEoECAkQClIEdGVhbVIFcG9zdHMi4wIKEVByb2plY3RCdWRnZXRQb29sEjoKB21lYXN1cmUYASABKA4yKS5zdXBlcnRhZy5ydW50aW1lLnYyLlByb2plY3RCdWRnZXRNZWFzdXJlEhUKCGN1cnJlbmN5GAIgASgJSACIAQESGAoLbGltaXRfbWlub3IYAyABKARIAYgBARIYCgtzcGVudF9taW5vchgEIAEoBEgCiAEBEhwKD2F2YWlsYWJsZV9taW5vchgFIAEoA0gDiAEBEhUKDW92ZXJydW5fbWlub3IYBiABKAQSEQoJZXhoYXVzdGVkGAcgASgIEh0KFXVua25vd25fY29zdF9hdHRlbXB0cxgIIAEoDRIfChdlc3RpbWF0ZWRfY29zdF9hdHRlbXB0cxgJIAEoDUILCglfY3VycmVuY3lCDgoMX2xpbWl0X21pbm9yQg4KDF9zcGVudF9taW5vckISChBfYXZhaWxhYmxlX21pbm9yImEKE1Byb2plY3REZWFkbGluZVZpZXcSDQoFYXRfbXMYASABKAMSDgoGcGFzc2VkGAIgASgIEhgKEGdyYWNlX2VuZHNfYXRfbXMYAyABKAMSEQoJcmVtYWluaW5nGAQgASgJIk8KElByb2plY3RMaW1pdE5vdGljZRILCgNrZXkYASABKAkSDAoEa2luZBgCIAEoCRINCgVhdF9tcxgDIAEoAxIPCgdtZXNzYWdlGAQgASgJIpMBChBQcm9qZWN0QXR0ZW50aW9uEjcKBGtpbmQYASABKA4yKS5zdXBlcnRhZy5ydW50aW1lLnYyLlByb2plY3RBdHRlbnRpb25LaW5kEg8KB21lc3NhZ2UYAiABKAkSFAoMbmV4dF9hY3Rpb25zGAMgAygJEg8KB3Rhc2tfaWQYBCABKAkSDgoGdGFnX2lkGAUgASgJIt4EChJQcm9qZWN0U2Vzc2lvblZpZXcSEgoKc2Vzc2lvbl9pZBgBIAEoCRIOCgZ0YWdfaWQYAiABKAkSDQoFb3duZXIYAyABKAgSDQoFdGl0bGUYBCABKAkSGQoRcGFyZW50X3Nlc3Npb25faWQYBSABKAkSOQoGc3RhdHVzGAYgASgOMikuc3VwZXJ0YWcucnVudGltZS52Mi5Qcm9qZWN0U2Vzc2lvblN0YXR1cxIQCghxdWVzdGlvbhgHIAEoCRISCgp0YXNrX2NvdW50GAggASgNEhYKDmxhdGVzdF90YXNrX2lkGAkgASgJEj4KCGRlbGl2ZXJ5GJgqIAEoCzIrLnN1cGVydGFnLnJ1bnRpbWUudjIuUHJvamVjdFNlc3Npb25EZWxpdmVyeRI8CgdmYWlsdXJlGJkqIAEoCzIqLnN1cGVydGFnLnJ1bnRpbWUudjIuUHJvamVjdFNlc3Npb25GYWlsdXJlEiQKFmxhdGVzdF9jb21wbGV0ZWRfYXRfbXMYmiogASgDSACIAQESGwoNc3RhcnRlZF9hdF9tcxibKiABKANIAYgBARI4CgVzdGFnZRicKiABKA4yKC5zdXBlcnRhZy5ydW50aW1lLnYyLlByb2plY3RTZXNzaW9uU3RhZ2USEAoHc3VtbWFyeRidKiABKAkSEwoKd2FpdGluZ19vbhieKiABKAkSEQoIYXBwcm92YWwYnyogASgJEhAKB2xhbmRpbmcYoCogASgJQhkKF19sYXRlc3RfY29tcGxldGVkX2F0X21zQhAKDl9zdGFydGVkX2F0X21zIrIBChZQcm9qZWN0U2Vzc2lvbkRlbGl2ZXJ5Eg8KB3Rhc2tfaWQYASABKAkSFAoMd29ya3NwYWNlX2lkGAIgASgJEhMKC2Jhc2VfY29tbWl0GAMgASgJEhMKC2hlYWRfY29tbWl0GAQgASgJEhEKCWNvbW1pdHRlZBgFIAEoCBIVCg1jaGFuZ2VkX2ZpbGVzGAYgASgEEg0KBXBhdGNoGAcgASgIEg4KBmJyYW5jaBgIIAEoCSK2AQoVUHJvamVjdFNlc3Npb25GYWlsdXJlEg8KB3Rhc2tfaWQYASABKAkSLQoFc3RhdGUYAiABKA4yHi5zdXBlcnRhZy5ydW50aW1lLnYyLlRhc2tTdGF0ZRI2CgxoYXJuZXNzX2tpbmQYAyABKA4yIC5zdXBlcnRhZy5ydW50aW1lLnYyLkhhcm5lc3NLaW5kEg8KB21lc3NhZ2UYBCABKAkSFAoMbmV4dF9hY3Rpb25zGAUgAygJIo8CCgtQcm9qZWN0VHVybhIPCgd0YXNrX2lkGAEgASgJEg4KBnRhZ19pZBgCIAEoCRISCgpzZXNzaW9uX2lkGAMgASgJEi0KBXN0YXRlGAQgASgOMh4uc3VwZXJ0YWcucnVudGltZS52Mi5UYXNrU3RhdGUSDAoEa2luZBgFIAEoCRIOCgZwcm9tcHQYBiABKAkSDgoGcmVzdWx0GAcgASgJEhwKD2NvbXBsZXRlZF9hdF9tcxgIIAEoA0gAiAEBEjwKB2ZhaWx1cmUYmCogASgLMiouc3VwZXJ0YWcucnVudGltZS52Mi5Qcm9qZWN0U2Vzc2lvbkZhaWx1cmVCEgoQX2NvbXBsZXRlZF9hdF9tcyq+AQoUUHJvamVjdEJ1ZGdldE1lYXN1cmUSJgoiUFJPSkVDVF9CVURHRVRfTUVBU1VSRV9VTlNQRUNJRklFRBAAEiQKIFBST0pFQ1RfQlVER0VUX01FQVNVUkVfVU5MSU1JVEVEEAESJQohUFJPSkVDVF9CVURHRVRfTUVBU1VSRV9VTk1FQVNVUkVEEAISMQotUFJPSkVDVF9CVURHRVRfTUVBU1VSRV9QUk9WSURFUl9SRVBPUlRFRF9DT1NUEAMqvQIKFFByb2plY3RBdHRlbnRpb25LaW5kEiYKIlBST0pFQ1RfQVRURU5USU9OX0tJTkRfVU5TUEVDSUZJRUQQABIjCh9QUk9KRUNUX0FUVEVOVElPTl9LSU5EX1FVRVNUSU9OEAESIQodUFJPSkVDVF9BVFRFTlRJT05fS0lORF9SRVZJRVcQAhIiCh5QUk9KRUNUX0FUVEVOVElPTl9LSU5EX0xJTUlURUQQAxIhCh1QUk9KRUNUX0FUVEVOVElPTl9LSU5EX1BBVVNFRBAEEiIKHlBST0pFQ1RfQVRURU5USU9OX0tJTkRfQkxPQ0tFRBAFEiQKIFBST0pFQ1RfQVRURU5USU9OX0tJTkRfQVBQUk9WQUxTEAYSJAogUFJPSkVDVF9BVFRFTlRJT05fS0lORF9DQU5DRUxMRUQQByrmAgoUUHJvamVjdFNlc3Npb25TdGF0dXMSJgoiUFJPSkVDVF9TRVNTSU9OX1NUQVRVU19VTlNQRUNJRklFRBAAEiYKIlBST0pFQ1RfU0VTU0lPTl9TVEFUVVNfTk9UX1NUQVJURUQQARIhCh1QUk9KRUNUX1NFU1NJT05fU1RBVFVTX1FVRVVFRBACEiIKHlBST0pFQ1RfU0VTU0lPTl9TVEFUVVNfUlVOTklORxADEiIKHlBST0pFQ1RfU0VTU0lPTl9TVEFUVVNfV0FJVElORxAEEiQKIFBST0pFQ1RfU0VTU0lPTl9TVEFUVVNfU1VDQ0VFREVEEAUSIQodUFJPSkVDVF9TRVNTSU9OX1NUQVRVU19GQUlMRUQQBhIkCiBQUk9KRUNUX1NFU1NJT05fU1RBVFVTX0NBTkNFTExFRBAHEiQKIFBST0pFQ1RfU0VTU0lPTl9TVEFUVVNfVU5DRVJUQUlOEAgq0wEKE1Byb2plY3RTZXNzaW9uU3RhZ2USJQohUFJPSkVDVF9TRVNTSU9OX1NUQUdFX1VOU1BFQ0lGSUVEEAASKwonUFJPSkVDVF9TRVNTSU9OX1NUQUdFX1dBSVRJTkdfT05fUEVSU09OEAESIQodUFJPSkVDVF9TRVNTSU9OX1NUQUdFX1dPUktJTkcQAhIjCh9QUk9KRUNUX1NFU1NJT05fU1RBR0VfSU5fUkVWSUVXEAMSIAocUFJPSkVDVF9TRVNTSU9OX1NUQUdFX0xBTkRFRBAEMn4KEFByb2plY3RPdmVydmlld3MSagoSR2V0UHJvamVjdE92ZXJ2aWV3Ei4uc3VwZXJ0YWcucnVudGltZS52Mi5HZXRQcm9qZWN0T3ZlcnZpZXdSZXF1ZXN0GiQuc3VwZXJ0YWcucnVudGltZS52Mi5Qcm9qZWN0T3ZlcnZpZXdiBnByb3RvMw", [file_supertag_runtime_v2_runtime]);
+  fileDesc("CipzdXBlcnRhZy9ydW50aW1lL3YyL3Byb2plY3Rfb3ZlcnZpZXcucHJvdG8SE3N1cGVydGFnLnJ1bnRpbWUudjIiTgoZR2V0UHJvamVjdE92ZXJ2aWV3UmVxdWVzdBISCgpwcm9qZWN0X2lkGAEgASgJEg0KBWxpbWl0GAIgASgNEg4KBm9mZnNldBgDIAEoDSKlBQoPUHJvamVjdE92ZXJ2aWV3Ei0KB3Byb2plY3QYASABKAsyHC5zdXBlcnRhZy5ydW50aW1lLnYyLlByb2plY3QSEAoIYXNfb2ZfbXMYAiABKAMSNAoEcG9vbBgEIAEoCzImLnN1cGVydGFnLnJ1bnRpbWUudjIuUHJvamVjdEJ1ZGdldFBvb2wSOgoIZGVhZGxpbmUYBSABKAsyKC5zdXBlcnRhZy5ydW50aW1lLnYyLlByb2plY3REZWFkbGluZVZpZXcSOAoJYXR0ZW50aW9uGAYgAygLMiUuc3VwZXJ0YWcucnVudGltZS52Mi5Qcm9qZWN0QXR0ZW50aW9uEjkKCHNlc3Npb25zGAcgAygLMicuc3VwZXJ0YWcucnVudGltZS52Mi5Qcm9qZWN0U2Vzc2lvblZpZXcSNgoMY29udmVyc2F0aW9uGAggAygLMiAuc3VwZXJ0YWcucnVudGltZS52Mi5Qcm9qZWN0VHVybhIuCgRydW5zGAogAygLMiAuc3VwZXJ0YWcucnVudGltZS52Mi5Qcm9qZWN0VHVybhISCgp0b3RhbF9ydW5zGAsgASgNEhgKC25leHRfb2Zmc2V0GAwgASgNSACIAQESOAoHbm90aWNlcxgNIAMoCzInLnN1cGVydGFnLnJ1bnRpbWUudjIuUHJvamVjdExpbWl0Tm90aWNlEhkKEXBlbmRpbmdfYXBwcm92YWxzGA4gASgNEhYKDnRvdGFsX3Nlc3Npb25zGA8gASgNEh4KFXByb2plY3RfY3JlYXRlZF9hdF9tcxiYKiABKAMSHgoVcHJvamVjdF91cGRhdGVkX2F0X21zGJkqIAEoA0IOCgxfbmV4dF9vZmZzZXRKBAgDEARKBAgJEApSBHRlYW1SBXBvc3RzIuMCChFQcm9qZWN0QnVkZ2V0UG9vbBI6CgdtZWFzdXJlGAEgASgOMikuc3VwZXJ0YWcucnVudGltZS52Mi5Qcm9qZWN0QnVkZ2V0TWVhc3VyZRIVCghjdXJyZW5jeRgCIAEoCUgAiAEBEhgKC2xpbWl0X21pbm9yGAMgASgESAGIAQESGAoLc3BlbnRfbWlub3IYBCABKARIAogBARIcCg9hdmFpbGFibGVfbWlub3IYBSABKANIA4gBARIVCg1vdmVycnVuX21pbm9yGAYgASgEEhEKCWV4aGF1c3RlZBgHIAEoCBIdChV1bmtub3duX2Nvc3RfYXR0ZW1wdHMYCCABKA0SHwoXZXN0aW1hdGVkX2Nvc3RfYXR0ZW1wdHMYCSABKA1CCwoJX2N1cnJlbmN5Qg4KDF9saW1pdF9taW5vckIOCgxfc3BlbnRfbWlub3JCEgoQX2F2YWlsYWJsZV9taW5vciJhChNQcm9qZWN0RGVhZGxpbmVWaWV3Eg0KBWF0X21zGAEgASgDEg4KBnBhc3NlZBgCIAEoCBIYChBncmFjZV9lbmRzX2F0X21zGAMgASgDEhEKCXJlbWFpbmluZxgEIAEoCSJPChJQcm9qZWN0TGltaXROb3RpY2USCwoDa2V5GAEgASgJEgwKBGtpbmQYAiABKAkSDQoFYXRfbXMYAyABKAMSDwoHbWVzc2FnZRgEIAEoCSKSAQoQUHJvamVjdEF0dGVudGlvbhI3CgRraW5kGAEgASgOMikuc3VwZXJ0YWcucnVudGltZS52Mi5Qcm9qZWN0QXR0ZW50aW9uS2luZBIPCgdtZXNzYWdlGAIgASgJEhQKDG5leHRfYWN0aW9ucxgDIAMoCRIOCgZydW5faWQYBCABKAkSDgoGdGFnX2lkGAUgASgJItwEChJQcm9qZWN0U2Vzc2lvblZpZXcSEgoKc2Vzc2lvbl9pZBgBIAEoCRIOCgZ0YWdfaWQYAiABKAkSDQoFb3duZXIYAyABKAgSDQoFdGl0bGUYBCABKAkSGQoRcGFyZW50X3Nlc3Npb25faWQYBSABKAkSOQoGc3RhdHVzGAYgASgOMikuc3VwZXJ0YWcucnVudGltZS52Mi5Qcm9qZWN0U2Vzc2lvblN0YXR1cxIQCghxdWVzdGlvbhgHIAEoCRIRCglydW5fY291bnQYCCABKA0SFQoNbGF0ZXN0X3J1bl9pZBgJIAEoCRI+CghkZWxpdmVyeRiYKiABKAsyKy5zdXBlcnRhZy5ydW50aW1lLnYyLlByb2plY3RTZXNzaW9uRGVsaXZlcnkSPAoHZmFpbHVyZRiZKiABKAsyKi5zdXBlcnRhZy5ydW50aW1lLnYyLlByb2plY3RTZXNzaW9uRmFpbHVyZRIkChZsYXRlc3RfY29tcGxldGVkX2F0X21zGJoqIAEoA0gAiAEBEhsKDXN0YXJ0ZWRfYXRfbXMYmyogASgDSAGIAQESOAoFc3RhZ2UYnCogASgOMiguc3VwZXJ0YWcucnVudGltZS52Mi5Qcm9qZWN0U2Vzc2lvblN0YWdlEhAKB3N1bW1hcnkYnSogASgJEhMKCndhaXRpbmdfb24YniogASgJEhEKCGFwcHJvdmFsGJ8qIAEoCRIQCgdsYW5kaW5nGKAqIAEoCUIZChdfbGF0ZXN0X2NvbXBsZXRlZF9hdF9tc0IQCg5fc3RhcnRlZF9hdF9tcyKxAQoWUHJvamVjdFNlc3Npb25EZWxpdmVyeRIOCgZydW5faWQYASABKAkSFAoMd29ya3NwYWNlX2lkGAIgASgJEhMKC2Jhc2VfY29tbWl0GAMgASgJEhMKC2hlYWRfY29tbWl0GAQgASgJEhEKCWNvbW1pdHRlZBgFIAEoCBIVCg1jaGFuZ2VkX2ZpbGVzGAYgASgEEg0KBXBhdGNoGAcgASgIEg4KBmJyYW5jaBgIIAEoCSK0AQoVUHJvamVjdFNlc3Npb25GYWlsdXJlEg4KBnJ1bl9pZBgBIAEoCRIsCgVzdGF0ZRgCIAEoDjIdLnN1cGVydGFnLnJ1bnRpbWUudjIuUnVuU3RhdGUSNgoMaGFybmVzc19raW5kGAMgASgOMiAuc3VwZXJ0YWcucnVudGltZS52Mi5IYXJuZXNzS2luZBIPCgdtZXNzYWdlGAQgASgJEhQKDG5leHRfYWN0aW9ucxgFIAMoCSKNAgoLUHJvamVjdFR1cm4SDgoGcnVuX2lkGAEgASgJEg4KBnRhZ19pZBgCIAEoCRISCgpzZXNzaW9uX2lkGAMgASgJEiwKBXN0YXRlGAQgASgOMh0uc3VwZXJ0YWcucnVudGltZS52Mi5SdW5TdGF0ZRIMCgRraW5kGAUgASgJEg4KBnByb21wdBgGIAEoCRIOCgZyZXN1bHQYByABKAkSHAoPY29tcGxldGVkX2F0X21zGAggASgDSACIAQESPAoHZmFpbHVyZRiYKiABKAsyKi5zdXBlcnRhZy5ydW50aW1lLnYyLlByb2plY3RTZXNzaW9uRmFpbHVyZUISChBfY29tcGxldGVkX2F0X21zKr4BChRQcm9qZWN0QnVkZ2V0TWVhc3VyZRImCiJQUk9KRUNUX0JVREdFVF9NRUFTVVJFX1VOU1BFQ0lGSUVEEAASJAogUFJPSkVDVF9CVURHRVRfTUVBU1VSRV9VTkxJTUlURUQQARIlCiFQUk9KRUNUX0JVREdFVF9NRUFTVVJFX1VOTUVBU1VSRUQQAhIxCi1QUk9KRUNUX0JVREdFVF9NRUFTVVJFX1BST1ZJREVSX1JFUE9SVEVEX0NPU1QQAyq9AgoUUHJvamVjdEF0dGVudGlvbktpbmQSJgoiUFJPSkVDVF9BVFRFTlRJT05fS0lORF9VTlNQRUNJRklFRBAAEiMKH1BST0pFQ1RfQVRURU5USU9OX0tJTkRfUVVFU1RJT04QARIhCh1QUk9KRUNUX0FUVEVOVElPTl9LSU5EX1JFVklFVxACEiIKHlBST0pFQ1RfQVRURU5USU9OX0tJTkRfTElNSVRFRBADEiEKHVBST0pFQ1RfQVRURU5USU9OX0tJTkRfUEFVU0VEEAQSIgoeUFJPSkVDVF9BVFRFTlRJT05fS0lORF9CTE9DS0VEEAUSJAogUFJPSkVDVF9BVFRFTlRJT05fS0lORF9BUFBST1ZBTFMQBhIkCiBQUk9KRUNUX0FUVEVOVElPTl9LSU5EX0NBTkNFTExFRBAHKuYCChRQcm9qZWN0U2Vzc2lvblN0YXR1cxImCiJQUk9KRUNUX1NFU1NJT05fU1RBVFVTX1VOU1BFQ0lGSUVEEAASJgoiUFJPSkVDVF9TRVNTSU9OX1NUQVRVU19OT1RfU1RBUlRFRBABEiEKHVBST0pFQ1RfU0VTU0lPTl9TVEFUVVNfUVVFVUVEEAISIgoeUFJPSkVDVF9TRVNTSU9OX1NUQVRVU19SVU5OSU5HEAMSIgoeUFJPSkVDVF9TRVNTSU9OX1NUQVRVU19XQUlUSU5HEAQSJAogUFJPSkVDVF9TRVNTSU9OX1NUQVRVU19TVUNDRUVERUQQBRIhCh1QUk9KRUNUX1NFU1NJT05fU1RBVFVTX0ZBSUxFRBAGEiQKIFBST0pFQ1RfU0VTU0lPTl9TVEFUVVNfQ0FOQ0VMTEVEEAcSJAogUFJPSkVDVF9TRVNTSU9OX1NUQVRVU19VTkNFUlRBSU4QCCrTAQoTUHJvamVjdFNlc3Npb25TdGFnZRIlCiFQUk9KRUNUX1NFU1NJT05fU1RBR0VfVU5TUEVDSUZJRUQQABIrCidQUk9KRUNUX1NFU1NJT05fU1RBR0VfV0FJVElOR19PTl9QRVJTT04QARIhCh1QUk9KRUNUX1NFU1NJT05fU1RBR0VfV09SS0lORxACEiMKH1BST0pFQ1RfU0VTU0lPTl9TVEFHRV9JTl9SRVZJRVcQAxIgChxQUk9KRUNUX1NFU1NJT05fU1RBR0VfTEFOREVEEAQyfgoQUHJvamVjdE92ZXJ2aWV3cxJqChJHZXRQcm9qZWN0T3ZlcnZpZXcSLi5zdXBlcnRhZy5ydW50aW1lLnYyLkdldFByb2plY3RPdmVydmlld1JlcXVlc3QaJC5zdXBlcnRhZy5ydW50aW1lLnYyLlByb2plY3RPdmVydmlld2IGcHJvdG8z", [file_supertag_runtime_v2_runtime]);
 
 /**
  * @generated from message supertag.runtime.v2.GetProjectOverviewRequest
@@ -24,7 +24,7 @@ export type GetProjectOverviewRequest = Message<"supertag.runtime.v2.GetProjectO
   projectId: string;
 
   /**
-   * Tasks per page. Zero means 20; larger values are capped at 50.
+   * Runs per page. Zero means 20; larger values are capped at 50.
    *
    * @generated from field: uint32 limit = 2;
    */
@@ -91,16 +91,16 @@ export type ProjectOverview = Message<"supertag.runtime.v2.ProjectOverview"> & {
   conversation: ProjectTurn[];
 
   /**
-   * One page of every Task of the Project, in acceptance order.
+   * One page of every Run of the Project, in acceptance order.
    *
-   * @generated from field: repeated supertag.runtime.v2.ProjectTurn tasks = 10;
+   * @generated from field: repeated supertag.runtime.v2.ProjectTurn runs = 10;
    */
-  tasks: ProjectTurn[];
+  runs: ProjectTurn[];
 
   /**
-   * @generated from field: uint32 total_tasks = 11;
+   * @generated from field: uint32 total_runs = 11;
    */
-  totalTasks: number;
+  totalRuns: number;
 
   /**
    * @generated from field: optional uint32 next_offset = 12;
@@ -227,7 +227,7 @@ export type ProjectDeadlineView = Message<"supertag.runtime.v2.ProjectDeadlineVi
   passed: boolean;
 
   /**
-   * Running Task Attempts may finish until then.
+   * Running Attempts may finish until then.
    *
    * @generated from field: int64 grace_ends_at_ms = 3;
    */
@@ -302,9 +302,9 @@ export type ProjectAttention = Message<"supertag.runtime.v2.ProjectAttention"> &
   nextActions: string[];
 
   /**
-   * @generated from field: string task_id = 4;
+   * @generated from field: string run_id = 4;
    */
-  taskId: string;
+  runId: string;
 
   /**
    * @generated from field: string tag_id = 5;
@@ -364,14 +364,14 @@ export type ProjectSessionView = Message<"supertag.runtime.v2.ProjectSessionView
   question: string;
 
   /**
-   * @generated from field: uint32 task_count = 8;
+   * @generated from field: uint32 run_count = 8;
    */
-  taskCount: number;
+  runCount: number;
 
   /**
-   * @generated from field: string latest_task_id = 9;
+   * @generated from field: string latest_run_id = 9;
    */
-  latestTaskId: string;
+  latestRunId: string;
 
   /**
    * The Session's latest Workspace delivery. Absent when none was recorded.
@@ -450,9 +450,9 @@ export const ProjectSessionViewSchema: GenMessage<ProjectSessionView> = /*@__PUR
  */
 export type ProjectSessionDelivery = Message<"supertag.runtime.v2.ProjectSessionDelivery"> & {
   /**
-   * @generated from field: string task_id = 1;
+   * @generated from field: string run_id = 1;
    */
-  taskId: string;
+  runId: string;
 
   /**
    * @generated from field: string workspace_id = 2;
@@ -507,14 +507,14 @@ export const ProjectSessionDeliverySchema: GenMessage<ProjectSessionDelivery> = 
  */
 export type ProjectSessionFailure = Message<"supertag.runtime.v2.ProjectSessionFailure"> & {
   /**
-   * @generated from field: string task_id = 1;
+   * @generated from field: string run_id = 1;
    */
-  taskId: string;
+  runId: string;
 
   /**
-   * @generated from field: supertag.runtime.v2.TaskState state = 2;
+   * @generated from field: supertag.runtime.v2.RunState state = 2;
    */
-  state: TaskState;
+  state: RunState;
 
   /**
    * @generated from field: supertag.runtime.v2.HarnessKind harness_kind = 3;
@@ -548,9 +548,9 @@ export const ProjectSessionFailureSchema: GenMessage<ProjectSessionFailure> = /*
  */
 export type ProjectTurn = Message<"supertag.runtime.v2.ProjectTurn"> & {
   /**
-   * @generated from field: string task_id = 1;
+   * @generated from field: string run_id = 1;
    */
-  taskId: string;
+  runId: string;
 
   /**
    * @generated from field: string tag_id = 2;
@@ -563,9 +563,9 @@ export type ProjectTurn = Message<"supertag.runtime.v2.ProjectTurn"> & {
   sessionId: string;
 
   /**
-   * @generated from field: supertag.runtime.v2.TaskState state = 4;
+   * @generated from field: supertag.runtime.v2.RunState state = 4;
    */
-  state: TaskState;
+  state: RunState;
 
   /**
    * Why SuperTag queued the turn: "start", "message", "notice", "resume", "idle", or "work".
@@ -575,7 +575,7 @@ export type ProjectTurn = Message<"supertag.runtime.v2.ProjectTurn"> & {
   kind: string;
 
   /**
-   * Bounded excerpts; the full text is on the Task.
+   * Bounded excerpts; the full text is on the Run.
    *
    * @generated from field: string prompt = 6;
    */
@@ -806,7 +806,7 @@ export const ProjectSessionStageSchema: GenEnum<ProjectSessionStage> = /*@__PURE
 /**
  * One operator read of a Project: its record, budget pool, deadline, what
  * needs a person, every Session of its work, the owner's conversation, and one
- * page of its Tasks.
+ * page of its Runs.
  *
  * @generated from service supertag.runtime.v2.ProjectOverviews
  */

@@ -42,11 +42,11 @@ async fn open(url: &str, clock: &Arc<AtomicI64>) -> Store {
         .with_execution_clock(move || clock.load(Ordering::SeqCst))
 }
 
-async fn submit(store: &Store, tag: &str, session: &str, operation: &str) -> Task {
+async fn submit(store: &Store, tag: &str, session: &str, operation: &str) -> Run {
     store
-        .submit_task(
+        .submit_run(
             "operator:alice",
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 output_policy: None,
                 execution_limits: None,
                 tag_id: tag.into(),
@@ -62,24 +62,24 @@ async fn submit(store: &Store, tag: &str, session: &str, operation: &str) -> Tas
 
 fn claim_identity(assignment: &Assignment) -> InspectAttemptRequest {
     InspectAttemptRequest {
-        task_id: assignment.task.as_ref().unwrap().task_id.clone(),
+        run_id: assignment.run.as_ref().unwrap().run_id.clone(),
         attempt_id: assignment.attempt_id.clone(),
         lease_token: assignment.lease_token.clone(),
     }
 }
 
-fn start(identity: &InspectAttemptRequest) -> StartTaskRequest {
-    StartTaskRequest {
-        task_id: identity.task_id.clone(),
+fn start(identity: &InspectAttemptRequest) -> StartRunRequest {
+    StartRunRequest {
+        run_id: identity.run_id.clone(),
         attempt_id: identity.attempt_id.clone(),
         lease_token: identity.lease_token.clone(),
     }
 }
 
-fn finish(identity: &InspectAttemptRequest) -> FinishTaskRequest {
-    FinishTaskRequest {
+fn finish(identity: &InspectAttemptRequest) -> FinishRunRequest {
+    FinishRunRequest {
         workspace_delivery: None,
-        task_id: identity.task_id.clone(),
+        run_id: identity.run_id.clone(),
         attempt_id: identity.attempt_id.clone(),
         lease_token: identity.lease_token.clone(),
         result: "Done".into(),
@@ -202,7 +202,7 @@ async fn host_enrollment_contract(url: &str) {
     let principal = format!("host:{}", joined.host_id);
     let unregistered = HostAuthority::new(&principal, 1).unwrap();
     assert!(matches!(
-        store.claim_task(&unregistered, "before-register").await,
+        store.claim_run(&unregistered, "before-register").await,
         Err(StoreError::PermissionDenied)
     ));
     let first = store
@@ -224,21 +224,21 @@ async fn host_enrollment_contract(url: &str) {
     let reserved = submit(&store, "engineering", "different-session", "reserved").await;
     let old = claim_identity(
         &store
-            .claim_task(&original, "claim-running")
+            .claim_run(&original, "claim-running")
             .await
             .unwrap()
             .unwrap(),
     );
-    assert_eq!(old.task_id, running.task_id);
-    store.start_task(&original, &start(&old)).await.unwrap();
+    assert_eq!(old.run_id, running.run_id);
+    store.start_run(&original, &start(&old)).await.unwrap();
     let pending = claim_identity(
         &store
-            .claim_task(&original, "claim-reserved")
+            .claim_run(&original, "claim-reserved")
             .await
             .unwrap()
             .unwrap(),
     );
-    assert_eq!(pending.task_id, reserved.task_id);
+    assert_eq!(pending.run_id, reserved.run_id);
     store.close().await;
 
     let store = open(url, &clock).await;
@@ -266,23 +266,23 @@ async fn host_enrollment_contract(url: &str) {
     );
     let current = HostAuthority::new(&principal, replacement.generation).unwrap();
     assert_eq!(
-        store.get_task(&running.task_id).await.unwrap().state(),
-        TaskState::Uncertain
+        store.get_run(&running.run_id).await.unwrap().state(),
+        RunState::Uncertain
     );
     assert_eq!(
-        store.get_task(&reserved.task_id).await.unwrap().state(),
-        TaskState::Queued
+        store.get_run(&reserved.run_id).await.unwrap().state(),
+        RunState::Queued
     );
     assert_eq!(
-        store.get_task(&forbidden.task_id).await.unwrap().state(),
-        TaskState::Queued
+        store.get_run(&forbidden.run_id).await.unwrap().state(),
+        RunState::Queued
     );
     assert!(matches!(
-        store.claim_task(&original, "stale-claim").await,
+        store.claim_run(&original, "stale-claim").await,
         Err(StoreError::PermissionDenied)
     ));
     assert!(matches!(
-        store.start_task(&original, &start(&pending)).await,
+        store.start_run(&original, &start(&pending)).await,
         Err(StoreError::PermissionDenied)
     ));
     assert!(matches!(
@@ -290,11 +290,11 @@ async fn host_enrollment_contract(url: &str) {
         Err(StoreError::PermissionDenied)
     ));
     assert!(matches!(
-        store.finish_task(&original, &finish(&old)).await,
+        store.finish_run(&original, &finish(&old)).await,
         Err(StoreError::PermissionDenied)
     ));
     assert!(matches!(
-        store.finish_task(&current, &finish(&old)).await,
+        store.finish_run(&current, &finish(&old)).await,
         Err(StoreError::PermissionDenied)
     ));
     assert!(matches!(
@@ -311,30 +311,30 @@ async fn host_enrollment_contract(url: &str) {
     ));
     assert!(
         store
-            .claim_task(&current, "claim-reserved")
+            .claim_run(&current, "claim-reserved")
             .await
             .unwrap()
             .is_none()
     );
     let reclaimed = claim_identity(
         &store
-            .claim_task(&current, "reclaim-reserved")
+            .claim_run(&current, "reclaim-reserved")
             .await
             .unwrap()
             .unwrap(),
     );
-    assert_eq!(reclaimed.task_id, reserved.task_id);
+    assert_eq!(reclaimed.run_id, reserved.run_id);
     assert_ne!(reclaimed.attempt_id, pending.attempt_id);
     assert!(
         store
-            .claim_task(&current, "wait-on-session")
+            .claim_run(&current, "wait-on-session")
             .await
             .unwrap()
             .is_none()
     );
 
     let mut decision = ResolveAttemptRequest {
-        task_id: old.task_id.clone(),
+        run_id: old.run_id.clone(),
         attempt_id: old.attempt_id.clone(),
         operation_id: "recover-replaced-attempt".into(),
         decision: AttemptDecision::Failed.into(),
@@ -360,13 +360,13 @@ async fn host_enrollment_contract(url: &str) {
     ));
     let next = claim_identity(
         &store
-            .claim_task(&current, "wait-on-session")
+            .claim_run(&current, "wait-on-session")
             .await
             .unwrap()
             .unwrap(),
     );
-    assert_eq!(next.task_id, following.task_id);
-    store.start_task(&current, &start(&next)).await.unwrap();
+    assert_eq!(next.run_id, following.run_id);
+    store.start_run(&current, &start(&next)).await.unwrap();
 
     let revoked = store.revoke_host(&joined.host_id).await.unwrap();
     assert!(revoked.revoked);
@@ -380,16 +380,16 @@ async fn host_enrollment_contract(url: &str) {
         Err(StoreError::PermissionDenied)
     ));
     assert!(matches!(
-        store.finish_task(&current, &finish(&next)).await,
+        store.finish_run(&current, &finish(&next)).await,
         Err(StoreError::PermissionDenied)
     ));
     assert_eq!(
-        store.get_task(&next.task_id).await.unwrap().state(),
-        TaskState::Uncertain
+        store.get_run(&next.run_id).await.unwrap().state(),
+        RunState::Uncertain
     );
     assert_eq!(
-        store.get_task(&reclaimed.task_id).await.unwrap().state(),
-        TaskState::Queued
+        store.get_run(&reclaimed.run_id).await.unwrap().state(),
+        RunState::Queued
     );
 
     let token = digest("private-local-bootstrap");

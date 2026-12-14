@@ -26,7 +26,7 @@ if _version_not_supported:
 
 
 class PolicyCatalogStub:
-    """Operator-managed reusable policy. Admission freezes resolved copies on each Task.
+    """Operator-managed reusable policy. Admission freezes resolved copies on each Run.
     """
 
     def __init__(self, channel):
@@ -133,7 +133,7 @@ class PolicyCatalogStub:
 
 
 class PolicyCatalogServicer:
-    """Operator-managed reusable policy. Admission freezes resolved copies on each Task.
+    """Operator-managed reusable policy. Admission freezes resolved copies on each Run.
     """
 
     def PutPermissionSet(self, request, context):
@@ -357,7 +357,7 @@ def add_PolicyCatalogServicer_to_server(servicer, server):
 
  # This class is part of an EXPERIMENTAL API.
 class PolicyCatalog:
-    """Operator-managed reusable policy. Admission freezes resolved copies on each Task.
+    """Operator-managed reusable policy. Admission freezes resolved copies on each Run.
     """
 
     @staticmethod

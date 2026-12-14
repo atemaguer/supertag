@@ -29,7 +29,7 @@ class HarnessEffectsStub:
     """Worker-managed effect receipts. A harness that performs an external write itself names the
     intended effect with a stable idempotency key, begins a receipt before calling the provider,
     and completes or fails it afterwards. Receipts are durable in the Control Plane and scoped to
-    the Tag, so a later Attempt or Task of that Tag replays a completed result instead of calling
+    the Tag, so a later Attempt or Run of that Tag replays a completed result instead of calling
     the provider again. A receipt that was begun but never settled is in doubt: SuperTag never
     acquires it again, and the integration must reconcile it with the provider and settle it.
     While the Attempt that began it is still running, the receipt is in flight instead and only
@@ -65,7 +65,7 @@ class HarnessEffectsServicer:
     """Worker-managed effect receipts. A harness that performs an external write itself names the
     intended effect with a stable idempotency key, begins a receipt before calling the provider,
     and completes or fails it afterwards. Receipts are durable in the Control Plane and scoped to
-    the Tag, so a later Attempt or Task of that Tag replays a completed result instead of calling
+    the Tag, so a later Attempt or Run of that Tag replays a completed result instead of calling
     the provider again. A receipt that was begun but never settled is in doubt: SuperTag never
     acquires it again, and the integration must reconcile it with the provider and settle it.
     While the Attempt that began it is still running, the receipt is in flight instead and only
@@ -122,7 +122,7 @@ class HarnessEffects:
     """Worker-managed effect receipts. A harness that performs an external write itself names the
     intended effect with a stable idempotency key, begins a receipt before calling the provider,
     and completes or fails it afterwards. Receipts are durable in the Control Plane and scoped to
-    the Tag, so a later Attempt or Task of that Tag replays a completed result instead of calling
+    the Tag, so a later Attempt or Run of that Tag replays a completed result instead of calling
     the provider again. A receipt that was begun but never settled is in doubt: SuperTag never
     acquires it again, and the integration must reconcile it with the provider and settle it.
     While the Attempt that began it is still running, the receipt is in flight instead and only

@@ -218,7 +218,7 @@ export class Controller {
 
   /**
    * Restarts an older local Gateway with this release (`supertag down`, then `supertag up`),
-   * then connects. Running Tasks are interrupted; the screen asks before calling this.
+   * then connects. Running Runs are interrupted; the screen asks before calling this.
    */
   async restartLocal(): Promise<void> {
     if (this.status.kind !== "upgrade") return;

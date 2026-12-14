@@ -1,4 +1,4 @@
-//! Transactional operator notices. Task events remain in their own replay log.
+//! Transactional operator notices. Run events remain in their own replay log.
 use std::{collections::VecDeque, pin::Pin, sync::Arc, time::Duration};
 
 use sqlx::Row;

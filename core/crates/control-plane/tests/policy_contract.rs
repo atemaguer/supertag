@@ -43,7 +43,7 @@ fn role(id: &str, permissions: &[&str], contexts: &[&str]) -> PutRoleRequest {
 async fn contract(url: String) {
     previous_schema(&url).await;
     let store = Store::open(&url).await.unwrap();
-    let old = store.get_task("pre-policy-task").await.unwrap();
+    let old = store.get_run("pre-policy-run").await.unwrap();
     assert_eq!(old.instructions, "Accepted before the catalog");
     assert!(old.policy_snapshot.is_none());
     store
@@ -107,13 +107,13 @@ async fn contract(url: String) {
         )
         .await
         .unwrap();
-    let task = store
-        .submit_task(
+    let run = store
+        .submit_run(
             OP,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 output_policy: None,
                 execution_limits: None,
-                operation_id: "task-one".into(),
+                operation_id: "run-one".into(),
                 tag_id: "lead".into(),
                 session_id: "one".into(),
                 prompt: "Review".into(),
@@ -122,12 +122,12 @@ async fn contract(url: String) {
         )
         .await
         .unwrap();
-    assert_eq!(task.allowed_actions, ["files:read", "files:write"]);
+    assert_eq!(run.allowed_actions, ["files:read", "files:write"]);
     assert!(
-        task.instructions
+        run.instructions
             .contains("You are acting in the reviewer Role.")
     );
-    let frozen = task.policy_snapshot.clone().unwrap();
+    let frozen = run.policy_snapshot.clone().unwrap();
     assert_eq!(frozen.permission_sets.as_slice(), std::slice::from_ref(&p));
     assert_eq!(
         frozen.context_sets.as_slice(),
@@ -176,13 +176,13 @@ async fn contract(url: String) {
         store.put_permission_set(OP, &stale).await,
         Err(StoreError::Conflict(_))
     ));
-    let task2 = store
-        .submit_task(
+    let run2 = store
+        .submit_run(
             OP,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 output_policy: None,
                 execution_limits: None,
-                operation_id: "task-two".into(),
+                operation_id: "run-two".into(),
                 tag_id: "lead".into(),
                 session_id: "two".into(),
                 prompt: "Review".into(),
@@ -192,10 +192,10 @@ async fn contract(url: String) {
         .await
         .unwrap();
     assert_eq!(
-        task2.policy_snapshot.unwrap().permission_sets.as_slice(),
+        run2.policy_snapshot.unwrap().permission_sets.as_slice(),
         std::slice::from_ref(&replaced)
     );
-    assert_eq!(task2.allowed_actions, ["files:read", "files:write"]); // MCP is never promoted to runtime authority.
+    assert_eq!(run2.allowed_actions, ["files:read", "files:write"]); // MCP is never promoted to runtime authority.
     let inactive = store
         .deactivate_role_assignment(
             OP,
@@ -253,12 +253,12 @@ async fn contract(url: String) {
         Err(StoreError::FailedPrecondition(_))
     ));
     let empty = store
-        .submit_task(
+        .submit_run(
             OP,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 output_policy: None,
                 execution_limits: None,
-                operation_id: "task-three".into(),
+                operation_id: "run-three".into(),
                 tag_id: "lead".into(),
                 session_id: "three".into(),
                 prompt: "Review".into(),
@@ -326,7 +326,7 @@ async fn contract(url: String) {
     let store = Store::open(&url).await.unwrap();
     assert_eq!(
         store
-            .get_task(&task.task_id)
+            .get_run(&run.run_id)
             .await
             .unwrap()
             .policy_snapshot
@@ -435,7 +435,7 @@ async fn path_scopes(store: &Store) {
             ..Default::default()
         });
     store.put_permission_set(OP, &hide_in_write).await.unwrap();
-    let submit = |tag: &str, operation: &str| SubmitTaskRequest {
+    let submit = |tag: &str, operation: &str| SubmitRunRequest {
         output_policy: None,
         execution_limits: None,
         operation_id: operation.into(),
@@ -467,12 +467,12 @@ async fn path_scopes(store: &Store) {
             .await
             .unwrap();
     }
-    let task = store
-        .submit_task(OP, &submit("scoped", "scoped-one"))
+    let run = store
+        .submit_run(OP, &submit("scoped", "scoped-one"))
         .await
         .unwrap();
-    assert_eq!(task.allowed_actions, ["files:read", "files:write"]);
-    let files = task
+    assert_eq!(run.allowed_actions, ["files:read", "files:write"]);
+    let files = run
         .policy_snapshot
         .as_ref()
         .and_then(|snapshot| snapshot.runtime_authority.as_ref())
@@ -493,11 +493,11 @@ async fn path_scopes(store: &Store) {
         .assign_role(OP, &assign("scope-widen", "scoped"))
         .await
         .unwrap();
-    let task = store
-        .submit_task(OP, &submit("scoped", "scoped-two"))
+    let run = store
+        .submit_run(OP, &submit("scoped", "scoped-two"))
         .await
         .unwrap();
-    let files = task
+    let files = run
         .policy_snapshot
         .unwrap()
         .runtime_authority
@@ -516,11 +516,11 @@ async fn path_scopes(store: &Store) {
         .assign_role(OP, &assign("scope-builder", "direct"))
         .await
         .unwrap();
-    let task = store
-        .submit_task(OP, &submit("direct", "direct-one"))
+    let run = store
+        .submit_run(OP, &submit("direct", "direct-one"))
         .await
         .unwrap();
-    let files = task
+    let files = run
         .policy_snapshot
         .unwrap()
         .runtime_authority
@@ -529,16 +529,16 @@ async fn path_scopes(store: &Store) {
         .unwrap();
     assert!(files.write.is_empty());
     assert_eq!(files.read_only, ["src/generated"]);
-    // Without any path field, a Task keeps no scope at all.
+    // Without any path field, a Run keeps no scope at all.
     store
         .put_tag("plain", "Base", vec!["files:write".into()])
         .await
         .unwrap();
-    let task = store
-        .submit_task(OP, &submit("plain", "plain-one"))
+    let run = store
+        .submit_run(OP, &submit("plain", "plain-one"))
         .await
         .unwrap();
-    assert!(task.policy_snapshot.is_none_or(|snapshot| {
+    assert!(run.policy_snapshot.is_none_or(|snapshot| {
         snapshot
             .runtime_authority
             .is_none_or(|authority| authority.files.is_none())
@@ -629,7 +629,7 @@ async fn previous_schema(url: &str) {
             .unwrap();
     }
     sqlx::query("INSERT INTO supertag_v2_tags (tag_id,instructions,allowed_actions,revision) VALUES ('pre-policy','Current policy','[]',1)").execute(&mut *tx).await.unwrap();
-    sqlx::query("INSERT INTO supertag_v2_tasks (task_id,tag_id,session_id,prompt,instructions,allowed_actions,tag_revision,state,accepted_order) VALUES ('pre-policy-task','pre-policy','old-session','Old work','Accepted before the catalog','[]',1,$1,1)").bind(TaskState::Queued as i64).execute(&mut *tx).await.unwrap();
+    sqlx::query("INSERT INTO supertag_v2_tasks (task_id,tag_id,session_id,prompt,instructions,allowed_actions,tag_revision,state,accepted_order) VALUES ('pre-policy-task','pre-policy','old-session','Old work','Accepted before the catalog','[]',1,$1,1)").bind(RunState::Queued as i64).execute(&mut *tx).await.unwrap();
     sqlx::query("UPDATE supertag_v2_write_order SET revision=1")
         .execute(&mut *tx)
         .await
@@ -782,7 +782,7 @@ async fn composition(store: &Store) {
             .await
             .unwrap();
     }
-    let request = SubmitTaskRequest {
+    let request = SubmitRunRequest {
         output_policy: None,
         execution_limits: None,
         operation_id: "composed-one".into(),
@@ -791,17 +791,17 @@ async fn composition(store: &Store) {
         prompt: "Coordinate".into(),
         input_artifacts: vec![],
     };
-    let task = store.submit_task(OP, &request).await.unwrap();
-    assert_eq!(task.allowed_actions, ["workstream:post"]);
+    let run = store.submit_run(OP, &request).await.unwrap();
+    assert_eq!(run.allowed_actions, ["workstream:post"]);
     assert_eq!(
-        task.approval_rules,
+        run.approval_rules,
         [ApprovalRule {
             action: "workstream:post".into(),
             operator_ids: vec!["bob".into()]
         }]
     );
-    assert_eq!(task.harness_kind, HarnessKind::ClaudeCode as i32);
-    let snapshot = task.policy_snapshot.unwrap();
+    assert_eq!(run.harness_kind, HarnessKind::ClaudeCode as i32);
+    let snapshot = run.policy_snapshot.unwrap();
     assert_eq!(
         snapshot
             .roles
@@ -860,10 +860,10 @@ async fn composition(store: &Store) {
             .await
             .unwrap();
     }
-    let task = store
-        .submit_task(
+    let run = store
+        .submit_run(
             OP,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 operation_id: "composed-two".into(),
                 tag_id: "composed-codex".into(),
                 session_id: "composed-two".into(),
@@ -872,8 +872,8 @@ async fn composition(store: &Store) {
         )
         .await
         .unwrap();
-    assert_eq!(task.harness_kind, HarnessKind::Codex as i32);
-    let execution = task.policy_snapshot.unwrap().execution.unwrap();
+    assert_eq!(run.harness_kind, HarnessKind::Codex as i32);
+    let execution = run.policy_snapshot.unwrap().execution.unwrap();
     assert_eq!(execution.models, ["codex-model"]);
     assert_eq!(execution.efforts, ["high"]);
     let context=store.put_context_set(OP,&PutContextSetRequest{operation_id:"artifact-context".into(),context_set:Some(ContextSet{set_id:"artifact".into(),name:"Artifact".into(),items:vec![PolicyContextItem{item_key:"history".into(),r#type:"supertag/artifacts".into(),version:1,required:false,config_json:r#"{"sourceRouteId":"route","selection":{"match":"shared-resource","maxAgeDays":7,"limit":3}}"#.into(),..Default::default()}],..Default::default()}),..Default::default()}).await.unwrap();
@@ -884,9 +884,9 @@ async fn composition(store: &Store) {
     store.put_role(OP, &update).await.unwrap();
     assert!(matches!(
         store
-            .submit_task(
+            .submit_run(
                 OP,
-                &SubmitTaskRequest {
+                &SubmitRunRequest {
                     output_policy: None,
                     execution_limits: None,
                     operation_id: "internal-artifact".into(),
@@ -899,7 +899,7 @@ async fn composition(store: &Store) {
             .await,
         Err(StoreError::FailedPrecondition(_))
     ));
-    // Delete/recreate cannot alias an older Task's policy identity and revision.
+    // Delete/recreate cannot alias an older Run's policy identity and revision.
     let old = store
         .put_permission_set(OP, &permission("recreated", "files:read"))
         .await

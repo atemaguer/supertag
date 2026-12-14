@@ -9,7 +9,7 @@ use tonic::{Code, transport::Channel};
 
 pub async fn exercise(
     bootstrap: &AdapterBootstrap,
-    task: &Task,
+    run: &Run,
     harness: &mut HarnessClient<Channel>,
 ) -> Result<()> {
     let Some(phase) =
@@ -23,17 +23,13 @@ pub async fn exercise(
         "first-report" => (400, 0, Some(("second", "Measure 380 minor units", true))),
         "second" => (400, 380, None),
         "warning" => {
-            ensure!(task.prompt.contains("Provider-reported spend reached 90%"));
+            ensure!(run.prompt.contains("Provider-reported spend reached 90%"));
             (20, 0, None)
         }
-        "second-report" => (
-            20,
-            0,
-            Some(("below-floor", "Do not admit this Task", false)),
-        ),
+        "second-report" => (20, 0, Some(("below-floor", "Do not admit this Run", false))),
         _ => anyhow::bail!("unknown budget fixture phase"),
     };
-    let limits = task
+    let limits = run
         .execution_limits
         .as_ref()
         .context("accepted execution limits")?;
@@ -95,7 +91,7 @@ pub async fn exercise(
             .start(authenticated_request(request, &bootstrap.token, None)?)
             .await;
         if allowed {
-            ensure!(response?.into_inner().parent_session_id == task.session_id);
+            ensure!(response?.into_inner().parent_session_id == run.session_id);
         } else {
             let error = response.expect_err("remaining Project budget is below the floor");
             ensure!(error.code() == Code::FailedPrecondition, "{error}");

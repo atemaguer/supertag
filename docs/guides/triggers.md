@@ -1,7 +1,7 @@
 # Wake a Tag from another system
 
 A **Tag** is a persistent, proactive, multiplayer AI actor with its own identity, responsibilities,
-permissions, and work history. A **Session** is one of its threads of work, and a **Task** is one
+permissions, and work history. A **Session** is one of its threads of work, and a **Run** is one
 turn of a Session. The **Gateway** is the SuperTag endpoint that clients and collaboration surfaces
 reach, and the **Control Plane** behind it stores the organization and queues work. See the
 [glossary](../reference/glossary.md) for other terms.
@@ -145,7 +145,7 @@ supertag trigger deliveries ci-failures
 ```
 
 Each delivery is `accepted`, `filtered`, `duplicate`, `refused`, or `bad_signature`. An accepted
-one names the Task it queued, and a refused one gives the `reason` its Project took no turn.
+one names the Run it queued, and a refused one gives the `reason` its Project took no turn.
 
 ## 4. Send events from the other system
 

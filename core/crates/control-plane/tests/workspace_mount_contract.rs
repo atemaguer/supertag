@@ -1,4 +1,4 @@
-//! Workspace Volume catalog, Tag configuration, Task admission pins, Host
+//! Workspace Volume catalog, Tag configuration, Run admission pins, Host
 //! placement and Attempt preflight on SQLite and PostgreSQL.
 mod support;
 
@@ -55,7 +55,7 @@ fn access(host: &HostAuthority, assignment: &Assignment) -> supertag_control_pla
     supertag_control_plane::AttemptAccess::new(
         host,
         &InspectAttemptRequest {
-            task_id: assignment.task.as_ref().unwrap().task_id.clone(),
+            run_id: assignment.run.as_ref().unwrap().run_id.clone(),
             attempt_id: assignment.attempt_id.clone(),
             lease_token: assignment.lease_token.clone(),
         },
@@ -90,8 +90,8 @@ fn tag(
     }
 }
 
-fn submit(tag_id: &str, session: &str, operation: &str) -> SubmitTaskRequest {
-    SubmitTaskRequest {
+fn submit(tag_id: &str, session: &str, operation: &str) -> SubmitRunRequest {
+    SubmitRunRequest {
         tag_id: tag_id.into(),
         session_id: session.into(),
         operation_id: operation.into(),
@@ -120,7 +120,7 @@ async fn claim(
     profile: &HarnessExecutionProfile,
 ) -> Option<Assignment> {
     store
-        .claim_task_with_profile(
+        .claim_run_with_profile(
             host,
             operation,
             &["repo".into()],
@@ -132,9 +132,9 @@ async fn claim(
         .unwrap()
 }
 
-fn start(assignment: &Assignment) -> StartTaskRequest {
-    StartTaskRequest {
-        task_id: assignment.task.as_ref().unwrap().task_id.clone(),
+fn start(assignment: &Assignment) -> StartRunRequest {
+    StartRunRequest {
+        run_id: assignment.run.as_ref().unwrap().run_id.clone(),
         attempt_id: assignment.attempt_id.clone(),
         lease_token: assignment.lease_token.clone(),
     }
@@ -142,7 +142,7 @@ fn start(assignment: &Assignment) -> StartTaskRequest {
 
 fn inspect(assignment: &Assignment) -> InspectAttemptRequest {
     InspectAttemptRequest {
-        task_id: assignment.task.as_ref().unwrap().task_id.clone(),
+        run_id: assignment.run.as_ref().unwrap().run_id.clone(),
         attempt_id: assignment.attempt_id.clone(),
         lease_token: assignment.lease_token.clone(),
     }
@@ -435,7 +435,7 @@ async fn exercise(url: &str) {
     assert_eq!(configured.len(), 1);
     assert!(configured[0].volume.is_none());
 
-    // Only local Codex or Claude Code Tasks that read files, write files for
+    // Only local Codex or Claude Code Runs that read files, write files for
     // every read-write copy, and neither run commands nor fetch may be admitted.
     let mut unwritable = tag(
         "unwritable",
@@ -446,7 +446,7 @@ async fn exercise(url: &str) {
     store.put_tag_spec(unwritable.clone()).await.unwrap();
     assert!(matches!(
         store
-            .submit_task(OPERATOR, &submit("unwritable", "s", "unwritable"))
+            .submit_run(OPERATOR, &submit("unwritable", "s", "unwritable"))
             .await,
         Err(StoreError::FailedPrecondition(_))
     ));
@@ -454,11 +454,11 @@ async fn exercise(url: &str) {
     store.put_tag_spec(unwritable).await.unwrap();
     for id in ["unwritable"] {
         let admitted = store
-            .submit_task(OPERATOR, &submit(id, "s", &format!("{id}-ok")))
+            .submit_run(OPERATOR, &submit(id, "s", &format!("{id}-ok")))
             .await
             .unwrap();
         assert!(admitted.workspace.unwrap().mounts[0].read_write);
-        store.cancel_task(&admitted.task_id).await.unwrap();
+        store.cancel_run(&admitted.run_id).await.unwrap();
     }
     // Cursor and OpenCode confine their file tools to the checkout and granted copies.
     for (id, harness) in [
@@ -470,11 +470,11 @@ async fn exercise(url: &str) {
             .await
             .unwrap();
         let admitted = store
-            .submit_task(OPERATOR, &submit(id, "s", id))
+            .submit_run(OPERATOR, &submit(id, "s", id))
             .await
             .unwrap();
         assert_eq!(admitted.workspace.unwrap().mounts.len(), 1, "{id}");
-        store.cancel_task(&admitted.task_id).await.unwrap();
+        store.cancel_run(&admitted.run_id).await.unwrap();
     }
     for (id, harness, actions) in [
         (
@@ -496,7 +496,7 @@ async fn exercise(url: &str) {
             .unwrap();
         assert!(
             matches!(
-                store.submit_task(OPERATOR, &submit(id, "s", id)).await,
+                store.submit_run(OPERATOR, &submit(id, "s", id)).await,
                 Err(StoreError::FailedPrecondition(_))
             ),
             "{id}"
@@ -504,17 +504,17 @@ async fn exercise(url: &str) {
     }
 
     // Admission freezes the current Volume revision.
-    let task = store
-        .submit_task(OPERATOR, &submit("reader", "first", "first"))
+    let run = store
+        .submit_run(OPERATOR, &submit("reader", "first", "first"))
         .await
         .unwrap();
     assert_eq!(
-        task.workspace.as_ref().unwrap().mounts[0].volume,
+        run.workspace.as_ref().unwrap().mounts[0].volume,
         Some(created.clone())
     );
     assert_eq!(
-        store.get_task(&task.task_id).await.unwrap().workspace,
-        task.workspace
+        store.get_run(&run.run_id).await.unwrap().workspace,
+        run.workspace
     );
 
     // Placement requires a Codex Host advertising the exact mapping.
@@ -556,7 +556,7 @@ async fn exercise(url: &str) {
     let mut invalid = profile(DATA, "/etc/mounts");
     assert!(
         store
-            .claim_task_with_profile(
+            .claim_run_with_profile(
                 &host,
                 "invalid",
                 &["repo".into()],
@@ -570,7 +570,7 @@ async fn exercise(url: &str) {
     invalid = profile("https://example.com/data", ROOT);
     assert!(
         store
-            .claim_task_with_profile(
+            .claim_run_with_profile(
                 &host,
                 "invalid-source",
                 &["repo".into()],
@@ -590,8 +590,8 @@ async fn exercise(url: &str) {
     )
     .await
     .unwrap();
-    assert_eq!(first.task.as_ref().unwrap().task_id, task.task_id);
-    store.start_task(&host, &start(&first)).await.unwrap();
+    assert_eq!(first.run.as_ref().unwrap().run_id, run.run_id);
+    store.start_run(&host, &start(&first)).await.unwrap();
 
     // Preflight discloses artifact paths only to the owning Host of a running Attempt.
     let preflight = store
@@ -631,7 +631,7 @@ async fn exercise(url: &str) {
         Err(StoreError::InvalidArgument(_))
     ));
 
-    // A Claude Code Task's read-write copy records its write-back summary once.
+    // A Claude Code Run's read-write copy records its write-back summary once.
     let out = format!("{ROOT}/out");
     store
         .put_tag_spec(tag(
@@ -643,7 +643,7 @@ async fn exercise(url: &str) {
         .await
         .unwrap();
     let edit = store
-        .submit_task(OPERATOR, &submit("editor", "edit", "edit"))
+        .submit_run(OPERATOR, &submit("editor", "edit", "edit"))
         .await
         .unwrap();
     let editor_host = support::register_host(&store, "editor-host").await;
@@ -667,7 +667,7 @@ async fn exercise(url: &str) {
     )
     .await
     .unwrap();
-    assert_eq!(editing.task.as_ref().unwrap().task_id, edit.task_id);
+    assert_eq!(editing.run.as_ref().unwrap().run_id, edit.run_id);
     let summary = written(&out);
     // Only the owning Host of a running Attempt records writes.
     assert!(
@@ -680,7 +680,7 @@ async fn exercise(url: &str) {
             .is_err()
     );
     store
-        .start_task(&editor_host, &start(&editing))
+        .start_run(&editor_host, &start(&editing))
         .await
         .unwrap();
     assert!(matches!(
@@ -737,7 +737,7 @@ async fn exercise(url: &str) {
     ));
     assert_eq!(
         store
-            .get_task(&edit.task_id)
+            .get_run(&edit.run_id)
             .await
             .unwrap()
             .workspace_mount_writes,
@@ -748,20 +748,20 @@ async fn exercise(url: &str) {
     );
     assert!(
         store
-            .get_task(&task.task_id)
+            .get_run(&run.run_id)
             .await
             .unwrap()
             .workspace_mount_writes
             .is_empty()
     );
 
-    // A Task without mounts gets no disclosure.
+    // A Run without mounts gets no disclosure.
     store
         .put_tag_spec(tag("plain", HarnessKind::Codex, &["files:read"], vec![]))
         .await
         .unwrap();
     store
-        .submit_task(OPERATOR, &submit("plain", "plain", "plain"))
+        .submit_run(OPERATOR, &submit("plain", "plain", "plain"))
         .await
         .unwrap();
     let plain = claim(
@@ -773,7 +773,7 @@ async fn exercise(url: &str) {
     )
     .await
     .unwrap();
-    store.start_task(&other, &start(&plain)).await.unwrap();
+    store.start_run(&other, &start(&plain)).await.unwrap();
     assert!(matches!(
         store
             .workspace_mount_preflight(&supertag_control_plane::AttemptAccess::new(
@@ -811,14 +811,14 @@ async fn exercise(url: &str) {
     // The Session keeps its frozen pins; changed data needs a new Session.
     assert!(matches!(
         store
-            .submit_task(OPERATOR, &submit("reader", "first", "second"))
+            .submit_run(OPERATOR, &submit("reader", "first", "second"))
             .await,
         Err(StoreError::FailedPrecondition(_))
     ));
 
-    // A claimed Task whose pin changed before start may not start.
+    // A claimed Run whose pin changed before start may not start.
     let queued = store
-        .submit_task(OPERATOR, &submit("reader", "second", "queued"))
+        .submit_run(OPERATOR, &submit("reader", "second", "queued"))
         .await
         .unwrap();
     assert_eq!(
@@ -835,13 +835,13 @@ async fn exercise(url: &str) {
     )
     .await
     .unwrap();
-    assert_eq!(claimed.task.as_ref().unwrap().task_id, queued.task_id);
+    assert_eq!(claimed.run.as_ref().unwrap().run_id, queued.run_id);
     put_volume(&store, RETARGETED, 3).await.unwrap();
     assert!(matches!(
-        store.start_task(&host_three, &start(&claimed)).await,
+        store.start_run(&host_three, &start(&claimed)).await,
         Err(StoreError::FailedPrecondition(_))
     ));
-    // The stale Task cannot be placed on a Host advertising either source.
+    // The stale Run cannot be placed on a Host advertising either source.
     host_three = support::register_host(&store, "fourth-host").await;
     for (operation, source) in [("stale-old", DATA), ("stale-new", RETARGETED)] {
         assert!(
@@ -853,7 +853,7 @@ async fn exercise(url: &str) {
                 &profile(source, ROOT)
             )
             .await
-            .is_none_or(|assignment| assignment.task.unwrap().task_id != queued.task_id)
+            .is_none_or(|assignment| assignment.run.unwrap().run_id != queued.run_id)
         );
     }
 }

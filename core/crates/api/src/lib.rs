@@ -32,11 +32,11 @@ mod placement;
 mod policy;
 #[cfg(test)]
 mod readiness_tests;
+mod run_files;
 mod schedules;
 mod spend;
 mod surface_policy;
 mod tag_sessions;
-mod task_files;
 mod teams;
 pub mod transfers;
 mod watch;
@@ -77,7 +77,7 @@ const TIMEOUT: &str = "grpc-timeout";
 pub struct Api {
     control_plane: ProtocolChannel,
     credentials: Arc<Credentials>,
-    /// The Gateway URL `RegisterHost` names for Task Attempts' data calls, if the deployment set one.
+    /// The Gateway URL `RegisterHost` names for Attempts' data calls, if the deployment set one.
     data_endpoint: Option<Arc<str>>,
 }
 
@@ -129,7 +129,7 @@ impl Api {
         })
     }
 
-    /// Names `endpoint`, a Gateway that forwards Task Attempts' data calls to this Control Plane,
+    /// Names `endpoint`, a Gateway that forwards Attempts' data calls to this Control Plane,
     /// in every `RegisterHost` response, so a Worklet can tell its Workers to send their data calls
     /// there. The endpoint is advice to the host: it grants nothing, and the Attempt credential
     /// is checked on every data call wherever it arrives.
@@ -235,8 +235,8 @@ impl Api {
             self.attempt_schedules_service(),
             self.memories_service(),
             self.network_logs_service(),
-            self.task_files_service(),
-            self.attempt_task_files_service(),
+            self.run_files_service(),
+            self.attempt_run_files_service(),
             self.attempt_memory_service(),
             self.attempt_mcp_effects_service(),
             self.attempt_changed_paths_service(),
@@ -769,33 +769,33 @@ impl Operator for Api {
         .await
     }
 
-    async fn submit_task(
+    async fn submit_run(
         &self,
-        request: Request<SubmitTaskRequest>,
-    ) -> Result<Response<Task>, Status> {
+        request: Request<SubmitRunRequest>,
+    ) -> Result<Response<Run>, Status> {
         supertag_protocol::crash_point("api.submit", "before-forward");
-        let task = self
+        let run = self
             .forward(request, |channel, request| async {
-                operator_client(channel).submit_task(request).await
+                operator_client(channel).submit_run(request).await
             })
             .await?;
         supertag_protocol::crash_point("api.submit", "after-forward");
-        Ok(task)
+        Ok(run)
     }
 
-    async fn list_tasks(
+    async fn list_runs(
         &self,
-        request: Request<ListTasksRequest>,
-    ) -> Result<Response<ListTasksResponse>, Status> {
+        request: Request<ListRunsRequest>,
+    ) -> Result<Response<ListRunsResponse>, Status> {
         self.forward(request, |channel, request| async {
-            operator_client(channel).list_tasks(request).await
+            operator_client(channel).list_runs(request).await
         })
         .await
     }
 
-    async fn get_task(&self, request: Request<GetTaskRequest>) -> Result<Response<Task>, Status> {
+    async fn get_run(&self, request: Request<GetRunRequest>) -> Result<Response<Run>, Status> {
         self.forward(request, |channel, request| async {
-            operator_client(channel).get_task(request).await
+            operator_client(channel).get_run(request).await
         })
         .await
     }
@@ -830,12 +830,12 @@ impl Operator for Api {
         .await
     }
 
-    async fn cancel_task(
+    async fn cancel_run(
         &self,
-        request: Request<CancelTaskRequest>,
-    ) -> Result<Response<Task>, Status> {
+        request: Request<CancelRunRequest>,
+    ) -> Result<Response<Run>, Status> {
         self.forward(request, |channel, request| async {
-            operator_client(channel).cancel_task(request).await
+            operator_client(channel).cancel_run(request).await
         })
         .await
     }
@@ -933,14 +933,14 @@ impl WorkerHost for Api {
         Ok(record)
     }
 
-    async fn claim_task(
+    async fn claim_run(
         &self,
-        request: Request<ClaimTaskRequest>,
-    ) -> Result<Response<ClaimTaskResponse>, Status> {
+        request: Request<ClaimRunRequest>,
+    ) -> Result<Response<ClaimRunResponse>, Status> {
         supertag_protocol::crash_point("api.claim", "before-forward");
         let claim = self
             .forward_host(request, true, |channel, request| async {
-                worker_host_client(channel).claim_task(request).await
+                worker_host_client(channel).claim_run(request).await
             })
             .await?;
         if claim.get_ref().assignment.is_some() {
@@ -949,24 +949,24 @@ impl WorkerHost for Api {
         Ok(claim)
     }
 
-    async fn start_task(
+    async fn start_run(
         &self,
-        request: Request<StartTaskRequest>,
-    ) -> Result<Response<StartTaskResponse>, Status> {
+        request: Request<StartRunRequest>,
+    ) -> Result<Response<StartRunResponse>, Status> {
         supertag_protocol::crash_point("api.start", "before-forward");
-        let task = self
+        let run = self
             .forward_host(request, true, |channel, request| async {
-                worker_host_client(channel).start_task(request).await
+                worker_host_client(channel).start_run(request).await
             })
             .await?;
         supertag_protocol::crash_point("api.start", "after-forward");
-        Ok(task)
+        Ok(run)
     }
 
     async fn inspect_attempt(
         &self,
         request: Request<InspectAttemptRequest>,
-    ) -> Result<Response<Task>, Status> {
+    ) -> Result<Response<Run>, Status> {
         self.forward_host(request, true, |channel, request| async {
             worker_host_client(channel).inspect_attempt(request).await
         })
@@ -1044,7 +1044,7 @@ impl WorkerHost for Api {
     async fn report_waiting_for_holder(
         &self,
         request: Request<ReportWaitingForHolderRequest>,
-    ) -> Result<Response<Task>, Status> {
+    ) -> Result<Response<Run>, Status> {
         self.forward_host(request, true, |channel, request| async {
             worker_host_client(channel)
                 .report_waiting_for_holder(request)
@@ -1142,7 +1142,7 @@ impl WorkerHost for Api {
     async fn resolve_workspace_ref(
         &self,
         request: Request<ResolveWorkspaceRefRequest>,
-    ) -> Result<Response<Task>, Status> {
+    ) -> Result<Response<Run>, Status> {
         self.forward_host(request, true, |channel, request| async {
             worker_host_client(channel)
                 .resolve_workspace_ref(request)
@@ -1166,7 +1166,7 @@ impl WorkerHost for Api {
     async fn append_event(
         &self,
         request: Request<AppendEventRequest>,
-    ) -> Result<Response<TaskEvent>, Status> {
+    ) -> Result<Response<RunEvent>, Status> {
         supertag_protocol::crash_point("api.append-event", "before-forward");
         let event = self
             .forward_attempt(request, |channel, request| async {
@@ -1179,26 +1179,26 @@ impl WorkerHost for Api {
 
     async fn publish_text(
         &self,
-        request: Request<PublishTaskTextRequest>,
-    ) -> Result<Response<PublishTaskTextResponse>, Status> {
+        request: Request<PublishRunTextRequest>,
+    ) -> Result<Response<PublishRunTextResponse>, Status> {
         self.forward_attempt(request, |channel, request| async {
             worker_host_client(channel).publish_text(request).await
         })
         .await
     }
 
-    async fn finish_task(
+    async fn finish_run(
         &self,
-        request: Request<FinishTaskRequest>,
-    ) -> Result<Response<Task>, Status> {
+        request: Request<FinishRunRequest>,
+    ) -> Result<Response<Run>, Status> {
         supertag_protocol::crash_point("api.finish", "before-forward");
-        let task = self
+        let run = self
             .forward_host(request, true, |channel, request| async {
-                worker_host_client(channel).finish_task(request).await
+                worker_host_client(channel).finish_run(request).await
             })
             .await?;
         supertag_protocol::crash_point("api.finish", "after-forward");
-        Ok(task)
+        Ok(run)
     }
 }
 

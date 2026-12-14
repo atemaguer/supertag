@@ -23,7 +23,7 @@ const DEFAULT_PAGE: u32 = 100;
 /// Session still names the same bytes on the same Volume; a native memory object stays while a
 /// store on that Volume still names its key.
 const UNKEPT: &str = "((g.kind='checkpoint' AND NOT EXISTS (SELECT 1 FROM supertag_v2_checkpoints c
-    JOIN supertag_v2_tasks t ON t.task_id=c.task_id
+    JOIN supertag_v2_runs t ON t.run_id=c.run_id
     WHERE c.volume_id=g.volume_id AND c.sha256=g.sha256
       AND t.tag_id=g.tag_id AND t.session_id=g.session_id))
   OR (g.kind='native-memory' AND NOT EXISTS (SELECT 1 FROM supertag_v2_native_memory_volume_objects o
@@ -135,7 +135,7 @@ pub(crate) async fn queue_checkpoint_in(
     let Some(row) = sqlx::query(
         "SELECT c.volume_id,c.sha256,c.byte_length,t.tag_id,t.session_id,v.source
          FROM supertag_v2_checkpoints c
-         JOIN supertag_v2_tasks t ON t.task_id=c.task_id
+         JOIN supertag_v2_runs t ON t.run_id=c.run_id
          JOIN supertag_v2_artifact_volumes v ON v.volume_id=c.volume_id AND v.deleted=0
          WHERE c.attempt_id=$1",
     )

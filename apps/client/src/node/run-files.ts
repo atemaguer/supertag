@@ -1,6 +1,6 @@
 /**
- * A Task's files, read where they live. The Control Plane's `TaskFiles.Locate` says where a
- * running Task's checkout is; when it is on this machine (the caller presents its own machine
+ * A Run's files, read where they live. The Control Plane's `RunFiles.Locate` says where a
+ * running Run's checkout is; when it is on this machine (the caller presents its own machine
  * identifier), the app lists and reads the directory itself. No file content ever crosses the
  * Control Plane. Everything is read-only: text files open in a viewer, binary files are listed
  * only, and nothing outside the located root, nothing under `.git`, and no symbolic link is
@@ -8,8 +8,8 @@
  */
 import { constants, promises as fs } from "node:fs";
 import path from "node:path";
-import type { TaskFileLocation } from "../../../../harnesses/sdk/src/rust-harness/gen/supertag/runtime/v2/runtime_pb";
-import type { TaskFileEntry, TaskFilesPlace } from "../model/gateway";
+import type { RunFileLocation } from "../../../../harnesses/sdk/src/rust-harness/gen/supertag/runtime/v2/runtime_pb";
+import type { RunFileEntry, RunFilesPlace } from "../model/gateway";
 import { compact } from "./convert";
 
 /** The largest file the viewer shows. */
@@ -24,39 +24,39 @@ const BINARY_EXTENSIONS = new Set(
     " ",
   ),
 );
-const NOT_HERE = "This Task's files aren't on this machine.";
-const OUTSIDE = "That path is outside the Task's files.";
+const NOT_HERE = "This Run's files aren't on this machine.";
+const OUTSIDE = "That path is outside the Run's files.";
 
 /**
- * The roots `Locate` gave this app, by connection and Task. Listing and reading resolve only
+ * The roots `Locate` gave this app, by connection and Run. Listing and reading resolve only
  * beneath one of these, so the window can't name another directory.
  */
 const roots = new Map<string, string>();
-const rootKey = (connection: string, task: string) => `${connection}\u0000${task}`;
+const rootKey = (connection: string, run: string) => `${connection}\u0000${run}`;
 
-function remember(connection: string, task: string, root: string | undefined) {
-  if (root === undefined) roots.delete(rootKey(connection, task));
-  else roots.set(rootKey(connection, task), root);
+function remember(connection: string, run: string, root: string | undefined) {
+  if (root === undefined) roots.delete(rootKey(connection, run));
+  else roots.set(rootKey(connection, run), root);
 }
 
-function rootOf(connection: string, task: string): string {
-  const root = roots.get(rootKey(connection, task));
+function rootOf(connection: string, run: string): string {
+  const root = roots.get(rootKey(connection, run));
   if (root === undefined) throw NOT_HERE;
   return root;
 }
 
-/** Where a Task's files are, from its first location, remembering a local root. */
+/** Where a Run's files are, from its first location, remembering a local root. */
 export async function place(
   connection: string,
-  task: string,
-  location: TaskFileLocation | undefined,
-): Promise<TaskFilesPlace> {
+  run: string,
+  location: RunFileLocation | undefined,
+): Promise<RunFilesPlace> {
   if (location === undefined) {
-    remember(connection, task, undefined);
+    remember(connection, run, undefined);
     return {
       local: false,
       live: false,
-      reason: "SuperTag doesn't know where this Task's files are.",
+      reason: "SuperTag doesn't know where this Run's files are.",
     };
   }
   // A local path counts only when it is a directory this user can open here.
@@ -76,13 +76,13 @@ export async function place(
         ? `Files on Worker Host ${location.hostId} are unreachable from here.`
         : location.unavailableReason;
   }
-  remember(connection, task, root);
+  remember(connection, run, root);
   return compact({
     local: root !== undefined,
     live: location.live,
     hostId: location.hostId === "" ? undefined : location.hostId,
     reason: reason === "" ? undefined : reason,
-  } as TaskFilesPlace);
+  } as RunFilesPlace);
 }
 
 /** `relative` resolved beneath `root`, refusing absolute paths, `..`, `.git`, and any link. */
@@ -157,13 +157,13 @@ async function sniff(file: string): Promise<boolean> {
   }
 }
 
-/** Lists one directory of the Task's files: directories first, then by name. */
+/** Lists one directory of the Run's files: directories first, then by name. */
 export async function list(
   connection: string,
-  task: string,
+  run: string,
   relative: string,
-): Promise<TaskFileEntry[]> {
-  const directory = await resolve(rootOf(connection, task), relative);
+): Promise<RunFileEntry[]> {
+  const directory = await resolve(rootOf(connection, run), relative);
   let names: string[];
   try {
     names = await fs.readdir(directory);
@@ -174,7 +174,7 @@ export async function list(
     .split("/")
     .filter((part) => part !== "" && part !== ".")
     .join("/");
-  const entries: TaskFileEntry[] = [];
+  const entries: RunFileEntry[] = [];
   for (const name of names.slice(0, MAX_ENTRIES + 1)) {
     if (name === ".git") continue;
     const file = path.join(directory, name);
@@ -204,13 +204,13 @@ export async function list(
   return entries;
 }
 
-/** Reads one text file of the Task's files for the viewer. Binary files are refused. */
+/** Reads one text file of the Run's files for the viewer. Binary files are refused. */
 export async function read(
   connection: string,
-  task: string,
+  run: string,
   relative: string,
 ): Promise<{ path: string; text: string; size: number }> {
-  const file = await resolve(rootOf(connection, task), relative);
+  const file = await resolve(rootOf(connection, run), relative);
   if (binaryName(path.basename(file))) throw "Binary files are listed only.";
   const handle = await openRegular(file);
   try {
@@ -243,7 +243,7 @@ export async function read(
   }
 }
 
-/** The absolute path of one of the Task's files, to reveal it in Finder. */
-export function absolute(connection: string, task: string, relative: string): Promise<string> {
-  return resolve(rootOf(connection, task), relative);
+/** The absolute path of one of the Run's files, to reveal it in Finder. */
+export function absolute(connection: string, run: string, relative: string): Promise<string> {
+  return resolve(rootOf(connection, run), relative);
 }

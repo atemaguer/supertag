@@ -321,7 +321,7 @@ impl<'a> Catalog<'a> {
                 );
             }
         }
-        // Assignments affect the policy frozen on a Project's first Task.
+        // Assignments affect the policy frozen on a Project's first Run.
         let projects = changes.partition_point(|change| {
             !matches!(
                 change.write,
@@ -1959,14 +1959,14 @@ impl<'a> Catalog<'a> {
         let wakes = spec
             .wake_limits
             .map(|limits| TeamWakeLimits {
-                mutual_per_task: limits.mutual_per_task,
+                mutual_per_run: limits.mutual_per_run,
                 per_tag_per_hour: limits.per_tag_per_hour,
                 per_project_per_hour: limits.per_project_per_hour,
             })
             .unwrap_or_default();
         ensure!(
             [
-                wakes.mutual_per_task,
+                wakes.mutual_per_run,
                 wakes.per_tag_per_hour,
                 wakes.per_project_per_hour
             ]
@@ -2095,9 +2095,9 @@ impl<'a> Catalog<'a> {
                 list(resource_sets.as_deref().unwrap_or_default()),
             ),
             field(
-                "spec.wakeLimits.mutualPerTask",
-                old.map(|v| limit(v.wake_limits.and_then(|w| w.mutual_per_task))),
-                limit(wakes.mutual_per_task),
+                "spec.wakeLimits.mutualPerRun",
+                old.map(|v| limit(v.wake_limits.and_then(|w| w.mutual_per_run))),
+                limit(wakes.mutual_per_run),
             ),
             field(
                 "spec.wakeLimits.perTagPerHour",
@@ -2205,7 +2205,7 @@ impl<'a> Catalog<'a> {
             budget_limit_minor: spec.budget_limit_minor,
             budget_currency: spec.budget_currency,
             runtime_actions: actions,
-            notification_task_id: None,
+            notification_run_id: None,
             instructions: spec.instructions.clone().unwrap_or_default(),
             workspace: spec.workspace.map(|workspace| WorkspaceSpec {
                 workspace_id: workspace.id,

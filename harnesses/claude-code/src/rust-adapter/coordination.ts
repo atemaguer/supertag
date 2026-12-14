@@ -2,7 +2,7 @@ import { createSdkMcpServer } from "@anthropic-ai/claude-agent-sdk";
 import {
   COORDINATION_SERVER,
   type CoordinationScope,
-  type HarnessRun,
+  type HarnessAttempt,
   type harnessClient,
   registerCoordinationTools,
   validCoordinationArguments as validArguments,
@@ -24,8 +24,8 @@ export function validCoordinationArguments(name: string, input: unknown): boolea
 
 export function coordinationTools(
   bridge: ReturnType<typeof harnessClient>,
-  run: Pick<HarnessRun, "task" | "mayAskProjectQuestion" | "coordination"> &
-    Partial<Pick<HarnessRun, "mayCaptureArtifacts">>,
+  harnessAttempt: Pick<HarnessAttempt, "run" | "mayAskProjectQuestion" | "coordination"> &
+    Partial<Pick<HarnessAttempt, "mayCaptureArtifacts">>,
   scope: CoordinationScope,
   /** The adapter passes on mascc's conflict warnings, so the turn has `message_session`. */
   conflictWarnings = false,
@@ -33,13 +33,13 @@ export function coordinationTools(
   const server = createSdkMcpServer({
     name: COORDINATION_SERVER,
     version: "1",
-    timeout: run.mayCaptureArtifacts ? 70_000 : 16_000,
+    timeout: harnessAttempt.mayCaptureArtifacts ? 70_000 : 16_000,
     tools: [],
   });
   const { tools, waitingApprovalIds, projectReport, quietNote } = registerCoordinationTools(
     server.instance,
     bridge,
-    run,
+    harnessAttempt,
     scope,
     {
       questionOperationPrefix: "claude",

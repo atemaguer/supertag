@@ -11,7 +11,7 @@ from .models import (
     EVENT_STREAM_CAPABILITY,
     CancellationToken,
     ResolutionContext,
-    TaskProgress,
+    RunProgress,
     Worker,
     WorkerDescriptor,
 )
@@ -89,13 +89,13 @@ def validate_descriptor(descriptor: WorkerDescriptor) -> ConformanceReport:
 def validate_events(events: list[dict[str, Any]], attempt: dict[str, Any]) -> ConformanceReport:
     findings: list[Finding] = []
     if not events:
-        return ConformanceReport("Task Attempt", (Finding("events.empty", "No events emitted"),))
+        return ConformanceReport("Attempt", (Finding("events.empty", "No events emitted"),))
     terminal_indexes: list[int] = []
     for index, event in enumerate(events):
-        if event.get("taskId") != attempt.get("taskId") or event.get("attemptId") != attempt.get(
+        if event.get("runId") != attempt.get("runId") or event.get("attemptId") != attempt.get(
             "attemptId"
         ):
-            findings.append(Finding("events.identity", f"Event {index} changed Task identity"))
+            findings.append(Finding("events.identity", f"Event {index} changed Run identity"))
         try:
             datetime.fromisoformat(str(event.get("at", "")).replace("Z", "+00:00"))
         except ValueError:
@@ -116,7 +116,7 @@ def validate_events(events: list[dict[str, Any]], attempt: dict[str, Any]) -> Co
             try:
                 if not isinstance(progress, Mapping):
                     raise ValueError("progress.updated requires a progress object")
-                TaskProgress.from_wire(progress)
+                RunProgress.from_wire(progress)
             except ValueError as error:
                 findings.append(Finding("events.progress.invalid", str(error)))
     types = [event.get("type") for event in events]
@@ -124,7 +124,7 @@ def validate_events(events: list[dict[str, Any]], attempt: dict[str, Any]) -> Co
         findings.append(Finding("events.started", "execution.started must occur first and once"))
     if len(terminal_indexes) != 1 or terminal_indexes[0] != len(events) - 1:
         findings.append(Finding("events.terminal", "Exactly one terminal event must occur last"))
-    return ConformanceReport(f"Task Attempt {attempt.get('attemptId')}", tuple(findings))
+    return ConformanceReport(f"Attempt {attempt.get('attemptId')}", tuple(findings))
 
 
 async def run_worker_conformance(worker: Worker, attempt: dict[str, Any]) -> ConformanceReport:
@@ -460,8 +460,8 @@ async def _provision_environment(provider: Any, spec: Any) -> Any:
     ]
     if len(positional) <= 1:
         return await provider.provision(spec)
-    task = _attribute(spec, "task")
+    run = _attribute(spec, "run")
     profile = _attribute(spec, "profile")
     plan = _attribute(spec, "plan")
     cancellation = _attribute(spec, "cancellation", default=CancellationToken())
-    return await provider.provision(task, profile, plan, cancellation)
+    return await provider.provision(run, profile, plan, cancellation)

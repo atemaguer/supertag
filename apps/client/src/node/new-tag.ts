@@ -23,7 +23,7 @@ const COMMANDS = "commands:execute";
 /**
  * Web access, which a new Tag gets unless the form switched it off: reading web pages, and
  * network access for its commands. Current Codex models run commands only in code mode, which
- * needs it. Cursor has no web fetch tool and runs no Task that may use one.
+ * needs it. Cursor has no web fetch tool and runs no Run that may use one.
  */
 const WEB = "web:fetch";
 
@@ -31,7 +31,7 @@ const WEB = "web:fetch";
  * Whether a host whose harness reports `profile` runs that harness's commands. Codex sandboxes
  * its own; Claude Code runs them in its own sandbox on a host with `command_sandbox`; Claude Code,
  * Cursor, and OpenCode otherwise need the host's opt-in to run them unsandboxed, a
- * local-vm container, or a remote sandbox. As the Control Plane places Tasks.
+ * local-vm container, or a remote sandbox. As the Control Plane places Runs.
  */
 function runsCommands(kind: HarnessKind, profile: HarnessExecutionProfile | undefined): boolean {
   if (
@@ -50,7 +50,7 @@ function runsCommands(kind: HarnessKind, profile: HarnessExecutionProfile | unde
 }
 
 /**
- * Whether a host lane runs a Task with an unscoped `web:fetch`. A remote sandbox or local-vm
+ * Whether a host lane runs a Run with an unscoped `web:fetch`. A remote sandbox or local-vm
  * container has no network, and the web tools would run on the host, so it does not.
  */
 const runsWeb = (profile: HarnessExecutionProfile | undefined) => !profile?.remoteFileWorkspace;

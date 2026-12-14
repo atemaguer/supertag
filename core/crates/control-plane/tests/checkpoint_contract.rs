@@ -55,13 +55,13 @@ async fn held(store: &Store, host: &HostAuthority) -> Vec<String> {
 
 async fn claim(store: &Store, host: &HostAuthority, expected: &str) -> InspectAttemptRequest {
     let assigned = store
-        .claim_task(host, &Uuid::new_v4().to_string())
+        .claim_run(host, &Uuid::new_v4().to_string())
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(assigned.task.as_ref().unwrap().task_id, expected);
+    assert_eq!(assigned.run.as_ref().unwrap().run_id, expected);
     let attempt = InspectAttemptRequest {
-        task_id: expected.into(),
+        run_id: expected.into(),
         attempt_id: assigned.attempt_id,
         lease_token: assigned.lease_token,
     };
@@ -73,10 +73,10 @@ async fn claim(store: &Store, host: &HostAuthority, expected: &str) -> InspectAt
         "reservation alone cannot read a Session checkpoint"
     );
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -92,10 +92,10 @@ async fn turn(
     tag: &str,
     session: &str,
 ) -> InspectAttemptRequest {
-    let task = store
-        .submit_task(
+    let run = store
+        .submit_run(
             OPERATOR,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 output_policy: None,
                 execution_limits: None,
                 tag_id: tag.into(),
@@ -107,7 +107,7 @@ async fn turn(
         )
         .await
         .unwrap();
-    claim(store, host, &task.task_id).await
+    claim(store, host, &run.run_id).await
 }
 
 fn reference(label: &str) -> CheckpointReference {
@@ -132,13 +132,13 @@ fn commit(
 fn finish(
     attempt: &InspectAttemptRequest,
     checkpoint: Option<&CheckpointReference>,
-) -> FinishTaskRequest {
-    FinishTaskRequest {
+) -> FinishRunRequest {
+    FinishRunRequest {
         failure_detail: vec![],
         waiting_approval_ids: vec![],
         artifacts: vec![],
         workspace_delivery: None,
-        task_id: attempt.task_id.clone(),
+        run_id: attempt.run_id.clone(),
         attempt_id: attempt.attempt_id.clone(),
         lease_token: attempt.lease_token.clone(),
         result: "Native result".into(),
@@ -202,15 +202,15 @@ async fn checkpoint_contract(url: &str) {
     assert!(
         matches!(
             store
-                .finish_task(&host, &finish(&first, Some(&accepted)))
+                .finish_run(&host, &finish(&first, Some(&accepted)))
                 .await,
             Err(StoreError::FailedPrecondition(_))
         ),
         "reserved content is not durable content"
     );
     assert_eq!(
-        store.get_task(&first.task_id).await.unwrap().state(),
-        TaskState::Running
+        store.get_run(&first.run_id).await.unwrap().state(),
+        RunState::Running
     );
     assert!(matches!(
         store
@@ -226,20 +226,20 @@ async fn checkpoint_contract(url: &str) {
     );
     assert!(matches!(
         store
-            .finish_task(&host, &finish(&first, Some(&discarded)))
+            .finish_run(&host, &finish(&first, Some(&discarded)))
             .await,
         Err(StoreError::FailedPrecondition(_))
     ));
     let completion = finish(&first, Some(&accepted));
-    let completed = store.finish_task(&host, &completion).await.unwrap();
-    assert_eq!(completed.state(), TaskState::Succeeded);
+    let completed = store.finish_run(&host, &completion).await.unwrap();
+    assert_eq!(completed.state(), RunState::Succeeded);
     assert_eq!(
-        store.finish_task(&host, &completion).await.unwrap(),
+        store.finish_run(&host, &completion).await.unwrap(),
         completed
     );
     store.commit_checkpoint(&host, &request).await.unwrap(); // Durable operation replay after terminal outcome.
     assert!(matches!(
-        store.finish_task(&host, &finish(&first, None)).await,
+        store.finish_run(&host, &finish(&first, None)).await,
         Err(StoreError::Conflict(_))
     ));
     assert!(matches!(
@@ -253,26 +253,26 @@ async fn checkpoint_contract(url: &str) {
     let mut failure = finish(&failed, Some(&discarded));
     failure.succeeded = false;
     assert!(matches!(
-        store.finish_task(&host, &failure).await,
+        store.finish_run(&host, &failure).await,
         Err(StoreError::InvalidArgument(_))
     ));
     failure.checkpoint_sha256 = None;
     assert_eq!(
-        store.finish_task(&host, &failure).await.unwrap().state(),
-        TaskState::Failed
+        store.finish_run(&host, &failure).await.unwrap().state(),
+        RunState::Failed
     );
 
     let cancelled = turn(&store, &host, "owner", "shared-session").await;
     assert_eq!(got(&store, &host, &cancelled).await, Some(accepted.clone()));
     stage(&store, &host, &cancelled, &discarded).await;
-    store.cancel_task(&cancelled.task_id).await.unwrap();
+    store.cancel_run(&cancelled.run_id).await.unwrap();
     assert_eq!(
         store
-            .finish_task(&host, &finish(&cancelled, Some(&discarded)))
+            .finish_run(&host, &finish(&cancelled, Some(&discarded)))
             .await
             .unwrap()
             .state(),
-        TaskState::Cancelled
+        RunState::Cancelled
     );
 
     // A matching Session string under another Tag cannot expose the first Tag's
@@ -282,7 +282,7 @@ async fn checkpoint_contract(url: &str) {
         assert!(got(&store, &host, &isolated).await.is_none());
         stage(&store, &host, &isolated, &discarded).await;
         store
-            .finish_task(&host, &finish(&isolated, Some(&discarded)))
+            .finish_run(&host, &finish(&isolated, Some(&discarded)))
             .await
             .unwrap();
     }
@@ -297,17 +297,17 @@ async fn checkpoint_contract(url: &str) {
     ));
     assert_eq!(
         store
-            .finish_task(&host, &finish(&expired, Some(&discarded)))
+            .finish_run(&host, &finish(&expired, Some(&discarded)))
             .await
             .unwrap()
             .state(),
-        TaskState::Uncertain
+        RunState::Uncertain
     );
     store
         .resolve_attempt(
             OPERATOR,
             &ResolveAttemptRequest {
-                task_id: expired.task_id.clone(),
+                run_id: expired.run_id.clone(),
                 attempt_id: expired.attempt_id.clone(),
                 operation_id: "audited-retry".into(),
                 decision: AttemptDecision::Retry.into(),
@@ -317,7 +317,7 @@ async fn checkpoint_contract(url: &str) {
         )
         .await
         .unwrap();
-    let retried = claim(&store, &host, &expired.task_id).await;
+    let retried = claim(&store, &host, &expired.run_id).await;
     assert_ne!(retried.attempt_id, expired.attempt_id);
     assert_eq!(got(&store, &host, &retried).await, Some(accepted.clone()));
     assert!(matches!(
@@ -328,20 +328,20 @@ async fn checkpoint_contract(url: &str) {
     ));
     assert!(matches!(
         store
-            .finish_task(&host, &finish(&expired, Some(&discarded)))
+            .finish_run(&host, &finish(&expired, Some(&discarded)))
             .await,
         Err(StoreError::PermissionDenied)
     ));
     // Explicit successful completion without state clears it, preventing a future
     // turn from silently resuming history older than this successful turn.
     store
-        .finish_task(&host, &finish(&retried, None))
+        .finish_run(&host, &finish(&retried, None))
         .await
         .unwrap();
     let fresh = turn(&store, &host, "owner", "shared-session").await;
     assert!(got(&store, &host, &fresh).await.is_none());
     store
-        .finish_task(&host, &finish(&fresh, None))
+        .finish_run(&host, &finish(&fresh, None))
         .await
         .unwrap();
     native_usage_contract(&store, &host, &intruder).await;
@@ -373,7 +373,7 @@ async fn promoted(
     let attempt = turn(store, host, "owner", session).await;
     stage(store, host, &attempt, reference).await;
     store
-        .finish_task(host, &finish(&attempt, Some(reference)))
+        .finish_run(host, &finish(&attempt, Some(reference)))
         .await
         .unwrap();
     attempt
@@ -395,7 +395,7 @@ async fn hygiene_contract(url: &str) {
         .unwrap();
     let rows = |session: &str| {
         format!(
-            "SELECT COUNT(*) FROM supertag_v2_checkpoints c JOIN supertag_v2_tasks t ON t.task_id=c.task_id WHERE t.session_id='{session}'"
+            "SELECT COUNT(*) FROM supertag_v2_checkpoints c JOIN supertag_v2_runs t ON t.run_id=c.run_id WHERE t.session_id='{session}'"
         )
     };
 
@@ -430,7 +430,7 @@ async fn hygiene_contract(url: &str) {
     stage(&store, &host, &failed, &abandoned).await;
     let mut failure = finish(&failed, None);
     failure.succeeded = false;
-    store.finish_task(&host, &failure).await.unwrap();
+    store.finish_run(&host, &failure).await.unwrap();
     store.sweep_checkpoints().await.unwrap();
     assert_eq!(count(url, &rows("failed")).await, 0);
     let still = held(&store, &host).await;
@@ -440,7 +440,7 @@ async fn hygiene_contract(url: &str) {
         "a running Attempt's reservation is held"
     );
     store
-        .finish_task(&host, &finish(&running, Some(&staged)))
+        .finish_run(&host, &finish(&running, Some(&staged)))
         .await
         .unwrap();
     assert_eq!(count(url, &rows("running")).await, 1);
@@ -452,10 +452,7 @@ async fn hygiene_contract(url: &str) {
     let next = turn(&store, &host, "owner", "big").await;
     assert!(got(&store, &host, &next).await.is_none());
     assert_eq!(count(url, &rows("big")).await, 0);
-    store
-        .finish_task(&host, &finish(&next, None))
-        .await
-        .unwrap();
+    store.finish_run(&host, &finish(&next, None)).await.unwrap();
 
     // An idle Session's checkpoint is not offered after 14 days, and the sweep drops it.
     let idle = reference("idle transcript");
@@ -468,18 +465,15 @@ async fn hygiene_contract(url: &str) {
         Some(idle.clone()),
         "a fresh checkpoint resumes"
     );
-    store.cancel_task(&resumed.task_id).await.unwrap();
+    store.cancel_run(&resumed.run_id).await.unwrap();
     store
-        .finish_task(&host, &finish(&resumed, None))
+        .finish_run(&host, &finish(&resumed, None))
         .await
         .unwrap();
     clock.store(BASE + 15 * DAY, Ordering::SeqCst);
     let late = turn(&store, &host, "owner", "idle").await;
     assert!(got(&store, &host, &late).await.is_none());
-    store
-        .finish_task(&host, &finish(&late, None))
-        .await
-        .unwrap();
+    store.finish_run(&host, &finish(&late, None)).await.unwrap();
     store.sweep_checkpoints().await.unwrap();
     assert_eq!(count(url, &rows("swept")).await, 0);
     let still = held(&store, &host).await;
@@ -500,12 +494,12 @@ async fn hygiene_contract(url: &str) {
         )
         .await
         .unwrap();
-    let attempt = claim(&store, &host, &project.starting_task_id).await;
+    let attempt = claim(&store, &host, &project.starting_run_id).await;
     let ended = reference("project transcript");
     stage(&store, &host, &attempt, &ended).await;
     let mut completion = finish(&attempt, Some(&ended));
     completion.project_signal = ProjectSignal::Completed.into();
-    store.finish_task(&host, &completion).await.unwrap();
+    store.finish_run(&host, &completion).await.unwrap();
     store.sweep_checkpoints().await.unwrap();
     assert!(
         held(&store, &host).await.contains(&ended.sha256),
@@ -561,7 +555,7 @@ async fn native_usage_contract(store: &Store, host: &HostAuthority, intruder: &H
         )
         .await
         .unwrap();
-    let attempt = claim(store, host, &project.starting_task_id).await;
+    let attempt = claim(store, host, &project.starting_run_id).await;
     let first = native(1, 10);
     store
         .report_attempt_usage(
@@ -671,7 +665,7 @@ async fn native_usage_contract(store: &Store, host: &HostAuthority, intruder: &H
         Some(50)
     );
     let list = ListNativeUsageRequest {
-        task_id: attempt.task_id.clone(),
+        run_id: attempt.run_id.clone(),
         attempt_id: attempt.attempt_id.clone(),
         after_sequence: 0,
         limit: 1,
@@ -695,7 +689,7 @@ async fn native_usage_contract(store: &Store, host: &HostAuthority, intruder: &H
     assert!(
         store
             .list_native_usage(&ListNativeUsageRequest {
-                task_id: "different-task".into(),
+                run_id: "different-run".into(),
                 ..list.clone()
             })
             .await
@@ -705,7 +699,7 @@ async fn native_usage_contract(store: &Store, host: &HostAuthority, intruder: &H
     );
     let mut completion = finish(&attempt, None);
     completion.project_signal = ProjectSignal::Completed.into();
-    store.finish_task(host, &completion).await.unwrap();
+    store.finish_run(host, &completion).await.unwrap();
     store
         .report_attempt_usage(
             &supertag_control_plane::AttemptAccess::new(host, &attempt),
@@ -730,7 +724,7 @@ async fn native_usage_contract(store: &Store, host: &HostAuthority, intruder: &H
         Err(StoreError::FailedPrecondition(_))
     ));
     // Usage survives terminal settlement and can also be recorded for an ordinary
-    // Task without inventing a Project or a cost report.
+    // Run without inventing a Project or a cost report.
     let ordinary = turn(store, host, "owner", "ordinary-usage").await;
     store
         .report_attempt_usage(
@@ -740,7 +734,7 @@ async fn native_usage_contract(store: &Store, host: &HostAuthority, intruder: &H
         .await
         .unwrap();
     store
-        .finish_task(host, &finish(&ordinary, None))
+        .finish_run(host, &finish(&ordinary, None))
         .await
         .unwrap();
     assert_eq!(

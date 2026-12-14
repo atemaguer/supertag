@@ -1,8 +1,8 @@
 import type {
   AttemptDecisionName,
   Gateway,
+  RunEvent,
   Message as TagMessage,
-  TaskEvent,
 } from "@supertag/client/model";
 import { dividerLabel, fromOperator, RUNNING, turnNotice, turnView } from "@supertag/client/model";
 import { useTurnEvents } from "@supertag/client/react";
@@ -44,11 +44,11 @@ export function LiveConversationEntry(
   const joined = fromOperator(message) && message.liveInput?.state === "accepted";
   // A message that joined a turn shows nothing of its own; the last of them shows that turn's reply.
   const turn = answers ?? (joined ? undefined : message);
-  const events = useTurnEvents(props.readEvents, turn ? { ...turn, taskId: turn.task.taskId } : {});
+  const events = useTurnEvents(props.readEvents, turn ? { ...turn, runId: turn.run.runId } : {});
   // A queued turn waits for a Worker Host; a running one may wait for the host holding its
   // Session's last delivery. The follow clears a reason once it no longer holds.
   const waiting =
-    turn && (turn.task.state === "queued" || turn.task.waitingForHolder) ? wait : undefined;
+    turn && (turn.run.state === "queued" || turn.run.waitingForHolder) ? wait : undefined;
   return (
     <ConversationEntry
       {...entry}
@@ -67,7 +67,7 @@ export function ConversationEntry({
   events = [],
   wait,
   writing,
-  activeTask,
+  activeRun,
   delivery,
   divider,
   onActivity,
@@ -82,7 +82,7 @@ export function ConversationEntry({
   /** Shows only the person's message: its reply shows after a later message that joined it. */
   replyLater?: boolean;
   /** The turn's recorded events, for the messages the Tag wrote and what it is doing. */
-  events?: readonly TaskEvent[];
+  events?: readonly RunEvent[];
   /** Why the queued turn has not started, such as a Worker Host slot an uncertain Attempt keeps. */
   wait?: string;
   /** The text of the message the Tag is writing now, shown as it is written. */
@@ -91,39 +91,39 @@ export function ConversationEntry({
   delivery?: string;
   /** When a time divider precedes this exchange: its time in milliseconds since the epoch. */
   divider?: number;
-  activeTask?: string;
-  onActivity(taskId: string, trigger: HTMLButtonElement): void;
+  activeRun?: string;
+  onActivity(runId: string, trigger: HTMLButtonElement): void;
   /** Decides about the turn when it is uncertain: run it again, or record it as failed. */
   resolveAttempt?: Gateway["resolveAttempt"];
 }) {
-  const prompt = message.task.prompt;
+  const prompt = message.run.prompt;
   const own = fromOperator(message);
   // The reply shown here: the joined turn's, after its last joined message.
   const shown = answers ?? message;
-  const { task, workSessionReportId, scheduleId } = shown;
+  const { run, workSessionReportId, scheduleId } = shown;
   const report = workSessionReportId !== undefined;
   const scheduled = scheduleId !== undefined;
   const input = !answers && fromOperator(message) ? message.liveInput : undefined;
-  const notice = turnNotice(task.state, input?.state);
+  const notice = turnNotice(run.state, input?.state);
   const joined = input?.state === "accepted";
-  const activityTask = joined ? input.taskId : task.taskId;
-  const turn = turnView(joined ? [] : events, task.result);
-  const working = RUNNING.has(task.state);
+  const activityRun = joined ? input.runId : run.runId;
+  const turn = turnView(joined ? [] : events, run.result);
+  const working = RUNNING.has(run.state);
   // The message the Tag is writing streams into its own bubble until it is recorded.
-  const written = !joined && !task.result && writing?.trim() ? writing : undefined;
+  const written = !joined && !run.result && writing?.trim() ? writing : undefined;
   const bubbles = [
     ...turn.messages.map((text) => ({ text, className: "tag-message" })),
     ...(written ? [{ text: written, className: "tag-message writing" }] : []),
-    ...(task.result && !joined ? [{ text: task.result, className: "result-text" }] : []),
+    ...(run.result && !joined ? [{ text: run.result, className: "result-text" }] : []),
   ];
   // While the turn runs the Tag is typing, after whatever it has written so far, until its result.
-  const typing = working && !joined && !task.result;
-  const openActivity = (trigger: HTMLButtonElement) => onActivity(activityTask, trigger);
+  const typing = working && !joined && !run.result;
+  const openActivity = (trigger: HTMLButtonElement) => onActivity(activityRun, trigger);
   // A turn that took a while says so under its reply, as a way to its activity.
   const worked = joined ? undefined : workedForMs(shown);
   const activity = {
-    expanded: activeTask === activityTask,
-    controls: activeTask ? "activity" : undefined,
+    expanded: activeRun === activityRun,
+    controls: activeRun ? "activity" : undefined,
     open: openActivity,
   };
   return (
@@ -147,7 +147,7 @@ export function ConversationEntry({
         )}
         {!replyLater && (
           <Message from="assistant" className="tag-turn">
-            <span className="visually-hidden">{task.tagId}</span>
+            <span className="visually-hidden">{run.tagId}</span>
             {bubbles.map((bubble, index) => (
               <Bubble
                 // Messages are append-only, so their position is their identity.
@@ -176,9 +176,9 @@ export function ConversationEntry({
                 <button
                   type="button"
                   className="typing-button"
-                  aria-label={`${task.tagId} is working${turn.status ? `: ${turn.status}` : ""} · View Task activity`}
-                  aria-expanded={activeTask === activityTask}
-                  aria-controls={activeTask ? "activity" : undefined}
+                  aria-label={`${run.tagId} is working${turn.status ? `: ${turn.status}` : ""} · View Run activity`}
+                  aria-expanded={activeRun === activityRun}
+                  aria-controls={activeRun ? "activity" : undefined}
                   onClick={(event) => openActivity(event.currentTarget)}
                 >
                   <span className="bubble typing-bubble tail" aria-hidden>
@@ -189,7 +189,7 @@ export function ConversationEntry({
                     </span>
                   </span>
                 </button>
-                {wait && <p className="task-wait">{wait}</p>}
+                {wait && <p className="run-wait">{wait}</p>}
               </div>
             )}
             {report && (
@@ -212,10 +212,10 @@ export function ConversationEntry({
               <div className="turn-meta">
                 <Button
                   variant="ghost"
-                  className="task-status"
-                  data-state={task.state}
+                  className="run-status"
+                  data-state={run.state}
                   data-tone={notice?.tone ?? "muted"}
-                  aria-label={`${notice?.text ?? "Completed"} · View Task activity`}
+                  aria-label={`${notice?.text ?? "Completed"} · View Run activity`}
                   aria-expanded={activity.expanded}
                   aria-controls={activity.controls}
                   onClick={(event) => openActivity(event.currentTarget)}
@@ -225,12 +225,8 @@ export function ConversationEntry({
                 </Button>
               </div>
             )}
-            {task.state === "uncertain" && task.attemptId && resolveAttempt && (
-              <UncertainTurn
-                taskId={task.taskId}
-                attemptId={task.attemptId}
-                resolve={resolveAttempt}
-              />
+            {run.state === "uncertain" && run.attemptId && resolveAttempt && (
+              <UncertainTurn runId={run.runId} attemptId={run.attemptId} resolve={resolveAttempt} />
             )}
           </Message>
         )}
@@ -245,11 +241,11 @@ export function ConversationEntry({
  * Worker Host confirmed the turn stopped, and says so otherwise.
  */
 export function UncertainTurn({
-  taskId,
+  runId,
   attemptId,
   resolve,
 }: {
-  taskId: string;
+  runId: string;
   attemptId: string;
   resolve: NonNullable<Gateway["resolveAttempt"]>;
 }) {
@@ -259,7 +255,7 @@ export function UncertainTurn({
     if (busy) return;
     setBusy(decision);
     setProblem("");
-    resolve(taskId, attemptId, decision).then(
+    resolve(runId, attemptId, decision).then(
       () => setBusy(undefined),
       (error: unknown) => {
         setBusy(undefined);
@@ -314,7 +310,7 @@ export function Bubble({
   className: string;
   /** The last bubble of a group, which gets the tail corner. */
   tail?: boolean;
-  /** Opens the turn's Task activity from the bubble's actions. */
+  /** Opens the turn's Run activity from the bubble's actions. */
   activity?: { expanded: boolean; controls?: string; open(trigger: HTMLButtonElement): void };
 }) {
   return (
@@ -339,8 +335,8 @@ export function Bubble({
             variant="ghost"
             size="icon"
             className="icon-button"
-            aria-label="View Task activity"
-            title="View Task activity"
+            aria-label="View Run activity"
+            title="View Run activity"
             aria-expanded={activity.expanded}
             aria-controls={activity.controls}
             onClick={(event) => activity.open(event.currentTarget)}

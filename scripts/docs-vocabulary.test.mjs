@@ -10,15 +10,18 @@ test("user documentation follows the controlled vocabulary", () => {
 });
 test("rejects bare terms in prose, headings, and link labels", () => {
   assert.equal(
-    checkVocabulary("example.md", "# Attempts\nA **Surface** and [Attempt](task.md).\n").length,
-    3,
+    checkVocabulary(
+      "example.md",
+      "# Task Attempts\nA **Surface**, a Task, and [Run Attempt](run.md).\n",
+    ).length,
+    4,
   );
 });
 test("preserves resource names, wrapped terms, and code identifiers", () => {
   assert.deepEqual(
     checkVocabulary(
       "example.md",
-      "Task\nAttempt; **Task Attempt**; Surface\nAccounts. `Surface`\n```ts\ntype Attempt = Surface;\n```\n[Task Attempt](#Attempt)",
+      "Run and Attempt; **Attempt**; Surface\nAccounts. `Surface` `Task`\n```ts\ntype Task = Surface;\n```\n[Attempt](#Task)",
     ),
     [],
   );

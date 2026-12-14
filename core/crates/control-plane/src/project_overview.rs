@@ -113,15 +113,15 @@ fn deadline(model: &limits::ProjectLimits, now_ms: i64) -> Option<ProjectDeadlin
     })
 }
 
-fn task_state(row: &sqlx::any::AnyRow) -> Result<TaskState> {
-    Ok(TaskState::try_from(row.try_get::<i64, _>("state")? as i32).unwrap_or_default())
+fn run_state(row: &sqlx::any::AnyRow) -> Result<RunState> {
+    Ok(RunState::try_from(row.try_get::<i64, _>("state")? as i32).unwrap_or_default())
 }
 
-fn turn(row: &sqlx::any::AnyRow, starting_task_id: &str, now_ms: i64) -> Result<ProjectTurn> {
-    let task_id: String = row.try_get("task_id")?;
+fn turn(row: &sqlx::any::AnyRow, starting_run_id: &str, now_ms: i64) -> Result<ProjectTurn> {
+    let run_id: String = row.try_get("run_id")?;
     let link: Option<String> = row.try_get("link_kind")?;
     let report: Option<i64> = row.try_get("session_kind")?;
-    let kind = if task_id == starting_task_id {
+    let kind = if run_id == starting_run_id {
         "start"
     } else if report == Some(crate::work_sessions::REPORT) {
         "report"
@@ -134,7 +134,7 @@ fn turn(row: &sqlx::any::AnyRow, starting_task_id: &str, now_ms: i64) -> Result<
             _ => "message",
         }
     };
-    let state = task_state(row)?;
+    let state = run_state(row)?;
     Ok(ProjectTurn {
         failure: failure(row, state, now_ms)?,
         state: state as i32,
@@ -148,18 +148,18 @@ fn turn(row: &sqlx::any::AnyRow, starting_task_id: &str, now_ms: i64) -> Result<
             RESULT_CHARS,
         ),
         completed_at_ms: row.try_get("completed_at_ms")?,
-        task_id,
+        run_id,
     })
 }
 
-const TURN_COLUMNS: &str = "t.task_id, t.tag_id, t.session_id, t.state, t.prompt, t.result, t.completed_at_ms, t.attempt_id, t.harness_kind, t.cleanup_pending, t.cleanup_observed, t.lease_expires_at_ms, ot.kind AS link_kind, wt.kind AS session_kind";
+const TURN_COLUMNS: &str = "t.run_id, t.tag_id, t.session_id, t.state, t.prompt, t.result, t.completed_at_ms, t.attempt_id, t.harness_kind, t.cleanup_pending, t.cleanup_observed, t.lease_expires_at_ms, ot.kind AS link_kind, wt.kind AS session_kind";
 
 /// A Session as its latest turn and its latest delivery show it.
 struct SessionState {
     status: ProjectSessionStatus,
     question: String,
-    latest_task_id: String,
-    task_count: u32,
+    latest_run_id: String,
+    run_count: u32,
     started_at_ms: Option<i64>,
     latest_completed_at_ms: Option<i64>,
     delivery: Option<ProjectSessionDelivery>,
@@ -206,15 +206,15 @@ fn stage(
 }
 
 /// Why a failed, uncertain, or uncleanly cancelled turn did not succeed, with the commands
-/// that act on it. The recovery command matches `supertag ps`: a cancelled Task can only be
+/// that act on it. The recovery command matches `supertag ps`: a cancelled Run can only be
 /// marked failed, and the host's own report that execution stopped stands in for the
 /// operator's confirmation. `None` for a cancelled turn whose cleanup finished.
 fn failure(
     row: &sqlx::any::AnyRow,
-    state: TaskState,
+    state: RunState,
     now_ms: i64,
 ) -> Result<Option<ProjectSessionFailure>> {
-    let task_id: String = row.try_get("task_id")?;
+    let run_id: String = row.try_get("run_id")?;
     let attempt_id: Option<String> = row.try_get("attempt_id")?;
     let cleanup_pending = row.try_get::<i64, _>("cleanup_pending")? == 1;
     let observed = row.try_get::<i64, _>("cleanup_observed")? == 1;
@@ -225,23 +225,23 @@ fn failure(
         .try_get::<Option<String>, _>("result")?
         .unwrap_or_default();
     let (decision, message) = match state {
-        TaskState::Failed => (None, result),
-        TaskState::Uncertain => (Some("retry"), result),
-        TaskState::Cancelled if cleanup_pending && lapsed => (
+        RunState::Failed => (None, result),
+        RunState::Uncertain => (Some("retry"), result),
+        RunState::Cancelled if cleanup_pending && lapsed => (
             Some("failed"),
             "Cancelled, but the host did not confirm its execution stopped before its lease lapsed.".into(),
         ),
-        TaskState::Cancelled if cleanup_pending => (
+        RunState::Cancelled if cleanup_pending => (
             None,
             "Cancelled; the host has not yet confirmed its execution stopped.".into(),
         ),
         _ => return Ok(None),
     };
-    let mut next_actions = vec![format!("supertag task events {task_id}")];
+    let mut next_actions = vec![format!("supertag run events {run_id}")];
     if let (Some(decision), Some(attempt)) = (decision, &attempt_id) {
         let confirm = if observed { "" } else { " --confirmed-stopped" };
         next_actions.push(format!(
-            "supertag task resolve-attempt {task_id} {attempt} --decision {decision} --evidence TEXT{confirm}"
+            "supertag run resolve-attempt {run_id} {attempt} --decision {decision} --evidence TEXT{confirm}"
         ));
     }
     Ok(Some(ProjectSessionFailure {
@@ -249,7 +249,7 @@ fn failure(
         harness_kind: row.try_get::<i64, _>("harness_kind")? as i32,
         message: excerpt(&message, RESULT_CHARS),
         next_actions,
-        task_id,
+        run_id,
     }))
 }
 
@@ -262,7 +262,7 @@ async fn session_status(
     now_ms: i64,
 ) -> Result<SessionState> {
     let counted = sqlx::query(
-        "SELECT COUNT(*) AS n, MIN(accepted_at_ms) AS started FROM supertag_v2_tasks WHERE tag_id=$1 AND session_id=$2",
+        "SELECT COUNT(*) AS n, MIN(accepted_at_ms) AS started FROM supertag_v2_runs WHERE tag_id=$1 AND session_id=$2",
     )
     .bind(tag_id)
     .bind(session_id)
@@ -270,13 +270,13 @@ async fn session_status(
     .await?;
     let count: i64 = counted.try_get("n")?;
     let started_at_ms: Option<i64> = counted.try_get("started")?;
-    let Some(latest) = sqlx::query("SELECT task_id, attempt_id, state, result, harness_kind, completed_at_ms, cleanup_pending, cleanup_observed, lease_expires_at_ms FROM supertag_v2_tasks WHERE tag_id=$1 AND session_id=$2 ORDER BY accepted_order DESC LIMIT 1")
+    let Some(latest) = sqlx::query("SELECT run_id, attempt_id, state, result, harness_kind, completed_at_ms, cleanup_pending, cleanup_observed, lease_expires_at_ms FROM supertag_v2_runs WHERE tag_id=$1 AND session_id=$2 ORDER BY accepted_order DESC LIMIT 1")
         .bind(tag_id).bind(session_id).fetch_optional(&mut **tx).await? else {
         return Ok(SessionState {
             status: ProjectSessionStatus::NotStarted,
             question: String::new(),
-            latest_task_id: String::new(),
-            task_count: 0,
+            latest_run_id: String::new(),
+            run_count: 0,
             started_at_ms: None,
             latest_completed_at_ms: None,
             delivery: None,
@@ -287,8 +287,8 @@ async fn session_status(
             stage: ProjectSessionStage::Unspecified,
         });
     };
-    let task_id: String = latest.try_get("task_id")?;
-    let state = task_state(&latest)?;
+    let run_id: String = latest.try_get("run_id")?;
+    let state = run_state(&latest)?;
     // A question to a person waits through the Session's later turns, at work or not.
     let asked = crate::inbox::open_question_in(tx, tag_id, session_id).await?;
     let mut question = asked
@@ -298,18 +298,18 @@ async fn session_status(
     // A person must answer or decide before the Session goes on.
     let mut person = asked.is_some();
     let status = match state {
-        TaskState::Queued | TaskState::Claimed | TaskState::Unspecified => {
+        RunState::Queued | RunState::Claimed | RunState::Unspecified => {
             ProjectSessionStatus::Queued
         }
-        TaskState::Running => ProjectSessionStatus::Running,
-        TaskState::Failed => ProjectSessionStatus::Failed,
-        TaskState::Cancelled => ProjectSessionStatus::Cancelled,
-        TaskState::Uncertain => ProjectSessionStatus::Uncertain,
-        TaskState::Succeeded if person => ProjectSessionStatus::Waiting,
-        TaskState::Succeeded => {
+        RunState::Running => ProjectSessionStatus::Running,
+        RunState::Failed => ProjectSessionStatus::Failed,
+        RunState::Cancelled => ProjectSessionStatus::Cancelled,
+        RunState::Uncertain => ProjectSessionStatus::Uncertain,
+        RunState::Succeeded if person => ProjectSessionStatus::Waiting,
+        RunState::Succeeded => {
             // A Work Session's question to the Session that started it.
-            let asked: Option<String> = sqlx::query_scalar("SELECT q.text FROM supertag_v2_work_session_questions q JOIN supertag_v2_tasks t ON t.task_id=q.task_id AND t.attempt_id=q.attempt_id WHERE q.task_id=$1 AND q.published_at_ms IS NOT NULL AND q.answer_task_id IS NULL")
-                .bind(&task_id).fetch_optional(&mut **tx).await?;
+            let asked: Option<String> = sqlx::query_scalar("SELECT q.text FROM supertag_v2_work_session_questions q JOIN supertag_v2_runs t ON t.run_id=q.run_id AND t.attempt_id=q.attempt_id WHERE q.run_id=$1 AND q.published_at_ms IS NOT NULL AND q.answer_run_id IS NULL")
+                .bind(&run_id).fetch_optional(&mut **tx).await?;
             if let Some(text) = asked {
                 question = excerpt(&text, QUESTION_CHARS);
                 ProjectSessionStatus::Waiting
@@ -322,13 +322,13 @@ async fn session_status(
         }
     };
     let failure = failure(&latest, state, now_ms)?;
-    let delivered = sqlx::query("SELECT task_id, workspace_delivery FROM supertag_v2_tasks WHERE tag_id=$1 AND session_id=$2 AND state=$3 AND workspace_delivery IS NOT NULL ORDER BY accepted_order DESC LIMIT 1")
-        .bind(tag_id).bind(session_id).bind(TaskState::Succeeded as i64)
+    let delivered = sqlx::query("SELECT run_id, workspace_delivery FROM supertag_v2_runs WHERE tag_id=$1 AND session_id=$2 AND state=$3 AND workspace_delivery IS NOT NULL ORDER BY accepted_order DESC LIMIT 1")
+        .bind(tag_id).bind(session_id).bind(RunState::Succeeded as i64)
         .fetch_optional(&mut **tx).await?;
     let delivery = match delivered {
         Some(row) => crate::workspaces::delivery_from_row(&row)?.map(|delivery| {
             Ok::<_, crate::store::StoreError>(ProjectSessionDelivery {
-                task_id: row.try_get("task_id")?,
+                run_id: row.try_get("run_id")?,
                 patch: delivery.patch.is_some(),
                 workspace_id: delivery.workspace_id,
                 base_commit: delivery.base_commit,
@@ -343,8 +343,8 @@ async fn session_status(
     .transpose()?;
     // An approval request its latest turn asked for, at work or ended to wait.
     let approval = match state {
-        TaskState::Running | TaskState::Succeeded => {
-            crate::approvals::pending_for_task_in(tx, &task_id).await?
+        RunState::Running | RunState::Succeeded => {
+            crate::approvals::pending_for_run_in(tx, &run_id).await?
         }
         _ => None,
     };
@@ -396,8 +396,8 @@ async fn session_status(
         landing,
         status,
         question,
-        latest_task_id: task_id,
-        task_count: count as u32,
+        latest_run_id: run_id,
+        run_count: count as u32,
         started_at_ms,
         latest_completed_at_ms: latest.try_get("completed_at_ms")?,
         delivery,
@@ -411,8 +411,8 @@ fn session_view(session_id: String, tag_id: String, state: SessionState) -> Proj
         tag_id,
         status: state.status as i32,
         question: state.question,
-        task_count: state.task_count,
-        latest_task_id: state.latest_task_id,
+        run_count: state.run_count,
+        latest_run_id: state.latest_run_id,
         latest_completed_at_ms: state.latest_completed_at_ms,
         started_at_ms: state.started_at_ms,
         delivery: state.delivery,
@@ -465,7 +465,7 @@ pub(crate) async fn overview_in(
     } else {
         String::new()
     };
-    let owner_latest = owner.latest_task_id.clone();
+    let owner_latest = owner.latest_run_id.clone();
     let mut sessions = vec![session_view(
         project.session_id.clone(),
         project.owner_tag_id.clone(),
@@ -525,7 +525,7 @@ pub(crate) async fn overview_in(
             kind: ProjectAttentionKind::Question as i32,
             message: format!("{} asks: \"{owner_question}\"", project.owner_tag_id),
             next_actions: vec![format!("supertag question answer {owner_latest} TEXT")],
-            task_id: owner_latest.clone(),
+            run_id: owner_latest.clone(),
             tag_id: project.owner_tag_id.clone(),
         });
     }
@@ -552,7 +552,7 @@ pub(crate) async fn overview_in(
                 kind: ProjectAttentionKind::Blocked as i32,
                 message: "The Project is blocked: its owner reported a blocker, or two turns in a row ended with nothing running and nothing asked. A message in its Session starts its next turn.".into(),
                 next_actions: vec![format!(
-                    "supertag task submit --tag {} --session {} TEXT",
+                    "supertag run submit --tag {} --session {} TEXT",
                     project.owner_tag_id, project.session_id
                 )],
                 tag_id: project.owner_tag_id.clone(),
@@ -572,7 +572,7 @@ pub(crate) async fn overview_in(
         attention.push(ProjectAttention {
             kind: ProjectAttentionKind::Paused as i32,
             message: format!(
-                "Paused since {}: no new turn starts, and running Task Attempts finish.",
+                "Paused since {}: no new turn starts, and running Attempts finish.",
                 limits::Timestamp::from_millis(paused_at)
                     .map_or_else(|| paused_at.to_string(), |at| at.to_string())
             ),
@@ -595,29 +595,29 @@ pub(crate) async fn overview_in(
 
     // The owner's conversation: its latest turns, oldest first.
     let mut conversation = vec![];
-    for row in sqlx::query(&format!("SELECT {TURN_COLUMNS} FROM supertag_v2_tasks t LEFT JOIN supertag_v2_project_tasks ot ON ot.task_id=t.task_id LEFT JOIN supertag_v2_work_session_tasks wt ON wt.task_id=t.task_id WHERE t.tag_id=$1 AND t.session_id=$2 ORDER BY t.accepted_order DESC LIMIT $3"))
+    for row in sqlx::query(&format!("SELECT {TURN_COLUMNS} FROM supertag_v2_runs t LEFT JOIN supertag_v2_project_runs ot ON ot.run_id=t.run_id LEFT JOIN supertag_v2_work_session_runs wt ON wt.run_id=t.run_id WHERE t.tag_id=$1 AND t.session_id=$2 ORDER BY t.accepted_order DESC LIMIT $3"))
             .bind(&project.owner_tag_id).bind(&project.session_id).bind(CONVERSATION_TURNS)
             .fetch_all(&mut **tx).await?
         {
-            conversation.push(turn(&row, &project.starting_task_id, now_ms)?);
+            conversation.push(turn(&row, &project.starting_run_id, now_ms)?);
         }
     conversation.reverse();
 
-    // One page of every Task of the Project's Sessions.
-    let total_tasks: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_project_tasks WHERE project_id=$1")
+    // One page of every Run of the Project's Sessions.
+    let total_runs: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_project_runs WHERE project_id=$1")
             .bind(&id)
             .fetch_one(&mut **tx)
             .await?;
-    let mut tasks = vec![];
-    for row in sqlx::query(&format!("SELECT {TURN_COLUMNS} FROM supertag_v2_project_tasks ot JOIN supertag_v2_tasks t ON t.task_id=ot.task_id LEFT JOIN supertag_v2_work_session_tasks wt ON wt.task_id=t.task_id WHERE ot.project_id=$1 ORDER BY t.accepted_order LIMIT $2 OFFSET $3"))
+    let mut runs = vec![];
+    for row in sqlx::query(&format!("SELECT {TURN_COLUMNS} FROM supertag_v2_project_runs ot JOIN supertag_v2_runs t ON t.run_id=ot.run_id LEFT JOIN supertag_v2_work_session_runs wt ON wt.run_id=t.run_id WHERE ot.project_id=$1 ORDER BY t.accepted_order LIMIT $2 OFFSET $3"))
             .bind(&id).bind(i64::from(limit)).bind(i64::from(input.offset))
             .fetch_all(&mut **tx).await?
         {
-            tasks.push(turn(&row, &project.starting_task_id, now_ms)?);
+            runs.push(turn(&row, &project.starting_run_id, now_ms)?);
         }
-    let next = u64::from(input.offset) + tasks.len() as u64;
-    let next_offset = (next < total_tasks as u64 && !tasks.is_empty()).then_some(next as u32);
+    let next = u64::from(input.offset) + runs.len() as u64;
+    let next_offset = (next < total_runs as u64 && !runs.is_empty()).then_some(next as u32);
 
     let times = sqlx::query(
         "SELECT created_at_ms, updated_at_ms FROM supertag_v2_projects WHERE project_id=$1",
@@ -645,8 +645,8 @@ pub(crate) async fn overview_in(
         attention,
         sessions,
         conversation,
-        tasks,
-        total_tasks: total_tasks as u32,
+        runs,
+        total_runs: total_runs as u32,
         next_offset,
         notices,
         pending_approvals: pending_approvals as u32,

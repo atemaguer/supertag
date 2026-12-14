@@ -1,5 +1,5 @@
-//! `supertag task submit|cancel|events|usage|input|resolve-attempt|download`, and the Task read
-//! behind `supertag get task`.
+//! `supertag run submit|cancel|events|usage|input|resolve-attempt|download`, and the Run read
+//! behind `supertag get run`.
 
 use std::path::PathBuf;
 
@@ -10,15 +10,15 @@ use supertag_protocol::negotiation::ProtocolChannel;
 use supertag_protocol::{
     MAX_MESSAGE_BYTES,
     v2::{
-        AttemptDecision, CancelTaskRequest, DiagnoseTaskPlacementRequest, ExecutionLimits,
-        GetTaskRequest, ListEventsRequest, ListNativeUsageRequest, ReportedCostLimit,
-        ResolveAttemptRequest, SubmitTaskRequest, TaskEventKind, TaskState,
+        AttemptDecision, CancelRunRequest, DiagnoseRunPlacementRequest, ExecutionLimits,
+        GetRunRequest, ListEventsRequest, ListNativeUsageRequest, ReportedCostLimit,
+        ResolveAttemptRequest, RunEventKind, RunState, SubmitRunRequest,
         operator_client::OperatorClient, placement_client::PlacementClient,
     },
 };
 use uuid::Uuid;
 
-use crate::{Connection, print_task, request, task_json};
+use crate::{Connection, print_run, request, run_json};
 
 #[derive(Clone, Copy, ValueEnum)]
 pub enum RecoveryDecision {
@@ -27,7 +27,7 @@ pub enum RecoveryDecision {
 }
 
 #[derive(Subcommand)]
-pub enum TaskCommand {
+pub enum RunCommand {
     /// Accept one turn of work in a Tag's Session.
     Submit {
         /// Tag that does the work.
@@ -59,20 +59,20 @@ pub enum TaskCommand {
         artifact_inputs: Vec<String>,
         prompt: String,
     },
-    /// Cancel a Task.
-    Cancel { task_id: String },
-    /// Read a page of recorded Task events.
+    /// Cancel a Run.
+    Cancel { run_id: String },
+    /// Read a page of recorded Run events.
     Events {
-        task_id: String,
+        run_id: String,
         /// Only entries after this sequence number.
         #[arg(long, default_value_t = 0)]
         after: u64,
     },
-    /// Print the trace of a Task Attempt: what its harness reasoned, each tool call with its
+    /// Print the trace of an Attempt: what its harness reasoned, each tool call with its
     /// input and output, and what it said, as one ATIF document. Operators only.
     Trace {
-        task_id: String,
-        /// The Task Attempt whose trace to print. Default: the Task's latest that stored one.
+        run_id: String,
+        /// The Attempt whose trace to print. Default: the Run's latest that stored one.
         #[arg(long)]
         attempt: Option<String>,
         /// Print the harness's own session records, as JSON lines, instead of the ATIF document.
@@ -85,7 +85,7 @@ pub enum TaskCommand {
     },
     /// Search the stored traces for steps that hold every word: what a harness reasoned, its
     /// tool calls, the start of each tool output, and what it said. Prints pointers, newest
-    /// first, each with a snippet; `task trace` prints the trace a hit names. Operators only.
+    /// first, each with a snippet; `run trace` prints the trace a hit names. Operators only.
     Search {
         /// Words to find, matched whole in any case. Words joined by punctuation, or inside
         /// double quotes, must be side by side.
@@ -112,27 +112,27 @@ pub enum TaskCommand {
         #[arg(long)]
         before: Option<u64>,
     },
-    /// Read native token usage recorded for a Task Attempt.
+    /// Read native token usage recorded for an Attempt.
     Usage {
-        task_id: String,
+        run_id: String,
         attempt_id: String,
         /// Only entries after this sequence number.
         #[arg(long, default_value_t = 0)]
         after: u64,
     },
-    /// Send a message to a running Task, with a queued fallback if it cannot take it.
+    /// Send a message to a running Run, with a queued fallback if it cannot take it.
     Input {
-        task_id: String,
+        run_id: String,
         text: String,
         /// Idempotency key: a retry with the same key returns the first result instead of acting twice. Defaults to a new key.
         #[arg(long)]
         operation_id: Option<String>,
     },
-    /// Record an audited decision for a stopped, uncertain Task Attempt.
+    /// Record an audited decision for a stopped, uncertain Attempt.
     ResolveAttempt {
-        task_id: String,
+        run_id: String,
         attempt_id: String,
-        /// Mark the Attempt failed, or run the Task again.
+        /// Mark the Attempt failed, or run the Run again.
         #[arg(long, value_enum)]
         decision: RecoveryDecision,
         /// What you checked that shows the Attempt stopped and what it did.
@@ -153,14 +153,14 @@ fn client(channel: ProtocolChannel) -> OperatorClient<ProtocolChannel> {
         .max_encoding_message_size(MAX_MESSAGE_BYTES)
 }
 
-pub async fn run(connection: Connection, command: TaskCommand) -> Result<()> {
+pub async fn run(connection: Connection, command: RunCommand) -> Result<()> {
     match command {
-        TaskCommand::Input {
-            task_id,
+        RunCommand::Input {
+            run_id,
             text,
             operation_id,
-        } => crate::inputs::queue(connection, task_id, text, operation_id).await?,
-        TaskCommand::Submit {
+        } => crate::inputs::queue(connection, run_id, text, operation_id).await?,
+        RunCommand::Submit {
             tag,
             session,
             operation_id,
@@ -174,7 +174,7 @@ pub async fn run(connection: Connection, command: TaskCommand) -> Result<()> {
         } => {
             ensure!(
                 !conversation_session(&session),
-                "{session} is your conversation with {tag}, which the desktop app shows; send to it with supertag message {tag} TEXT. task submit runs a separate Session: name another --session."
+                "{session} is your conversation with {tag}, which the desktop app shows; send to it with supertag message {tag} TEXT. run submit runs a separate Session: name another --session."
             );
             let (mut operator, token) = crate::operator(connection).await?;
             let max_reported_cost = max_reported_cost_minor.zip(reported_cost_currency).map(
@@ -195,10 +195,10 @@ pub async fn run(connection: Connection, command: TaskCommand) -> Result<()> {
                 .as_deref()
                 .map(crate::output_policy::read)
                 .transpose()?;
-            let input_artifacts = crate::task_artifact_inputs::parse(artifact_inputs)?;
-            let task = operator
-                .submit_task(request(
-                    SubmitTaskRequest {
+            let input_artifacts = crate::run_artifact_inputs::parse(artifact_inputs)?;
+            let run = operator
+                .submit_run(request(
+                    SubmitRunRequest {
                         tag_id: tag,
                         session_id: session,
                         prompt,
@@ -211,23 +211,23 @@ pub async fn run(connection: Connection, command: TaskCommand) -> Result<()> {
                 )?)
                 .await?
                 .into_inner();
-            print_task(&task)?;
+            print_run(&run)?;
         }
-        TaskCommand::Cancel { task_id } => {
+        RunCommand::Cancel { run_id } => {
             let (mut operator, token) = crate::operator(connection).await?;
-            let task = operator
-                .cancel_task(request(CancelTaskRequest { task_id }, &token)?)
+            let run = operator
+                .cancel_run(request(CancelRunRequest { run_id }, &token)?)
                 .await?
                 .into_inner();
-            print_task(&task)?;
+            print_run(&run)?;
         }
-        TaskCommand::Trace {
-            task_id,
+        RunCommand::Trace {
+            run_id,
             attempt,
             raw,
             host_storage,
-        } => crate::traces::print(connection, task_id, attempt, raw, host_storage).await?,
-        TaskCommand::Search {
+        } => crate::traces::print(connection, run_id, attempt, raw, host_storage).await?,
+        RunCommand::Search {
             query,
             tag,
             session,
@@ -254,7 +254,7 @@ pub async fn run(connection: Connection, command: TaskCommand) -> Result<()> {
             };
             crate::traces::search(connection, search).await?;
         }
-        TaskCommand::Events { task_id, after } => {
+        RunCommand::Events { run_id, after } => {
             let (mut operator, token) = crate::operator(connection).await?;
             // The Control Plane returns a page at a time; read until a page comes back empty.
             let mut after = after;
@@ -262,7 +262,7 @@ pub async fn run(connection: Connection, command: TaskCommand) -> Result<()> {
                 let events = operator
                     .list_events(request(
                         ListEventsRequest {
-                            task_id: task_id.clone(),
+                            run_id: run_id.clone(),
                             after_sequence: after,
                             limit: 100,
                         },
@@ -278,8 +278,8 @@ pub async fn run(connection: Connection, command: TaskCommand) -> Result<()> {
                 }
             }
         }
-        TaskCommand::Usage {
-            task_id,
+        RunCommand::Usage {
+            run_id,
             attempt_id,
             after,
         } => {
@@ -287,7 +287,7 @@ pub async fn run(connection: Connection, command: TaskCommand) -> Result<()> {
             let response = operator
                 .list_native_usage(request(
                     ListNativeUsageRequest {
-                        task_id,
+                        run_id,
                         attempt_id,
                         after_sequence: after,
                         limit: 100,
@@ -312,8 +312,8 @@ pub async fn run(connection: Connection, command: TaskCommand) -> Result<()> {
                 }
             }
         }
-        TaskCommand::ResolveAttempt {
-            task_id,
+        RunCommand::ResolveAttempt {
+            run_id,
             attempt_id,
             decision,
             evidence,
@@ -328,7 +328,7 @@ pub async fn run(connection: Connection, command: TaskCommand) -> Result<()> {
             let resolution = operator
                 .resolve_attempt(request(
                     ResolveAttemptRequest {
-                        task_id,
+                        run_id,
                         attempt_id,
                         decision: decision as i32,
                         evidence,
@@ -340,7 +340,7 @@ pub async fn run(connection: Connection, command: TaskCommand) -> Result<()> {
                 .await?
                 .into_inner();
             crate::terminal::print_json(&json!({
-                "task_id": resolution.task_id, "attempt_id": resolution.attempt_id,
+                "run_id": resolution.run_id, "attempt_id": resolution.attempt_id,
                 "decision": resolution.decision().as_str_name(),
                 "operator_id": resolution.operator_id, "resolved_at_ms": resolution.resolved_at_ms,
             }))?;
@@ -349,14 +349,14 @@ pub async fn run(connection: Connection, command: TaskCommand) -> Result<()> {
     Ok(())
 }
 
-/// One line of `supertag task events`.
-fn event_json(event: &supertag_protocol::v2::TaskEvent) -> Value {
+/// One line of `supertag run events`.
+fn event_json(event: &supertag_protocol::v2::RunEvent) -> Value {
     let kind = match event.kind() {
-        TaskEventKind::Message => "message",
-        TaskEventKind::Activity => "activity",
-        TaskEventKind::Progress => "progress",
-        TaskEventKind::ToolDecision => "tool_decision",
-        TaskEventKind::Unspecified => "unspecified",
+        RunEventKind::Message => "message",
+        RunEventKind::Activity => "activity",
+        RunEventKind::Progress => "progress",
+        RunEventKind::ToolDecision => "tool_decision",
+        RunEventKind::Unspecified => "unspecified",
     };
     json!({
         "sequence": event.sequence,
@@ -371,18 +371,18 @@ fn conversation_session(session: &str) -> bool {
     session.starts_with("conversation/")
 }
 
-/// A queued Task also names what keeps every bound Worker Host from taking it, as
+/// A queued Run also names what keeps every bound Worker Host from taking it, as
 /// `supertag placement explain` does, when the caller may read placement.
-/// `supertag get tasks`: recent Tasks, newest first.
+/// `supertag get runs`: recent Runs, newest first.
 #[derive(clap::Args)]
 pub struct ListArgs {
-    /// Only this Tag's Tasks.
+    /// Only this Tag's Runs.
     #[arg(long, conflicts_with = "id")]
     tag: Option<String>,
-    /// Only this Session's Tasks.
+    /// Only this Session's Runs.
     #[arg(long, conflicts_with = "id")]
     session: Option<String>,
-    /// Most Tasks to return on one page, up to 100.
+    /// Most Runs to return on one page, up to 100.
     #[arg(long, default_value_t = 20, conflicts_with = "id")]
     limit: u32,
     /// Continue from the cursor the previous page returned.
@@ -393,8 +393,8 @@ pub struct ListArgs {
 pub(crate) async fn list(connection: crate::Connection, args: ListArgs) -> Result<Value> {
     let (channel, token) = crate::connect_operator(connection).await?;
     let page = client(channel)
-        .list_tasks(request(
-            supertag_protocol::v2::ListTasksRequest {
+        .list_runs(request(
+            supertag_protocol::v2::ListRunsRequest {
                 tag_id: args.tag.unwrap_or_default(),
                 session_id: args.session.unwrap_or_default(),
                 limit: args.limit,
@@ -405,31 +405,31 @@ pub(crate) async fn list(connection: crate::Connection, args: ListArgs) -> Resul
         .await?
         .into_inner();
     Ok(serde_json::json!({
-        "tasks": page.tasks.iter().map(task_json).collect::<Vec<_>>(),
+        "runs": page.runs.iter().map(run_json).collect::<Vec<_>>(),
         "next_cursor": page.next_cursor,
     }))
 }
 
-pub(crate) async fn fetch(channel: ProtocolChannel, token: &str, task_id: String) -> Result<Value> {
-    let task = client(channel.clone())
-        .get_task(request(GetTaskRequest { task_id }, token)?)
+pub(crate) async fn fetch(channel: ProtocolChannel, token: &str, run_id: String) -> Result<Value> {
+    let run = client(channel.clone())
+        .get_run(request(GetRunRequest { run_id }, token)?)
         .await?
         .into_inner();
-    let mut value = task_json(&task);
+    let mut value = run_json(&run);
     // A running Attempt that waits for the Worker Host holding its Session's last delivery.
-    if let Some(holder) = &task.waiting_for_holder {
+    if let Some(holder) = &run.waiting_for_holder {
         value["waiting_for"] = json!({
             "requirement": "workspace-holder",
             "summary": supertag_protocol::waiting_for_holder(holder),
         });
     }
-    if task.state() == TaskState::Queued
+    if run.state() == RunState::Queued
         && let Ok(diagnosis) = PlacementClient::new(channel)
             .max_decoding_message_size(MAX_MESSAGE_BYTES)
             .max_encoding_message_size(MAX_MESSAGE_BYTES)
-            .diagnose_task(request(
-                DiagnoseTaskPlacementRequest {
-                    task_id: task.task_id.clone(),
+            .diagnose_run(request(
+                DiagnoseRunPlacementRequest {
+                    run_id: run.run_id.clone(),
                 },
                 token,
             )?)
@@ -450,12 +450,12 @@ pub(crate) async fn fetch(channel: ProtocolChannel, token: &str, task_id: String
 mod tests {
     #[test]
     fn an_event_shows_when_it_was_recorded() {
-        use supertag_protocol::v2::{TaskEvent, TaskEventKind};
+        use supertag_protocol::v2::{RunEvent, RunEventKind};
         assert_eq!(
-            super::event_json(&TaskEvent {
+            super::event_json(&RunEvent {
                 sequence: 3,
                 text: "Reading".into(),
-                kind: TaskEventKind::Activity as i32,
+                kind: RunEventKind::Activity as i32,
                 recorded_at_ms: Some(1_700_000_000_000),
             }),
             serde_json::json!({

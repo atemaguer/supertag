@@ -1,6 +1,6 @@
 ---
 name: install-and-first-reply
-description: Install SuperTag, give a team of Tags its first Project in a local repository, find the result, then add a chat channel. Read this before any other SuperTag setup task.
+description: Install SuperTag, give a team of Tags its first Project in a local repository, find the result, then add a chat channel. Read this before any other SuperTag setup run.
 ---
 
 # Install SuperTag and run a first Project
@@ -57,7 +57,7 @@ on later. `--yes` accepts every default and needs no terminal. It writes `~/.sup
 - a Gateway; and
 - a `host` service named after the machine, which maps this repository as the Workspace,
   named after the repository by default, runs every harness `init` found signed in (the lead's
-  first), and runs up to three Task Attempts at once in all, across those harnesses
+  first), and runs up to three Attempts at once in all, across those harnesses
   (`concurrency: 3`).
 
 Nothing is written to the repository; state lives in `~/.supertag/`. Running `init` again in
@@ -77,7 +77,7 @@ pages, and `init` says so: the lead can read web pages,
 and its commands can reach the network. Web pages can carry instructions, so for a lead that
 handles secrets, remove it from `supertag.yaml` and run `supertag up`. A lead whose commands run in
 local-vm containers gets none, because the containers have no network. Current Codex models run
-commands only in Codex code mode, which SuperTag starts only for a Task that also has `web:fetch`;
+commands only in Codex code mode, which SuperTag starts only for a Run that also has `web:fetch`;
 to keep a Codex lead offline, also select a Codex model that is not code-mode-only. See
 [Codex commands and models](../../docs/operations/requirements.md#codex-commands-and-models).
 
@@ -105,7 +105,7 @@ supertag describe project readme-setup
 ```
 
 `watch project` follows the Project as a timeline until it closes. `describe` shows status,
-owner, **Delivered**, **Needs you**, and each Session. When a Task changes the repository, the
+owner, **Delivered**, **Needs you**, and each Session. When a Run changes the repository, the
 Worklet writes its commits into your repository as the branch `supertag/session/HASH`. It
 never switches your checked-out branch or touches your working tree:
 
@@ -117,7 +117,7 @@ git diff main...supertag/session/HASH
 ## 5. Answer, push back, or approve
 
 `supertag get inbox-item` lists the questions waiting on you; answer one with
-`supertag question answer TASK_ID TEXT`. To redirect work, send the Project's owner a turn in its
+`supertag question answer RUN_ID TEXT`. To redirect work, send the Project's owner a turn in its
 Session. For both, follow
 [Operate SuperTag](../operate-supertag/SKILL.md#read-pending-questions-before-messaging).
 
@@ -183,14 +183,14 @@ incur charges.
 If the reply does not arrive:
 
 ```sh
-supertag watch task
-supertag describe task TASK_ID
+supertag watch run
+supertag describe run RUN_ID
 supertag get reply
 supertag logs gateway
 ```
 
-Mention the Tag again while `watch task` runs to see the new Task's ID. `describe task` explains
-a waiting Task, and `get reply` shows whether the reply was delivered. If no Task appears, check the location, the app
+Mention the Tag again while `watch run` runs to see the new Run's ID. `describe run` explains
+a waiting Run, and `get reply` shows whether the reply was delivered. If no Run appears, check the location, the app
 invitation, and the Gateway log. See [troubleshoot](../troubleshoot/SKILL.md). For an always-on
 team deployment, continue to [deploy-supertag](../deploy-supertag/SKILL.md).
 

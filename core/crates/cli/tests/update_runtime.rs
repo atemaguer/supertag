@@ -1,6 +1,6 @@
 //! `supertag update` through the shipped binary, against a local server laid out like GitHub
 //! Releases: it installs a release beside the running one as `install.sh` does, refuses what it
-//! cannot replace, and restarts the local services only when no Task Attempt is running.
+//! cannot replace, and restarts the local services only when no Attempt is running.
 #[path = "support/children.rs"]
 mod children;
 use children::reaped;
@@ -443,7 +443,7 @@ fn update_restarts_idle_local_services_and_leaves_busy_ones_running() -> Result<
     fs::set_permissions(&file, fs::Permissions::from_mode(0o600))?;
     machine.ok(&["up"])?;
 
-    // A running Task Attempt keeps the services on this build, and update says what to run.
+    // A running Attempt keeps the services on this build, and update says what to run.
     let state_flag = state.to_str().context("state path")?;
     machine.ok(&[
         "tag",
@@ -455,7 +455,7 @@ fn update_restarts_idle_local_services_and_leaves_busy_ones_running() -> Result<
         "Lead.",
     ])?;
     machine.ok(&[
-        "task",
+        "run",
         "submit",
         "--state-directory",
         state_flag,
@@ -467,12 +467,12 @@ fn update_restarts_idle_local_services_and_leaves_busy_ones_running() -> Result<
     ])?;
     let deadline = Instant::now() + WAIT;
     while attempts(&machine)? != 1 {
-        ensure!(Instant::now() < deadline, "the Task Attempt never started");
+        ensure!(Instant::now() < deadline, "the Attempt never started");
         std::thread::sleep(Duration::from_millis(100));
     }
     let busy = machine.ok(&["update"])?;
     assert!(
-        busy.contains("Task Attempts are running (1)")
+        busy.contains("Attempts are running (1)")
             && busy.contains(&format!(
                 "When they finish, run supertag up to restart them on {NEXT}."
             )),

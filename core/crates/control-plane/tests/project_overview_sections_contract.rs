@@ -53,14 +53,14 @@ async fn contract(url: String) {
     assert!(owner.delivery.is_none() && owner.failure.is_none());
 
     // A failed turn explains itself with its own text and the command that shows its events.
-    let claim = store.claim_task(&host, "claim").await.unwrap().unwrap();
-    let task = claim.task.clone().unwrap();
-    assert_eq!(task.task_id, project.starting_task_id);
+    let claim = store.claim_run(&host, "claim").await.unwrap().unwrap();
+    let run = claim.run.clone().unwrap();
+    assert_eq!(run.run_id, project.starting_run_id);
     store
-        .start_task(
+        .start_run(
             &host,
-            &StartTaskRequest {
-                task_id: task.task_id.clone(),
+            &StartRunRequest {
+                run_id: run.run_id.clone(),
                 attempt_id: claim.attempt_id.clone(),
                 lease_token: claim.lease_token.clone(),
             },
@@ -68,10 +68,10 @@ async fn contract(url: String) {
         .await
         .unwrap();
     store
-        .finish_task(
+        .finish_run(
             &host,
-            &FinishTaskRequest {
-                task_id: task.task_id.clone(),
+            &FinishRunRequest {
+                run_id: run.run_id.clone(),
                 attempt_id: claim.attempt_id.clone(),
                 lease_token: claim.lease_token.clone(),
                 succeeded: false,
@@ -82,18 +82,18 @@ async fn contract(url: String) {
         .await
         .unwrap();
     // The owner gets one more turn after a failure; when that fails too, the Session shows it.
-    let claim = store.claim_task(&host, "retry").await.unwrap().unwrap();
-    let task = claim.task.clone().unwrap();
+    let claim = store.claim_run(&host, "retry").await.unwrap().unwrap();
+    let run = claim.run.clone().unwrap();
     assert!(
-        task.prompt.contains("Your last turn failed"),
+        run.prompt.contains("Your last turn failed"),
         "{}",
-        task.prompt
+        run.prompt
     );
     store
-        .start_task(
+        .start_run(
             &host,
-            &StartTaskRequest {
-                task_id: task.task_id.clone(),
+            &StartRunRequest {
+                run_id: run.run_id.clone(),
                 attempt_id: claim.attempt_id.clone(),
                 lease_token: claim.lease_token.clone(),
             },
@@ -101,10 +101,10 @@ async fn contract(url: String) {
         .await
         .unwrap();
     store
-        .finish_task(
+        .finish_run(
             &host,
-            &FinishTaskRequest {
-                task_id: task.task_id.clone(),
+            &FinishRunRequest {
+                run_id: run.run_id.clone(),
                 attempt_id: claim.attempt_id.clone(),
                 lease_token: claim.lease_token.clone(),
                 succeeded: false,
@@ -118,12 +118,12 @@ async fn contract(url: String) {
     let owner = &view.sessions[0];
     assert_eq!(owner.status(), ProjectSessionStatus::Failed);
     let failure = owner.failure.as_ref().unwrap();
-    assert_eq!(failure.task_id, task.task_id);
-    assert_eq!(failure.state(), TaskState::Failed);
+    assert_eq!(failure.run_id, run.run_id);
+    assert_eq!(failure.state(), RunState::Failed);
     assert_eq!(failure.message, "The harness is not signed in.");
     assert_eq!(
         failure.next_actions,
-        [format!("supertag task events {}", task.task_id)]
+        [format!("supertag run events {}", run.run_id)]
     );
     assert!(owner.delivery.is_none());
 
@@ -141,11 +141,11 @@ async fn contract(url: String) {
         bundle: None,
     };
     let mut database = AnyConnection::connect(&url).await.unwrap();
-    sqlx::query("UPDATE supertag_v2_tasks SET state=$1, workspace_delivery=$2, completed_at_ms=$3 WHERE task_id=$4")
-        .bind(TaskState::Succeeded as i64)
+    sqlx::query("UPDATE supertag_v2_runs SET state=$1, workspace_delivery=$2, completed_at_ms=$3 WHERE run_id=$4")
+        .bind(RunState::Succeeded as i64)
         .bind(delivery.encode_to_vec())
         .bind(NOW)
-        .bind(&task.task_id)
+        .bind(&run.run_id)
         .execute(&mut database)
         .await
         .unwrap();
@@ -157,33 +157,33 @@ async fn contract(url: String) {
     assert_eq!(
         owner.delivery,
         Some(ProjectSessionDelivery {
-            task_id: task.task_id.clone(),
+            run_id: run.run_id.clone(),
             workspace_id: "product".into(),
             base_commit: "a".repeat(40),
             head_commit: "b".repeat(40),
             committed: true,
             changed_files: 3,
             patch: true,
-            branch: supertag_protocol::session_branch(&task.tag_id, &task.session_id),
+            branch: supertag_protocol::session_branch(&run.tag_id, &run.session_id),
         })
     );
     assert!(owner.started_at_ms.is_some(), "the first turn's acceptance");
 
     // The recovery command matches `supertag ps`: the host's own report that execution
-    // stopped stands in for `--confirmed-stopped`, and a cancelled Task can only be failed.
+    // stopped stands in for `--confirmed-stopped`, and a cancelled Run can only be failed.
     let attempt = &claim.attempt_id;
     let resolve = |decision: &str, confirm: &str| {
         format!(
-            "supertag task resolve-attempt {} {attempt} --decision {decision} --evidence TEXT{confirm}",
-            task.task_id
+            "supertag run resolve-attempt {} {attempt} --decision {decision} --evidence TEXT{confirm}",
+            run.run_id
         )
     };
-    let events = format!("supertag task events {}", task.task_id);
+    let events = format!("supertag run events {}", run.run_id);
     /// State, cleanup pending, cleanup observed, lease end, and the expected commands.
-    type Case = (TaskState, i64, i64, i64, Option<Vec<String>>);
+    type Case = (RunState, i64, i64, i64, Option<Vec<String>>);
     let cases: [Case; 5] = [
         (
-            TaskState::Uncertain,
+            RunState::Uncertain,
             0,
             0,
             NOW - 1,
@@ -193,14 +193,14 @@ async fn contract(url: String) {
             ]),
         ),
         (
-            TaskState::Uncertain,
+            RunState::Uncertain,
             0,
             1,
             NOW - 1,
             Some(vec![events.clone(), resolve("retry", "")]),
         ),
         (
-            TaskState::Cancelled,
+            RunState::Cancelled,
             1,
             0,
             NOW - 1,
@@ -211,22 +211,22 @@ async fn contract(url: String) {
         ),
         // Still within its lease: the host may yet confirm cleanup, so no decision is due.
         (
-            TaskState::Cancelled,
+            RunState::Cancelled,
             1,
             0,
             NOW + 1_000,
             Some(vec![events.clone()]),
         ),
-        (TaskState::Cancelled, 0, 1, NOW - 1, None),
+        (RunState::Cancelled, 0, 1, NOW - 1, None),
     ];
     for (state, pending, observed, lease, expected) in cases {
         let mut database = AnyConnection::connect(&url).await.unwrap();
-        sqlx::query("UPDATE supertag_v2_tasks SET state=$1, cleanup_pending=$2, cleanup_observed=$3, lease_expires_at_ms=$4, result=NULL WHERE task_id=$5")
+        sqlx::query("UPDATE supertag_v2_runs SET state=$1, cleanup_pending=$2, cleanup_observed=$3, lease_expires_at_ms=$4, result=NULL WHERE run_id=$5")
             .bind(state as i64)
             .bind(pending)
             .bind(observed)
             .bind(lease)
-            .bind(&task.task_id)
+            .bind(&run.run_id)
             .execute(&mut database)
             .await
             .unwrap();
@@ -238,7 +238,7 @@ async fn contract(url: String) {
             expected,
             "{state:?} pending={pending} observed={observed}"
         );
-        if state == TaskState::Cancelled
+        if state == RunState::Cancelled
             && let Some(failure) = failure
         {
             assert!(failure.message.contains("Cancelled"), "{}", failure.message);

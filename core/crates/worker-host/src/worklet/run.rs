@@ -18,7 +18,7 @@ use prost::Message;
 use supertag_protocol::{
     MAX_MESSAGE_BYTES,
     v2::{
-        AttemptDecision, ClaimTaskRequest, FinishTaskRequest, HarnessKind, HostRecord, TaskState,
+        AttemptDecision, ClaimRunRequest, FinishRunRequest, HarnessKind, HostRecord, RunState,
         worker_host_client::WorkerHostClient,
     },
 };
@@ -54,7 +54,7 @@ use crate::{
     },
 };
 
-/// What a failed Task's result begins with when its checkout could not be captured as a
+/// What a failed Run's result begins with when its checkout could not be captured as a
 /// delivery.
 const CAPTURE_FAILED: &str = "Workspace output could not be captured safely";
 
@@ -198,7 +198,7 @@ fn validate(options: &WorkletOptions) -> Result<()> {
         );
         ensure!(
             harness.limit.is_none_or(|limit| limit > 0),
-            "a harness's limit is at least one Task Attempt"
+            "a harness's limit is at least one Attempt"
         );
         remote::validate_time_limit(worker.attempt_timeout, worker.remote_provider.as_ref())?;
         provider_environment_for(worker.harness, worker.provider_model.as_deref())?;
@@ -381,7 +381,7 @@ pub(crate) async fn run(
     };
     failures::remember_credential(&token);
     // The host catalog's MCP servers start now and run until the Worklet stops. None is waited
-    // for: one that does not start is retried, and holds up neither the host nor a Task that
+    // for: one that does not start is retried, and holds up neither the host nor a Run that
     // does not need it. A server an earlier Worklet left running when it was killed is stopped
     // first.
     let mcp = {
@@ -653,7 +653,7 @@ pub(crate) async fn run(
     }
 }
 
-/// Runs each catalog the Worklet's supervisor reloads: its MCP servers follow it. Task Attempts
+/// Runs each catalog the Worklet's supervisor reloads: its MCP servers follow it. Attempts
 /// that start later take its other changes when their Workers start.
 async fn reload_mcp_servers(
     mut catalogs: tokio::sync::watch::Receiver<HostCatalogs>,
@@ -967,8 +967,8 @@ async fn slot_loop(worklet: &Worklet, slot: &Slot) -> Result<()> {
                     journal.clear()?;
                     continue;
                 }
-                let claim = ClaimTaskRequest::decode(saved.as_slice())
-                    .context("stored Claim is invalid")?;
+                let claim =
+                    ClaimRunRequest::decode(saved.as_slice()).context("stored Claim is invalid")?;
                 ensure!(
                     claim.operation_id == operation_id,
                     "stored Claim identity differs"
@@ -1000,11 +1000,11 @@ async fn slot_loop(worklet: &Worklet, slot: &Slot) -> Result<()> {
                 // it too, and asks again at once with the same operation: an assignment made
                 // meanwhile comes back and runs, and otherwise the slot leaves.
                 let response = tokio::select! {
-                    response = host.claim_task(claim_request) => response,
+                    response = host.claim_run(claim_request) => response,
                     _ = shutdown.cancelled() => continue,
                     _ = retire.cancelled() => {
                         claim.wait_ms = 0;
-                        host.claim_task(request(claim, token)?).await
+                        host.claim_run(request(claim, token)?).await
                     }
                 };
                 let assignment = match response {
@@ -1069,7 +1069,7 @@ async fn slot_loop(worklet: &Worklet, slot: &Slot) -> Result<()> {
                         Some(Entry::Starting { .. } | Entry::PreparingInputs { .. })
                     );
                     supertag_protocol::terminal_text::warn(&format!(
-                        "the Worker of Task Attempt {attempt_id} {} before it handed over an outcome",
+                        "the Worker of Attempt {attempt_id} {} before it handed over an outcome",
                         end.describe()
                     ));
                     if starting {
@@ -1129,11 +1129,11 @@ async fn slot_loop(worklet: &Worklet, slot: &Slot) -> Result<()> {
                         // The Terminal entry discards the checkout: only a completed Attempt's is
                         // kept for its Session, so a redelivered Attempt starts from a fresh one.
                         supertag_protocol::terminal_text::warn(&format!(
-                            "Task {} Attempt {} was interrupted; its processes stopped, so this host reclaimed it{}",
-                            attempt.task_id,
+                            "Run {} Attempt {} was interrupted; its processes stopped, so this host reclaimed it{}",
+                            attempt.run_id,
                             attempt.attempt_id,
                             if decision == AttemptDecision::Retry {
-                                " and the Control Plane will run the Task again as a new Attempt"
+                                " and the Control Plane will run the Run again as a new Attempt"
                             } else {
                                 ", and the Control Plane recorded it as failed with an unknown outcome"
                             }
@@ -1152,8 +1152,8 @@ async fn slot_loop(worklet: &Worklet, slot: &Slot) -> Result<()> {
                     }
                     Ok(Some(None)) => {
                         return Err(anyhow::anyhow!(
-                            "Task {} Attempt {} needs recovery before this host can claim work",
-                            attempt.task_id,
+                            "Run {} Attempt {} needs recovery before this host can claim work",
+                            attempt.run_id,
                             attempt.attempt_id
                         )
                         .context(cleanup_failure::CleanupUnconfirmed::default()));
@@ -1215,7 +1215,7 @@ async fn slot_loop(worklet: &Worklet, slot: &Slot) -> Result<()> {
                     .filter(|output| succeeded && (!output.frozen || output.pending()))
                 {
                     crate::failures::note(
-                        "Task output files could not be captured safely",
+                        "Run output files could not be captured safely",
                         &if output.frozen {
                             "the Worker handed over a successful turn before publishing its outputs"
                         } else {
@@ -1225,7 +1225,7 @@ async fn slot_loop(worklet: &Worklet, slot: &Slot) -> Result<()> {
                     save_finish(
                         journal,
                         attempt,
-                        adapter::failed("Task output files could not be captured safely"),
+                        adapter::failed("Run output files could not be captured safely"),
                     )?;
                     continue;
                 }
@@ -1281,7 +1281,7 @@ async fn slot_loop(worklet: &Worklet, slot: &Slot) -> Result<()> {
                                     .map_err(|error| {
                                         failures::noted(
                                             Status::failed_precondition(
-                                                "Task output directory could not be removed safely",
+                                                "Run output directory could not be removed safely",
                                             ),
                                             &error,
                                         )
@@ -1290,7 +1290,7 @@ async fn slot_loop(worklet: &Worklet, slot: &Slot) -> Result<()> {
                             .await
                             .map_err(|error| {
                                 failures::noted(
-                                    Status::internal("Task output cleanup failed"),
+                                    Status::internal("Run output cleanup failed"),
                                     &error,
                                 )
                             })??;
@@ -1326,7 +1326,7 @@ async fn slot_loop(worklet: &Worklet, slot: &Slot) -> Result<()> {
                 match finalization {
                     Ok((pending, _)) => journal.save(&Entry::Finish {
                         attempt,
-                        // What the Task left inside a submodule is not in its delivery, and
+                        // What the Run left inside a submodule is not in its delivery, and
                         // whoever reads the result should not think it is.
                         result: match pending.delivery.submodule_note() {
                             Some(note) if succeeded => {
@@ -1522,8 +1522,8 @@ async fn slot_loop(worklet: &Worklet, slot: &Slot) -> Result<()> {
                                 || error.code() == Code::DataLoss =>
                         {
                             supertag_protocol::terminal_text::warn(&format!(
-                                "Task {} Attempt {}: the Control Plane refused its Session checkpoint ({:?}): {}",
-                                attempt.task_id,
+                                "Run {} Attempt {}: the Control Plane refused its Session checkpoint ({:?}): {}",
+                                attempt.run_id,
                                 attempt.attempt_id,
                                 error.code(),
                                 error.message()
@@ -1546,13 +1546,13 @@ async fn slot_loop(worklet: &Worklet, slot: &Slot) -> Result<()> {
                     save_finish(
                         journal,
                         attempt,
-                        adapter::failed("Task output could not be committed"),
+                        adapter::failed("Run output could not be committed"),
                     )?;
                     continue;
                 }
                 supertag_protocol::crash_point("worker-host.finish", "journaled");
                 // A local Workspace's Session branch goes into its own repository before the
-                // Task is reported, so whoever sees it succeed finds the branch. Best effort: the
+                // Run is reported, so whoever sees it succeed finds the branch. Best effort: the
                 // delivery stands either way, and a later delivery writes the branch again.
                 if let Some(pending) = workspace.as_ref().filter(|_| succeeded) {
                     write_session_branch(&mut host, workspaces, &attempt, token, pending, shutdown)
@@ -1564,9 +1564,9 @@ async fn slot_loop(worklet: &Worklet, slot: &Slot) -> Result<()> {
                     sync.finish(&attempt.attempt_id).await;
                 }
                 let outcome = host
-                    .finish_task(lifecycle_request(
-                        FinishTaskRequest {
-                            task_id: attempt.task_id.clone(),
+                    .finish_run(lifecycle_request(
+                        FinishRunRequest {
+                            run_id: attempt.run_id.clone(),
                             attempt_id: attempt.attempt_id.clone(),
                             lease_token: attempt.lease_token.clone(),
                             result,
@@ -1596,13 +1596,13 @@ async fn slot_loop(worklet: &Worklet, slot: &Slot) -> Result<()> {
                     )?)
                     .await;
                 match outcome {
-                    Ok(response) if response.get_ref().state() == TaskState::Uncertain => {
+                    Ok(response) if response.get_ref().state() == RunState::Uncertain => {
                         // Cleanup was observed, but the operator still owns the
                         // recovery decision. Preserve the checkout until its receipt.
                         // This host holds an outcome, so it never reclaims the Attempt itself.
                         supertag_protocol::terminal_text::warn(&format!(
-                            "Task {} Attempt {} is uncertain: its execution lease lapsed before it finished, so the Control Plane cannot tell what it did (this host recorded it as {})",
-                            attempt.task_id,
+                            "Run {} Attempt {} is uncertain: its execution lease lapsed before it finished, so the Control Plane cannot tell what it did (this host recorded it as {})",
+                            attempt.run_id,
                             attempt.attempt_id,
                             if succeeded { "succeeded" } else { "failed" },
                         ));
@@ -1624,9 +1624,9 @@ async fn slot_loop(worklet: &Worklet, slot: &Slot) -> Result<()> {
                         ensure!(
                             matches!(
                                 response.get_ref().state(),
-                                TaskState::Succeeded | TaskState::Failed | TaskState::Cancelled
+                                RunState::Succeeded | RunState::Failed | RunState::Cancelled
                             ),
-                            "Finish returned a nonterminal Task"
+                            "Finish returned a nonterminal Run"
                         );
                         supertag_protocol::crash_point("worker-host.finish", "answered");
                     }
@@ -1722,7 +1722,7 @@ async fn resume_captures(
         save_finish(
             journal,
             attempt.clone(),
-            adapter::failed("Task output files could not be captured safely"),
+            adapter::failed("Run output files could not be captured safely"),
         )
     };
     if !succeeded {
@@ -1754,8 +1754,8 @@ async fn resume_captures(
         }
         Err(error) => {
             supertag_protocol::terminal_text::warn(&format!(
-                "Task {} Attempt {}: its captures could not resume ({:?}): {}",
-                attempt.task_id,
+                "Run {} Attempt {}: its captures could not resume ({:?}): {}",
+                attempt.run_id,
                 attempt.attempt_id,
                 error.code(),
                 error.message()
@@ -1763,10 +1763,10 @@ async fn resume_captures(
             return capture_failed(attempt);
         }
     };
-    let task = started
-        .task
-        .context("Control Plane started the Attempt without its Task")?;
-    crate::ensure_attempt(&task, attempt)?;
+    let run = started
+        .run
+        .context("Control Plane started the Attempt without its Run")?;
+    crate::ensure_attempt(&run, attempt)?;
     let mut credentialed = attempt.clone();
     credentialed.attempt_credential = started.attempt_credential;
     if credentialed.attempt_credential.is_empty() {
@@ -1777,7 +1777,7 @@ async fn resume_captures(
         slot,
         Launched {
             attempt: credentialed,
-            task,
+            run,
             workspace: Some((**workspace).clone()),
             checkpoint: None,
             valid_until: Instant::now(),
@@ -1790,7 +1790,7 @@ async fn resume_captures(
     .await?;
     if end.died() && !shutdown.is_cancelled() {
         supertag_protocol::terminal_text::warn(&format!(
-            "the Worker resuming the captures of Task Attempt {} {} before it kept them",
+            "the Worker resuming the captures of Attempt {} {} before it kept them",
             attempt.attempt_id,
             end.describe()
         ));
@@ -1833,7 +1833,7 @@ async fn run_worker(
 ) -> Result<crate::worklet::pool::WorkerEnd> {
     let Launched {
         mut attempt,
-        task,
+        run,
         workspace,
         checkpoint,
         valid_until,
@@ -1846,11 +1846,11 @@ async fn run_worker(
         .catalogs
         .borrow()
         .for_worker(index, &harness.worker);
-    // The delivery check applies the started Task's path scope to what the turn changed.
-    let file_scope = supertag_protocol::file_scope::of_task(&task)
-        .map(supertag_protocol::file_scope::Rules::from);
-    // Only the network credentials the Task's scope names reach its Worker.
-    let named = supertag_protocol::network_scope::of_task(&task)
+    // The delivery check applies the started Run's path scope to what the turn changed.
+    let file_scope =
+        supertag_protocol::file_scope::of_run(&run).map(supertag_protocol::file_scope::Rules::from);
+    // Only the network credentials the Run's scope names reach its Worker.
+    let named = supertag_protocol::network_scope::of_run(&run)
         .map(supertag_protocol::network_scope::credentials)
         .unwrap_or_default();
     let network = harness
@@ -1863,19 +1863,19 @@ async fn run_worker(
             value: credential.value().to_owned(),
         })
         .collect();
-    // What the Worklet checks the Worker's MCP requests against: the Task it assigns it.
-    let granted = supertag_protocol::mcp::grants(&task)
+    // What the Worklet checks the Worker's MCP requests against: the Run it assigns it.
+    let granted = supertag_protocol::mcp::grants(&run)
         .next()
         .is_some()
-        .then(|| Arc::new(task.clone()));
+        .then(|| Arc::new(run.clone()));
     let process = WorkerProcess::spawn(&harness.launch, &worklet.token)?;
     worklet.workers.started(workers::RunningWorker {
         pid: process.pid(),
         harness: harness_name(harness.worker.harness),
         slot: slot.name.clone(),
-        task_id: attempt.task_id.clone(),
+        run_id: attempt.run_id.clone(),
         attempt_id: attempt.attempt_id.clone(),
-        tag_id: task.tag_id.clone(),
+        tag_id: run.tag_id.clone(),
         state: workers::RunningState::Starting,
         started_at_ms: workers::now_ms(),
     });
@@ -1887,7 +1887,7 @@ async fn run_worker(
         slot: slot.name.clone(),
         state_directory: slot.directory.clone(),
         attempt: attempt.clone(),
-        task: Proto(task),
+        run: Proto(run),
         workspace: workspace.clone(),
         checkpoint: checkpoint.map(Proto),
         valid_for_ms: u64::try_from(
@@ -1929,7 +1929,7 @@ async fn run_worker(
         attempt,
         workspace,
         file_scope,
-        task: granted,
+        run: granted,
     };
     let end = serve(
         process,
@@ -1943,7 +1943,7 @@ async fn run_worker(
     Ok(end)
 }
 
-/// Takes a Worker off the status file once it is reaped, or when its slot's task is aborted.
+/// Takes a Worker off the status file once it is reaped, or when its slot's run is aborted.
 struct ListedWorker<'a> {
     workers: &'a workers::Workers,
     slot: &'a str,
@@ -1962,10 +1962,10 @@ struct Serving<'a> {
     attempt: Attempt,
     /// The checkout the Worklet assigned: the one every stage the Worker reports names.
     workspace: Option<workspaces::PreparedWorkspace>,
-    /// The started Task's path scope, which the delivery check applies.
+    /// The started Run's path scope, which the delivery check applies.
     file_scope: Option<supertag_protocol::file_scope::Rules>,
-    /// The assigned Task, when it holds an MCP grant: what its Worker's MCP requests may reach.
-    task: Option<Arc<supertag_protocol::v2::Task>>,
+    /// The assigned Run, when it holds an MCP grant: what its Worker's MCP requests may reach.
+    run: Option<Arc<supertag_protocol::v2::Run>>,
 }
 
 impl Serving<'_> {
@@ -2060,7 +2060,7 @@ impl Serve for Serving<'_> {
                     workspace: Box::new(self.assigned()?.clone()),
                     remote_tree,
                     outputs,
-                    // The Task's own scope, never one the Worker names.
+                    // The Run's own scope, never one the Worker names.
                     file_scope: self.file_scope.clone(),
                     failure_detail,
                     captured: false,
@@ -2102,8 +2102,8 @@ impl Serve for Serving<'_> {
             } if starting || executing || capturing => {
                 if !explained && !completion.succeeded {
                     supertag_protocol::terminal_text::warn(&format!(
-                        "Task {} Attempt {} failed: {}",
-                        self.attempt.task_id, self.attempt.attempt_id, completion.result
+                        "Run {} Attempt {} failed: {}",
+                        self.attempt.run_id, self.attempt.attempt_id, completion.result
                     ));
                 }
                 let prepared = current.prepared(&self.attempt).ok().flatten();
@@ -2168,14 +2168,14 @@ impl Serve for Serving<'_> {
         let storage = self.worklet.storage.clone();
         let transfers = self.worklet.transfers.clone();
         let mcp = self.worklet.mcp.clone();
-        let task = self.task.clone();
+        let run = self.run.clone();
         Box::pin(async move {
             let encoded = |message: &dyn EncodeMessage| Bytes(message.encode());
             match call {
                 HostCall::Mcp(request) => {
-                    let answer = match &task {
-                        Some(task) => Ok(Bytes(mcp.answer(task, request).await)),
-                        None => Err(Status::permission_denied("Task has no admitted MCP tools")),
+                    let answer = match &run {
+                        Some(run) => Ok(Bytes(mcp.answer(run, request).await)),
+                        None => Err(Status::permission_denied("Run has no admitted MCP tools")),
                     };
                     (answer, None)
                 }
@@ -2211,7 +2211,7 @@ impl Serve for Serving<'_> {
                             &error,
                         )),
                     };
-                    (result.map(|task| encoded(&task)), None)
+                    (result.map(|run| encoded(&run)), None)
                 }
                 HostCall::ReportAppliedLimits(Proto(report)) => {
                     let result = match request(report, &token) {

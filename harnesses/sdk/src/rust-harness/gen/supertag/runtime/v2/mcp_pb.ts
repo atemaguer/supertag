@@ -298,7 +298,7 @@ export type CheckHarnessToolRequest = Message<"supertag.runtime.v2.CheckHarnessT
   eventSequence: bigint;
 
   /**
-   * Set when the harness already refused the call itself, such as a path outside the Task's
+   * Set when the harness already refused the call itself, such as a path outside the Run's
    * scope: the reason is recorded and the decision is a denial.
    *
    * @generated from field: string refusal = 6;
@@ -428,7 +428,7 @@ export const HarnessMcp: GenService<{
   },
   /**
    * Decides one native tool call, such as a shell command or a file write, before the harness
-   * runs it, and records the decision as the Task's `TOOL_DECISION` event.
+   * runs it, and records the decision as the Run's `TOOL_DECISION` event.
    *
    * @generated from rpc supertag.runtime.v2.HarnessMcp.CheckTool
    */

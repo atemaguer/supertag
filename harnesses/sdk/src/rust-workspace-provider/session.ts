@@ -27,7 +27,7 @@ const TRANSFER_TIMEOUT_MS = 120_000;
 /** A devcontainer image build before allocation, or its setup commands after staging. */
 export const BUILD_TIMEOUT_MS = 20 * 60_000;
 
-/** The Workspace part of a Task's path scope, which the file tools apply. */
+/** The Workspace part of a Run's path scope, which the file tools apply. */
 export interface WorkspaceFileScope {
   readonly write: readonly string[];
   readonly readOnly: readonly string[];
@@ -54,7 +54,7 @@ function validFileScope(scope: WorkspaceFileScope): boolean {
 export interface SandboxOwner {
   readonly hostId: string;
   readonly hostGeneration: bigint;
-  readonly taskId: string;
+  readonly runId: string;
   readonly attemptId: string;
   readonly allocationId: string;
 }
@@ -85,7 +85,7 @@ export interface SandboxWorkspace {
   runPrivileged?: PrivilegedRun;
   /** True when the provider started the egress relay the allocation asked for. */
   readonly egressRelay?: true;
-  /** Variables every Task command gets, such as package managers' cache directories. */
+  /** Variables every Run command gets, such as package managers' cache directories. */
   readonly commandEnvironment?: Readonly<Record<string, string>>;
 }
 
@@ -127,7 +127,7 @@ export function validSandboxEnvironment(environment: SandboxEnvironment): boolea
   );
 }
 
-/** A Task's network through the sandbox's egress relay; see egress-relay.ts. */
+/** A Run's network through the sandbox's egress relay; see egress-relay.ts. */
 export interface SandboxEgress {
   /** The Attempt's egress proxy on the Worker Host's loopback, `127.0.0.1:PORT`. */
   readonly proxy: string;
@@ -136,7 +136,7 @@ export interface SandboxEgress {
   readonly caPem: string;
 }
 
-/** The relay's loopback port in the sandbox, where Task clients connect. */
+/** The relay's loopback port in the sandbox, where Run clients connect. */
 export const EGRESS_CLIENT_PORT = 3128;
 
 /** The proxy's loopback address as a host and port, or undefined when it is anything else. */
@@ -182,7 +182,7 @@ export interface SandboxWorkspaceProvider {
      */
     egress?: SandboxEgress,
     /**
-     * A key for a dependency cache the provider may keep for this Workspace and Tag across Task
+     * A key for a dependency cache the provider may keep for this Workspace and Tag across
      * Attempts; see `RemoteWorkspaceAllocateRequest.dependency_cache`.
      */
     dependencyCache?: string,
@@ -200,7 +200,7 @@ export interface SandboxWorkspaceProvider {
 }
 
 /**
- * Where a preparation sandbox places the trusted checkout, and where every Task sandbox from its
+ * Where a preparation sandbox places the trusted checkout, and where every Run sandbox from its
  * artifact finds it. The setup lines name the checkout path, so it never changes.
  */
 export const PREPARED_ROOT = "/tmp/supertag-workspace-prepared";
@@ -377,7 +377,7 @@ function exactOwner(left: SandboxOwner, right: SandboxOwner): boolean {
   return (
     left.hostId === right.hostId &&
     left.hostGeneration === right.hostGeneration &&
-    left.taskId === right.taskId &&
+    left.runId === right.runId &&
     left.attemptId === right.attemptId &&
     left.allocationId === right.allocationId
   );
@@ -426,7 +426,7 @@ function observedEnvironment(
  *
  * Prepared artifacts: an allocation with `prepare` is a preparation sandbox, where Stage takes
  * the trusted commit alone at {@link PREPARED_ROOT} and runs the setup lines, and `snapshot`
- * records it. A Task allocation from `preparedArtifact` finds that checkout there and Stage
+ * records it. A Run allocation from `preparedArtifact` finds that checkout there and Stage
  * updates it like a forced checkout: the prepared commit's tracked files are replaced by the
  * start commit's, and untracked setup output stays. A preparation from `preparedArtifact` is
  * warm: the same update, then its setup lines (updateContentCommand alone).
@@ -461,7 +461,7 @@ export function createSandboxWorkspaceSession(
   let allowedActions: readonly string[] = [];
   let fileScope: WorkspaceFileScope | undefined;
   let setupCommands: readonly string[] = [];
-  /** A preparation sandbox, which Snapshot records; never a Task sandbox. */
+  /** A preparation sandbox, which Snapshot records; never a Run sandbox. */
   let preparing = false;
   /** The sandbox started from a prepared artifact, so its checkout already exists. */
   let fromArtifact = false;
@@ -473,14 +473,14 @@ export function createSandboxWorkspaceSession(
   let codexVersion: string | undefined;
   /** The commit Stage materialized; Capture indexes it to tell ignored files from tracked ones. */
   let stagedCommit = "";
-  /** Present when the Task may run commands: the sandbox is sealed before Capture. */
+  /** Present when the Run may run commands: the sandbox is sealed before Capture. */
   let seal: ProcessSeal | undefined;
-  /** The Task may run commands; with any stdio server started, the seal is required. */
+  /** The Run may run commands; with any stdio server started, the seal is required. */
   let commands = false;
   let stdioStarted = false;
   /** The provider confirmed the sandbox gone: every later call reports it without asking again. */
   let sandboxLost = false;
-  /** The Task's network through the relay; its CA is written at Stage. */
+  /** The Run's network through the relay; its CA is written at Stage. */
   let egress: SandboxEgress | undefined;
   /** This Attempt's Workspace copies, once the first is staged. */
   let copies: WorkspaceCopies | undefined;
@@ -640,7 +640,7 @@ export function createSandboxWorkspaceSession(
   }
 
   /**
-   * Variables a Task command gets beyond PATH and LANG: the sandbox's own, such as package
+   * Variables a Run command gets beyond PATH and LANG: the sandbox's own, such as package
    * managers' cache directories, and with a network scope the relay's proxy and CA.
    */
   function commandVariables(): Record<string, string> | undefined {
@@ -751,7 +751,7 @@ export function createSandboxWorkspaceSession(
       // A preparation sandbox holds trusted content only and exposes no file tools.
       if (request.prepare && request.allowedActions.length > 0)
         throw workspaceError("preparation sandbox takes no file actions");
-      // A preparation sandbox's result becomes trusted, so no Task-written cache reaches it.
+      // A preparation sandbox's result becomes trusted, so no Run-written cache reaches it.
       if (
         request.dependencyCache !== undefined &&
         (request.prepare || !/^[0-9a-f]{64}$/u.test(request.dependencyCache))
@@ -773,7 +773,7 @@ export function createSandboxWorkspaceSession(
       owner = { ...request.owner };
       allowedActions = [...request.allowedActions];
       fileScope = request.fileScope;
-      // A Task sandbox from a prepared artifact runs no setup: the artifact holds its result.
+      // A Run sandbox from a prepared artifact runs no setup: the artifact holds its result.
       setupCommands =
         preparedArtifact !== undefined && !request.prepare
           ? []
@@ -797,7 +797,7 @@ export function createSandboxWorkspaceSession(
         if (request.egress && !sandbox.egressRelay)
           throw new Error("Sandbox egress relay is unavailable");
         egress = request.egress;
-        // Commands and stdio servers are Task-driven processes that may outlive their
+        // Commands and stdio servers are Run-driven processes that may outlive their
         // call, so every sandbox records its own processes first, before any of them exists.
         commands = request.allowedActions.includes("commands:execute");
         if (sandbox.runPrivileged) {
@@ -807,7 +807,7 @@ export function createSandboxWorkspaceSession(
             seal = recording;
           } catch (error) {
             // Without commands the record matters only if a stdio server runs; then
-            // Capture refuses. An image the record cannot run in never fails a file-only Task.
+            // Capture refuses. An image the record cannot run in never fails a file-only Run.
             if (commands) throw error;
           }
         }
@@ -964,7 +964,7 @@ export function createSandboxWorkspaceSession(
         throw workspaceError("bundle could not be staged");
       }
     },
-    /** Whether this allocation admitted commands (its Task allows them and it can be sealed). */
+    /** Whether this allocation admitted commands (its Run allows them and it can be sealed). */
     admitsCommands(): boolean {
       return commands && seal !== undefined;
     },
@@ -1014,7 +1014,7 @@ export function createSandboxWorkspaceSession(
      * Starts one stdio server under the supervisor, with an exact environment and nothing
      * inherited from the Worker Host or a Harness plan:
      * - a Workspace MCP server in the trusted copy beside the checkout, with only PATH and LANG;
-     * - Codex's exec-server in the checkout, with what a Task command gets plus the read-only
+     * - Codex's exec-server in the checkout, with what a Run command gets plus the read-only
      *   `CODEX_HOME`. Codex applies its environment policy to this environment for every command
      *   it runs, so it is the whole environment those commands can inherit.
      */
@@ -1087,7 +1087,7 @@ export function createSandboxWorkspaceSession(
       return server;
     },
     /**
-     * `keep` names checkout paths returned even when ignored, such as the Task output directory.
+     * `keep` names checkout paths returned even when ignored, such as the Run output directory.
      * Every other untracked path the checkout's ignore rules match stays in the sandbox, and so
      * does every `.git` entry.
      */
@@ -1126,7 +1126,7 @@ export function createSandboxWorkspaceSession(
           stagedInputRoot,
           ...(copies?.root() ? [copies.root() as string] : []),
         ];
-        // Nothing a Task-driven process left running may change the tree while it is read: the
+        // Nothing a Run-driven process left running may change the tree while it is read: the
         // seal and the capture run as one privileged process, with no gap between them.
         let result: { exitCode: number | null; stdout: string };
         if (commands || stdioStarted) {
@@ -1451,7 +1451,7 @@ def stage_inputs(input_root):
 def ignored_paths(commit):
     # Untracked paths the checkout's .gitignore files match, against an index of the staged
     # commit, so a tracked file is never left out. Directories end with "/". The Git directory
-    # is a fresh one made here, borrowing only objects.git's objects, so no Task-written config,
+    # is a fresh one made here, borrowing only objects.git's objects, so no Run-written config,
     # info/exclude or core.excludesFile applies; the checkout's own .gitignore files do, as they
     # do at local delivery. Skipping only ever leaves files out; it never adds or redirects one.
     global git
@@ -1555,7 +1555,7 @@ def capture(commit, keep_json, *excluded):
         destination = os.path.join(root, "return.tree")
         # As root after the seal, write only into the private root the provider's own user
         # created at Stage, and give the tree to that user by descriptor, never by path: the
-        # Task could swap the path for a link between the two.
+        # Run could swap the path for a link between the two.
         private = os.lstat(root)
         check(stat.S_ISDIR(private.st_mode) and not stat.S_ISLNK(private.st_mode))
         check(os.geteuid() != 0 or private.st_mode & 0o777 == 0o700)

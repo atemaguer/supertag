@@ -9,7 +9,7 @@ stores your organization. Without `--gateway NAME`, they use this machine's loca
 shown.
 
 If you asked in the desktop app or with `supertag message`, skip steps 2 and 3:
-they cover Slack, GitHub and other surfaces. Start with step 1, then find the Task with `supertag watch task` while you send the
+they cover Slack, GitHub and other surfaces. Start with step 1, then find the Run with `supertag watch run` while you send the
 message again, and continue at step 5.
 
 ## 1. Check the services
@@ -40,7 +40,7 @@ with `supertag down` and start the one you want. A supervisor that crashed leave
 stopping on their own; the next one logs that it waits for them and starts when they have exited.
 
 A host that `ps` shows as `failing` has a Worklet that did not become ready within 90 seconds,
-such as one that can't reach its Control Plane. The other hosts keep running their Task Attempts,
+such as one that can't reach its Control Plane. The other hosts keep running their Attempts,
 and the supervisor starts the failing one again after 1 second, then after waits that double up
 to a minute. When `supertag up` started the services, it prints `Not ready` with the reason under
 that host and exits with an error naming its Worklet; the other services keep running.
@@ -88,26 +88,26 @@ team ID, and only from an allowed user when the location restricts them. Add a l
 `supertag tag update TAG --add-location PROVIDER ...`. Messages in unrelated threads, and replies
 in threads that no mention started, are ignored by design.
 
-## 4. Find the Task
+## 4. Find the Run
 
 Mention the Tag again while watching:
 
 ```sh
-supertag watch task
-supertag describe task TASK_ID
+supertag watch run
+supertag describe run RUN_ID
 ```
 
-No Task means steps 2 and 3 failed. A refused request's reason is in the Gateway log, and a
-refused Task's description names the missing permission.
+No Run means steps 2 and 3 failed. A refused request's reason is in the Gateway log, and a
+refused Run's description names the missing permission.
 
 ## 5. Check placement
 
 ```sh
-supertag placement explain TASK_ID
+supertag placement explain RUN_ID
 supertag get host
 ```
 
-A queued Task waits until a ready Worker Host may run its Tag, carries the Tag's `runsOn` labels,
+A queued Run waits until a ready Worker Host may run its Tag, carries the Tag's `runsOn` labels,
 and serves its harness and model. `placement explain` names which is missing:
 
 | Reason | Fix |
@@ -115,17 +115,17 @@ and serves its harness and model. `placement explain` names which is missing:
 | No Worker Host may run the Tag | Start a host, or enroll one with an Auth Key that names the Tag |
 | Hosts lack the required labels | `supertag placement runs-on TAG LABEL...`, or add the label to a host |
 | No host serves the harness | Add the harness to a host's `harnesses` |
-| `model`: no host lists the model the Task names | Add the model to a host's `models`, or choose a model a host lists |
+| `model`: no host lists the model the Run names | Add the model to a host's `models`, or choose a model a host lists |
 | Hosts are busy or draining | Wait, raise `concurrency`, or `supertag host resume HOST` |
-| An uncertain Task Attempt keeps a host's slot | Confirm it stopped, then run the `supertag task resolve-attempt` command it names |
+| An uncertain Attempt keeps a host's slot | Confirm it stopped, then run the `supertag run resolve-attempt` command it names |
 | `unsandboxed-commands`: no host lets the harness run commands | For Claude Code, add `sandbox-commands: [claude-code]` to a host; or set `environment: local-vm` on a host, add the harness to a host's `allow-unsandboxed-commands`, or remove `commands:execute` |
-| `file-scope`: the harness cannot enforce the Task's path scope | Run the Tag on a harness that can, or change the scope; see [Path scopes](../reference/iam.md#path-scopes) |
-| `workspace-holder`: a Task waits for the Worker Host holding its Session's last delivery: a local Workspace continues only there, and a remote Workspace waits for that host to push the Session's branch | Start the host it names, or cancel the Task. To continue Sessions on any host, use a remote Workspace |
-| `checkpoint-holder`: a queued Task waits up to 10 minutes for the Worker Host holding its Session's checkpoint | Nothing: the holder resumes it, or after the wait another host starts it from the recap |
-| `network-scope`: the harness or host cannot enforce the Task's network scope, or no host offers its credential | Run the Tag on Codex, or on a Claude Code host that can run its sandbox (on Linux, install bubblewrap and socat); add the credential to a host's `network-credentials`; or change the scope; see [Network scopes](../reference/iam.md#network-scopes) |
+| `file-scope`: the harness cannot enforce the Run's path scope | Run the Tag on a harness that can, or change the scope; see [Path scopes](../reference/iam.md#path-scopes) |
+| `workspace-holder`: a Run waits for the Worker Host holding its Session's last delivery: a local Workspace continues only there, and a remote Workspace waits for that host to push the Session's branch | Start the host it names, or cancel the Run. To continue Sessions on any host, use a remote Workspace |
+| `checkpoint-holder`: a queued Run waits up to 10 minutes for the Worker Host holding its Session's checkpoint | Nothing: the holder resumes it, or after the wait another host starts it from the recap |
+| `network-scope`: the harness or host cannot enforce the Run's network scope, or no host offers its credential | Run the Tag on Codex, or on a Claude Code host that can run its sandbox (on Linux, install bubblewrap and socat); add the credential to a host's `network-credentials`; or change the scope; see [Network scopes](../reference/iam.md#network-scopes) |
 
 Each entry under `hosts` also gives that Worker Host's own `requirement` and `reason` when none
-of its Workers for the Task's harness could run the Task: `harness` when it runs no such
+of its Workers for the Run's harness could run the Run: `harness` when it runs no such
 harness, or `model`, `unsandboxed-commands`, or `file-scope` as above. Use them to find the host to change.
 
 ## 6. Check the harness
@@ -140,11 +140,11 @@ supertag sign-in claude-code
 
 If it reports not signed in, follow the sign-in instructions it prints, as the same user that
 runs the Worklet, and run `supertag up`. Keys belong in `~/.supertag/.env`: a service unit does not
-inherit your shell. Claude Code, Cursor, and OpenCode Tasks that may run commands also need
+inherit your shell. Claude Code, Cursor, and OpenCode Runs that may run commands also need
 `sandbox-commands` (Claude Code only), `environment: local-vm`, or `allow-unsandboxed-commands` on
 the host. A host with `sandbox-commands` whose Worklet stops because Claude Code is too old needs
 `claude update`; see
-[Run Worker Hosts](workers.md#harnesses-without-a-sandbox). A local-vm host whose Tasks fail to
+[Run Worker Hosts](workers.md#harnesses-without-a-sandbox). A local-vm host whose Runs fail to
 start needs Docker running for the host's user. local-vm refuses Podman for now; switch the
 host to Docker.
 A Codex Tag on a code-mode-only model needs `web:fetch` as well as `commands:execute` to run
@@ -153,82 +153,82 @@ A Tag that says it has no web access lacks `web:fetch`. Add
 `{ target: runtime, action: web:fetch }` to one of its Permission Sets to let it read web pages
 and its commands reach the network; see [Current action vocabulary](../reference/iam.md#current-action-vocabulary).
 
-A Task that fails with `Task MCP tools could not be resolved safely` needed an MCP server that
+A Run that fails with `Run MCP tools could not be resolved safely` needed an MCP server that
 was not running. The Worklet's log says `MCP server NAME did not start` when a catalog server
 fails. Run `supertag mcp list --mcp-catalog PATH` to see a missing variable or credential file,
 and run the server's command yourself to see its own error. The Worklet keeps trying, so the next
-Task works once the server starts; see
+Run works once the server starts; see
 [Servers run for the whole host](../surfaces/worker-tools.md#servers-run-for-the-whole-host).
 
 ## 7. Check the run and the reply
 
 ```sh
-supertag task events TASK_ID
+supertag run events RUN_ID
 supertag get reply
 ```
 
-`task events` shows the run's progress and result: each line has a `kind`, `message` for what
+`run events` shows the run's progress and result: each line has a `kind`, `message` for what
 the Tag wrote, `activity` for what it did, or `progress` for its plan, and `recorded_at_ms`, when
-the Control Plane recorded it. `supertag describe task TASK_ID` shows when the Task was accepted,
-claimed, started, and finished, and each Task Attempt's times and reported cost (`unknown` when
+the Control Plane recorded it. `supertag describe run RUN_ID` shows when the Run was accepted,
+claimed, started, and finished, and each Attempt's times and reported cost (`unknown` when
 its harness reported none). `get reply` shows whether
-the Gateway delivered the reply. When a Task failed, `supertag logs HOST_NAME` shows why: the
+the Gateway delivered the reply. When a Run failed, `supertag logs HOST_NAME` shows why: the
 Worklet logs the failure with the last lines its harness adapter wrote to standard error,
-secrets hidden. When the Worklet itself failed the Task, for example because it could not
+secrets hidden. When the Worklet itself failed the Run, for example because it could not
 capture the output, the result is a fixed message, with a short cause when a checkout could not
-be prepared or captured, and `supertag describe task TASK_ID` shows the
+be prepared or captured, and `supertag describe run RUN_ID` shows the
 reason under the execution report's `failure_detail`: at most eight lines, secrets hidden, shown
-to operators only and never in a reply, conversation, or client's view of the Task. An OpenCode
-Task that a provider refused fails with the provider's reason, keys and tokens hidden: `This API
+to operators only and never in a reply, conversation, or client's view of the Run. An OpenCode
+Run that a provider refused fails with the provider's reason, keys and tokens hidden: `This API
 key has expired...` needs a new key (`opencode auth login`, or the key variable in
 `~/.supertag/.env`); `...hosted outside Europe and the United States. Select Global...` needs that
 setting in the provider's console; `Model not found: PROVIDER/MODEL.` needs a model ID as OpenCode
 writes it. See [OpenCode sign-in](../reference/supertag-yaml.md#opencode-sign-in). A reply whose delivery is uncertain waits for
 `supertag reply resolve REPLY_ID --decision ... --evidence ...` after you check the thread.
 
-## A Task was interrupted and not run again
+## A Run was interrupted and not run again
 
-When a Worker dies mid-turn and its host proves the Task Attempt's processes stopped, SuperTag
-usually runs the Task again from a fresh checkout. It does not when the lost run may have done
-something that repeating would do twice, or when the Task already had three Task Attempts. The
-Task then fails with an unknown outcome, and the inbox shows a `task-attention` item naming the
-Task, its Tag, and the reason. See what the Task did before you ask again:
+When a Worker dies mid-turn and its host proves the Attempt's processes stopped, SuperTag
+usually executes the Run again from a fresh checkout. It does not when the lost run may have done
+something that repeating would do twice, or when the Run already had three Attempts. The
+Run then fails with an unknown outcome, and the inbox shows a `run-attention` item naming the
+Run, its Tag, and the reason. See what the Run did before you ask again:
 
 ```sh
-supertag get inbox-items --kind task-attention
-supertag task events TASK_ID
+supertag get inbox-items --kind run-attention
+supertag run events RUN_ID
 ```
 
 See [Redelivery](../reference/scheduling-and-recovery.md#redelivery) for the rules.
 
-## A Task Attempt is uncertain
+## An Attempt is uncertain
 
-A Worklet that was killed or lost its execution lease while running a **Task Attempt**, one
-execution of a Task, may not know whether the work finished. It shows in the inbox as
-`task-attention`, in `supertag metrics` under recovery, and in `supertag ps`. The Worklet's log
-names it, and one of the host's slots stays taken until you decide. The Task's Session runs no
+A Worklet that was killed or lost its execution lease while running an **Attempt**, one
+execution of a Run, may not know whether the work finished. It shows in the inbox as
+`run-attention`, in `supertag metrics` under recovery, and in `supertag ps`. The Worklet's log
+names it, and one of the host's slots stays taken until you decide. The Run's Session runs no
 later turn until then, so a person's next messages to that Tag wait. In the desktop app and the
 terminal UI the turn says **Interrupted: needs attention** with **Retry** and **Mark failed**,
 which work once the host confirmed the turn stopped. When it also recorded no reply, message, or
 other effect, SuperTag runs it again on its own a minute after its lease lapsed, so a Control
 Plane restart loses no work; it marks it failed instead when running it again could repeat
 something, such as a command that could reach the network. Otherwise check
-what the Task Attempt did, then record a decision:
+what the Attempt did, then record a decision:
 
 ```sh
-supertag task resolve-attempt TASK_ID ATTEMPT_ID --decision failed \
+supertag run resolve-attempt RUN_ID ATTEMPT_ID --decision failed \
   --evidence "The process is gone and no commit was delivered." --confirmed-stopped
 ```
 
-`--decision retry` runs the Task again. See
+`--decision retry` executes the Run again. See
 [Scheduling and interrupted execution](../reference/scheduling-and-recovery.md).
 
 ## A Worker cannot reach the Gateway
 
-A **Worker**, the process that runs one Task Attempt, sends its events, streamed text, and other
+A **Worker**, the process that runs one Attempt, sends its events, streamed text, and other
 reports to the data endpoint the Control Plane names: the local Gateway under `supertag up`, or
 the URL in the Control Plane's `SUPERTAG_DATA_ENDPOINT`. It never falls back to the Control
-Plane. When it cannot connect, the Task stays running with no new events, and
+Plane. When it cannot connect, the Run stays running with no new events, and
 `supertag logs HOST` shows:
 
 ```text
@@ -236,7 +236,7 @@ a data call will be retried: the data endpoint https://gateway.example:3434 is u
 ```
 
 `connection timed out after 5s` in place of `Connection refused` means nothing answered at that
-address, for example a firewall dropping the connection. The Worker keeps retrying while the Task Attempt's lease lasts. Locally, check that `supertag ps`
+address, for example a firewall dropping the connection. The Worker keeps retrying while the Attempt's lease lasts. Locally, check that `supertag ps`
 shows `gateway` running, and run `supertag up` if it stopped. For a shared deployment, make the
 Gateway's listener reachable from every Worker Host at that exact URL, with a certificate the
 hosts trust, or correct `SUPERTAG_DATA_ENDPOINT` and restart the Control Plane. Worklets
@@ -289,18 +289,18 @@ supertag get message --mailbox RECIPIENT
 - **The message is stored but its recipient did not wake.** The sender's result carried
   `wake_deferred`, and `supertag get inbox-item --kind wake-limit` shows the limit that held it.
   The message arrives when the hour ends. When two Tags kept waking each other, it arrives when
-  the originating Task ends, or an hour later at most. Nothing is dropped. If the Tags loop,
+  the originating Run ends, or an hour later at most. Nothing is dropped. If the Tags loop,
   give the work to one of them; if the traffic is expected, raise the Team's `spec.wakeLimits`.
   See [Wake limits](tag-messaging.md#wake-limits).
 - **The message stays `TAG_MESSAGE_STATE_PENDING` with no wake limit.** A message waits about 3
   seconds before it wakes its recipient. Longer means the recipient has no connected Worker Host
   to take its inbox turn. Check `supertag describe tag RECIPIENT` and `supertag ps`.
 
-## A Task's workspace could not be prepared
+## A Run's workspace could not be prepared
 
-Before a Task runs in a Workspace (a Git repository a Worker Host works in), its Worker Host
-copies the commit the Task starts from, with that commit's history, out of the repository and
-writes a checkout of it. When that fails, the Task fails with `Task workspace could not be
+Before a Run starts in a Workspace (a Git repository a Worker Host works in), its Worker Host
+copies the commit the Run starts from, with that commit's history, out of the repository and
+writes a checkout of it. When that fails, the Run fails with `Run workspace could not be
 prepared safely`, followed by the cause. `supertag logs` on the Worker Host shows the full
 detail, including what Git printed.
 
@@ -327,10 +327,10 @@ repository the server serves.
 A failed delivery says `Workspace output could not be captured safely` and its cause the same
 way.
 
-## A Task failed because the repository changed
+## A Run failed because the repository changed
 
-A Task Attempt fails when the repository's Git configuration, hooks, or attributes changed while
-it ran, because SuperTag's own Git commands must not run anything a Task wrote. Restore the
+An Attempt fails when the repository's Git configuration, hooks, or attributes changed while
+it ran, because SuperTag's own Git commands must not run anything a Run wrote. Restore the
 repository's configuration and send the work again.
 
 ## Next

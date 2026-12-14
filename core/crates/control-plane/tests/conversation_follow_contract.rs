@@ -28,7 +28,7 @@ fn follow(after: u64, conversation_id: &str) -> FollowConversationRequest {
         tag_id: "engineer".into(),
         conversation_id: conversation_id.into(),
         after,
-        refresh_task_ids: vec![],
+        refresh_run_ids: vec![],
     }
 }
 
@@ -60,8 +60,8 @@ async fn next_messages(
     }
 }
 
-fn task(page: &ListMessagesResponse) -> &Task {
-    page.messages[0].task.as_ref().unwrap()
+fn run(page: &ListMessagesResponse) -> &Run {
+    page.messages[0].run.as_ref().unwrap()
 }
 
 async fn exercise(database: &str) {
@@ -84,15 +84,15 @@ async fn exercise(database: &str) {
         .send_message(ALICE, &send("Fix the build", "first"))
         .await
         .unwrap();
-    let sent_task = sent.task.clone().unwrap();
+    let sent_run = sent.run.clone().unwrap();
     let page = next_messages(&mut alice, PUSHED).await;
     assert!(!page.incremental);
     // The conversation's own ID, which a reconnecting client sends back.
     assert!(page.conversation_id.starts_with("direct/"), "{page:?}");
     let conversation_id = page.conversation_id.clone();
     assert_eq!(page.messages.len(), 1);
-    assert_eq!(task(&page).task_id, sent_task.task_id);
-    assert_eq!(task(&page).state(), TaskState::Queued);
+    assert_eq!(run(&page).run_id, sent_run.run_id);
+    assert_eq!(run(&page).state(), RunState::Queued);
 
     // Another principal's conversation with the Tag changes nothing Alice follows.
     store
@@ -103,7 +103,7 @@ async fn exercise(database: &str) {
     let waited = next(&mut alice, Duration::from_secs(5)).await.unwrap();
     assert_eq!(waited.messages, None);
     assert_eq!(waited.waits.len(), 1);
-    assert_eq!(waited.waits[0].task_id, sent_task.task_id);
+    assert_eq!(waited.waits[0].run_id, sent_run.run_id);
     assert!(
         waited.waits[0].reason.contains("No Worker Host"),
         "{:?}",
@@ -112,18 +112,18 @@ async fn exercise(database: &str) {
     // Claiming, starting, each event and the result are pushed as they commit.
     let host = support::register_host(&store, "follow-host").await;
     let assignment = store
-        .claim_task(&host, "follow-claim")
+        .claim_run(&host, "follow-claim")
         .await
         .unwrap()
         .unwrap();
     let claimed = next_messages(&mut alice, PUSHED).await;
     assert!(claimed.incremental);
-    assert_eq!(task(&claimed).state(), TaskState::Claimed);
+    assert_eq!(run(&claimed).state(), RunState::Claimed);
     store
-        .start_task(
+        .start_run(
             &host,
-            &StartTaskRequest {
-                task_id: sent_task.task_id.clone(),
+            &StartRunRequest {
+                run_id: sent_run.run_id.clone(),
                 attempt_id: assignment.attempt_id.clone(),
                 lease_token: assignment.lease_token.clone(),
             },
@@ -131,17 +131,17 @@ async fn exercise(database: &str) {
         .await
         .unwrap();
     assert_eq!(
-        task(&next_messages(&mut alice, PUSHED).await).state(),
-        TaskState::Running
+        run(&next_messages(&mut alice, PUSHED).await).state(),
+        RunState::Running
     );
-    let append = |sequence: u64, kind: TaskEventKind, text: &str| AppendEventRequest {
+    let append = |sequence: u64, kind: RunEventKind, text: &str| AppendEventRequest {
         sequence,
         text: text.into(),
         kind: kind as i32,
     };
     for (sequence, kind, text) in [
-        (1, TaskEventKind::Message, "I'll look at the build."),
-        (2, TaskEventKind::Activity, "Running cargo test"),
+        (1, RunEventKind::Message, "I'll look at the build."),
+        (2, RunEventKind::Activity, "Running cargo test"),
     ] {
         let at = Instant::now();
         store
@@ -149,7 +149,7 @@ async fn exercise(database: &str) {
                 &supertag_control_plane::AttemptAccess::new(
                     &host,
                     &supertag_protocol::v2::InspectAttemptRequest {
-                        task_id: sent_task.task_id.clone(),
+                        run_id: sent_run.run_id.clone(),
                         attempt_id: assignment.attempt_id.clone(),
                         lease_token: assignment.lease_token.clone(),
                     },
@@ -166,7 +166,7 @@ async fn exercise(database: &str) {
     }
     // The text of the message being written is pushed as it changes, never stored, and goes
     // with its message once that is recorded.
-    let text = |revision: u64, after_sequence: u64, text: &str| PublishTaskTextRequest {
+    let text = |revision: u64, after_sequence: u64, text: &str| PublishRunTextRequest {
         after_sequence,
         revision,
         text: text.into(),
@@ -181,7 +181,7 @@ async fn exercise(database: &str) {
             &supertag_control_plane::AttemptAccess::new(
                 &host,
                 &supertag_protocol::v2::InspectAttemptRequest {
-                    task_id: sent_task.task_id.clone(),
+                    run_id: sent_run.run_id.clone(),
                     attempt_id: assignment.attempt_id.clone(),
                     lease_token: assignment.lease_token.clone(),
                 },
@@ -194,7 +194,7 @@ async fn exercise(database: &str) {
     assert_eq!(
         pushed,
         [TurnText {
-            task_id: sent_task.task_id.clone(),
+            run_id: sent_run.run_id.clone(),
             after_sequence: 2,
             text: "The build ".into()
         }]
@@ -204,7 +204,7 @@ async fn exercise(database: &str) {
             &supertag_control_plane::AttemptAccess::new(
                 &host,
                 &supertag_protocol::v2::InspectAttemptRequest {
-                    task_id: sent_task.task_id.clone(),
+                    run_id: sent_run.run_id.clone(),
                     attempt_id: assignment.attempt_id.clone(),
                     lease_token: assignment.lease_token.clone(),
                 },
@@ -220,7 +220,7 @@ async fn exercise(database: &str) {
             &supertag_control_plane::AttemptAccess::new(
                 &host,
                 &supertag_protocol::v2::InspectAttemptRequest {
-                    task_id: sent_task.task_id.clone(),
+                    run_id: sent_run.run_id.clone(),
                     attempt_id: assignment.attempt_id.clone(),
                     lease_token: assignment.lease_token.clone(),
                 },
@@ -234,7 +234,7 @@ async fn exercise(database: &str) {
             &supertag_control_plane::AttemptAccess::new(
                 &host,
                 &supertag_protocol::v2::InspectAttemptRequest {
-                    task_id: sent_task.task_id.clone(),
+                    run_id: sent_run.run_id.clone(),
                     attempt_id: assignment.attempt_id.clone(),
                     lease_token: assignment.lease_token.clone(),
                 },
@@ -249,12 +249,12 @@ async fn exercise(database: &str) {
             &supertag_control_plane::AttemptAccess::new(
                 &host,
                 &supertag_protocol::v2::InspectAttemptRequest {
-                    task_id: sent_task.task_id.clone(),
+                    run_id: sent_run.run_id.clone(),
                     attempt_id: assignment.attempt_id.clone(),
                     lease_token: assignment.lease_token.clone(),
                 },
             ),
-            &append(3, TaskEventKind::Message, "The build passes."),
+            &append(3, RunEventKind::Message, "The build passes."),
         )
         .await
         .unwrap();
@@ -270,7 +270,7 @@ async fn exercise(database: &str) {
     assert_eq!(
         recorded.texts,
         [TurnText {
-            task_id: sent_task.task_id.clone(),
+            run_id: sent_run.run_id.clone(),
             after_sequence: 0,
             text: String::new()
         }]
@@ -281,7 +281,7 @@ async fn exercise(database: &str) {
             &supertag_control_plane::AttemptAccess::new(
                 &host,
                 &supertag_protocol::v2::InspectAttemptRequest {
-                    task_id: sent_task.task_id.clone(),
+                    run_id: sent_run.run_id.clone(),
                     attempt_id: assignment.attempt_id.clone(),
                     lease_token: assignment.lease_token.clone(),
                 },
@@ -299,7 +299,7 @@ async fn exercise(database: &str) {
                 &supertag_control_plane::AttemptAccess::new(
                     &other,
                     &supertag_protocol::v2::InspectAttemptRequest {
-                        task_id: sent_task.task_id.clone(),
+                        run_id: sent_run.run_id.clone(),
                         attempt_id: assignment.attempt_id.clone(),
                         lease_token: assignment.lease_token.clone()
                     }
@@ -311,10 +311,10 @@ async fn exercise(database: &str) {
     );
 
     store
-        .finish_task(
+        .finish_run(
             &host,
-            &FinishTaskRequest {
-                task_id: sent_task.task_id.clone(),
+            &FinishRunRequest {
+                run_id: sent_run.run_id.clone(),
                 attempt_id: assignment.attempt_id.clone(),
                 lease_token: assignment.lease_token.clone(),
                 result: "The build passes.".into(),
@@ -325,8 +325,8 @@ async fn exercise(database: &str) {
         .await
         .unwrap();
     let finished = next_messages(&mut alice, PUSHED).await;
-    assert_eq!(task(&finished).state(), TaskState::Succeeded);
-    assert_eq!(task(&finished).result.as_deref(), Some("The build passes."));
+    assert_eq!(run(&finished).state(), RunState::Succeeded);
+    assert_eq!(run(&finished).result.as_deref(), Some("The build passes."));
     let order = finished.messages[0].order;
 
     // A reconnecting client with a current copy is told nothing changed.
@@ -343,7 +343,7 @@ async fn exercise(database: &str) {
         .follow_conversation(
             ALICE,
             FollowConversationRequest {
-                refresh_task_ids: vec![sent_task.task_id.clone()],
+                refresh_run_ids: vec![sent_run.run_id.clone()],
                 ..follow(order, &conversation_id)
             },
         )
@@ -351,7 +351,7 @@ async fn exercise(database: &str) {
         .unwrap();
     let missed = next_messages(&mut behind, PUSHED).await;
     assert!(missed.incremental);
-    assert_eq!(task(&missed).task_id, sent_task.task_id);
+    assert_eq!(run(&missed).run_id, sent_run.run_id);
 
     // A request ListMessages refuses is refused before the stream opens.
     assert!(

@@ -55,9 +55,9 @@ for line in sys.stdin:
         prompt = request["params"]["input"][0]["text"]
         reply(request, {"turn": {"id": TURN, "status": "inProgress", "items": []}})
         notify("turn/started", {"threadId": THREAD, "turn": {"id": TURN, "status": "inProgress", "items": []}})
-        marker = re.search(r"Task-[a-z0-9]+", prompt).group(0)
-        if marker.startswith("Task-w"):
-            # Workspace Tasks edit their own checkout while sibling Attempts run.
+        marker = re.search(r"Run-[a-z0-9]+", prompt).group(0)
+        if marker.startswith("Run-w"):
+            # Workspace Runs edit their own checkout while sibling Attempts run.
             Path.cwd().joinpath(f"{marker}.txt").write_text(f"{marker}\n")
         # Publish the start marker whole: readers may list it as soon as it appears.
         pending = GATE.joinpath(f"pending-codex-{os.getpid()}")

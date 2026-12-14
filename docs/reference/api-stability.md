@@ -42,7 +42,7 @@ require changes at any time.
 | Import | Level | Main exports |
 | --- | --- | --- |
 | `supertag-ai/gateway-client` | Beta | `createGatewayClient` (an `https://` URL, by WebSocket tunnel or native gRPC), operator service clients (`triggers` among them), and their `supertag.runtime.v2` protobuf requests, responses, and streams; `Negotiation`, `ProtocolMismatchError`, `ProtocolMinorError`, `ReachedControlPlaneError`, `PROTOCOL`, `LEGACY_PROTOCOL_VERSIONS`, `LEGACY_PROTOCOL_MINOR`, `PrincipalRole` |
-| `supertag-ai/harness` | Beta | `openHarness`, exact-request receipt retries, Worker-managed effect receipts (`effects`, `EffectReceiptState`), Task event kinds (`TaskEventKind`), and execution-scoped `supertag.runtime.v2` clients |
+| `supertag-ai/harness` | Beta | `openHarness`, exact-request receipt retries, Worker-managed effect receipts (`effects`, `EffectReceiptState`), Run event kinds (`RunEventKind`), and execution-scoped `supertag.runtime.v2` clients |
 
 The Python SDK (`supertag` on PyPI) has two Beta modules, both installed with the `runtime`
 extra. `supertag.gateway_client` provides `GatewayClient` and `GatewayClientSync`,
@@ -110,7 +110,7 @@ A proposal is required before changing a lasting public contract. The process is
 
 - Which stability level does the contract have?
 - Can old and new implementations communicate safely?
-- What happens to persisted data and in-flight Tasks?
+- What happens to persisted data and in-flight Runs?
 - Can callers detect that a capability is unsupported?
 - What migration and conformance tests are needed?
 

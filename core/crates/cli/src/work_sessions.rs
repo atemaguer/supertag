@@ -21,9 +21,9 @@ pub struct ListArgs {
     /// Session that started the Work Sessions.
     #[arg(long, required_unless_present = "id", conflicts_with = "id")]
     parent_session: Option<String>,
-    /// Only Work Sessions started by this Task.
+    /// Only Work Sessions started by this Run.
     #[arg(long, conflicts_with = "id")]
-    starter_task: Option<String>,
+    starter_run: Option<String>,
     /// Most entries to return on one page.
     #[arg(long, default_value_t = 32, value_parser = clap::value_parser!(u32).range(1..=100), conflicts_with = "id")]
     limit: u32,
@@ -84,20 +84,20 @@ fn client(channel: ProtocolChannel) -> WorkSessionsClient<ProtocolChannel> {
         .max_encoding_message_size(MAX_MESSAGE_BYTES)
 }
 
-/// One Work Session, its latest Task, and its report; with `report_task`, the report of that
-/// child Task.
+/// One Work Session, its latest Run, and its report; with `report_run`, the report of that
+/// child Run.
 pub(crate) async fn fetch(
     channel: ProtocolChannel,
     token: &str,
     work_session_id: String,
-    report_task: Option<String>,
+    report_run: Option<String>,
 ) -> Result<Value> {
     Ok(view(
         &client(channel)
             .get(request(
                 GetWorkSessionRequest {
                     work_session_id,
-                    report_task_id: report_task,
+                    report_run_id: report_run,
                 },
                 token,
             )?)
@@ -113,7 +113,7 @@ pub(crate) async fn list(connection: Connection, args: ListArgs) -> Result<Value
             ListWorkSessionsRequest {
                 parent_tag_id: args.parent_tag.unwrap_or_default(),
                 parent_session_id: args.parent_session.unwrap_or_default(),
-                starter_task_id: args.starter_task,
+                starter_run_id: args.starter_run,
                 limit: args.limit,
                 cursor: args.cursor,
                 ..Default::default()
@@ -136,21 +136,21 @@ pub(crate) fn view(session: &WorkSession) -> Value {
         "title": session.title,
         "parent_tag_id": session.parent_tag_id,
         "parent_session_id": session.parent_session_id,
-        "starter_task_id": session.starter_task_id,
+        "starter_run_id": session.starter_run_id,
         "tag_id": session.tag_id,
-        "latest_task_id": session.latest_task_id,
-        "latest_task_state": session.latest_task_state().as_str_name(),
-        "report_task_id": session.report_task_id,
-        "report_task_state": session.report_task_state().as_str_name(),
+        "latest_run_id": session.latest_run_id,
+        "latest_run_state": session.latest_run_state().as_str_name(),
+        "report_run_id": session.report_run_id,
+        "report_run_state": session.report_run_state().as_str_name(),
         "project_id": session.project_id,
         "closed_at_ms": session.closed_at_ms,
         "close_reason": session.closed_at_ms.map(|_| session.close_reason().as_str_name()),
         "question": session.question.as_ref().map(|question| json!({
             "text": question.text,
-            "task_id": question.task_id,
+            "run_id": question.run_id,
             "asked_at_ms": question.asked_at_ms,
             "published_at_ms": question.published_at_ms,
-            "answer_task_id": question.answer_task_id,
+            "answer_run_id": question.answer_run_id,
         })),
         "workspace_delivery": session.workspace_delivery.as_ref().map(|delivery| json!({
             "workspace_id": delivery.workspace_id,

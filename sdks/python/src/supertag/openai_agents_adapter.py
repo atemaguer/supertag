@@ -32,7 +32,7 @@ RPC_TIMEOUT_SECONDS = 5
 
 
 class _AdapterFailure(Exception):
-    """A controlled failure whose text is safe to record as a Task result."""
+    """A controlled failure whose text is safe to record as a Run result."""
 
 
 class _Harness:
@@ -41,8 +41,8 @@ class _Harness:
         self.pb = pb
         self.channel = channel
         self.metadata = (("authorization", f"Bearer {token}"),)
-        self.attach = _unary(channel, service, "Attach", pb.HarnessRun)
-        self.publish = _unary(channel, service, "Publish", pb.TaskEvent)
+        self.attach = _unary(channel, service, "Attach", pb.HarnessAttempt)
+        self.publish = _unary(channel, service, "Publish", pb.RunEvent)
         self.report_usage = _unary(channel, service, "ReportUsage", pb.ReportAttemptUsageResponse)
         self.complete = _unary(channel, service, "Complete", pb.HarnessCompleteResponse)
         self.sequence = 0
@@ -61,7 +61,7 @@ class _Harness:
                 self.pb.HarnessPublishRequest(
                     sequence=self.sequence,
                     text=text[offset : offset + MAX_EVENT_CHARACTERS],
-                    kind=self.pb.TASK_EVENT_KIND_MESSAGE,
+                    kind=self.pb.RUN_EVENT_KIND_MESSAGE,
                 ),
             )
 
@@ -130,13 +130,13 @@ def _bootstrap_target(bootstrap: Any) -> str:
         raise _AdapterFailure(str(error)) from error
 
 
-def _scope(task: Any) -> dict[str, Any]:
+def _scope(run: Any) -> dict[str, Any]:
     return {
-        "tag_id": task.tag_id,
-        "session_id": task.session_id,
+        "tag_id": run.tag_id,
+        "session_id": run.session_id,
         "workspace": (
-            {"id": task.workspace.workspace_id, "base": task.workspace.base_commit}
-            if task.HasField("workspace")
+            {"id": run.workspace.workspace_id, "base": run.workspace.base_commit}
+            if run.HasField("workspace")
             else None
         ),
     }
@@ -162,17 +162,17 @@ def _restore(attached: Any, redactor: _Redactor) -> list[dict[str, Any]]:
         raise _AdapterFailure("OpenAI Agents Session checkpoint is invalid") from error
     if (
         not isinstance(envelope, dict)
-        or envelope.get("scope") != _scope(attached.task)
+        or envelope.get("scope") != _scope(attached.run)
         or not isinstance(envelope.get("items"), list)
         or not all(isinstance(item, dict) for item in envelope["items"])
     ):
-        raise _AdapterFailure("OpenAI Agents Session checkpoint does not match this Task")
+        raise _AdapterFailure("OpenAI Agents Session checkpoint does not match this Run")
     return envelope["items"]
 
 
-def _capture(pb: Any, task: Any, items: list[dict[str, Any]], redactor: _Redactor) -> Any:
+def _capture(pb: Any, run: Any, items: list[dict[str, Any]], redactor: _Redactor) -> Any:
     serialized = json.dumps(
-        {"scope": _scope(task), "items": redactor.records(items)},
+        {"scope": _scope(run), "items": redactor.records(items)},
         ensure_ascii=False,
         allow_nan=False,
         separators=(",", ":"),
@@ -199,36 +199,36 @@ async def _execute(
     model_provider: Any,
 ) -> Any:
     pb = harness.pb
-    task = attached.task
+    run = attached.run
     if (
-        not attached.HasField("task")
+        not attached.HasField("run")
         or not attached.attempt_id
-        or task.attempt_id != attached.attempt_id
-        or task.state != pb.TASK_STATE_RUNNING
-        or not task.tag_id
-        or not task.session_id
+        or run.attempt_id != attached.attempt_id
+        or run.state != pb.RUN_STATE_RUNNING
+        or not run.tag_id
+        or not run.session_id
     ):
         raise _AdapterFailure("Worklet returned an invalid running Attempt")
-    if task.HasField("execution_limits"):
-        raise _AdapterFailure("OpenAI Agents cannot enforce the Task's execution limits")
-    if task.HasField("policy_snapshot"):
-        snapshot = task.policy_snapshot
+    if run.HasField("execution_limits"):
+        raise _AdapterFailure("OpenAI Agents cannot enforce the Run's execution limits")
+    if run.HasField("policy_snapshot"):
+        snapshot = run.policy_snapshot
         if any(
             item.required for context_set in snapshot.context_sets for item in context_set.items
         ):
             raise _AdapterFailure("a required Context Item has no OpenAI Agents resolver")
         if (
-            not task.HasField("attempt_execution")
+            not run.HasField("attempt_execution")
             and snapshot.HasField("execution")
             and snapshot.execution.models
         ):
             model = snapshot.execution.models[0]
-    if task.HasField("attempt_execution"):
-        selection = task.attempt_execution.selection
+    if run.HasField("attempt_execution"):
+        selection = run.attempt_execution.selection
         model = selection.model if selection.HasField("model") else None
-    actions = set(task.allowed_actions)
+    actions = set(run.allowed_actions)
     if actions - {"files:read", "workstream:post", "mailbox:send"}:
-        raise _AdapterFailure("OpenAI Agents cannot enforce the Task's allowed actions")
+        raise _AdapterFailure("OpenAI Agents cannot enforce the Run's allowed actions")
     if not workspace.is_dir():
         raise _AdapterFailure("OpenAI Agents workspace is unavailable")
     session_items = _restore(attached, redactor)
@@ -241,23 +241,23 @@ async def _execute(
             tools=artifact_tools(harness.channel, harness.metadata, attached, redactor),
         )
     instructions = (
-        "You are a SuperTag teammate. Use only the tools provided for this Task. "
+        "You are a SuperTag teammate. Use only the tools provided for this Run. "
         "Return a concise response suitable for the requester."
     )
-    if task.instructions:
-        instructions += f"\n\n{task.instructions}"
-    run = runner.start(
-        name=task.tag_id,
+    if run.instructions:
+        instructions += f"\n\n{run.instructions}"
+    agents_run = runner.start(
+        name=run.tag_id,
         instructions=instructions,
-        prompt=task.prompt,
+        prompt=run.prompt,
         model=model,
         max_turns=max_turns,
         workspace=workspace,
         session_items=session_items,
     )
-    stream = run.stream()
+    stream = agents_run.stream()
     deltas = []
-    # The streamed text is one message: each Task event is a whole message the agent wrote.
+    # The streamed text is one message: each Run event is a whole message the agent wrote.
     message = []
     total = 0
     try:
@@ -272,7 +272,7 @@ async def _execute(
             deltas.append(event.text)
             message.append(redactor.stream(event.text))
     except BaseException:
-        await run.cancel()
+        await agents_run.cancel()
         raise
     finally:
         close = getattr(stream, "aclose", None)
@@ -281,11 +281,11 @@ async def _execute(
     message.append(redactor.stream("", final=True))
     if "".join(message).strip():
         await harness.emit("".join(message))
-    usage = getattr(run, "usage", None)
+    usage = getattr(agents_run, "usage", None)
     if usage is not None:
         await harness.meter(usage, redactor)
-    result = _normalize_response(redactor.redact(run.final_output or "".join(deltas)))
-    checkpoint = _capture(pb, task, run.session_items, redactor)
+    result = _normalize_response(redactor.redact(agents_run.final_output or "".join(deltas)))
+    checkpoint = _capture(pb, run, agents_run.session_items, redactor)
     return pb.HarnessCompleteRequest(succeeded=True, result=result, checkpoint=checkpoint)
 
 
@@ -356,11 +356,11 @@ def main(*, runner: OpenAIAgentsRunner | None = None, model_provider: Any = None
 
     async def serve() -> None:
         loop = asyncio.get_running_loop()
-        task = asyncio.current_task()
-        assert task is not None
+        run = asyncio.current_run()
+        assert run is not None
         for signum in (signal.SIGINT, signal.SIGTERM):
             with suppress(NotImplementedError):
-                loop.add_signal_handler(signum, task.cancel)
+                loop.add_signal_handler(signum, run.cancel)
         try:
             await run_adapter(
                 bootstrap,

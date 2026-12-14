@@ -1,6 +1,6 @@
 //! Binding an enrolled Worker Host to more Tags, and unbinding it, without enrolling it again.
 //! A host for every Tag runs a personal Tag only once an operator binds it to that Tag, and an
-//! unbound Tag's new Tasks wait for another host.
+//! unbound Tag's new Runs wait for another host.
 
 use sha2::{Digest, Sha256};
 use sqlx::{Connection, Executor};
@@ -38,9 +38,9 @@ async fn authority(store: &Store, id: &str) -> HostAuthority {
 
 async fn submit(store: &Store, tag: &str, session: &str) -> String {
     store
-        .submit_task(
+        .submit_run(
             OPERATOR,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 tag_id: tag.into(),
                 session_id: session.into(),
                 operation_id: format!("{tag}-{session}"),
@@ -50,14 +50,14 @@ async fn submit(store: &Store, tag: &str, session: &str) -> String {
         )
         .await
         .unwrap()
-        .task_id
+        .run_id
 }
 
-/// The Tag of the Task the host's Claude Code lane claims, if any: these Tags may not read files,
-/// so a Codex lane leaves their Tasks.
+/// The Tag of the Run the host's Claude Code lane claims, if any: these Tags may not read files,
+/// so a Codex lane leaves their Runs.
 async fn claimed(store: &Store, host: &HostAuthority) -> Option<String> {
     store
-        .claim_task_for_host(
+        .claim_run_for_host(
             host,
             &Uuid::new_v4().to_string(),
             &[],
@@ -65,7 +65,7 @@ async fn claimed(store: &Store, host: &HostAuthority) -> Option<String> {
         )
         .await
         .unwrap()
-        .map(|assignment| assignment.task.unwrap().tag_id)
+        .map(|assignment| assignment.run.unwrap().tag_id)
 }
 
 async fn contract(url: &str) {
@@ -161,7 +161,7 @@ async fn contract(url: &str) {
         .unwrap();
     assert_eq!(claimed(&store, &pool).await.as_deref(), Some("alice"));
 
-    // Unbound, it claims no new Task of alice's; unbinding again changes nothing.
+    // Unbound, it claims no new Run of alice's; unbinding again changes nothing.
     let unbound = store
         .unbind_host_tags(OPERATOR, &unbind("unbind-alice", "pool", &["alice"]))
         .await

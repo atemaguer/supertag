@@ -139,7 +139,7 @@ async fn enrolled_worker_hosts_transfer_exact_artifacts_directly_across_producer
     let submit = |text| {
         credentials.operator(
             &[
-                "task",
+                "run",
                 "submit",
                 "--tag",
                 "builder",
@@ -152,13 +152,13 @@ async fn enrolled_worker_hosts_transfer_exact_artifacts_directly_across_producer
     };
     let submitted = json(submit("produce")).await?;
     success(producer(true)).await?;
-    let task = json(credentials.operator(&["get", "task", field(&submitted, "task_id")?], &public))
-        .await?;
-    assert_eq!(task["state"], "TASK_STATE_SUCCEEDED", "{task}");
-    let artifact = field(&task, "result")?
+    let run =
+        json(credentials.operator(&["get", "run", field(&submitted, "run_id")?], &public)).await?;
+    assert_eq!(run["state"], "RUN_STATE_SUCCEEDED", "{run}");
+    let artifact = field(&run, "result")?
         .strip_prefix("artifact:")
         .context("producer receipt")?;
-    let attempt = field(&task, "attempt_id")?;
+    let attempt = field(&run, "attempt_id")?;
     let bytes = b"immutable evidence\n";
     let digest = format!("{:x}", Sha256::digest(bytes));
     let direct_copy = storage
@@ -222,10 +222,10 @@ async fn enrolled_worker_hosts_transfer_exact_artifacts_directly_across_producer
         .arg("--artifact-peer-ca-file")
         .arg(&cert);
     success(consumer).await?;
-    let task = json(credentials.operator(&["get", "task", field(&submitted, "task_id")?], &public))
-        .await?;
-    assert_eq!(task["state"], "TASK_STATE_SUCCEEDED", "{task}");
-    let derived = field(&task, "result")?
+    let run =
+        json(credentials.operator(&["get", "run", field(&submitted, "run_id")?], &public)).await?;
+    assert_eq!(run["state"], "RUN_STATE_SUCCEEDED", "{run}");
+    let derived = field(&run, "result")?
         .strip_prefix("derived:")
         .context("consumer receipt")?;
     let metadata =

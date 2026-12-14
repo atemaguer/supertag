@@ -9,9 +9,9 @@
 //! outbound delivery. The test restarts only that process, lets the system recover,
 //! and asserts the crash invariants:
 //!
-//! - exactly one Task exists for the accepted request, and a redelivered request
-//!   resolves to that Task;
-//! - the adapter is launched at most once (no duplicate execution), except that a Task whose
+//! - exactly one Run exists for the accepted request, and a redelivered request
+//!   resolves to that Run;
+//! - the adapter is launched at most once (no duplicate execution), except that a Run whose
 //!   Attempt was lost with its Worker, and did nothing that cannot be repeated, is redelivered
 //!   and runs once more on a new Attempt;
 //! - a terminal outcome produced by the adapter is never lost;
@@ -59,12 +59,12 @@ use sqlx::{
 use supertag_protocol::{
     CRASH_MARKER_ENV, CRASH_POINT_ENV, authenticated_request,
     v2::{
-        GetTaskRequest, InboxItem, InboxItemKind, ListEventsRequest, ListInboxItemsRequest,
+        GetRunRequest, InboxItem, InboxItemKind, ListEventsRequest, ListInboxItemsRequest,
         ListReplyDeliveriesRequest, PutSurfaceAccountRequest, PutSurfaceLocationRequest,
-        PutTagRequest, Reply, ReplyState, SlackSurfaceChannel, SlackSurfaceIdentity,
-        SubmitTaskRequest, SurfaceAccount, SurfaceAccountIdentity, SurfaceLocation,
-        SurfaceLocationScope, Task, TaskState, inbox_client::InboxClient,
-        operator_client::OperatorClient, surface_account_identity, surface_location_scope,
+        PutTagRequest, Reply, ReplyState, Run, RunState, SlackSurfaceChannel, SlackSurfaceIdentity,
+        SubmitRunRequest, SurfaceAccount, SurfaceAccountIdentity, SurfaceLocation,
+        SurfaceLocationScope, inbox_client::InboxClient, operator_client::OperatorClient,
+        surface_account_identity, surface_location_scope,
         surface_policy_catalog_client::SurfacePolicyCatalogClient,
     },
 };
@@ -151,31 +151,31 @@ enum Target {
 enum Ingress {
     /// A signed Slack event; the result is delivered back to the Slack thread.
     Slack,
-    /// An operator `SubmitTask` with an idempotency key; there is no outbound reply.
+    /// An operator `SubmitRun` with an idempotency key; there is no outbound reply.
     Operator,
 }
 
 /// The single acceptable recovered outcome for a case.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Expect {
-    /// The Task succeeds and its reply is delivered exactly once with the receipt. A Slack
+    /// The Run succeeds and its reply is delivered exactly once with the receipt. A Slack
     /// acknowledgement may precede it, at most once, and the reply then replaces it in place.
     Delivered,
-    /// The Task succeeds and has no reply (operator ingress).
+    /// The Run succeeds and has no reply (operator ingress).
     Succeeded,
-    /// The Task succeeds and its reply is settled uncertain after this many provider requests
+    /// The Run succeeds and its reply is settled uncertain after this many provider requests
     /// carrying the result, besides at most one acknowledgement.
     ReplyUncertain { provider_requests: usize },
-    /// The Task fails with this durable event count. Its only reply is the failure text,
+    /// The Run fails with this durable event count. Its only reply is the failure text,
     /// delivered once, besides at most one acknowledgement.
     Failed { events: usize },
     /// The host proves every process it recorded for the interrupted Attempt is gone and
     /// reclaims it, and the lost Attempt did nothing that cannot be repeated: the Control Plane
-    /// redelivers the Task, keeping its ID, as one new Attempt that is told the first run was
+    /// redelivers the Run, keeping its ID, as one new Attempt that is told the first run was
     /// interrupted, and it succeeds once. The harness launched this many times in all, and the
-    /// Task has this many events across both Attempts.
+    /// Run has this many events across both Attempts.
     Redelivered { launches: usize, events: usize },
-    /// The host reclaims the interrupted Attempt, which left an effect in doubt: the Task fails
+    /// The host reclaims the interrupted Attempt, which left an effect in doubt: the Run fails
     /// with an unknown outcome, saying why it was not run again, nothing is rerun, the operator
     /// Inbox shows it, and an acknowledgement, if posted, is replaced once by the failure text.
     NotRedelivered { launches: usize, events: usize },
@@ -800,15 +800,15 @@ impl<'a> System<'a> {
             );
             sleep(POLL).await;
         }
-        let ids = self.task_ids().await?;
-        ensure!(ids.len() == 1, "accepted request created Tasks {ids:?}");
+        let ids = self.run_ids().await?;
+        ensure!(ids.len() == 1, "accepted request created Runs {ids:?}");
         Ok(ids[0].clone())
     }
 
-    async fn submit(&self) -> Result<Task> {
+    async fn submit(&self) -> Result<Run> {
         let mut operator = self.operator().await?;
         Ok(operator
-            .submit_task(self.credentials.request(SubmitTaskRequest {
+            .submit_run(self.credentials.request(SubmitRunRequest {
                 output_policy: None,
                 execution_limits: None,
                 tag_id: TAG.into(),
@@ -826,24 +826,24 @@ impl<'a> System<'a> {
         Ok(AnyConnection::connect(self.database).await?)
     }
 
-    async fn task_ids(&self) -> Result<Vec<String>> {
+    async fn run_ids(&self) -> Result<Vec<String>> {
         let mut connection = self.connect_database().await?;
-        let rows = sqlx::query("SELECT task_id FROM supertag_v2_tasks ORDER BY task_id")
+        let rows = sqlx::query("SELECT run_id FROM supertag_v2_runs ORDER BY run_id")
             .fetch_all(&mut connection)
             .await?;
         connection.close().await?;
         rows.iter()
-            .map(|row| Ok(row.try_get::<String, _>("task_id")?))
+            .map(|row| Ok(row.try_get::<String, _>("run_id")?))
             .collect()
     }
 
-    async fn task(&self, id: &str) -> Result<Task> {
+    async fn run(&self, id: &str) -> Result<Run> {
         Ok(self
             .operator()
             .await?
-            .get_task(
+            .get_run(
                 self.credentials
-                    .request(GetTaskRequest { task_id: id.into() })?,
+                    .request(GetRunRequest { run_id: id.into() })?,
             )
             .await?
             .into_inner())
@@ -867,11 +867,11 @@ impl<'a> System<'a> {
             .collect())
     }
 
-    /// The one recovery decision recorded for the Task's Attempts: its Attempt, and decision.
+    /// The one recovery decision recorded for the Run's Attempts: its Attempt, and decision.
     async fn resolution(&self, id: &str) -> Result<(String, i64)> {
         let mut connection = self.connect_database().await?;
         let rows = sqlx::query(
-            "SELECT attempt_id, decision FROM supertag_v2_attempt_resolutions WHERE task_id = $1",
+            "SELECT attempt_id, decision FROM supertag_v2_attempt_resolutions WHERE run_id = $1",
         )
         .bind(id)
         .fetch_all(&mut connection)
@@ -881,7 +881,7 @@ impl<'a> System<'a> {
         Ok((rows[0].try_get("attempt_id")?, rows[0].try_get("decision")?))
     }
 
-    /// The operator Inbox items for a Task that was not run again after its Worker was lost.
+    /// The operator Inbox items for a Run that was not run again after its Worker was lost.
     async fn interrupted_items(&self, id: &str) -> Result<Vec<InboxItem>> {
         let channel = protocol::negotiated(
             Channel::from_shared(format!("http://{}", self.private))?
@@ -894,7 +894,7 @@ impl<'a> System<'a> {
         Ok(InboxClient::new(channel)
             .list_items(self.credentials.request(ListInboxItemsRequest {
                 project_id: String::new(),
-                kind: InboxItemKind::TaskAttention as i32,
+                kind: InboxItemKind::RunAttention as i32,
                 page_size: 100,
                 cursor: String::new(),
             })?)
@@ -902,7 +902,7 @@ impl<'a> System<'a> {
             .into_inner()
             .items
             .into_iter()
-            .filter(|item| item.key == format!("task_interrupted:{id}"))
+            .filter(|item| item.key == format!("run_interrupted:{id}"))
             .collect())
     }
 
@@ -925,13 +925,13 @@ impl<'a> System<'a> {
     /// while a restarted service is still binding are not outcomes.
     async fn settled(&mut self, id: &str) -> Result<bool> {
         let exit = self.host_exit()?;
-        let Ok(task) = self.task(id).await else {
+        let Ok(run) = self.run(id).await else {
             return Ok(false);
         };
         Ok(match self.case.expect {
             Expect::Delivered => {
                 exit.is_some()
-                    && task.state() == TaskState::Succeeded
+                    && run.state() == RunState::Succeeded
                     && self.replies().await.is_ok_and(|replies| {
                         replies
                             .iter()
@@ -940,17 +940,17 @@ impl<'a> System<'a> {
             }
             Expect::ReplyUncertain { .. } => {
                 exit.is_some()
-                    && task.state() == TaskState::Succeeded
+                    && run.state() == RunState::Succeeded
                     && self.replies().await.is_ok_and(|replies| {
                         replies
                             .iter()
                             .any(|reply| reply.state() == ReplyState::Uncertain)
                     })
             }
-            Expect::Succeeded => exit.is_some() && task.state() == TaskState::Succeeded,
+            Expect::Succeeded => exit.is_some() && run.state() == RunState::Succeeded,
             Expect::Failed { .. } => {
                 exit.is_some()
-                    && task.state() == TaskState::Failed
+                    && run.state() == RunState::Failed
                     && (self.case.ingress != Ingress::Slack
                         || self.replies().await.is_ok_and(|replies| {
                             replies
@@ -960,7 +960,7 @@ impl<'a> System<'a> {
             }
             Expect::Redelivered { .. } => {
                 exit.is_some()
-                    && task.state() == TaskState::Succeeded
+                    && run.state() == RunState::Succeeded
                     && (self.case.ingress != Ingress::Slack
                         || self.replies().await.is_ok_and(|replies| {
                             replies
@@ -970,7 +970,7 @@ impl<'a> System<'a> {
             }
             Expect::NotRedelivered { .. } => {
                 exit.is_some()
-                    && task.state() == TaskState::Failed
+                    && run.state() == RunState::Failed
                     && (self.case.ingress != Ingress::Slack
                         || self.replies().await.is_ok_and(|replies| {
                             replies
@@ -989,14 +989,14 @@ impl<'a> System<'a> {
                 return Ok(());
             }
             // A `--once` host exits once it reclaimed the Attempt; another runs the redelivered
-            // Task after its backoff.
+            // Run after its backoff.
             if self.crashed
                 && matches!(self.case.expect, Expect::Redelivered { .. })
                 && self.host_exit()?.is_some_and(|status| status.success())
                 && self
-                    .task(id)
+                    .run(id)
                     .await
-                    .is_ok_and(|task| task.state() == TaskState::Queued)
+                    .is_ok_and(|run| run.state() == RunState::Queued)
             {
                 self.start_host()?;
             }
@@ -1015,14 +1015,14 @@ impl<'a> System<'a> {
                 );
             }
             if Instant::now() >= deadline {
-                let task = self.task(id).await.ok();
+                let run = self.run(id).await.ok();
                 bail!(
-                    "{:?} at {} did not reach {:?}; crashed={}, task={:?}, replies={:?}, provider requests={}\nhost: {}\ngateway: {}\ncontrol plane: {}",
+                    "{:?} at {} did not reach {:?}; crashed={}, run={:?}, replies={:?}, provider requests={}\nhost: {}\ngateway: {}\ncontrol plane: {}",
                     self.case.target,
                     self.case.point,
                     self.case.expect,
                     self.crashed,
-                    task.map(|task| (task.state(), task.result)),
+                    run.map(|run| (run.state(), run.result)),
                     self.replies().await.ok(),
                     self.mock.count().await,
                     self.host.as_ref().map(Process::logs).unwrap_or_default(),
@@ -1037,7 +1037,7 @@ impl<'a> System<'a> {
     async fn assert_invariants(&mut self, id: &str) -> Result<()> {
         let case = self.case;
         ensure!(self.crashed, "crash point {} was never reached", case.point);
-        // Exactly one Task: redelivering the same request resolves to the original.
+        // Exactly one Run: redelivering the same request resolves to the original.
         match case.ingress {
             // Slack redelivers an event the webhook did not acknowledge, so the test does too.
             Ingress::Slack => {
@@ -1061,21 +1061,21 @@ impl<'a> System<'a> {
             Ingress::Operator => ensure!(
                 retry("retry the submission", || self.submit())
                     .await?
-                    .task_id
+                    .run_id
                     == id,
-                "retried submission created another Task"
+                "retried submission created another Run"
             ),
         }
-        let ids = self.task_ids().await?;
-        ensure!(ids == [id], "expected exactly Task {id}, found {ids:?}");
+        let ids = self.run_ids().await?;
+        ensure!(ids == [id], "expected exactly Run {id}, found {ids:?}");
 
-        let task = retry("get the Task", || self.task(id)).await?;
-        let events = retry("list the Task's events", || async {
+        let run = retry("get the Run", || self.run(id)).await?;
+        let events = retry("list the Run's events", || async {
             Ok(self
                 .operator()
                 .await?
                 .list_events(self.credentials.request(ListEventsRequest {
-                    task_id: id.into(),
+                    run_id: id.into(),
                     after_sequence: 0,
                     limit: 100,
                 })?)
@@ -1091,18 +1091,15 @@ impl<'a> System<'a> {
         let replies = retry("list the replies", || self.replies()).await?;
         let posts = self.mock.requests.lock().await.clone();
         let provider_requests = posts.len();
-        // Provider posts carrying the Task's result, as opposed to its acknowledgement or
+        // Provider posts carrying the Run's result, as opposed to its acknowledgement or
         // failure text.
         let result_posts = posts.iter().filter(|body| body["text"] == RESULT).count();
         let launches = self.launches()?;
         match case.expect {
             Expect::Delivered | Expect::ReplyUncertain { .. } | Expect::Succeeded => {
                 ensure!(launches == 1, "adapter launched {launches} times");
-                ensure!(task.state() == TaskState::Succeeded);
-                ensure!(
-                    task.result.as_deref() == Some(RESULT),
-                    "lost result {task:?}"
-                );
+                ensure!(run.state() == RunState::Succeeded);
+                ensure!(run.result.as_deref() == Some(RESULT), "lost result {run:?}");
                 ensure!(sequences == [1, 2], "events {sequences:?}");
                 ensure!(events[1].text == RESULT);
                 let exit = self.host_exit()?.context("host still running")?;
@@ -1110,16 +1107,16 @@ impl<'a> System<'a> {
             }
             Expect::Failed { events } => {
                 ensure!(launches == 1, "adapter launched {launches} times");
-                ensure!(task.state() == TaskState::Failed, "task {task:?}");
+                ensure!(run.state() == RunState::Failed, "run {run:?}");
                 ensure!(
                     sequences == (1..=events as u64).collect::<Vec<_>>(),
                     "events {sequences:?}"
                 );
-                ensure!(result_posts == 0, "failed Task posted its result");
+                ensure!(result_posts == 0, "failed Run posted its result");
                 if case.ingress == Ingress::Slack {
                     ensure!(replies.len() == 1, "replies {replies:?}");
                     ensure!(replies[0].state() == ReplyState::Delivered);
-                    ensure!(replies[0].task_id == id);
+                    ensure!(replies[0].run_id == id);
                     let failure_posts = posts
                         .iter()
                         .filter(|body| body["text"] == replies[0].text.as_str())
@@ -1137,10 +1134,10 @@ impl<'a> System<'a> {
                 events: count,
             } => {
                 ensure!(launches == expected, "adapter launched {launches} times");
-                ensure!(task.state() == TaskState::Succeeded, "task {task:?}");
+                ensure!(run.state() == RunState::Succeeded, "run {run:?}");
                 // The fixture's result repeats its prompt, which says the first run was
                 // interrupted and what it had already said.
-                let result = task.result.clone().unwrap_or_default();
+                let result = run.result.clone().unwrap_or_default();
                 ensure!(
                     result.starts_with(&format!(
                         "{INSTRUCTIONS}: {PROMPT}\n\nA previous run of this request was interrupted before finishing."
@@ -1162,14 +1159,14 @@ impl<'a> System<'a> {
                     "events {sequences:?}"
                 );
                 ensure!(events.last().is_some_and(|event| event.text == result));
-                // The same Task, finished once by a new Attempt.
+                // The same Run, finished once by a new Attempt.
                 let (lost, decision) = self.resolution(id).await?;
                 ensure!(
                     decision == supertag_protocol::v2::AttemptDecision::Retry as i64,
                     "the interrupted Attempt was not redelivered"
                 );
                 ensure!(
-                    task.attempt_id
+                    run.attempt_id
                         .as_deref()
                         .is_some_and(|attempt| attempt != lost)
                 );
@@ -1198,12 +1195,12 @@ impl<'a> System<'a> {
                 let exit = self.host_exit()?.context("host still running")?;
                 ensure!(exit.success(), "reclaiming host exited with {exit}");
                 ensure!(
-                    task.state() == TaskState::Failed
-                        && task.result.as_deref().is_some_and(|result| {
+                    run.state() == RunState::Failed
+                        && run.result.as_deref().is_some_and(|result| {
                             result.contains("outcome is unknown")
-                                && result.contains("did not run the Task again because an external write it started never reported its outcome")
+                                && result.contains("did not run the Run again because an external write it started never reported its outcome")
                         }),
-                    "host death was not reclaimed without redelivery: {task:?}"
+                    "host death was not reclaimed without redelivery: {run:?}"
                 );
                 let (_, decision) = self.resolution(id).await?;
                 ensure!(decision == supertag_protocol::v2::AttemptDecision::Failed as i64);
@@ -1218,7 +1215,7 @@ impl<'a> System<'a> {
                     sequences == (1..=events as u64).collect::<Vec<_>>(),
                     "events {sequences:?}"
                 );
-                ensure!(result_posts == 0, "reclaimed Task posted a result");
+                ensure!(result_posts == 0, "reclaimed Run posted a result");
                 if case.ingress == Ingress::Slack {
                     ensure!(replies.len() == 1, "replies {replies:?}");
                     ensure!(replies[0].state() == ReplyState::Delivered);
@@ -1240,7 +1237,7 @@ impl<'a> System<'a> {
                 ensure!(replies.len() == 1, "replies {replies:?}");
                 ensure!(replies[0].state() == ReplyState::Delivered);
                 ensure!(replies[0].provider_receipt.as_deref() == Some(SLACK_RECEIPT));
-                ensure!(replies[0].task_id == id);
+                ensure!(replies[0].run_id == id);
                 ensure!(
                     result_posts == 1 && provider_requests <= 2,
                     "provider received {provider_requests} posts, {result_posts} with the result"
@@ -1546,7 +1543,7 @@ crash_matrix! {
         case(ControlPlane, "api.start.after-forward", Slack, Delivered);
     worker_host_start_answered =>
         case(WorkerHost, "worker-host.start.answered", Slack, Delivered);
-    // The harness never launched, so the redelivered Task runs it once.
+    // The harness never launched, so the redelivered Run executes it once.
     worker_host_execute_journaled =>
         case(WorkerHost, "worker-host.execute.journaled", Slack,
             Redelivered { launches: 1, events: 2 });
@@ -1560,7 +1557,7 @@ crash_matrix! {
         case(Adapter, "adapter.attached", Slack, Failed { events: 0 });
 
     // Event append. The Worker Host repeats an append whose outcome the transport lost, and
-    // the Control Plane deduplicates it by sequence and content, so the Task still succeeds.
+    // the Control Plane deduplicates it by sequence and content, so the Run still succeeds.
     control_plane_event_before_commit =>
         case(ControlPlane, "control-plane.append-event.before-commit", Slack, Delivered);
     control_plane_event_after_commit =>
@@ -1579,7 +1576,7 @@ crash_matrix! {
             case(Worker, "worker.append-event.answered", Operator,
                 Redelivered { launches: 2, events: 3 }),
             &["--say-first=Looking into it."]);
-    // An effect begun and never settled: the Task is not run again, and the Inbox shows it.
+    // An effect begun and never settled: the Run is not run again, and the Inbox shows it.
     worker_effect_begun =>
         with_adapter(
             case(Worker, "worker.append-event.answered", Slack,

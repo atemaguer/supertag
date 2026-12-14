@@ -69,7 +69,7 @@ spec:
 ---
 # Publishing is a tool call that waits for a person each time. No built-in server publishes to
 # social networks: run your own MCP server, named `social` in the host's MCP catalog, with a
-# `publish_post` tool. Add this set to the `social` Role only once that host runs, because a Task
+# `publish_post` tool. Add this set to the `social` Role only once that host runs, because a Run
 # whose grants name a server no bound host provides waits. See docs/guides/build-your-own.md.
 apiVersion: supertag/v1
 kind: PermissionSet

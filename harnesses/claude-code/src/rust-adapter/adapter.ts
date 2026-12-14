@@ -30,12 +30,12 @@ import {
   networkHostNames,
   networkScopeOf,
   type OutsideDirectories,
+  RunEventKind,
+  RunState,
   receipt,
   redact,
   resolveOutsideDirectories,
   sessionRecap,
-  TaskEventKind,
-  TaskState,
   TURN_GUIDANCE,
   tagPortfolio,
   webAccessNote,
@@ -45,11 +45,7 @@ import {
 } from "@supertag/worker-sdk/internal/rust-harness";
 import { claudeToolActivity, streamedText } from "../activity.js";
 import { ClaudeProcessTree } from "../process-tree.js";
-import {
-  type ClaudeProgressItem,
-  claudeApiRetryProgress,
-  claudeTaskProgress,
-} from "../progress.js";
+import { type ClaudeProgressItem, claudeApiRetryProgress, claudeRunProgress } from "../progress.js";
 import { ClaudeLiveInput, claudeQuery, isClaudeFinalResult } from "../query.js";
 import { ClaudeSessionStore, readClaudeTranscripts } from "../session-store.js";
 import { claudeTrace, TRACE_DIRECTORY, writeTrace } from "../trace.js";
@@ -70,7 +66,7 @@ import {
 } from "./coordination.js";
 import { CREDENTIAL_KEYS, nativeEnvironment } from "./environment.js";
 import { attemptHooks, conflictReporter, masccFromEnvironment, masccRecorder } from "./mascc.js";
-import { taskMcpTools } from "./mcp.js";
+import { runMcpTools } from "./mcp.js";
 import { REMOTE_WORKSPACE_SERVER, remoteWorkspaceTools } from "./remote.js";
 import { selectSkills, stageSkills } from "./skills.js";
 
@@ -126,7 +122,7 @@ function toolSubject(tool: string, input: unknown): string {
 
 /**
  * The Worker's per-call check (`HarnessMcp.CheckTool`). `sequenced` reserves the next event
- * sequence in publishing order, since the Worker records each decision as the Task's event at
+ * sequence in publishing order, since the Worker records each decision as the Run's event at
  * it. A check that can't complete leaves that sequence unknown, so `failed` stops the Attempt.
  */
 export function nativeToolCheck(
@@ -275,7 +271,7 @@ export interface MountRoots {
   readonly write: readonly string[];
 }
 
-/** The staged Workspace copy paths of an accepted Task. */
+/** The staged Workspace copy paths of an accepted Run. */
 export function mountRoots(
   mounts: readonly { readonly destination: string; readonly readWrite: boolean }[] = [],
 ): MountRoots {
@@ -285,24 +281,24 @@ export function mountRoots(
   };
 }
 
-/** A Task's path scope, ready for the file-tool hook. */
+/** A Run's path scope, ready for the file-tool hook. */
 export interface HookScope {
   readonly rules: FileScopeRules;
   readonly outside: OutsideDirectories;
-  /** The Task Attempt's output directory, which stays writable under any scope. */
+  /** The Attempt's output directory, which stays writable under any scope. */
   readonly output?: string | undefined;
-  /** The Task's network scope, which `WebFetch` must stay inside. */
+  /** The Run's network scope, which `WebFetch` must stay inside. */
   readonly network?: NetworkRules | undefined;
   /**
    * The Tag's native memory directory, readable and writable under any scope: Tag-private
-   * state, not the Workspace. `only` names file tools the Task's actions did not admit, which
+   * state, not the Workspace. `only` names file tools the Run's actions did not admit, which
    * reach nothing else.
    */
   readonly memory?: { readonly root: string; readonly only: ReadonlySet<string> } | undefined;
 }
 
 /**
- * Claude Code's sandbox settings for a Task with a network scope. Sandboxed commands reach only
+ * Claude Code's sandbox settings for a Run with a network scope. Sandboxed commands reach only
  * the Worker Host's egress proxy, which enforces the scope; filesystem isolation stays off, so
  * commands keep needing the host's allow-unsandboxed-commands opt-in. Claude Code fails the run
  * instead of running commands unsandboxed when its sandbox cannot start.
@@ -329,7 +325,7 @@ export function networkSandbox(scope: NetworkScopeLike, proxy: string) {
 }
 
 /**
- * Workspace entries no sandboxed command may change, whatever the Task's write grant: Git
+ * Workspace entries no sandboxed command may change, whatever the Run's write grant: Git
  * metadata (the Worker Host commits after the harness finishes) and harness configuration.
  */
 const PROTECTED_ENTRIES = [
@@ -383,10 +379,10 @@ export function besideWay(directory: string, kept: string): string[] {
   });
 }
 
-/** What a Task's commands may reach under Claude Code's sandbox. */
+/** What a Run's commands may reach under Claude Code's sandbox. */
 export interface CommandSandboxInput {
   readonly cwd: string;
-  /** Whether the Task has `files:write`. Without it, commands write only temporary files. */
+  /** Whether the Run has `files:write`. Without it, commands write only temporary files. */
   readonly write: boolean;
   readonly scope: FileScopeLike | undefined;
   readonly mounts: MountRoots;
@@ -406,7 +402,7 @@ export interface CommandSandboxInput {
  * Claude Code's own sandbox, with filesystem isolation on, for a Worker Host that opted into
  * sandboxed commands. Commands write only the Workspace (and its read-write copies and outside
  * write directories), never its protected entries, read-only or hidden paths; they cannot read
- * hidden paths or the home's credential locations; their network is off unless the Task has
+ * hidden paths or the home's credential locations; their network is off unless the Run has
  * `web:fetch`, and a network scope routes it through the egress proxy. Claude Code fails the
  * run rather than run a command unsandboxed, and ignores the model's request to skip it.
  *
@@ -427,7 +423,7 @@ export function commandSandbox(input: CommandSandboxInput) {
   ];
   // The host's state directory, `~/.supertag` by default, holds the Workspace: deny everything
   // beside the way down to it as well (the host's credential, the local Control Plane's database,
-  // `.env`, other Tasks' checkouts), in case a deny on the directory yields to the Workspace.
+  // `.env`, other Runs' checkouts), in case a deny on the directory yields to the Workspace.
   const holdsWorkspace = (path: string) => cwd.startsWith(`${path}/`);
   const stateRoots = [join(input.home, ".supertag"), ...(input.hostState ? [input.hostState] : [])];
   const denyRead = [
@@ -461,7 +457,7 @@ export function egressCertificateEnvironment(environment: NodeJS.ProcessEnv): No
   const certificate = environment["SUPERTAG_EGRESS_CA_CERTIFICATE"];
   if (!bundle || !certificate)
     throw new SafeAdapterFailure(
-      "Claude Code cannot apply this Task's network scope without the Worker Host's egress proxy. Native execution did not start.",
+      "Claude Code cannot apply this Run's network scope without the Worker Host's egress proxy. Native execution did not start.",
     );
   return {
     SSL_CERT_FILE: bundle,
@@ -606,9 +602,9 @@ export function permissionHook(
         parsed = undefined;
       }
       allowed = parsed !== undefined && scope.network.allows("GET", parsed);
-      if (!allowed) reason = "outside the Task's network scope";
+      if (!allowed) reason = "outside the Run's network scope";
     }
-    // A call inside the Tag's memory directory is allowed whatever the Task's permissions.
+    // A call inside the Tag's memory directory is allowed whatever the Run's permissions.
     let memoryCall = false;
     if (allowed && ["Read", "Write", "Edit", "Glob", "Grep"].includes(hook.tool_name)) {
       const input = hook.tool_input as Record<string, unknown>;
@@ -661,7 +657,7 @@ export function permissionHook(
         ? hook.tool_name === "WebFetch"
           ? `The URL is ${reason}`
           : `The path is ${reason}`
-        : "Outside the accepted Task permissions or allowed paths";
+        : "Outside the accepted Run permissions or allowed paths";
     // Every native call, root or subagent, goes to the Worker's check, which records its
     // decision; one the hook refused is recorded with the hook's reason.
     const action = memoryCall ? "memory" : NATIVE_TOOL_ACTIONS[hook.tool_name];
@@ -678,7 +674,7 @@ export function permissionHook(
       hookSpecificOutput: {
         hookEventName: "PreToolUse",
         permissionDecision: refusal ? "deny" : "allow",
-        permissionDecisionReason: refusal ?? "Accepted Task permission",
+        permissionDecisionReason: refusal ?? "Accepted Run permission",
       },
     };
   };
@@ -692,7 +688,7 @@ export interface AdapterOptions {
   readonly allowUnsandboxedCommands?: boolean;
   /**
    * The Worker Host's sandbox-commands opt-in: `commands:execute` runs `Bash` under Claude
-   * Code's own sandbox, confined to the Task's Workspace and permissions.
+   * Code's own sandbox, confined to the Run's Workspace and permissions.
    */
   readonly sandboxCommands?: boolean;
   readonly environment?: NodeJS.ProcessEnv;
@@ -739,17 +735,17 @@ export async function runAdapter(
 ) {
   const harness = harnessClient(bootstrap.endpoint, bootstrap.token);
   const { client, options } = harness;
-  const run = await receipt(() => client.attach({}, options()));
-  const task = run.task;
+  const harnessAttempt = await receipt(() => client.attach({}, options()));
+  const run = harnessAttempt.run;
   if (
-    !task ||
-    task.state !== TaskState.RUNNING ||
-    !run.attemptId ||
-    task.attemptId !== run.attemptId
+    !run ||
+    run.state !== RunState.RUNNING ||
+    !harnessAttempt.attemptId ||
+    run.attemptId !== harnessAttempt.attemptId
   )
     throw new Error("Harness did not return the active owned Attempt");
   const environment = configuration.environment ?? process.env;
-  // Where the Worker asked for this Task Attempt's trace, if it keeps one.
+  // Where the Worker asked for this Attempt's trace, if it keeps one.
   const traceDirectory = environment[TRACE_DIRECTORY] || undefined;
   const secrets = [
     bootstrap.token,
@@ -797,14 +793,14 @@ export async function runAdapter(
   let finishMascc: (() => void) | undefined;
   let backgroundError: unknown;
   let phase = "configuration";
-  // A command sandbox's temporary directory, private to this Task Attempt.
+  // A command sandbox's temporary directory, private to this Attempt.
   let commandTemporary: string | undefined;
   const pendingSettlements: Promise<unknown>[] = [];
   try {
-    const maxBudgetUsd = acceptedBudgetUsd(task.executionLimits);
+    const maxBudgetUsd = acceptedBudgetUsd(run.executionLimits);
     let selected: ReturnType<typeof selectSkills>;
     try {
-      selected = selectSkills(task, run.resolvedSkills);
+      selected = selectSkills(run, harnessAttempt.resolvedSkills);
     } catch {
       throw new SafeAdapterFailure(
         "Claude could not verify a required Context Item or delivered Skill. Native execution did not start.",
@@ -812,10 +808,10 @@ export async function runAdapter(
     }
     // In a remote Workspace (Modal, for example), Claude Code keeps no built-in file or command tool:
     // its Workspace tools run in the sandbox, so commands need no unsandboxed opt-in.
-    const remote = run.remoteWorkspace;
+    const remote = harnessAttempt.remoteWorkspace;
     const sandboxCommands = !remote && (configuration.sandboxCommands ?? false);
     const admitted = admittedTools(
-      task.allowedActions,
+      run.allowedActions,
       remote || sandboxCommands || (configuration.allowUnsandboxedCommands ?? false),
     );
     // WebFetch and WebSearch would run here, on the Worker Host and its network, so a remote
@@ -823,13 +819,13 @@ export async function runAdapter(
     // A scoped web:fetch is the exception: the sandbox's commands reach it through the relay.
     if (
       remote &&
-      task.allowedActions.some(
+      run.allowedActions.some(
         (action) =>
           action.startsWith("web:") &&
           !(
             action === "web:fetch" &&
-            networkScopeOf(task) &&
-            task.allowedActions.includes("commands:execute")
+            networkScopeOf(run) &&
+            run.allowedActions.includes("commands:execute")
           ),
       )
     )
@@ -838,36 +834,36 @@ export async function runAdapter(
       );
     const tools = remote ? [] : admitted;
     const refusal = fileScopeRefusal(
-      task,
+      run,
       remote ? "claude-code-remote" : sandboxCommands ? "claude-code-sandboxed" : "claude-code",
     );
     if (refusal) throw new SafeAdapterFailure(`${refusal}. Native execution did not start.`);
-    const fileScope = fileScopeOf(task);
-    const networkScope = networkScopeOf(task);
+    const fileScope = fileScopeOf(run);
+    const networkScope = networkScopeOf(run);
     // In a remote Workspace, commands carry the proxy credential through the sandbox's relay.
     if (!remote && networkScope && networkCredentials(networkScope).length > 0)
       throw new SafeAdapterFailure(
         "Claude Code's sandbox cannot authenticate to SuperTag's egress proxy, so it cannot carry network credentials. Native execution did not start.",
       );
-    const model = task.attemptExecution
-      ? task.attemptExecution.selection?.model
-      : (task.policySnapshot?.execution?.models[0] ?? configuration.model);
-    const effort = task.attemptExecution?.selection?.effort;
+    const model = run.attemptExecution
+      ? run.attemptExecution.selection?.model
+      : (run.policySnapshot?.execution?.models[0] ?? configuration.model);
+    const effort = run.attemptExecution?.selection?.effort;
     const validEffort = effort === "low" || effort === "medium" || effort === "high";
     if (effort !== undefined && !validEffort)
       throw new SafeAdapterFailure("Claude received an invalid reasoning effort.");
     phase = "MCP tool preparation";
-    const mcp = await taskMcpTools(harness, task, controller.signal, () => !finalSeen, secrets);
+    const mcp = await runMcpTools(harness, run, controller.signal, () => !finalSeen, secrets);
     // A checkout its Worklet attached to the operator's mascc: mascc's warnings reach this turn,
     // and a conflict warning names a Session the turn may then message.
     const mascc = masccFromEnvironment(environment);
     const coordination = coordinationTools(
       harness,
-      run,
+      harnessAttempt,
       {
-        taskId: task.taskId,
-        tagId: task.tagId,
-        attemptId: run.attemptId,
+        runId: run.runId,
+        tagId: run.tagId,
+        attemptId: harnessAttempt.attemptId,
         secrets,
         signal: controller.signal,
         active: () => !finalSeen,
@@ -876,8 +872,8 @@ export async function runAdapter(
       },
       mascc !== undefined,
     );
-    const { env, cwd, memory } = await nativeEnvironment(environment, task.outputPolicy?.directory);
-    // Claude Code keeps its memories with its own file tools, which run on this host. A Task whose
+    const { env, cwd, memory } = await nativeEnvironment(environment, run.outputPolicy?.directory);
+    // Claude Code keeps its memories with its own file tools, which run on this host. A Run whose
     // actions admit none of them (read-only, or in a remote Workspace, where every Workspace tool
     // runs in the sandbox) still gets them, confined to the memory directory on this host: the
     // sandbox never reaches it.
@@ -886,7 +882,7 @@ export async function runAdapter(
     );
     tools.push(...memoryOnly);
     const workspace = remote
-      ? remoteWorkspaceTools(harness, task.allowedActions, controller.signal)
+      ? remoteWorkspaceTools(harness, run.allowedActions, controller.signal)
       : undefined;
     phase = "Skill preparation";
     const { plugins, names, roots } = await stageSkills(
@@ -905,7 +901,7 @@ export async function runAdapter(
       ...mcp.toolServers,
       ...(workspace?.tools ?? []).map((name) => [name, REMOTE_WORKSPACE_SERVER] as const),
     ]);
-    const mounts = mountRoots(workspaceCopies(task.workspace));
+    const mounts = mountRoots(workspaceCopies(run.workspace));
     phase = "path scope preparation";
     let outside: OutsideDirectories;
     try {
@@ -937,11 +933,11 @@ export async function runAdapter(
       const proxy = environment["SUPERTAG_EGRESS_PROXY"];
       if (networkScope && !proxy)
         throw new SafeAdapterFailure(
-          "Claude Code cannot apply this Task's network scope without the Worker Host's egress proxy. Native execution did not start.",
+          "Claude Code cannot apply this Run's network scope without the Worker Host's egress proxy. Native execution did not start.",
         );
       sandbox = commandSandbox({
         cwd,
-        write: task.allowedActions.includes("files:write"),
+        write: run.allowedActions.includes("files:write"),
         scope: fileScope,
         mounts,
         outside,
@@ -950,7 +946,7 @@ export async function runAdapter(
         network:
           networkScope && proxy
             ? { scope: networkScope, proxy }
-            : task.allowedActions.includes("web:fetch")
+            : run.allowedActions.includes("web:fetch")
               ? "open"
               : undefined,
       });
@@ -959,13 +955,13 @@ export async function runAdapter(
       const proxy = environment["SUPERTAG_EGRESS_PROXY"];
       if (!proxy)
         throw new SafeAdapterFailure(
-          "Claude Code cannot apply this Task's network scope without the Worker Host's egress proxy. Native execution did not start.",
+          "Claude Code cannot apply this Run's network scope without the Worker Host's egress proxy. Native execution did not start.",
         );
       sandbox = networkSandbox(networkScope, proxy);
       Object.assign(env, egressCertificateEnvironment(environment));
     }
     phase = "checkpoint validation";
-    const checkpointed = restoreCheckpoint(run.checkpoint, task, cwd);
+    const checkpointed = restoreCheckpoint(harnessAttempt.checkpoint, run, cwd);
     // A resumed Claude Code Session keeps the tools it started with, so a turn whose admitted
     // tools changed, such as one newly granted commands:execute, starts fresh from the recap.
     const restored = resumable(checkpointed, tools) ? checkpointed : undefined;
@@ -998,10 +994,10 @@ export async function runAdapter(
             traceDirectory,
             trace,
             {
-              tagId: task.tagId,
-              sessionId: task.sessionId,
-              taskId: task.taskId,
-              attemptId: run.attemptId,
+              tagId: run.tagId,
+              sessionId: run.sessionId,
+              runId: run.runId,
+              attemptId: harnessAttempt.attemptId,
             },
             (value) => redact(value, secrets),
           );
@@ -1015,7 +1011,7 @@ export async function runAdapter(
       await receipt(() =>
         client.confirmExecutionLimits(
           {
-            limits: task.executionLimits,
+            limits: run.executionLimits,
             reportedCost: ExecutionLimitEnforcement.PROVIDER_BUDGET,
           },
           options(),
@@ -1077,20 +1073,20 @@ export async function runAdapter(
         syncClaudeAiPlugins: false,
         disableSkillShellExecution: true,
         // Claude Code's auto-memory lives in the Tag's native memory directory, which the
-        // Worker Host keeps across Tasks. A turn granted none (the Tag keeps no memory, or an
+        // Worker Host keeps across Runs. A turn granted none (the Tag keeps no memory, or an
         // outside event started it) keeps none, rather than one lost with the Attempt.
         ...(memory ? { autoMemoryDirectory: memory } : { autoMemoryEnabled: false }),
         ...(fileScope ? { permissions: { deny: nativeDenyRules(cwd, fileScope) } } : {}),
         ...(sandbox ? { sandbox } : {}),
       },
       systemPrompt: [
-        task.instructions,
+        run.instructions,
         TURN_GUIDANCE,
-        webAccessNote(task.allowedActions),
-        memoryContext(run, memory ? "claude-code" : undefined),
-        tagPortfolio(run),
+        webAccessNote(run.allowedActions),
+        memoryContext(harnessAttempt, memory ? "claude-code" : undefined),
+        tagPortfolio(harnessAttempt),
         remote
-          ? `The Task workspace is in a sandbox. Use the mcp__workspace tools, with paths relative to the workspace, for every file and command in it.${memory ? " Your memory folder is not in the sandbox: it is on this Worker Host, so keep your memories there with Read, Write, and Edit." : ""}`
+          ? `The Run workspace is in a sandbox. Use the mcp__workspace tools, with paths relative to the workspace, for every file and command in it.${memory ? " Your memory folder is not in the sandbox: it is on this Worker Host, so keep your memories there with Read, Write, and Edit." : ""}`
           : "",
       ]
         .filter(Boolean)
@@ -1186,16 +1182,17 @@ export async function runAdapter(
     for await (const message of claudeQuery(
       verifiedSkillQuery(names),
       restored
-        ? task.prompt
+        ? run.prompt
         : [
             sessionRecap(
-              run,
-              task.sessionId,
+              harnessAttempt,
+              run.sessionId,
               secrets,
-              (run.coordination?.mayReadTagSessions || run.coordination?.mayReadOwnSession) ??
+              (harnessAttempt.coordination?.mayReadTagSessions ||
+                harnessAttempt.coordination?.mayReadOwnSession) ??
                 false,
             ),
-            task.prompt,
+            run.prompt,
           ]
             .filter(Boolean)
             .join("\n\n"),
@@ -1264,12 +1261,12 @@ export async function runAdapter(
         if (currentCostUsd - maxBudgetUsd > roundingNoise)
           throw new SafeAdapterFailure("Claude reported USD budget exceeded.");
       }
-      // Background tasks and API retries reach the surface as `progress.updated` Task events,
-      // as the TypeScript Worker yields them. A progress event too large for one Task event is
+      // Background tasks and API retries reach the surface as `progress.updated` Run events,
+      // as the TypeScript Worker yields them. A progress event too large for one Run event is
       // skipped: progress is cosmetic and never fails the Attempt.
       for (const progress of [
         claudeApiRetryProgress(message),
-        claudeTaskProgress(message, progressItems),
+        claudeRunProgress(message, progressItems),
       ]) {
         if (progress === undefined) continue;
         const safe = (text: string) => redact(text, secrets).replaceAll("\0", "");
@@ -1285,7 +1282,7 @@ export async function runAdapter(
         if (Buffer.byteLength(event) > 16000) continue;
         await sequenced((sequence) =>
           receipt(() =>
-            client.publish({ sequence, text: event, kind: TaskEventKind.PROGRESS }, options()),
+            client.publish({ sequence, text: event, kind: RunEventKind.PROGRESS }, options()),
           ),
         );
       }
@@ -1312,7 +1309,7 @@ export async function runAdapter(
           for (const chunk of utf8Chunks(safe, 16000)) {
             await sequenced((sequence) =>
               receipt(() =>
-                client.publish({ sequence, text: chunk, kind: TaskEventKind.MESSAGE }, options()),
+                client.publish({ sequence, text: chunk, kind: RunEventKind.MESSAGE }, options()),
               ),
             );
           }
@@ -1325,7 +1322,7 @@ export async function runAdapter(
           if (!line) continue;
           await sequenced((sequence) =>
             receipt(() =>
-              client.publish({ sequence, text: line, kind: TaskEventKind.ACTIVITY }, options()),
+              client.publish({ sequence, text: line, kind: RunEventKind.ACTIVITY }, options()),
             ),
           );
         }
@@ -1363,7 +1360,7 @@ export async function runAdapter(
     if (Buffer.byteLength(final) > 262144) throw new Error("Claude result exceeds its limit");
     phase = "checkpoint capture";
     const checkpoint = captureCheckpoint(
-      task,
+      run,
       nativeSessionId,
       store.snapshot(),
       secrets,

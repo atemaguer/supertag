@@ -50,7 +50,7 @@ it("agrees with the Rust matcher on every shared vector", () => {
 
 const empty = { write: [], readOnly: [], hidden: [], outsideWrite: [], outsideRead: [] };
 
-function task(actions: string[], files: Partial<typeof empty>, workspace = true) {
+function run(actions: string[], files: Partial<typeof empty>, workspace = true) {
   return {
     allowedActions: actions,
     ...(workspace ? { workspace: {} } : {}),
@@ -59,38 +59,38 @@ function task(actions: string[], files: Partial<typeof empty>, workspace = true)
 }
 
 it("refuses scopes a harness cannot apply before it starts", () => {
-  expect(fileScopeOf(task(["files:read"], {}))).toBeUndefined();
+  expect(fileScopeOf(run(["files:read"], {}))).toBeUndefined();
   const hidden = { hidden: ["**/.env"] };
-  expect(fileScopeRefusal(task(["files:read"], hidden), "claude-code")).toBeUndefined();
+  expect(fileScopeRefusal(run(["files:read"], hidden), "claude-code")).toBeUndefined();
   expect(
-    fileScopeRefusal(task(["files:write", "commands:execute"], hidden), "claude-code"),
+    fileScopeRefusal(run(["files:write", "commands:execute"], hidden), "claude-code"),
   ).toContain("hidden paths (**/.env)");
   expect(
-    fileScopeRefusal(task(["files:write", "commands:execute"], { write: ["src/"] }), "opencode"),
+    fileScopeRefusal(run(["files:write", "commands:execute"], { write: ["src/"] }), "opencode"),
   ).toBeUndefined();
   expect(
     fileScopeRefusal(
-      task(["files:write", "commands:execute"], { write: ["src/"] }, false),
+      run(["files:write", "commands:execute"], { write: ["src/"] }, false),
       "opencode",
     ),
   ).toContain("without a Workspace");
-  expect(fileScopeRefusal(task(["files:read"], hidden), "cursor-local")).toContain("local tools");
-  expect(fileScopeRefusal(task(["files:read"], {}), "cursor-local")).toBeUndefined();
-  expect(fileScopeRefusal(task(["files:read"], hidden), "cursor-remote")).toBeUndefined();
+  expect(fileScopeRefusal(run(["files:read"], hidden), "cursor-local")).toContain("local tools");
+  expect(fileScopeRefusal(run(["files:read"], {}), "cursor-local")).toBeUndefined();
+  expect(fileScopeRefusal(run(["files:read"], hidden), "cursor-remote")).toBeUndefined();
   expect(
-    fileScopeRefusal(task(["files:read"], { outsideRead: ["/opt/data"] }), "cursor-remote"),
+    fileScopeRefusal(run(["files:read"], { outsideRead: ["/opt/data"] }), "cursor-remote"),
   ).toContain("additionalDirectories");
   // Remote sandboxes hold the whole checkout: commands could read hidden paths there.
   for (const harness of ["cursor-remote", "claude-code-remote"] as const) {
-    expect(fileScopeRefusal(task(["files:write", "commands:execute"], hidden), harness)).toContain(
+    expect(fileScopeRefusal(run(["files:write", "commands:execute"], hidden), harness)).toContain(
       "remote Workspace sandbox",
     );
     expect(
-      fileScopeRefusal(task(["files:write", "commands:execute"], { write: ["src/"] }), harness),
+      fileScopeRefusal(run(["files:write", "commands:execute"], { write: ["src/"] }), harness),
     ).toBeUndefined();
   }
   expect(
-    fileScopeRefusal(task(["files:read"], { outsideRead: ["/opt/data"] }), "claude-code-remote"),
+    fileScopeRefusal(run(["files:read"], { outsideRead: ["/opt/data"] }), "claude-code-remote"),
   ).toContain("additionalDirectories");
 });
 

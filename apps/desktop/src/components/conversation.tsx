@@ -1,10 +1,10 @@
 import type {
   Gateway,
+  RunEvent,
   Tag,
   TagAdmin,
   Message as TagMessage,
   TagSummary,
-  TaskEvent,
   WatchUpdate,
 } from "@supertag/client/model";
 import {
@@ -68,17 +68,17 @@ import {
   useApprovalCards,
 } from "./needs-you";
 import { clamp, ResizeHandle, useStoredWidth } from "./resize";
+import { RunFiles } from "./run-files";
 import { onMac } from "./sidebar";
 import { TagAvatar } from "./tag-avatar";
 import { TagDetails } from "./tag-details";
-import { TaskFiles } from "./task-files";
 import { Button } from "./ui/button";
 import { Textarea } from "./ui/textarea";
 import { WhereItRuns } from "./where-it-runs";
 
 const interval = 2_500;
 
-/** The Task activity pane's default and least width, and the least the conversation keeps. */
+/** The Run activity pane's default and least width, and the least the conversation keeps. */
 export const ACTIVITY_WIDTH = { initial: 320, min: 280, conversation: 420 };
 const ACTIVITY_WIDTH_KEY = "supertag.desktop.activity-width";
 
@@ -138,7 +138,7 @@ export function ConversationPane({
   const currentHistory = useRef(history);
   const [error, setError] = useState("");
   const [paging, setPaging] = useState(false);
-  const [activeTask, setActiveTask] = useState<string>();
+  const [activeRun, setActiveRun] = useState<string>();
   const revision = useRef(0);
   const active = useRef(true);
   const scrollOffset = useRef<{ height: number; top: number } | undefined>(undefined);
@@ -195,7 +195,7 @@ export function ConversationPane({
         const previous = currentHistory.current;
         const next = latestHistory(previous, page);
         if (previous.conversationId && previous.conversationId !== next.conversationId)
-          setActiveTask(undefined);
+          setActiveRun(undefined);
         setHistory(next);
         setError("");
       } catch (error) {
@@ -219,7 +219,7 @@ export function ConversationPane({
       const previous = currentHistory.current;
       const next = latestHistory(previous, page);
       if (previous.conversationId && previous.conversationId !== next.conversationId)
-        setActiveTask(undefined);
+        setActiveRun(undefined);
       setHistory(next);
       setError("");
     },
@@ -314,10 +314,10 @@ export function ConversationPane({
     composer.current?.focus();
   }
 
-  function viewActivity(taskId: string, trigger: HTMLButtonElement) {
+  function viewActivity(runId: string, trigger: HTMLButtonElement) {
     if (details) onCloseDetails?.();
     activityTrigger.current = trigger;
-    setActiveTask(taskId);
+    setActiveRun(runId);
   }
 
   // The activity pane's width: at least 280px, at most 60% of the window, and never so wide
@@ -376,7 +376,7 @@ export function ConversationPane({
         className="work-area"
         ref={workArea}
         style={
-          activeTask || details
+          activeRun || details
             ? ({ "--activity-width": `${activityShown}px` } as CSSProperties)
             : undefined
         }
@@ -415,22 +415,22 @@ export function ConversationPane({
                 )}
                 {messages.map((message) => {
                   // A turn that later messages joined shows its reply after the last of them.
-                  const answers = joined.answeredBy.get(message.task.taskId);
-                  const turnId = (answers ?? message).task.taskId;
+                  const answers = joined.answeredBy.get(message.run.runId);
+                  const turnId = (answers ?? message).run.runId;
                   return (
                     <LiveConversationEntry
-                      key={message.task.taskId}
+                      key={message.run.runId}
                       message={message}
                       answers={answers}
-                      replyLater={joined.replyLater.has(message.task.taskId)}
+                      replyLater={joined.replyLater.has(message.run.runId)}
                       readEvents={gateway.events}
                       wait={follow.waits.get(turnId)}
                       writing={follow.texts.get(turnId)}
-                      activeTask={activeTask}
+                      activeRun={activeRun}
                       delivery={
-                        message.task.taskId === lastSent ? deliveryStatus(message) : undefined
+                        message.run.runId === lastSent ? deliveryStatus(message) : undefined
                       }
-                      divider={dividers.get(message.task.taskId)}
+                      divider={dividers.get(message.run.runId)}
                       onActivity={viewActivity}
                       resolveAttempt={gateway.resolveAttempt}
                     />
@@ -515,7 +515,7 @@ export function ConversationPane({
               </Button>
             </div>
             <div className="composer-footer">
-              <WhereItRuns gateway={gateway} tag={tag} taskId={messages.at(-1)?.task.taskId} />
+              <WhereItRuns gateway={gateway} tag={tag} runId={messages.at(-1)?.run.runId} />
               {/* The keys show only while the composer is empty and has the cursor. */}
               <span className="composer-hint" id={hintId}>
                 {sendWords.send} to send · {sendWords.line} for a new line
@@ -523,10 +523,10 @@ export function ConversationPane({
             </div>
           </form>
         </div>
-        {(activeTask || details) && (
+        {(activeRun || details) && (
           <div className="activity-frame">
             <ResizeHandle
-              label="Resize Task activity"
+              label="Resize Run activity"
               className="activity-resize"
               value={activityShown}
               min={ACTIVITY_WIDTH.min}
@@ -541,16 +541,16 @@ export function ConversationPane({
               }}
               onDoubleClick={() => setActivityWidth(ACTIVITY_WIDTH.initial)}
             />
-            {activeTask && !details ? (
+            {activeRun && !details ? (
               <ActivityPane
-                key={activeTask}
+                key={activeRun}
                 gateway={gateway}
-                taskId={activeTask}
-                task={messages.find((message) => message.task.taskId === activeTask)?.task}
-                latest={latestEvent(messages, activeTask)}
+                runId={activeRun}
+                run={messages.find((message) => message.run.runId === activeRun)?.run}
+                latest={latestEvent(messages, activeRun)}
                 pushed={follow.connected}
                 onClose={() => {
-                  setActiveTask(undefined);
+                  setActiveRun(undefined);
                   activityTrigger.current?.focus();
                 }}
               />
@@ -573,7 +573,7 @@ export function ConversationPane({
 /** The last thing the Tag wrote in a turn: its result, or else its latest message so far. */
 function lastTagText(message?: TagMessage): string | undefined {
   if (!message) return undefined;
-  if (message.task.result) return message.task.result;
+  if (message.run.result) return message.run.result;
   return message.events?.filter((event) => event.kind === "message").at(-1)?.text;
 }
 
@@ -665,30 +665,30 @@ function EmptyConversation({ tag }: { tag: Tag }) {
 }
 
 /** The sequence of the latest event a turn's message carries, which changes as the turn works. */
-function latestEvent(messages: readonly TagMessage[], taskId: string) {
-  return messages.find((message) => message.task.taskId === taskId)?.events?.at(-1)?.sequence;
+function latestEvent(messages: readonly TagMessage[], runId: string) {
+  return messages.find((message) => message.run.runId === runId)?.events?.at(-1)?.sequence;
 }
 
 /**
- * Every activity line of a Task. It reads newer ones whenever the conversation's follow pushes a
+ * Every activity line of a Run. It reads newer ones whenever the conversation's follow pushes a
  * change to the turn (`latest`), and on a timer only while the follow is down.
  */
 function ActivityPane({
   gateway,
-  taskId,
-  task,
+  runId,
+  run,
   latest,
   pushed,
   onClose,
 }: {
   gateway: Gateway;
-  taskId: string;
-  task?: { tagId: string; sessionId: string };
+  runId: string;
+  run?: { tagId: string; sessionId: string };
   latest?: number;
   pushed: boolean;
   onClose(): void;
 }) {
-  const [events, setEvents] = useState<TaskEvent[]>([]);
+  const [events, setEvents] = useState<RunEvent[]>([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const after = useRef(0);
@@ -699,7 +699,7 @@ function ActivityPane({
   const refresh = useCallback(
     async (signal: AbortSignal) => {
       try {
-        const page = await gateway.events(taskId, after.current);
+        const page = await gateway.events(runId, after.current);
         if (signal.aborted) return;
         const next = page.filter((entry) => entry.sequence > after.current);
         const last = next.at(-1);
@@ -714,7 +714,7 @@ function ActivityPane({
         if (!signal.aborted) setLoading(false);
       }
     },
-    [gateway, taskId],
+    [gateway, runId],
   );
   usePolling(refresh, pushed ? undefined : interval);
   // Reads again as the turn's latest event moves.
@@ -728,15 +728,15 @@ function ActivityPane({
   const status =
     error || (loading ? "Loading activity…" : events.length ? "" : "No activity recorded yet.");
   return (
-    <aside id="activity" className="activity" aria-label="Task activity">
+    <aside id="activity" className="activity" aria-label="Run activity">
       <div className="activity-header">
-        <h2>Task activity</h2>
+        <h2>Run activity</h2>
         <Button
           variant="ghost"
           size="icon"
           className="icon-button"
           ref={close}
-          aria-label="Close task activity"
+          aria-label="Close run activity"
           onClick={onClose}
         >
           <X size={16} aria-hidden />
@@ -752,10 +752,10 @@ function ActivityPane({
           <li key={event.sequence}>{eventLine(event)}</li>
         ))}
       </ol>
-      <TaskFiles
+      <RunFiles
         gateway={gateway}
-        taskId={taskId}
-        {...(task ? { session: { tagId: task.tagId, sessionId: task.sessionId } } : {})}
+        runId={runId}
+        {...(run ? { session: { tagId: run.tagId, sessionId: run.sessionId } } : {})}
       />
     </aside>
   );

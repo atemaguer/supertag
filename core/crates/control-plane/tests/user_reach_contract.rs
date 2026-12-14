@@ -1,5 +1,5 @@
 //! What a User reaches, on SQLite and PostgreSQL: the shared Tags an operator lists, or every
-//! shared Tag with `all_tags`, changed later with `SetUserTags`; and the Tasks a User's device
+//! shared Tag with `all_tags`, changed later with `SetUserTags`; and the Runs a User's device
 //! starts, which are the User's own and only in the User's own Sessions.
 
 use sha2::{Digest, Sha256};
@@ -30,8 +30,8 @@ fn set_tags(name: &str, tags: &[&str], all_tags: bool) -> SetUserTagsRequest {
     }
 }
 
-fn submit(tag: &str, session: &str, operation: &str) -> SubmitTaskRequest {
-    SubmitTaskRequest {
+fn submit(tag: &str, session: &str, operation: &str) -> SubmitRunRequest {
+    SubmitRunRequest {
         tag_id: tag.into(),
         session_id: session.into(),
         operation_id: operation.into(),
@@ -175,9 +175,9 @@ async fn exercise(url: &str) {
         ["release-bot"]
     );
 
-    // A User's device starts a Task in a new Session: the Task is the User's, and no one else's.
-    let task = store
-        .submit_task(
+    // A User's device starts a Run in a new Session: the Run is the User's, and no one else's.
+    let run = store
+        .submit_run(
             "user:alice",
             &submit("release-bot", "user/alice/playground-1", "p1"),
         )
@@ -185,21 +185,21 @@ async fn exercise(url: &str) {
         .unwrap();
     assert_eq!(
         store
-            .read_task("user:alice", &task.task_id)
+            .read_run("user:alice", &run.run_id)
             .await
             .unwrap()
-            .task_id,
-        task.task_id
+            .run_id,
+        run.run_id
     );
-    assert!(store.read_task(OPERATOR, &task.task_id).await.is_ok());
+    assert!(store.read_run(OPERATOR, &run.run_id).await.is_ok());
     assert!(matches!(
-        store.read_task("user:root", &task.task_id).await,
+        store.read_run("user:root", &run.run_id).await,
         Err(StoreError::NotFound(_))
     ));
     let listed = store
-        .list_tasks(
+        .list_runs(
             "user:alice",
-            &ListTasksRequest {
+            &ListRunsRequest {
                 tag_id: "release-bot".into(),
                 ..Default::default()
             },
@@ -208,41 +208,41 @@ async fn exercise(url: &str) {
         .unwrap();
     assert_eq!(
         listed
-            .tasks
+            .runs
             .iter()
-            .map(|task| task.task_id.as_str())
+            .map(|run| run.run_id.as_str())
             .collect::<Vec<_>>(),
-        [task.task_id.as_str()]
+        [run.run_id.as_str()]
     );
-    // A retry returns the same Task.
+    // A retry returns the same Run.
     assert_eq!(
         store
-            .submit_task(
+            .submit_run(
                 "user:alice",
                 &submit("release-bot", "user/alice/playground-1", "p1")
             )
             .await
             .unwrap()
-            .task_id,
-        task.task_id
+            .run_id,
+        run.run_id
     );
     // She continues her own Session.
     let next = store
-        .submit_task(
+        .submit_run(
             "user:alice",
             &submit("release-bot", "user/alice/playground-1", "p2"),
         )
         .await
         .unwrap();
-    assert!(store.read_task("user:alice", &next.task_id).await.is_ok());
+    assert!(store.read_run("user:alice", &next.run_id).await.is_ok());
 
     // Never a Session outside her namespace, user/alice/, nor one someone else started in it.
     store
-        .submit_task(OPERATOR, &submit("release-bot", "ops", "o1"))
+        .submit_run(OPERATOR, &submit("release-bot", "ops", "o1"))
         .await
         .unwrap();
     store
-        .submit_task(
+        .submit_run(
             OPERATOR,
             &submit("release-bot", "user/alice/operators", "o3"),
         )
@@ -263,7 +263,7 @@ async fn exercise(url: &str) {
         assert!(
             matches!(
                 store
-                    .submit_task(user, &submit("release-bot", session, &format!("{user}-{session}")))
+                    .submit_run(user, &submit("release-bot", session, &format!("{user}-{session}")))
                     .await,
                 Err(StoreError::FailedPrecondition(message)) if message.contains("not yours")
             ),
@@ -274,22 +274,22 @@ async fn exercise(url: &str) {
     for session in ["conversation/x", "inbox:release-bot", "memory:release-bot"] {
         assert!(
             store
-                .submit_task("user:alice", &submit("release-bot", session, session))
+                .submit_run("user:alice", &submit("release-bot", session, session))
                 .await
                 .is_err(),
             "{session}"
         );
     }
-    // An operator's Task in her Session stays the operators'.
+    // An operator's Run in her Session stays the operators'.
     let operators = store
-        .submit_task(
+        .submit_run(
             OPERATOR,
             &submit("release-bot", "user/alice/playground-1", "o2"),
         )
         .await
         .unwrap();
     assert!(matches!(
-        store.read_task("user:alice", &operators.task_id).await,
+        store.read_run("user:alice", &operators.run_id).await,
         Err(StoreError::NotFound(_))
     ));
     store.close().await;

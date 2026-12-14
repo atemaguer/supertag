@@ -29,7 +29,7 @@ pub const TOKEN_ENVIRONMENT: &str = "SUPERTAG_WORKSPACE_TOKEN";
 pub enum Land {
     /// Finished Sessions merge into --target, which is pushed.
     Merge,
-    /// Each delivered Task updates its Session's branch and a draft pull request against
+    /// Each delivered Run updates its Session's branch and a draft pull request against
     /// --base. Needs a GitHub remote.
     Review,
 }
@@ -73,7 +73,7 @@ pub enum WorkspaceCommand {
         #[arg(long)]
         push_credential: Option<String>,
         /// Where Session changes land beyond the Session's branch supertag/session/ID, which
-        /// every delivered Task updates on the remote.
+        /// every delivered Run updates on the remote.
         #[arg(long, value_enum)]
         land: Option<Land>,
         /// The branch finished Sessions merge into, with --land merge.

@@ -47,7 +47,7 @@ fn executable(command: &str, variables: &Variables) -> Option<PathBuf> {
     )
 }
 
-/// The auth.json a Codex Task copies: `$CODEX_HOME/auth.json`, else `$HOME/.codex/auth.json`.
+/// The auth.json a Codex Run copies: `$CODEX_HOME/auth.json`, else `$HOME/.codex/auth.json`.
 fn codex_auth_file(variables: &Variables) -> Option<PathBuf> {
     probe::text(variables, "CODEX_HOME")
         .map(PathBuf::from)
@@ -74,7 +74,7 @@ fn file_backed_credential(file: std::fs::File) -> bool {
     present(&auth["OPENAI_API_KEY"]) || present(&auth["tokens"]["refresh_token"])
 }
 
-/// Codex, with a Task's credential precedence: CODEX_API_KEY, then the selected auth.json, then
+/// Codex, with a Run's credential precedence: CODEX_API_KEY, then the selected auth.json, then
 /// OPENAI_API_KEY. A readable auth.json is checked without a turn; an API key runs one
 /// read-only, tool-free `codex exec` turn in a private CODEX_HOME.
 pub async fn codex(
@@ -200,7 +200,7 @@ pub enum ClaudeSignIn {
 
 /// Claude Code: one tool-free turn with no settings, Skills, plugins or MCP servers, in a private
 /// directory and configuration home. The stored login comes from CLAUDE_SECURESTORAGE_CONFIG_DIR,
-/// as for Tasks, or an API key or OAuth token in the environment.
+/// as for Runs, or an API key or OAuth token in the environment.
 pub async fn claude_code(
     variables: &Variables,
     model: Option<&str>,
@@ -293,7 +293,7 @@ pub async fn claude_code(
     .unwrap_or(ClaudeSignIn::Failed)
 }
 
-/// Whether a Codex Task would find any credential: CODEX_API_KEY, the auth.json it copies, or
+/// Whether a Codex Run would find any credential: CODEX_API_KEY, the auth.json it copies, or
 /// OPENAI_API_KEY.
 pub fn codex_has_credential(variables: &Variables) -> bool {
     probe::text(variables, "CODEX_API_KEY").is_some()
@@ -304,7 +304,7 @@ pub fn codex_has_credential(variables: &Variables) -> bool {
 /// OpenCode: one `opencode run` turn with only the selected provider's key, in an
 /// isolated home that never reads the usual OpenCode auth.json. No tool can run: every permission
 /// but three read-only ones is denied, and those ask, which `opencode run` rejects. As a
-/// Task Attempt, the provider's API-key entry in `auth_file` (a host's `opencode-auth-file`)
+/// Attempt, the provider's API-key entry in `auth_file` (a host's `opencode-auth-file`)
 /// comes first, then its key variable.
 pub async fn opencode(
     variables: &Variables,

@@ -58,7 +58,7 @@ async fn service(mut command: Command) -> Result<(Child, String)> {
 }
 
 /// Runs a command and returns (success, stdout, stderr).
-async fn run(home: &Path, args: &[&str], token: Option<&str>) -> Result<(bool, String, String)> {
+async fn invoke(home: &Path, args: &[&str], token: Option<&str>) -> Result<(bool, String, String)> {
     let mut command = command(home, args);
     if let Some(token) = token {
         command.env("SUPERTAG_OPERATOR_TOKEN", token);
@@ -72,7 +72,7 @@ async fn run(home: &Path, args: &[&str], token: Option<&str>) -> Result<(bool, S
 }
 
 async fn ok(home: &Path, args: &[&str], token: Option<&str>) -> Result<String> {
-    let (success, stdout, stderr) = run(home, args, token).await?;
+    let (success, stdout, stderr) = invoke(home, args, token).await?;
     ensure!(success, "command {args:?} failed: {stderr}");
     Ok(stdout)
 }
@@ -349,7 +349,7 @@ async fn exercise(database_url: &str) -> Result<()> {
         let tag = json_of(&home, &args, None).await?;
         assert_eq!(tag["tag_id"], "builder", "{args:?}");
     }
-    let (success, _, stderr) = run(
+    let (success, _, stderr) = invoke(
         &home,
         &["--gateway", "missing", "get", "tag", "builder"],
         None,
@@ -359,7 +359,7 @@ async fn exercise(database_url: &str) -> Result<()> {
         !success && stderr.contains("no saved Gateway is named"),
         "{stderr}"
     );
-    let (success, _, stderr) = run(
+    let (success, _, stderr) = invoke(
         &home,
         &[
             "--gateway",
@@ -382,7 +382,7 @@ async fn exercise(database_url: &str) -> Result<()> {
         &desktop_store,
         &json!({"gateways":[{"profile":{"name":"local","origin":public},"token":"other-token"}]}),
     )?;
-    let (success, _, stderr) = run(
+    let (success, _, stderr) = invoke(
         &home,
         &["--gateway", "local", "get", "tag", "builder"],
         None,
@@ -395,7 +395,7 @@ async fn exercise(database_url: &str) -> Result<()> {
     write_private(&desktop_store, &desktop)?;
     // A store other users can read is refused.
     std::fs::set_permissions(&cli_store, std::fs::Permissions::from_mode(0o644))?;
-    let (success, _, stderr) = run(
+    let (success, _, stderr) = invoke(
         &home,
         &["--gateway", "local", "get", "tag", "builder"],
         None,
@@ -503,7 +503,7 @@ async fn exercise(database_url: &str) -> Result<()> {
         .collect::<Vec<_>>();
     assert_eq!(changes.len(), 1);
     assert_eq!(changes[0]["id"], "missed");
-    let (success, _, stderr) = run(
+    let (success, _, stderr) = invoke(
         &home,
         &[
             "--gateway",
@@ -542,7 +542,7 @@ async fn exercise(database_url: &str) -> Result<()> {
     // Spend: one budgeted Project Attempt with estimated cost and one
     // unassigned Attempt with tokens for a model that reported no cost.
     let empty = ok(&home, &["--gateway", "local", "spend"], None).await?;
-    assert_eq!(empty, "No Task Attempts.\n");
+    assert_eq!(empty, "No Attempts.\n");
     let project = json_of(
         &home,
         &[
@@ -562,9 +562,9 @@ async fn exercise(database_url: &str) -> Result<()> {
         None,
     )
     .await?;
-    let project_task = project["starting_task_id"]
+    let project_run = project["starting_run_id"]
         .as_str()
-        .context("starting Task")?
+        .context("starting Run")?
         .to_owned();
     let channel = protocol::negotiated(
         Channel::from_shared(public.clone())?
@@ -600,7 +600,7 @@ async fn exercise(database_url: &str) -> Result<()> {
                 &[
                     "--gateway",
                     "local",
-                    "task",
+                    "run",
                     "submit",
                     "--tag",
                     "builder",
@@ -613,8 +613,8 @@ async fn exercise(database_url: &str) -> Result<()> {
             .await?;
         }
         let assignment = worker
-            .claim_task(host_request(
-                ClaimTaskRequest {
+            .claim_run(host_request(
+                ClaimRunRequest {
                     operation_id: operation.into(),
                     harness_kind: harness as i32,
                     ..Default::default()
@@ -625,16 +625,16 @@ async fn exercise(database_url: &str) -> Result<()> {
             .await?
             .into_inner()
             .assignment
-            .context("expected a Task")?;
+            .context("expected a Run")?;
         let attempt = InspectAttemptRequest {
-            task_id: assignment.task.context("claimed Task")?.task_id,
+            run_id: assignment.run.context("claimed Run")?.run_id,
             attempt_id: assignment.attempt_id,
             lease_token: assignment.lease_token,
         };
         let started = worker
-            .start_task(host_request(
-                StartTaskRequest {
-                    task_id: attempt.task_id.clone(),
+            .start_run(host_request(
+                StartRunRequest {
+                    run_id: attempt.run_id.clone(),
                     attempt_id: attempt.attempt_id.clone(),
                     lease_token: attempt.lease_token.clone(),
                 },
@@ -646,7 +646,7 @@ async fn exercise(database_url: &str) -> Result<()> {
         attempts.push(attempt);
         attempt_credentials.push(started.attempt_credential);
     }
-    assert_eq!(attempts[0].task_id, project_task);
+    assert_eq!(attempts[0].run_id, project_run);
     let usage = |model: &str, cost: Option<u64>| ReportAttemptUsageRequest {
         sequence: 1,
         native_usage: Some(NativeTokenUsage {
@@ -793,7 +793,7 @@ async fn exercise(database_url: &str) -> Result<()> {
     .await?;
     assert_eq!(future["groups"], json!([]));
     assert_eq!(future["since"], "2999-01-01T00:00:00.000Z");
-    let (success, _, stderr) = run(
+    let (success, _, stderr) = invoke(
         &home,
         &["--gateway", "local", "spend", "--since", "yesterday"],
         None,
@@ -842,17 +842,14 @@ async fn exercise(database_url: &str) -> Result<()> {
         )
         .await?
     );
-    let task = ok(
+    let run = ok(
         &home,
-        &["--gateway", "local", "describe", "task", &project_task],
+        &["--gateway", "local", "describe", "run", &project_run],
         None,
     )
     .await?;
-    ensure!(task.contains("\nState: TASK_STATE_RUNNING\n"), "{task}");
-    ensure!(
-        task.contains(&format!("\nTask ID: {project_task}\n")),
-        "{task}"
-    );
+    ensure!(run.contains("\nState: RUN_STATE_RUNNING\n"), "{run}");
+    ensure!(run.contains(&format!("\nRun ID: {project_run}\n")), "{run}");
     let described = ok(
         &home,
         &["--gateway", "local", "describe", "project", "launch"],
@@ -894,8 +891,8 @@ async fn exercise(database_url: &str) -> Result<()> {
         overview["sessions"][0]["status"],
         "PROJECT_SESSION_STATUS_RUNNING"
     );
-    assert_eq!(overview["tasks"][0]["task_id"], project_task.as_str());
-    assert_eq!(overview["tasks"][0]["kind"], "start");
+    assert_eq!(overview["runs"][0]["run_id"], project_run.as_str());
+    assert_eq!(overview["runs"][0]["kind"], "start");
     let worker_host = ok(
         &home,
         &["--gateway", "local", "describe", "host", &host.host_id],
@@ -907,7 +904,7 @@ async fn exercise(database_url: &str) -> Result<()> {
         worker_host.contains(&format!("Host ID: {}", host.host_id)),
         "{worker_host}"
     );
-    let (success, _, stderr) = run(
+    let (success, _, stderr) = invoke(
         &home,
         &["--gateway", "local", "describe", "tag", "nobody"],
         None,
@@ -1114,7 +1111,7 @@ async fn exercise(database_url: &str) -> Result<()> {
     let summary_path = summary.to_str().context("summary path")?;
     std::fs::write(&summary, "  \n")?;
     for file in [summary_path, "-"] {
-        let (success, _, stderr) = run(
+        let (success, _, stderr) = invoke(
             &home,
             &[
                 "--gateway",
@@ -1171,7 +1168,7 @@ async fn exercise(database_url: &str) -> Result<()> {
         "{described}"
     );
     ensure!(!described.contains("Follow it"), "{described}");
-    let (success, _, stderr) = run(&home, &complete, None).await?;
+    let (success, _, stderr) = invoke(&home, &complete, None).await?;
     ensure!(!success && stderr.contains("already completed"), "{stderr}");
 
     // The per-Project timeline: a closed Project is replayed and the watch returns; its
@@ -1204,9 +1201,9 @@ async fn exercise(database_url: &str) -> Result<()> {
     assert_eq!(last["kind"], "project.closed", "{timeline}");
     assert_eq!(last["status"], "completed");
     ensure!(
-        events.iter().any(
-            |event| event["kind"] == "task.status" && event["task_id"] == project_task.as_str()
-        ),
+        events
+            .iter()
+            .any(|event| event["kind"] == "run.status" && event["run_id"] == project_run.as_str()),
         "{timeline}"
     );
     let timeline = ok(
@@ -1231,14 +1228,15 @@ async fn exercise(database_url: &str) -> Result<()> {
         timeline.contains("Project launch is completed.\nResult: Launched to all regions."),
         "{timeline}"
     );
-    let (success, _, stderr) = run(
+    let (success, _, stderr) = invoke(
         &home,
         &["--gateway", "local", "watch", "project", "nobody"],
         None,
     )
     .await?;
     ensure!(!success && stderr.contains("not found"), "{stderr}");
-    let (success, _, stderr) = run(&home, &["--gateway", "local", "watch", "launch"], None).await?;
+    let (success, _, stderr) =
+        invoke(&home, &["--gateway", "local", "watch", "launch"], None).await?;
     ensure!(
         !success && stderr.contains("unknown kind launch"),
         "{stderr}"
@@ -1248,7 +1246,7 @@ async fn exercise(database_url: &str) -> Result<()> {
     // desktop app's only owner-writable.
     let cli_directory = cli_store.parent().context("store directory")?;
     std::fs::set_permissions(cli_directory, std::fs::Permissions::from_mode(0o750))?;
-    let (success, _, stderr) = run(
+    let (success, _, stderr) = invoke(
         &home,
         &["--gateway", "local", "get", "tag", "builder"],
         None,
@@ -1264,7 +1262,7 @@ async fn exercise(database_url: &str) -> Result<()> {
     json_of(&home, &["--gateway", "desk", "get", "tag", "builder"], None).await?;
     std::fs::set_permissions(desktop_directory, std::fs::Permissions::from_mode(0o775))?;
     let (success, _, stderr) =
-        run(&home, &["--gateway", "desk", "get", "tag", "builder"], None).await?;
+        invoke(&home, &["--gateway", "desk", "get", "tag", "builder"], None).await?;
     ensure!(
         !success && stderr.contains("saved Gateway directory"),
         "{stderr}"
@@ -1305,7 +1303,7 @@ async fn exercise(database_url: &str) -> Result<()> {
     assert_eq!(tag["tag_id"], "builder");
     for name in ["no-client", "no-trust"] {
         let (success, _, stderr) =
-            run(&home, &["--gateway", name, "get", "tag", "builder"], None).await?;
+            invoke(&home, &["--gateway", name, "get", "tag", "builder"], None).await?;
         ensure!(!success, "{name} connected without its TLS files: {stderr}");
     }
     secure.kill().await?;

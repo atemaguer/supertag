@@ -18,10 +18,10 @@ use tempfile::NamedTempFile;
 
 #[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct Attempt {
-    pub task_id: String,
+    pub run_id: String,
     pub attempt_id: String,
     pub lease_token: String,
-    /// The Attempt credential StartTask returned, which the Worklet hands to the Attempt's
+    /// The Attempt credential StartRun returned, which the Worklet hands to the Attempt's
     /// Worker and then clears from its own copy. Empty until the Attempt started; a replayed
     /// start replaces it.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -39,7 +39,7 @@ pub(crate) struct Attempt {
     /// The Tag's Volume as the claim assigned it.
     #[serde(default)]
     pub volume: Option<AssignedVolume>,
-    /// Set when the Control Plane redelivered this Attempt's Task after an earlier Attempt was
+    /// Set when the Control Plane redelivered this Attempt's Run after an earlier Attempt was
     /// interrupted.
     #[serde(default)]
     pub redelivery: Option<Redelivery>,
@@ -57,7 +57,7 @@ pub(crate) struct Attempt {
 impl PartialEq for Attempt {
     fn eq(&self, other: &Self) -> bool {
         let Self {
-            task_id,
+            run_id,
             attempt_id,
             lease_token,
             attempt_credential: _,
@@ -70,7 +70,7 @@ impl PartialEq for Attempt {
             trace_store,
             trace_search_index,
         } = self;
-        *task_id == other.task_id
+        *run_id == other.run_id
             && *attempt_id == other.attempt_id
             && *lease_token == other.lease_token
             && *execution_selection == other.execution_selection
@@ -111,17 +111,17 @@ pub(crate) struct AssignedVolume {
 }
 
 /// `supertag_protocol::v2::Redelivery`, as the journal keeps it: how many earlier Attempts of
-/// the Task were interrupted, and what they already said to the person, oldest first.
+/// the Run were interrupted, and what they already said to the person, oldest first.
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub(crate) struct Redelivery {
     pub interrupted_attempts: u32,
     pub already_said: Vec<String>,
 }
 
-/// A person's message this Attempt answers together with its Task's own prompt.
+/// A person's message this Attempt answers together with its Run's own prompt.
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub(crate) struct JoinedMessage {
-    pub task_id: String,
+    pub run_id: String,
     pub text: String,
     pub sent_at_ms: i64,
 }
@@ -146,7 +146,7 @@ pub(crate) enum RemoteSandboxState {
 pub(crate) struct RemoteSandbox {
     host_id: String,
     host_generation: u64,
-    task_id: String,
+    run_id: String,
     attempt_id: String,
     allocation_id: String,
     pub(crate) provider_scope: String,
@@ -158,7 +158,7 @@ impl RemoteSandbox {
         RemoteWorkspaceOwner {
             host_id: self.host_id.clone(),
             host_generation: self.host_generation,
-            task_id: self.task_id.clone(),
+            run_id: self.run_id.clone(),
             attempt_id: self.attempt_id.clone(),
             allocation_id: self.allocation_id.clone(),
         }
@@ -222,14 +222,14 @@ pub(crate) enum Entry {
         #[serde(default)]
         remote_tree: Option<TransferArtifact>,
         #[serde(default)]
-        outputs: Option<Box<crate::worker::task_outputs::PendingOutputs>>,
-        /// The Task's path scope, which the delivery check applies after a restart too.
+        outputs: Option<Box<crate::worker::run_outputs::PendingOutputs>>,
+        /// The Run's path scope, which the delivery check applies after a restart too.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         file_scope: Option<supertag_protocol::file_scope::Rules>,
         /// Why the Worker failed the turn, for operators: see `failures::take_detail`.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         failure_detail: Vec<String>,
-        /// Whether a Worker froze and published a successful turn's Task outputs and wrote its
+        /// Whether a Worker froze and published a successful turn's Run outputs and wrote its
         /// Volume copies back. Until then a Worker of the Attempt does that before the Worklet
         /// finalizes the delivery: the Worker that ran the turn, or one started to resume it.
         #[serde(default)]
@@ -257,7 +257,7 @@ pub(crate) enum Entry {
         #[serde(default)]
         prepared: Option<Box<PreparedWorkspace>>,
         #[serde(default)]
-        outputs: Option<Box<crate::worker::task_outputs::PendingOutputs>>,
+        outputs: Option<Box<crate::worker::run_outputs::PendingOutputs>>,
         /// Why the host failed the Attempt, for operators: see `failures::take_detail`.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         failure_detail: Vec<String>,
@@ -644,7 +644,7 @@ impl Journal {
         ensure!(
             record.host_generation > 0
                 && !record.host_id.is_empty()
-                && !record.task_id.is_empty()
+                && !record.run_id.is_empty()
                 && !record.attempt_id.is_empty()
                 && uuid::Uuid::parse_str(&record.allocation_id).is_ok()
                 && valid_sha256(&record.provider_scope)
@@ -684,7 +684,7 @@ impl Journal {
         let record = RemoteSandbox {
             host_id: host_id.to_owned(),
             host_generation,
-            task_id: attempt.task_id.clone(),
+            run_id: attempt.run_id.clone(),
             attempt_id: attempt.attempt_id.clone(),
             allocation_id: uuid::Uuid::new_v4().to_string(),
             provider_scope,
@@ -1330,7 +1330,7 @@ mod tests {
             trace_search_index: false,
             attempt_credential: String::new(),
             native_memory: None,
-            task_id: "task".into(),
+            run_id: "run".into(),
             attempt_id: id.into(),
             lease_token: "lease".into(),
             execution_selection: None,
@@ -1390,7 +1390,7 @@ mod tests {
             trace_search_index: false,
             attempt_credential: String::new(),
             native_memory: None,
-            task_id: "task".into(),
+            run_id: "run".into(),
             attempt_id: "attempt".into(),
             lease_token: "lease-secret".into(),
             execution_selection: None,
@@ -1492,7 +1492,7 @@ mod tests {
     fn journal_is_exclusive_and_persists_execution_intent() -> Result<()> {
         use prost::Message;
         use supertag_protocol::v2::{
-            AttemptExecutionSelection, ClaimTaskRequest, ExecutionSelection,
+            AttemptExecutionSelection, ClaimRunRequest, ExecutionSelection,
             HarnessExecutionProfile, HarnessKind, ModelSource,
         };
 
@@ -1501,19 +1501,19 @@ mod tests {
         assert!(Journal::open(state.path()).is_err());
         let prior: Entry = serde_json::from_str(r#"{"stage":"claim","operation_id":"old"}"#)?;
         assert!(matches!(prior, Entry::Claim { request, .. } if request.is_empty()));
-        let claim = ClaimTaskRequest {
+        let claim = ClaimRunRequest {
             operation_id: "claim".into(),
             harness_kind: HarnessKind::Codex as i32,
             workspace_ids: vec!["repository".into()],
             execution_profile: Some(HarnessExecutionProfile {
-                declared_task_outputs: false,
+                declared_run_outputs: false,
                 volumes: vec![],
                 model_ids: vec!["primary".into(), "secondary".into()],
                 default_model: Some("primary".into()),
                 allow_unsandboxed_commands: false,
                 remote_file_workspace: false,
                 mcp_servers: vec![],
-                task_artifact_inputs: false,
+                run_artifact_inputs: false,
                 workspace_mounts: vec![],
                 mcp_login_servers: vec![],
                 network_credentials: vec![],
@@ -1537,19 +1537,19 @@ mod tests {
             anyhow::bail!("Claim intent was not restored");
         };
         assert_eq!(operation_id, claim.operation_id);
-        assert_eq!(ClaimTaskRequest::decode(request.as_slice())?, claim);
+        assert_eq!(ClaimRunRequest::decode(request.as_slice())?, claim);
         let execution_selection = Some(
             AttemptExecutionSelection {
                 selection: Some(ExecutionSelection {
                     model: Some("secondary".into()),
                     effort: Some("high".into()),
                 }),
-                model_source: ModelSource::Task as i32,
+                model_source: ModelSource::Run as i32,
                 harness_kind: HarnessKind::Codex as i32,
                 effort_applied: Some(true),
                 remote_file_workspace: false,
                 mcp_servers: vec![],
-                task_artifact_inputs: false,
+                run_artifact_inputs: false,
             }
             .encode_to_vec(),
         );
@@ -1559,7 +1559,7 @@ mod tests {
                 trace_search_index: false,
                 attempt_credential: String::new(),
                 native_memory: None,
-                task_id: "task".into(),
+                run_id: "run".into(),
                 attempt_id: "attempt".into(),
                 lease_token: "lease".into(),
                 execution_selection: execution_selection.clone(),
@@ -1575,7 +1575,7 @@ mod tests {
         assert!(matches!(
             reopened.load()?,
             Some(Entry::Executing { attempt, .. })
-                if attempt.task_id == "task" && attempt.attempt_id == "attempt"
+                if attempt.run_id == "run" && attempt.attempt_id == "attempt"
                     && attempt.execution_selection == execution_selection
         ));
         reopened.clear()?;

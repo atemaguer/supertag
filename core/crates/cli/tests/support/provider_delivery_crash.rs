@@ -1,7 +1,7 @@
 //! Hard-crash cases for GitHub, Linear, Lark, and Microsoft Teams reply delivery.
 //!
 //! Each case admits one provider event through the Control Plane's connector API,
-//! lets a Worker Host finish the Task, and kills the Gateway with `SIGKILL` at one
+//! lets a Worker Host finish the Run, and kills the Gateway with `SIGKILL` at one
 //! durable boundary of the provider's reply delivery: after the reply claim, after
 //! journaling the send intent, after the provider answered, after journaling the
 //! outcome, and after the Control Plane settled it. The Gateway restarts on the
@@ -206,10 +206,10 @@ impl Provider {
     }
 
     /// Admits one provider event exactly as the Gateway's ingress would.
-    async fn admit(self, private: SocketAddr, credentials: &Credentials) -> Result<Task> {
+    async fn admit(self, private: SocketAddr, credentials: &Credentials) -> Result<Run> {
         let mut client = ConnectorClient::new(protocol::dial(format!("http://{private}")).await?);
         let (token, principal) = (credentials.gateway.as_str(), self.principal());
-        let task = match self {
+        let run = match self {
             Self::Github => {
                 client
                     .accept_github_event(connector_request(
@@ -231,7 +231,7 @@ impl Provider {
                     )?)
                     .await?
                     .into_inner()
-                    .task
+                    .run
             }
             Self::Linear => {
                 client
@@ -253,7 +253,7 @@ impl Provider {
                     )?)
                     .await?
                     .into_inner()
-                    .task
+                    .run
             }
             Self::Lark => {
                 client
@@ -277,7 +277,7 @@ impl Provider {
                     )?)
                     .await?
                     .into_inner()
-                    .task
+                    .run
             }
             Self::MicrosoftTeams => {
                 client
@@ -301,10 +301,10 @@ impl Provider {
                     )?)
                     .await?
                     .into_inner()
-                    .task
+                    .run
             }
         };
-        task.context("provider event was not accepted")
+        run.context("provider event was not accepted")
     }
 }
 
@@ -345,7 +345,7 @@ impl ProviderMock {
                         });
                     }
                     joined = children.join_next(), if !children.is_empty() => {
-                        joined.context("provider fixture task missing")???;
+                        joined.context("provider fixture run missing")???;
                     }
                 }
             }
@@ -604,13 +604,13 @@ pub(crate) async fn exercise_delivery(
         }
     })
     .await?;
-    // The provider's delivery ID makes a repeated admission resolve to the same Task.
-    let task = retry("admit the provider event", || {
+    // The provider's delivery ID makes a repeated admission resolve to the same Run.
+    let run = retry("admit the provider event", || {
         case.provider.admit(private, credentials)
     })
     .await?;
 
-    // The Task finishes on a host that the crash never touches.
+    // The Run finishes on a host that the crash never touches.
     let mut host = credentials.command();
     host.args(["worklet", "--control-plane", &format!("http://{private}")])
         .args(["--adapter", ADAPTER, "--once", "--state-directory"])
@@ -659,7 +659,7 @@ pub(crate) async fn exercise_delivery(
         .await?
         .into_iter()
         .filter_map(|delivery| delivery.reply)
-        .find(|reply| reply.task_id == task.task_id);
+        .find(|reply| reply.run_id == run.run_id);
         if let Some(reply) = reply
             && matches!(
                 reply.state(),
@@ -698,18 +698,18 @@ pub(crate) async fn exercise_delivery(
             );
         }
     }
-    let task = retry("get the Task", || {
+    let run = retry("get the Run", || {
         let mut operator = operator.clone();
-        let task_id = task.task_id.clone();
+        let run_id = run.run_id.clone();
         async move {
             Ok(operator
-                .get_task(credentials.request(GetTaskRequest { task_id })?)
+                .get_run(credentials.request(GetRunRequest { run_id })?)
                 .await?
                 .into_inner())
         }
     })
     .await?;
-    ensure!(task.state() == TaskState::Succeeded, "{task:?}");
+    ensure!(run.state() == RunState::Succeeded, "{run:?}");
     ensure!(control_plane.child.try_wait()?.is_none());
     Ok(())
 }

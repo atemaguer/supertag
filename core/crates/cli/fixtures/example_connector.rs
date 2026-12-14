@@ -1,7 +1,7 @@
 //! A minimal connector that runs as its own process, as any external surface integration does.
 //! It uses only the public Connector contract on the Control Plane: protocol negotiation as a
-//! Gateway, `AcceptEvent` to turn a surface event into a Task, and connector ownership with
-//! `ClaimReply` and `SettleReply` to deliver the Task's reply. It acts as an enrolled
+//! Gateway, `AcceptEvent` to turn a surface event into a Run, and connector ownership with
+//! `ClaimReply` and `SettleReply` to deliver the Run's reply. It acts as an enrolled
 //! `gateway:NAME` and names its connector account on every call. See
 //! `docs/reference/connector-contract.md`.
 //!
@@ -72,8 +72,8 @@ async fn accept(url: &str, account: &str, rest: &[String]) -> Result<()> {
         }),
         requested_execution: None,
     })?;
-    let task = connector.client.accept_event(request).await?.into_inner();
-    println!("{}", serde_json::json!({ "task_id": task.task_id }));
+    let run = connector.client.accept_event(request).await?.into_inner();
+    println!("{}", serde_json::json!({ "run_id": run.run_id }));
     Ok(())
 }
 
@@ -122,7 +122,7 @@ async fn deliver(url: &str, account: &str) -> Result<()> {
         "{}",
         serde_json::json!({
             "reply_id": settled.reply_id,
-            "task_id": settled.task_id,
+            "run_id": settled.run_id,
             "conversation_id": reply.destination.map(|d| d.conversation_id),
             "text": reply.text,
             "state": settled.state().as_str_name(),

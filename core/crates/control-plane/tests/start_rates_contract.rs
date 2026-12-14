@@ -28,18 +28,18 @@ async fn open(url: &str, clock: &Arc<AtomicI64>) -> Store {
         .unwrap()
 }
 
-/// Claims the next Task this host may take, if any, and runs it to success.
-async fn claim(store: &Store, host: &HostAuthority) -> Option<Task> {
+/// Claims the next Run this host may take, if any, and runs it to success.
+async fn claim(store: &Store, host: &HostAuthority) -> Option<Run> {
     let assignment = store
-        .claim_task(host, &Uuid::new_v4().to_string())
+        .claim_run(host, &Uuid::new_v4().to_string())
         .await
         .unwrap()?;
-    let task = assignment.task.unwrap();
+    let run = assignment.run.unwrap();
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: task.task_id.clone(),
+            &StartRunRequest {
+                run_id: run.run_id.clone(),
                 attempt_id: assignment.attempt_id.clone(),
                 lease_token: assignment.lease_token.clone(),
             },
@@ -47,10 +47,10 @@ async fn claim(store: &Store, host: &HostAuthority) -> Option<Task> {
         .await
         .unwrap();
     store
-        .finish_task(
+        .finish_run(
             host,
-            &FinishTaskRequest {
-                task_id: task.task_id.clone(),
+            &FinishRunRequest {
+                run_id: run.run_id.clone(),
                 attempt_id: assignment.attempt_id,
                 lease_token: assignment.lease_token,
                 result: "Checked".into(),
@@ -60,7 +60,7 @@ async fn claim(store: &Store, host: &HostAuthority) -> Option<Task> {
         )
         .await
         .unwrap();
-    Some(task)
+    Some(run)
 }
 
 fn tag(id: &str, start_rate: Option<StartRate>) -> PutTagRequest {
@@ -155,25 +155,22 @@ async fn contract(url: String) {
             .unwrap()
             .schedules
         {
-            let task = store
-                .get_task(schedule.last_task_id.as_deref().unwrap())
+            let run = store
+                .get_run(schedule.last_run_id.as_deref().unwrap())
                 .await
                 .unwrap();
-            if task.state() == TaskState::Queued {
-                waiting = Some(task);
+            if run.state() == RunState::Queued {
+                waiting = Some(run);
             }
         }
     }
     let waiting = waiting.expect("the third fire waits");
-    let diagnosis = store
-        .diagnose_task_placement(&waiting.task_id)
-        .await
-        .unwrap();
+    let diagnosis = store.diagnose_run_placement(&waiting.run_id).await.unwrap();
     assert_eq!(diagnosis.requirement, "start-rate", "{diagnosis:?}");
     assert!(
         diagnosis
             .summary
-            .contains("started 2 Task Attempts in the last 1h")
+            .contains("started 2 Attempts in the last 1h")
             && diagnosis.summary.contains("2030-03-17 18:47 UTC"),
         "{}",
         diagnosis.summary
@@ -181,9 +178,9 @@ async fn contract(url: String) {
 
     // Another Tag keeps running, and a person's message always starts, and counts.
     store
-        .submit_task(
+        .submit_run(
             "operator:alice",
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 tag_id: "other".into(),
                 session_id: "other-session".into(),
                 operation_id: "other".into(),
@@ -207,15 +204,15 @@ async fn contract(url: String) {
         .await
         .unwrap();
     let started = claim(&store, &host).await.expect("a person's turn starts");
-    assert_eq!(started.task_id, asked.task.unwrap().task_id);
+    assert_eq!(started.run_id, asked.run.unwrap().run_id);
     assert_eq!(store.get_tag("watcher").await.unwrap().starts_in_window, 3);
     assert!(claim(&store, &host).await.is_none());
 
     // Once the first starts leave the window, the waiting fire starts.
     clock.store(NOW + MINUTE + HOUR + 1, Ordering::SeqCst);
     assert_eq!(
-        claim(&store, &host).await.expect("room again").task_id,
-        waiting.task_id
+        claim(&store, &host).await.expect("room again").run_id,
+        waiting.run_id
     );
 
     // Removing the rate lifts it.

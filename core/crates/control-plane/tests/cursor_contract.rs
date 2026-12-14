@@ -71,7 +71,7 @@ async fn contract(url: &str) {
     );
     for (table, column, id, kind) in [
         ("tags", "tag_id", "existing", 4_i64),
-        ("tasks", "task_id", "existing-task", 4),
+        ("runs", "run_id", "existing-run", 4),
         ("claims", "operation_id", "old-claim", 4),
         ("host_readiness", "host_id", "old-host", 4),
     ] {
@@ -96,7 +96,7 @@ async fn contract(url: &str) {
     }
     assert_eq!(
         store
-            .get_task("existing-task")
+            .get_run("existing-run")
             .await
             .unwrap()
             .result
@@ -198,9 +198,9 @@ async fn contract(url: &str) {
     ] {
         // A limit the harness cannot enforce is refused at admission instead of waiting forever.
         let refused = store
-            .submit_task(
+            .submit_run(
                 OP,
-                &SubmitTaskRequest {
+                &SubmitRunRequest {
                     output_policy: None,
                     tag_id: "direct".into(),
                     session_id: name.into(),
@@ -281,9 +281,9 @@ async fn contract(url: &str) {
         .unwrap();
     blocked.push(
         store
-            .submit_task(
+            .submit_run(
                 OP,
-                &SubmitTaskRequest {
+                &SubmitRunRequest {
                     tag_id: "required-skill".into(),
                     session_id: "skill".into(),
                     operation_id: "skill".into(),
@@ -295,7 +295,7 @@ async fn contract(url: &str) {
             .unwrap(),
     );
     // A Tag whose actions Cursor can never run is refused when it is written, with the reason
-    // placement would give its Tasks.
+    // placement would give its Runs.
     for (name, actions, reason) in [
         (
             "unsupported-action",
@@ -324,9 +324,9 @@ async fn contract(url: &str) {
         );
     }
     let ready = store
-        .submit_task(
+        .submit_run(
             OP,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 tag_id: "role-tag".into(),
                 session_id: "ready".into(),
                 operation_id: "ready".into(),
@@ -350,7 +350,7 @@ async fn contract(url: &str) {
     );
     assert!(
         store
-            .claim_task_for_host(&host, "wrong-kind", &[], HarnessKind::Codex)
+            .claim_run_for_host(&host, "wrong-kind", &[], HarnessKind::Codex)
             .await
             .unwrap()
             .is_none()
@@ -369,16 +369,16 @@ async fn contract(url: &str) {
         remote_egress_relay: false,
         capabilities: vec![],
         workspace_mounts: vec![],
-        declared_task_outputs: false,
+        declared_run_outputs: false,
         model_ids: vec!["fixture-model".into()],
         default_model: Some("fixture-model".into()),
         allow_unsandboxed_commands: true,
         remote_file_workspace: false,
         mcp_servers: vec![],
-        task_artifact_inputs: false,
+        run_artifact_inputs: false,
     };
     let claim = store
-        .claim_task_with_profile(
+        .claim_run_with_profile(
             &host,
             "claim",
             &[],
@@ -389,10 +389,10 @@ async fn contract(url: &str) {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(claim.task.as_ref().unwrap().task_id, ready.task_id);
+    assert_eq!(claim.run.as_ref().unwrap().run_id, ready.run_id);
     assert_eq!(
         store
-            .claim_task_with_profile(
+            .claim_run_with_profile(
                 &host,
                 "claim",
                 &[],
@@ -406,45 +406,45 @@ async fn contract(url: &str) {
     );
     assert!(matches!(
         store
-            .claim_task_for_host(&host, "claim", &[], HarnessKind::Codex)
+            .claim_run_for_host(&host, "claim", &[], HarnessKind::Codex)
             .await,
         Err(StoreError::Conflict(_))
     ));
-    // Placement names what keeps each queued Task from the bound Cursor host.
+    // Placement names what keeps each queued Run from the bound Cursor host.
     let expected = [(
         "context",
-        "Cursor loads no Skills, and the Task requires one",
+        "Cursor loads no Skills, and the Run requires one",
     )];
     assert_eq!(blocked.len(), expected.len());
-    for (task, (requirement, summary)) in blocked.iter().zip(expected) {
+    for (run, (requirement, summary)) in blocked.iter().zip(expected) {
         assert_eq!(
-            store.get_task(&task.task_id).await.unwrap().state(),
-            TaskState::Queued
+            store.get_run(&run.run_id).await.unwrap().state(),
+            RunState::Queued
         );
-        let diagnosis = store.diagnose_task_placement(&task.task_id).await.unwrap();
+        let diagnosis = store.diagnose_run_placement(&run.run_id).await.unwrap();
         assert_eq!(
             (diagnosis.requirement.as_str(), diagnosis.summary.as_str()),
             (requirement, summary)
         );
         assert!(diagnosis.hosts.iter().all(|host| host.eligible));
     }
-    let task = store
-        .start_task(
+    let run = store
+        .start_run(
             &host,
-            &StartTaskRequest {
-                task_id: ready.task_id.clone(),
+            &StartRunRequest {
+                run_id: ready.run_id.clone(),
                 attempt_id: claim.attempt_id.clone(),
                 lease_token: claim.lease_token.clone(),
             },
         )
         .await
         .unwrap();
-    assert_eq!(task.task.unwrap().harness_kind, HarnessKind::Cursor as i32);
+    assert_eq!(run.run.unwrap().harness_kind, HarnessKind::Cursor as i32);
     store
-        .finish_task(
+        .finish_run(
             &host,
-            &FinishTaskRequest {
-                task_id: ready.task_id.clone(),
+            &FinishRunRequest {
+                run_id: ready.run_id.clone(),
                 attempt_id: claim.attempt_id,
                 lease_token: claim.lease_token,
                 succeeded: true,
@@ -457,7 +457,7 @@ async fn contract(url: &str) {
     store.close().await;
     let store = Store::open(url).await.unwrap();
     assert_eq!(
-        store.get_task(&ready.task_id).await.unwrap().harness_kind,
+        store.get_run(&ready.run_id).await.unwrap().harness_kind,
         HarnessKind::Cursor as i32
     );
     store.close().await;

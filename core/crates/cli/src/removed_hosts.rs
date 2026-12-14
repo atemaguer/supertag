@@ -73,7 +73,7 @@ fn removed(state: &Path, configured: &BTreeSet<String>) -> Result<Vec<(String, P
     Ok(removed)
 }
 
-/// Whether a host's artifact storage holds any Task Attempt's bytes.
+/// Whether a host's artifact storage holds any Attempt's bytes.
 fn holds_bytes(artifacts: &Path) -> Result<bool> {
     let entries = match fs::read_dir(artifacts) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),

@@ -10,7 +10,7 @@ use std::sync::{
     atomic::{AtomicI64, Ordering},
 };
 
-async fn message(store: &Store, operator: &str, operation: &str) -> Task {
+async fn message(store: &Store, operator: &str, operation: &str) -> Run {
     store
         .send_message(
             operator,
@@ -23,21 +23,21 @@ async fn message(store: &Store, operator: &str, operation: &str) -> Task {
         )
         .await
         .unwrap()
-        .task
+        .run
         .unwrap()
 }
 async fn claim(store: &Store, host: &HostAuthority, operation: &str) -> InspectAttemptRequest {
-    let assignment = store.claim_task(host, operation).await.unwrap().unwrap();
+    let assignment = store.claim_run(host, operation).await.unwrap().unwrap();
     let attempt = InspectAttemptRequest {
-        task_id: assignment.task.unwrap().task_id,
+        run_id: assignment.run.unwrap().run_id,
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     };
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -48,10 +48,10 @@ async fn claim(store: &Store, host: &HostAuthority, operation: &str) -> InspectA
 }
 async fn finish(store: &Store, host: &HostAuthority, attempt: &InspectAttemptRequest) {
     store
-        .finish_task(
+        .finish_run(
             host,
-            &FinishTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &FinishRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
                 succeeded: true,
@@ -139,7 +139,7 @@ async fn exercise(url: &str) {
     );
     let producing = message(&store, OP, "direct-produce").await;
     let attempt = claim(&store, &source, "direct-produce").await;
-    assert_eq!(attempt.task_id, producing.task_id);
+    assert_eq!(attempt.run_id, producing.run_id);
     let mut request = capture("direct-capture");
     request.source_storage_id = Some(wrong_storage.storage_id.clone());
     assert!(
@@ -168,7 +168,7 @@ async fn exercise(url: &str) {
 
     let consuming = message(&store, OP, "direct-consume").await;
     let consumer = claim(&store, &reader, "direct-consume").await;
-    assert_eq!(consuming.task_id, consumer.task_id);
+    assert_eq!(consuming.run_id, consumer.run_id);
     let acquisition = store
         .acquire_artifact(
             &supertag_control_plane::AttemptAccess::new(&reader, &consumer),

@@ -9,7 +9,7 @@
   desktop app connect to, which also carries collaboration surfaces and
   operator notifications.
 - A **`host` service** runs a **Worklet** that connects this machine as a **Worker Host**, a
-  computer that runs [Tasks](glossary.md#task) for Tags, the persistent, proactive, multiplayer AI actors with their own
+  computer that runs [Runs](glossary.md#run) for Tags, the persistent, proactive, multiplayer AI actors with their own
   identities, responsibilities, permissions, and work histories. A file can have any number.
 
 The file declares how SuperTag runs on this machine, not what your organization contains:
@@ -128,9 +128,9 @@ services it lists.
 
 | Command | Does |
 | --- | --- |
-| `supertag up` | Brings up every service: starts new ones, stops removed ones, leaves unchanged ones running, and restarts changed ones after their running Task Attempts finish unless `--force` |
+| `supertag up` | Brings up every service: starts new ones, stops removed ones, leaves unchanged ones running, and restarts changed ones after their running Attempts finish unless `--force` |
 | `supertag up --foreground` | Runs the services in this terminal until interrupted |
-| `supertag down` | Drains hosts, waits for running Task Attempts, and stops every service; `--force` does not wait |
+| `supertag down` | Drains hosts, waits for running Attempts, and stops every service; `--force` does not wait |
 | `supertag ps` | Lists services and their state |
 | `supertag logs -f` | Follows service logs: `supervisor`, `control-plane`, `gateway`, or a host |
 | `supertag config` | Prints the resolved file, or every problem in it; `--services` lists service names |
@@ -146,7 +146,7 @@ services it lists.
 | `services` | Service name to service: one to 33 services, at most 32 of them hosts. Names use lowercase letters, digits, `-`, and `_`, up to 63 characters. A host cannot be named `supervisor`, `control-plane`, or `gateway`. |
 | `secrets` | Secret name to source. Services refer to secrets by name. See [Secrets](#secrets). |
 | `surfaces` | Surface Accounts the local Gateway serves, and at most one mailbox (`provider: email`) with its `tag`, `imap`, `smtp`, `authentication-results`, and `allowed-senders`; see [Give a Tag a mailbox](../surfaces/email.md). `supertag setup surface` and `supertag tag update` write it; see [Connect a collaboration surface](../surfaces/README.md). |
-| `updates` | Optional. `{ verify: COMMAND }` installs each new release on its own: every hour the supervisor looks for one, and runs `supertag update --wait --verify COMMAND` in a process of its own, logging to `logs/update.log`. The services switch only when COMMAND passes on the new release, and only once no Task Attempt is running; a release that fails is not tried again. See [Upgrade](../operations/install.md#upgrade). |
+| `updates` | Optional. `{ verify: COMMAND }` installs each new release on its own: every hour the supervisor looks for one, and runs `supertag update --wait --verify COMMAND` in a process of its own, logging to `logs/update.log`. The services switch only when COMMAND passes on the new release, and only once no Attempt is running; a release that fails is not tried again. See [Upgrade](../operations/install.md#upgrade). |
 | `env_file` | A file, or a list of files, of `KEY=value` lines for interpolation, `environment` secrets, and provider credentials. The process environment wins over it. Default: `.env` beside this file, when present. |
 | `x-*` | Ignored. Use these keys for YAML anchors. |
 
@@ -163,7 +163,7 @@ echoing secret values.
 | `database.url` | SQLite at `~/.supertag/runtime.sqlite3` | `postgresql://USER@HOST:PORT/DATABASE` without a password. `SUPERTAG_DATABASE_URL` also selects PostgreSQL |
 | `database.password` | none | A secret name. It becomes `PGPASSWORD` for the Control Plane |
 | `time-zone` | the machine's | An IANA name such as `Europe/Berlin`. Schedule times that name no time zone are read in it. `supertag init` writes the machine's |
-| `partition-grace-seconds` | `300` | How long, beyond the 30 second lease, a running Task Attempt's Worker Host may be out of touch with the Control Plane before the Task Attempt counts as lost. See [Losing contact with the Control Plane](scheduling-and-recovery.md#losing-contact-with-the-control-plane) |
+| `partition-grace-seconds` | `300` | How long, beyond the 30 second lease, a running Attempt's Worker Host may be out of touch with the Control Plane before the Attempt counts as lost. See [Losing contact with the Control Plane](scheduling-and-recovery.md#losing-contact-with-the-control-plane) |
 | `credentials` | `file` | The credential vault. The local supervisor supports `file` only |
 | `notify` | none | One destination or a list: `webhook:https://HOST/PATH[#SECRET_NAME]` or `slack:CHANNEL_OR_USER` (optionally `slack:WORKSPACE/CHANNEL_OR_USER`). A webhook's secret name must exist under `secrets:`. See [Set up operator notifications](../guides/notifications.md) |
 | `logging.audit` | off | Also write each audit entry as one JSON line to `stderr` or an absolute file path. The database keeps every entry either way. See [Audit log](../operations/control-plane.md#audit-log) |
@@ -182,20 +182,20 @@ echoing secret values.
 | `control-plane-ca` | none | A PEM file of the certificate authority the host trusts for its Control Plane, for a certificate from your own CA. A hosted Control Plane on Modal or Cloudflare presents its platform's public certificate and needs none. The supervisor also uses it to land the host's Sessions on that Control Plane. Relative paths resolve from this file. Without it, `SUPERTAG_SERVER_CA_FILE` |
 | `harnesses` | required, unless `adapter` | Up to five of `codex`, `claude-code`, `cursor`, `opencode`, and `openai-agents` |
 | `adapter`, `adapter-args` | none | An executable that speaks the harness protocol, in place of `harnesses`. See [Write a harness adapter](../guides/harness-adapters.md) |
-| `adapter-capabilities` | none | The function and convenience [harness capabilities](harnesses.md) the adapter supports, such as `live-input`. SuperTag shows them and routes Tasks by them; it refuses a security or limit name |
+| `adapter-capabilities` | none | The function and convenience [harness capabilities](harnesses.md) the adapter supports, such as `live-input`. SuperTag shows them and routes Runs by them; it refuses a security or limit name |
 | `models` | none | Models per harness: one model, or a list whose first is the default. See [Host models](#host-models) |
 | `workspaces` | none | Up to 128 Workspace names, each to a repository path or `{ path, land, setup }`. See [Workspaces](#workspaces) |
 | `skills` | none | Local Skill directory or JSON catalog file selected by Context Sets, in addition to the user's and the repository's Skills; its Skills take precedence over theirs. Relative paths resolve from this file |
 | `labels` | none | Placement labels the host carries, such as `[gpu]`, for a Tag's `runsOn`. See [Worker Host labels](resource-model.md#worker-host-labels) |
-| `environment` | none | `local-vm` runs Claude Code, Cursor, OpenCode, and Codex Tasks' commands and file tools in containers on this machine. See [local-vm containers](#local-vm-containers) |
+| `environment` | none | `local-vm` runs Claude Code, Cursor, OpenCode, and Codex Runs' commands and file tools in containers on this machine. See [local-vm containers](#local-vm-containers) |
 | `allow-unsandboxed-commands` | none | `claude-code`, `cursor`, or `opencode` from `harnesses`. See [Unsandboxed harnesses](#unsandboxed-harnesses) |
 | `sandbox-commands` | none | `claude-code` from `harnesses`. See [Sandboxed Claude Code commands](#sandboxed-claude-code-commands) |
 | `opencode-auth-file` | none | OpenCode's sign-in file, usually `~/.local/share/opencode/auth.json`, for providers without a key variable. Needs `opencode` in `harnesses`. See [OpenCode sign-in](#opencode-sign-in) |
-| `network-credentials` | none | Credential name to `{ secret, environment }`, added to a Task's requests by the egress proxy. Codex, or every harness on a local-vm host. See [Network credentials](#network-credentials) |
+| `network-credentials` | none | Credential name to `{ secret, environment }`, added to a Run's requests by the egress proxy. Codex, or every harness on a local-vm host. See [Network credentials](#network-credentials) |
 | `volumes` | none | Volume ID to an absolute, owner-only directory: a file Volume this host maps and writes directly, such as the copies of a Tag's captures. Tags on that Volume run only on hosts that map it. See [Keep every capture on a Volume](artifacts.md#keep-every-capture-on-a-volume) |
-| `concurrency` | `1` | Task Attempts the host runs at once across all its harnesses, from 1 through 16. See [Host concurrency](#host-concurrency) |
-| `harness-limits` | none | Harness to the most Task Attempts it runs at once, from 1 through 16, within `concurrency`. See [Host concurrency](#host-concurrency) |
-| `attempt-timeout-seconds` | `3600` | Seconds a Task Attempt may run, from 1 through 86400 |
+| `concurrency` | `1` | Attempts the host runs at once across all its harnesses, from 1 through 16. See [Host concurrency](#host-concurrency) |
+| `harness-limits` | none | Harness to the most Attempts it runs at once, from 1 through 16, within `concurrency`. See [Host concurrency](#host-concurrency) |
+| `attempt-timeout-seconds` | `3600` | Seconds an Attempt may run, from 1 through 86400 |
 | `depends_on` | none | The file's `control-plane` service, to bring up first. Only a host of the local Control Plane takes it |
 | `restart` | `no` | `unless-stopped` installs a service unit |
 
@@ -215,13 +215,13 @@ terminal. After joining, the host uses its stored credential.
       opencode: anthropic/claude-sonnet-4-5
 ```
 
-The first model is the default for Tasks that name none. A Task that names a model runs only on a
+The first model is the default for Runs that name none. A Run that names a model runs only on a
 host that lists it. OpenCode requires a `provider/model`, written as OpenCode writes it, such as
 `opencode-go/glm-5.3`.
 
 An OpenCode host serves one provider: every model in its `opencode` list uses the default
 model's provider. The host passes that provider's key, and keeps it behind its provider proxy, for
-every Task. `supertag up` refuses a list that mixes providers and names the model and provider
+every Run. `supertag up` refuses a list that mixes providers and names the model and provider
 that differ. To serve a second provider from the same machine, add another host service:
 
 ```yaml
@@ -238,7 +238,7 @@ that differ. To serve a second provider from the same machine, add another host 
 
 ### OpenCode sign-in
 
-OpenCode Tasks run in a private OpenCode home, so they never read your own OpenCode sign-in. They
+OpenCode Runs execute in a private OpenCode home, so they never read your own OpenCode sign-in. They
 get a provider's API key in one of two ways:
 
 - From the provider's key variable in the `env_file`, for the providers SuperTag knows:
@@ -258,15 +258,15 @@ get a provider's API key in one of two ways:
 ```
 
 SuperTag stores only the path. The file must be a regular file, not a symlink, owned by the host's
-user and readable only by it. Each Task Attempt reads its own provider's entry and copies only
+user and readable only by it. Each Attempt reads its own provider's entry and copies only
 that entry into its private OpenCode home. OpenCode's OAuth sign-ins are refused; use an API key.
 A provider without an entry in the file uses its key variable, or runs with no key, as OpenCode
-Zen's free `opencode/...` models do. Each Task Attempt reads the file afresh, so a new
+Zen's free `opencode/...` models do. Each Attempt reads the file afresh, so a new
 `opencode auth login` needs no restart.
 
-When a provider refuses a turn, the Task fails with the provider's reason, such as `OpenCode
+When a provider refuses a turn, the Run fails with the provider's reason, such as `OpenCode
 execution failed: This API key has expired...` or `Model not found: PROVIDER/MODEL.`, in
-`supertag get task`, `supertag describe task`, and `supertag logs`. Anything shaped like a key or
+`supertag get run`, `supertag describe run`, and `supertag logs`. Anything shaped like a key or
 token is redacted.
 
 ### Host labels
@@ -280,11 +280,11 @@ The Worklet reports these labels when it connects, in addition to its automatic 
 checks them before starting any service: each must be a valid label, outside the reserved
 `mcp:`, `mcp-login:`, `volume-credential:`, and `volume:` prefixes, and a host takes at
 most 64. Changing a host's labels restarts that host's Worklet on the next `supertag up`, once its running
-Task Attempts finish.
+Attempts finish.
 
 ### Host concurrency
 
-`concurrency` is the machine's total: how many Task Attempts the host runs at once, whichever
+`concurrency` is the machine's total: how many Attempts the host runs at once, whichever
 harness each one uses. The host's Worklet runs each in a [Worker](glossary.md#worker) process of
 its own, and its harnesses share these slots. A harness with no work leaves its share to the
 others:
@@ -296,25 +296,25 @@ others:
       claude-code: 1
 ```
 
-This host runs up to three Task Attempts at once. All three can be Codex, but at most one is
+This host runs up to three Attempts at once. All three can be Codex, but at most one is
 Claude Code. A harness that `harness-limits` doesn't name may use every slot. A free slot waits
 for work of one harness at a time and takes the next harness in turn when none comes, so with
-fewer slots than harnesses a queued Task can wait a few seconds before the Worklet claims it.
+fewer slots than harnesses a queued Run can wait a few seconds before the Worklet claims it.
 
 When only `concurrency` changes, `supertag up` changes the running Worklet without restarting it:
-running Task Attempts finish, and a lowered size takes effect as they do. Changing
+running Attempts finish, and a lowered size takes effect as they do. Changing
 `harness-limits` restarts the Worklet. The host `supertag init` writes sets `concurrency: 3`.
 
 ### local-vm containers
 
 Cursor and OpenCode have no sandbox of their own that SuperTag can enforce, and Claude Code has
 one only with [`sandbox-commands`](#sandboxed-claude-code-commands). `environment:
-local-vm` gives them one: each Task Attempt's Workspace lives in a container on this machine's
+local-vm` gives them one: each Attempt's Workspace lives in a container on this machine's
 Docker, and every file and command tool runs there. The harness and its keys stay on the host.
 This is the setup `supertag init` writes when Docker is running and the lead's harness is
 Cursor or OpenCode, or Claude Code where its own sandbox can't start. Docker is the supported runtime.
-A local-vm host refuses Podman for now: under Podman, a Task gets more privilege than local-vm
-promises, so its Task Attempts fail to start and name Docker instead.
+A local-vm host refuses Podman for now: under Podman, a Run gets more privilege than local-vm
+promises, so its Attempts fail to start and name Docker instead.
 
 ```yaml
     harnesses: [claude-code, cursor]
@@ -324,26 +324,26 @@ promises, so its Task Attempts fail to start and name Docker instead.
 ```
 
 The container has no network, and none of your files but the Workspace copy. A
-Task whose commands have a scoped `web:fetch` reaches only the hosts its
+Run whose commands have a scoped `web:fetch` reaches only the hosts its
 [network scope](iam.md#network-scopes) allows, through a relay to the Attempt's egress proxy on
 the host; names do not resolve otherwise. Such a host can also take `network-credentials`. Its
 commands run as an unprivileged user without sudo or any capability. Before the Workspace returns, SuperTag stops
-every process the Task left running; the Task cannot hide a process from that step. The first
-Task Attempt on a machine builds the container image, which takes a few minutes; the Worklet's log
+every process the Run left running; the Run cannot hide a process from that step. The first
+Attempt on a machine builds the container image, which takes a few minutes; the Worklet's log
 shows the progress.
 
-Package managers' downloads persist across a Tag's Task Attempts on a Workspace: npm, pnpm, yarn,
+Package managers' downloads persist across a Tag's Attempts on a Workspace: npm, pnpm, yarn,
 pip, uv, and Go keep their caches in a volume at `/supertag/cache`, so a reinstall needs no
 network. Each Tag has its own cache; caches unused for 14 days are removed.
 
 A local-vm host needs a Workspace and cannot take `allow-unsandboxed-commands`. When both a local-vm host and a host with `allow-unsandboxed-commands` could run a
-Task with `commands:execute`, the local-vm host gets it unless it is busy. These variables, in the
+Run with `commands:execute`, the local-vm host gets it unless it is busy. These variables, in the
 shell or `env_file`, change the container:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `SUPERTAG_LOCAL_VM_RUNTIME` | `docker`, or `podman` when only it is installed | The container runtime. Podman is refused for now |
-| `SUPERTAG_LOCAL_VM_IMAGE` | a Debian image with Git, Python, Node, and ripgrep | An image with `python3`, `git`, and a POSIX shell. A Task Attempt fails to start when the image lets its user write `python3`, `git`, or what they load, such as a Python installed under the user's home |
+| `SUPERTAG_LOCAL_VM_IMAGE` | a Debian image with Git, Python, Node, and ripgrep | An image with `python3`, `git`, and a POSIX shell. An Attempt fails to start when the image lets its user write `python3`, `git`, or what they load, such as a Python installed under the user's home |
 | `SUPERTAG_LOCAL_VM_USER` | `user` | The image's unprivileged user. Root is refused |
 | `SUPERTAG_LOCAL_VM_MEMORY` | `8g` | The container's memory limit |
 
@@ -351,11 +351,11 @@ A repository's `.devcontainer` settings add to the image; see
 [Devcontainer settings](devcontainer-subset.md). A host started without supertag.yaml takes
 `supertag worklet --local-vm`.
 
-A Codex host can use local-vm too, for Tasks with `commands:execute` and no path scope. Codex
+A Codex host can use local-vm too, for Runs with `commands:execute` and no path scope. Codex
 stays on the host with its keys, and runs its commands and file edits in the container through
 its own exec-server; see [Remote sandboxes](worker.md#remote-sandboxes).
 Each image gets a last layer that installs exactly the host's Codex version from npm's Linux
-package, checked against its SHA-512, so the first Task Attempt after a Codex upgrade builds the
+package, checked against its SHA-512, so the first Attempt after a Codex upgrade builds the
 image again.
 
 ### Unsandboxed harnesses
@@ -363,8 +363,8 @@ image again.
 Codex runs commands in its own sandbox, and Claude Code runs them in its own with
 [`sandbox-commands`](#sandboxed-claude-code-commands). Cursor and OpenCode have none that SuperTag
 can enforce. Prefer [local-vm containers](#local-vm-containers) for them.
-Otherwise a host does not run their Tasks that may run commands (`commands:execute`) unless
-the harness is listed in `allow-unsandboxed-commands`; such a Task waits for a host that allows
+Otherwise a host does not run their Runs that may run commands (`commands:execute`) unless
+the harness is listed in `allow-unsandboxed-commands`; such a Run waits for a host that allows
 it. Commands then run as your user, with your files, network, and the environment the harness
 receives, which may include its provider key. Cursor also needs `files:write` to run commands.
 
@@ -376,7 +376,7 @@ receives, which may include its provider key. Cursor also needs `files:write` to
 A host started without supertag.yaml takes the same opt-in with `supertag worklet
 --allow-unsandboxed-commands`. Its Worklet prints what the opt-in allows each time it starts.
 SuperTag keeps model keys out of those commands' environment where it can (see
-[Credentials available during Tasks](../operations/requirements.md#credentials-available-during-tasks)),
+[Credentials available during Runs](../operations/requirements.md#credentials-available-during-runs)),
 which stops accidental leaks but is not a boundary.
 
 ### Sandboxed Claude Code commands
@@ -391,34 +391,34 @@ for a Claude Code host wherever that sandbox can start, and says why when it can
     sandbox-commands: [claude-code]
 ```
 
-Under it, a Task's commands:
+Under it, a Run's commands:
 
-- write only the Task's Workspace, its read-write Workspace copies, and its `files:write`
-  `additionalDirectories`, plus a temporary folder of the Task Attempt's own. Without
+- write only the Run's Workspace, its read-write Workspace copies, and its `files:write`
+  `additionalDirectories`, plus a temporary folder of the Attempt's own. Without
   `files:write`, they write only that temporary folder.
 - never write the Workspace's `.git`, `.codex`, `.agents`, `.aws`, `.claude`, `.cursor`,
-  `.opencode`, or `.supertag`, or its read-only and hidden paths. The Worklet commits the Task's
+  `.opencode`, or `.supertag`, or its read-only and hidden paths. The Worklet commits the Run's
   changes after Claude Code finishes, so a command cannot commit itself.
 - cannot read hidden paths, or these credential locations in your home: `~/.ssh`, `~/.aws`,
   `~/.gnupg`, `~/.netrc`, `~/.npmrc`, `~/.pypirc`, `~/.docker`, `~/.kube`, `~/.codex`,
   `~/.claude`, `~/.claude.json`, `~/.config/gh`, `~/.config/opencode`, `~/.supertag`, the
   saved Gateways and deployments of the CLI and desktop app (`~/.config/supertag` and
   `~/.config/ai.supertag.desktop` on Linux, the same names under `~/Library/Application Support`
-  on macOS), `~/Library/Keychains`, and everything in the host's state directory beside the Task's
-  own checkout, such as the host's credential and other Tasks' checkouts. They can read your other
+  on macOS), `~/Library/Keychains`, and everything in the host's state directory beside the Run's
+  own checkout, such as the host's credential and other Runs' checkouts. They can read your other
   files. Codex's commands cannot
-  read these locations either, nor the Task's copy of the Codex sign-in.
-- have no network unless the Task has `web:fetch`, which the lead `init` creates has by default.
+  read these locations either, nor the Run's copy of the Codex sign-in.
+- have no network unless the Run has `web:fetch`, which the lead `init` creates has by default.
   A [network scope](iam.md#network-scopes) limits
   them to its hosts, through the Attempt's egress proxy. They may listen on loopback, so a test
   suite can start a local server.
 
-Claude Code fails the Task Attempt rather than run a command outside its sandbox, and ignores a
+Claude Code fails the Attempt rather than run a command outside its sandbox, and ignores a
 request to skip it. `paths` that narrow Workspace writes are still checked at delivery, as for an
-unsandboxed host. Hidden paths are kept from commands, so a Claude Code Task with hidden paths and
+unsandboxed host. Hidden paths are kept from commands, so a Claude Code Run with hidden paths and
 `commands:execute` runs on such a host; see
 [Path scope enforcement](iam.md#path-scope-enforcement). When both a host with `sandbox-commands`
-and one with `allow-unsandboxed-commands` could run a Task with `commands:execute`, the sandboxed
+and one with `allow-unsandboxed-commands` could run a Run with `commands:execute`, the sandboxed
 host gets it unless it is busy.
 
 The host needs Claude Code 2.1.323 or later, whose sandbox fixes cases where a command ran
@@ -442,7 +442,7 @@ services:
 
 A Permission Set's `web:fetch` grant names a credential by its name, here `github`; see
 [Network scopes](iam.md#network-scopes). `secret` names an entry in `secrets`. `environment` is
-the variable a Task's commands see, holding a placeholder instead of the secret. The Worker's
+the variable a Run's commands see, holding a placeholder instead of the secret. The Worker's
 egress proxy swaps the placeholder for the secret only in requests the grant allows. Names are
 lowercase letters, digits, and `-`. `environment` cannot be a proxy, certificate, `PATH`, or
 `HOME` variable, or start with `SUPERTAG_`, `CODEX_`, `GIT_`, or another harness's prefix.
@@ -473,7 +473,7 @@ takes no `path`, `land`, `setup`, or `check`: the resource's own `land` applies.
 Control Plane defines no such Workspace yet; create it with `supertag workspace put`. The rest of
 this section is about local repositories.
 
-Each Task Attempt runs in its own checkout of the repository, pinned to an exact commit; a
+Each Attempt runs in its own checkout of the repository, pinned to an exact commit; a
 Session's next Attempt on the same host reuses its previous checkout when it starts from that
 Attempt's delivery. `setup` runs in each new checkout, not a reused one, before the harness starts, on the host and outside any harness sandbox,
 with a 10-minute limit. `land` says where a Session's changes go. The Worklet writes each Session branch into the repository
@@ -481,7 +481,7 @@ itself; `supertag up` runs `push` and `merge` only for a host of the file's own 
 
 | `land` | What `supertag up` does |
 | --- | --- |
-| `local` (default) | The Worklet writes each delivered Task into the repository as the branch `supertag/session/HASH` |
+| `local` (default) | The Worklet writes each delivered Run into the repository as the branch `supertag/session/HASH` |
 | `patch` | Leaves the repository alone (the Worklet's `--workspace-patch`) |
 | `{ push: REMOTE }` | As `local`, then pushes each Session branch to `REMOTE`, one of the repository's git remotes |
 | `{ merge: BRANCH }` | As `local`, then merges a Session into the local branch `BRANCH` once its work is reported done |
@@ -489,11 +489,11 @@ itself; `supertag up` runs `push` and `merge` only for a host of the file's own 
 
 It uses the machine's own git configuration and credentials. Branches move only forward: nothing is
 force-pushed, and a branch that is checked out is never moved. A merge conflict gives the Session
-a follow-up Task that resolves it. See
+a follow-up Run that resolves it. See
 [Push or merge from your machine](../guides/workspaces.md#push-or-merge-from-your-machine).
 
 `check` needs `land.merge`: `{ command: COMMAND, timeout-seconds: N }` runs `setup` and then
-`COMMAND` on each merge before the branch moves, and a failure gives the Session a follow-up Task
+`COMMAND` on each merge before the branch moves, and a failure gives the Session a follow-up Run
 instead. `timeout-seconds` is 1 through 14400, 1800 by default. `COMMAND` gets
 `SUPERTAG_TAG_ID`, `SUPERTAG_SESSION_ID`, `SUPERTAG_SESSION_KEY`, `SUPERTAG_TARGET_BRANCH`,
 `SUPERTAG_SESSION_COMMIT`, and `SUPERTAG_CANDIDATE_COMMIT` in its environment; write them as
@@ -504,16 +504,16 @@ instead. `timeout-seconds` is 1 through 14400, 1800 by default. `COMMAND` gets
 agent reads and writes in a repository and reports overlapping work. It is off unless set, and a
 relative path or one that is no executable file is refused. With it:
 
-- The Worklet attaches each Task Attempt's checkout of the Workspace to its Session's work in mascc
+- The Worklet attaches each Attempt's checkout of the Workspace to its Session's work in mascc
   (`mascc workspace attach CHECKOUT --repo PATH --base COMMIT --task TAG_ID/SESSION_ID --agent
   TAG_NAME --json`). `COMMIT` is the Workspace's base commit, or the commit of your branch that
-  a merge follow-up Task starts with. A Workspace with `land.merge` also passes that branch as
+  a merge follow-up Run starts with. A Workspace with `land.merge` also passes that branch as
   the target, and the commit the checkout starts from when the repository holds it. A
-  Session's first Task also passes a title, which mascc keeps for the Session and
+  Session's first Run also passes a title, which mascc keeps for the Session and
   uses to name its work in other Sessions' warnings: a Work Session's own title, `inbox` for a
-  Tag's inbox, and for any other Session the start of that Task's prompt, up to 60 characters.
-  Later Tasks pass none, and a title is never the Session's ID. A Task someone asked for passes
-  their name, never their email address; a Task the machine's own operator
+  Tag's inbox, and for any other Session the start of that Run's prompt, up to 60 characters.
+  Later Runs pass none, and a title is never the Session's ID. A Run someone asked for passes
+  their name, never their email address; a Run the machine's own operator
   (`operator:local`) asked for passes no name. The Worklet's flags are `--workspace-mascc ID=PATH` and
   `--workspace-mascc-target ID=BRANCH`.
 - A harness that runs in that checkout on the host reports what it does to `mascc hook`, with
@@ -541,14 +541,14 @@ relative path or one that is no executable file is refused. With it:
 
   Codex, Cursor, and OpenCode need a mascc that has the generic hook (`mascc hook --agent
   generic`); Claude Code does not. With an older mascc their calls fail: the Worker Host's log
-  gets a line for each of a Task Attempt's first five failing calls and counts the rest, and
-  the Task Attempt runs as it would without mascc.
+  gets a line for each of an Attempt's first five failing calls and counts the rest, and
+  the Attempt runs as it would without mascc.
 
   Codex, Cursor, and OpenCode report as one mascc session per Session, the same in every turn,
   so a warning mascc holds when a turn ends reaches the Session's next turn. A harness in a sandbox
   reports nothing, and neither does one on a remote Workspace unless its Worker Hosts coordinate
   it ([mascc across Worker Hosts](#mascc-across-worker-hosts)). The Worker Host's log gets
-  one line for each Task Attempt with the number of calls, how many failed, how many answers
+  one line for each Attempt with the number of calls, how many failed, how many answers
   reached the Tag, how many warnings they listed, how many conflicts SuperTag recorded, and how
   long the calls took.
 - Deny and ask rules in the repository's mascc policy do not apply to Tags. A Tag's Permission
@@ -569,7 +569,7 @@ relative path or one that is no executable file is refused. With it:
   [Conflict warnings](coordination.md#conflict-warnings). Other warnings wait for the Session's
   next turn, where mascc tells them itself. `supertag up` keeps its place in the feed in
   memory: after a restart it reads the feed from the start, and no Session is woken twice.
-- When a Task Attempt ends with its Session waiting on a person, for an approval or for an
+- When an Attempt ends with its Session waiting on a person, for an approval or for an
   answer to a question, the Worker Host runs `mascc workspace hold --task TAG_ID/SESSION_ID
   --reason "waiting on a person"`. The reason names the approver instead when exactly one
   operator may decide, by operator ID and never by email address. mascc keeps the Session's
@@ -578,13 +578,13 @@ relative path or one that is no executable file is refused. With it:
 
 Each call gets 10 seconds and only the Worker Host's own `PATH` and `HOME` from the
 environment, whichever harness the Tag runs on. A call that fails or runs out of time is logged
-and changes nothing else: the Task Attempt runs and the merge stands.
+and changes nothing else: the Attempt runs and the merge stands.
 mascc keeps its records in its own store and writes nothing into a checkout.
 
 ### mascc across Worker Hosts
 
 Sessions of one remote Workspace often run on different Worker Hosts, the machines that run
-Tasks. mascc can still warn one Session about another's work there. Each host keeps its own
+Runs. mascc can still warn one Session about another's work there. Each host keeps its own
 mascc store, and the hosts exchange their records through refs under `refs/mascc/` on the
 Workspace's own git remote. It needs two settings:
 
@@ -621,20 +621,20 @@ Anyone who can fetch the remote can fetch `refs/mascc/*`; a plain clone doesn't.
 repository, `full` publishes your Tags' prompts, commands, tool output, and unfinished work. Use
 `metadata` there, or a private repository.
 
-The Worklet, the program on each Worker Host that runs Tasks, does the exchange. Workers and
+The Worklet, the program on each Worker Host that runs Runs, does the exchange. Workers and
 harnesses never do:
 
 - When a checkout is attached, it starts one exchange in the background, so the turn's first
   tool calls see the other hosts' work.
-- Every 45 seconds while a Task Attempt attached to the store runs on the host.
-- Once when a Task Attempt finishes, for up to 30 seconds, before the host reports it.
+- Every 45 seconds while an Attempt attached to the store runs on the host.
+- Once when an Attempt finishes, for up to 30 seconds, before the host reports it.
 
-A host with no running Task Attempt on that remote exchanges nothing. A Session hears of another
+A host with no running Attempt on that remote exchanges nothing. A Session hears of another
 host's work at its next tool call after its own host's exchange, about 90 seconds at most. An
 idle Session on another host is not woken.
 
 Each exchange fetches the remote's `refs/mascc/hosts/*` and `refs/mascc/wip/*` with a credential
-the Control Plane grants for a running Task Attempt of the Workspace. The host keeps that
+the Control Plane grants for a running Attempt of the Workspace. The host keeps that
 credential in memory and reuses it until shortly before it expires. It then hands the refs to
 mascc (`mascc sync --once --refs-in DIR --refs-out DIR`) and pushes what mascc wrote in one
 atomic push. The host pushes only its own log, `refs/mascc/hosts/HOST/log`, and work in
@@ -707,8 +707,8 @@ a resource that already exists. `supertag up` says so in its log, which `superta
 it names each resource that differs from its manifest. Apply the edit with
 `supertag apply -f FILE`; for an inline manifest, put it in a file of its own first. When
 `apply` refuses because another manager owns a field, such as `cli` for a resource a command
-last wrote, run `supertag apply -f FILE --force-conflicts` to take the field over. Tasks already accepted keep the policy they were admitted with; later
-Tasks see the added Sets. Provisioned resources belong to the apply set `provision`.
+last wrote, run `supertag apply -f FILE --force-conflicts` to take the field over. Runs already accepted keep the policy they were admitted with; later
+Runs see the added Sets. Provisioned resources belong to the apply set `provision`.
 
 ## Service units
 
@@ -735,7 +735,7 @@ hosts/NAME/            each host service's own state directory
 ```
 
 Each host service keeps its credential, execution journal, checkouts, and the artifacts,
-Workspace deliveries, and Session checkpoints its Tasks produce in its own state directory,
+Workspace deliveries, and Session checkpoints its Runs produce in its own state directory,
 `hosts/NAME/`. Its Worklet keeps one journal there, with a directory for each slot of its Worker
 pool; see [The execution journal](worker.md#the-execution-journal). The Control Plane stores none of those bytes. See [Credential storage](credential-storage.md).
 

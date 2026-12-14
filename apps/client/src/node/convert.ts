@@ -11,20 +11,20 @@ import {
   type ListMessagesResponse,
   type LiveInput,
   LiveInputState,
+  type Run,
+  type RunEvent,
+  RunEventKind,
+  RunState,
   type Tag,
-  type Task,
-  type TaskEvent,
-  TaskEventKind,
-  TaskState,
   WorkSessionCloseReason,
 } from "../../../../harnesses/sdk/src/rust-harness/gen/supertag/runtime/v2/runtime_pb";
 import type {
   MessagePage,
   Conversation as WindowConversation,
-  TaskEvent as WindowEvent,
+  RunEvent as WindowEvent,
   Message as WindowMessage,
+  Run as WindowRun,
   Tag as WindowTag,
-  Task as WindowTask,
 } from "../model/gateway";
 
 export const INCOMPLETE_MESSAGE = "The Gateway returned an incomplete message.";
@@ -44,7 +44,7 @@ export function compact<T extends object>(value: T): T {
   return value;
 }
 
-/** An enum value's name without its prefix, in lowercase: `TaskState.QUEUED` is `queued`. */
+/** An enum value's name without its prefix, in lowercase: `RunState.QUEUED` is `queued`. */
 export function enumName(names: Record<number, string>, value: number): string {
   return (names[value] ?? "UNSPECIFIED").toLowerCase();
 }
@@ -74,19 +74,19 @@ export function tag(value: Tag): WindowTag {
   };
 }
 
-export function task(value: Task): WindowTask {
+export function run(value: Run): WindowRun {
   return compact({
-    taskId: value.taskId,
+    runId: value.runId,
     tagId: value.tagId,
     sessionId: value.sessionId,
     prompt: value.prompt === "" ? undefined : value.prompt,
-    state: enumName(TaskState, value.state),
+    state: enumName(RunState, value.state),
     result: value.result,
     attemptId: value.attemptId,
     createdAtMs: undefined as number | undefined,
     quiet: value.quiet ? true : undefined,
     waitingForHolder: value.waitingForHolder,
-  } as WindowTask & { attemptId?: string });
+  } as WindowRun & { attemptId?: string });
 }
 
 export function conversation(value: Conversation): WindowConversation {
@@ -107,20 +107,20 @@ export function conversation(value: Conversation): WindowConversation {
 function liveInput(value: LiveInput) {
   return {
     inputId: value.inputId,
-    taskId: value.taskId,
+    runId: value.runId,
     attemptId: value.attemptId,
-    followerTaskId: value.followerTaskId,
+    followerRunId: value.followerRunId,
     text: value.text,
     state: enumName(LiveInputState, value.state),
     order: num(value.order),
   };
 }
 
-export function event(value: TaskEvent): WindowEvent {
+export function event(value: RunEvent): WindowEvent {
   const kinds: Record<number, WindowEvent["kind"]> = {
-    [TaskEventKind.MESSAGE]: "message",
-    [TaskEventKind.ACTIVITY]: "activity",
-    [TaskEventKind.PROGRESS]: "progress",
+    [RunEventKind.MESSAGE]: "message",
+    [RunEventKind.ACTIVITY]: "activity",
+    [RunEventKind.PROGRESS]: "progress",
   };
   return {
     sequence: num(value.sequence),
@@ -156,13 +156,13 @@ function closeReason(reason: WorkSessionCloseReason): string | undefined {
  * the operator: its prompt and live input are internal, so neither reaches the window.
  */
 export function message(value: ConversationMessage): WindowMessage {
-  if (value.task === undefined) throw INCOMPLETE_MESSAGE;
-  const shown = task(value.task);
+  if (value.run === undefined) throw INCOMPLETE_MESSAGE;
+  const shown = run(value.run);
   const internal = value.workSessionReportId !== undefined || value.scheduleId !== undefined;
   if (internal) delete shown.prompt;
   if (value.sentAtMs > 0n) shown.createdAtMs = num(value.sentAtMs);
   return compact({
-    task: shown,
+    run: shown,
     order: num(value.order),
     completedAtMs: optionalNum(value.completedAtMs),
     liveInput: internal || value.liveInput === undefined ? undefined : liveInput(value.liveInput),

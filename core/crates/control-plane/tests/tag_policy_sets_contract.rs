@@ -29,11 +29,11 @@ fn tag(permission_sets: Option<PolicySetReferences>) -> PutTagRequest {
     }
 }
 
-async fn submit(store: &Store, session: &str) -> Task {
+async fn submit(store: &Store, session: &str) -> Run {
     store
-        .submit_task(
+        .submit_run(
             OPERATOR,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 tag_id: "helper".into(),
                 session_id: session.into(),
                 operation_id: format!("submit-{session}"),
@@ -68,10 +68,10 @@ fn catalog_profile() -> HarnessExecutionProfile {
     HarnessExecutionProfile {
         mcp_servers: vec![McpServerCapability {
             name: "ticktick".into(),
-            mapped_tools: vec!["list_tasks".into()],
+            mapped_tools: vec!["list_runs".into()],
             provider_binding: Some("a".repeat(64)),
             resource_bindings: vec![McpResourceBinding {
-                tool: "list_tasks".into(),
+                tool: "list_runs".into(),
                 rules: vec![McpResourceRule {
                     components: vec![McpResourceComponent {
                         arguments: vec!["project".into()],
@@ -180,11 +180,11 @@ async fn contract(url: &str) {
     assert_eq!(snapshot.context_sets, vec![skills.clone()]);
     assert!(accepted.allowed_actions.contains(&"schedule:create".into()));
 
-    // The MCP grant decides placement: only a host that offers the server claims the Task.
+    // The MCP grant decides placement: only a host that offers the server claims the Run.
     let host = support::register_host(&store, "laptop").await;
     assert!(
         store
-            .claim_task_with_profile(
+            .claim_run_with_profile(
                 &host,
                 "without-server",
                 &["repo".into()],
@@ -195,10 +195,10 @@ async fn contract(url: &str) {
             .await
             .unwrap()
             .is_none(),
-        "a host without the granted MCP server cannot run the Task"
+        "a host without the granted MCP server cannot run the Run"
     );
     let claimed = store
-        .claim_task_with_profile(
+        .claim_run_with_profile(
             &host,
             "with-server",
             &["repo".into()],
@@ -208,18 +208,18 @@ async fn contract(url: &str) {
         )
         .await
         .unwrap()
-        .expect("a host with the granted MCP server runs the Task");
-    assert_eq!(claimed.task.as_ref().unwrap().task_id, accepted.task_id);
+        .expect("a host with the granted MCP server executes the Run");
+    assert_eq!(claimed.run.as_ref().unwrap().run_id, accepted.run_id);
     let attempt = InspectAttemptRequest {
-        task_id: accepted.task_id.clone(),
+        run_id: accepted.run_id.clone(),
         attempt_id: claimed.attempt_id,
         lease_token: claimed.lease_token,
     };
     store
-        .start_task(
+        .start_run(
             &host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -255,9 +255,9 @@ async fn contract(url: &str) {
         Err(StoreError::FailedPrecondition(_))
     ));
 
-    // Removing a Set from the Tag revokes what it granted from the running Task.
+    // Removing a Set from the Tag revokes what it granted from the running Run.
     let renewed = store.renew_attempt(&host, &attempt).await.unwrap();
-    assert!(renewed.task.unwrap().revoked_actions.is_empty());
+    assert!(renewed.run.unwrap().revoked_actions.is_empty());
     let removed = store
         .put_tag_spec(tag(references(&["ticktick-tools"])))
         .await
@@ -267,11 +267,11 @@ async fn contract(url: &str) {
         .renew_attempt(&host, &attempt)
         .await
         .unwrap()
-        .task
+        .run
         .unwrap();
     assert_eq!(renewed.revoked_actions, ["schedule:create"]);
 
-    // A later Task no longer has the removed Set, and the Set can now be deleted.
+    // A later Run no longer has the removed Set, and the Set can now be deleted.
     let later = submit(&store, "later").await;
     assert!(!later.allowed_actions.contains(&"schedule:create".into()));
     assert_eq!(

@@ -20,9 +20,9 @@ impl Store {
              (SELECT COUNT(*) FROM supertag_v2_surface_accounts) AS surface_accounts, \
              (SELECT COUNT(*) FROM supertag_v2_permission_sets) AS permission_sets, \
              (SELECT COUNT(*) FROM supertag_v2_context_sets) AS context_sets, \
-             (SELECT COUNT(*) FROM (SELECT DISTINCT tag_id, session_id FROM supertag_v2_tasks) sessions) AS sessions, \
-             (SELECT COUNT(*) FROM supertag_v2_session_inputs WHERE task_id IS NULL AND conversation_id IS NOT NULL) AS mailbox_pending, \
-             (SELECT MIN(created_at_ms) FROM supertag_v2_session_inputs WHERE task_id IS NULL AND conversation_id IS NOT NULL) AS mailbox_oldest, \
+             (SELECT COUNT(*) FROM (SELECT DISTINCT tag_id, session_id FROM supertag_v2_runs) sessions) AS sessions, \
+             (SELECT COUNT(*) FROM supertag_v2_session_inputs WHERE run_id IS NULL AND conversation_id IS NOT NULL) AS mailbox_pending, \
+             (SELECT MIN(created_at_ms) FROM supertag_v2_session_inputs WHERE run_id IS NULL AND conversation_id IS NOT NULL) AS mailbox_oldest, \
              (SELECT COUNT(*) FROM supertag_v2_replies WHERE state IN ($1,$2,$3)) AS reply_backlog, \
              (SELECT COUNT(*) FROM supertag_v2_replies WHERE state=$4) AS reply_failed",
         )
@@ -51,23 +51,22 @@ impl Store {
             failed: count("reply_failed")?,
         };
 
-        let mut tasks = MetricTaskCounts::default();
+        let mut runs = MetricRunCounts::default();
         for row in
-            sqlx::query("SELECT state, COUNT(*) AS count FROM supertag_v2_tasks GROUP BY state")
+            sqlx::query("SELECT state, COUNT(*) AS count FROM supertag_v2_runs GROUP BY state")
                 .fetch_all(&self.pool)
                 .await?
         {
             let count: i64 = row.try_get("count")?;
-            tasks.total += count;
-            match TaskState::try_from(i32::try_from(row.try_get::<i64, _>("state")?).unwrap_or(-1))
-            {
-                Ok(TaskState::Queued) => tasks.queued += count,
-                Ok(TaskState::Claimed) => tasks.claimed += count,
-                Ok(TaskState::Running) => tasks.running += count,
-                Ok(TaskState::Uncertain) => tasks.uncertain += count,
-                Ok(TaskState::Succeeded) => tasks.succeeded += count,
-                Ok(TaskState::Failed) => tasks.failed += count,
-                Ok(TaskState::Cancelled) => tasks.cancelled += count,
+            runs.total += count;
+            match RunState::try_from(i32::try_from(row.try_get::<i64, _>("state")?).unwrap_or(-1)) {
+                Ok(RunState::Queued) => runs.queued += count,
+                Ok(RunState::Claimed) => runs.claimed += count,
+                Ok(RunState::Running) => runs.running += count,
+                Ok(RunState::Uncertain) => runs.uncertain += count,
+                Ok(RunState::Succeeded) => runs.succeeded += count,
+                Ok(RunState::Failed) => runs.failed += count,
+                Ok(RunState::Cancelled) => runs.cancelled += count,
                 _ => {}
             }
         }
@@ -123,7 +122,7 @@ impl Store {
 
         let recovery = self.recovery_metrics(captured_at_ms).await?;
         let mut scheduling = self.latency_metrics().await?;
-        scheduling.queued = tasks.queued;
+        scheduling.queued = runs.queued;
         scheduling.worker_hosts = worker_hosts;
 
         Ok(MetricSnapshot {
@@ -131,7 +130,7 @@ impl Store {
             resources: Some(resources),
             scheduling: Some(scheduling),
             recovery: Some(recovery),
-            tasks: Some(tasks),
+            runs: Some(runs),
             usage: Some(usage),
             mailbox: Some(mailbox),
             reply_delivery: Some(reply_delivery),
@@ -143,33 +142,33 @@ impl Store {
 
 impl Store {
     /// Attempts that may have executed: those `ResolveAttempt` accepts, cancelled Attempts whose
-    /// cleanup is unconfirmed, and the decisions operators recorded; Sessions whose next Task
+    /// cleanup is unconfirmed, and the decisions operators recorded; Sessions whose next Run
     /// waits behind an unfinished one, as the claim query skips them; and live inputs whose
     /// delivery is unknown.
     async fn recovery_metrics(&self, now: i64) -> Result<MetricRecovery> {
         let row = sqlx::query(
             "SELECT \
-             (SELECT COUNT(*) FROM supertag_v2_tasks WHERE attempt_id IS NOT NULL AND (state=$1 \
+             (SELECT COUNT(*) FROM supertag_v2_runs WHERE attempt_id IS NOT NULL AND (state=$1 \
                OR (state IN ($2,$3) AND cleanup_pending=1 \
                  AND (lease_expires_at_ms IS NULL OR lease_expires_at_ms<=$4)))) AS awaiting, \
-             (SELECT COUNT(*) FROM supertag_v2_tasks WHERE state=$3 AND cleanup_pending=1 AND cleanup_observed=0) AS unconfirmed, \
+             (SELECT COUNT(*) FROM supertag_v2_runs WHERE state=$3 AND cleanup_pending=1 AND cleanup_observed=0) AS unconfirmed, \
              (SELECT COUNT(*) FROM supertag_v2_attempt_resolutions WHERE decision=$5) AS failed, \
              (SELECT COUNT(*) FROM supertag_v2_attempt_resolutions WHERE decision=$6) AS retried, \
              (SELECT COUNT(*) FROM (SELECT DISTINCT pending.tag_id, pending.session_id \
-               FROM supertag_v2_tasks pending WHERE pending.state=$7 AND EXISTS ( \
-                 SELECT 1 FROM supertag_v2_tasks active WHERE active.tag_id=pending.tag_id \
+               FROM supertag_v2_runs pending WHERE pending.state=$7 AND EXISTS ( \
+                 SELECT 1 FROM supertag_v2_runs active WHERE active.tag_id=pending.tag_id \
                    AND active.session_id=pending.session_id \
                    AND (active.state IN ($8,$2,$1) OR active.cleanup_pending=1))) blocked) AS blocked, \
              (SELECT COUNT(*) FROM supertag_v2_session_inputs WHERE offer_state=$9) AS unknown_inputs",
         )
-        .bind(TaskState::Uncertain as i64)
-        .bind(TaskState::Running as i64)
-        .bind(TaskState::Cancelled as i64)
+        .bind(RunState::Uncertain as i64)
+        .bind(RunState::Running as i64)
+        .bind(RunState::Cancelled as i64)
         .bind(now)
         .bind(AttemptDecision::Failed as i64)
         .bind(AttemptDecision::Retry as i64)
-        .bind(TaskState::Queued as i64)
-        .bind(TaskState::Claimed as i64)
+        .bind(RunState::Queued as i64)
+        .bind(RunState::Claimed as i64)
         .bind(LiveInputState::Unknown as i64)
         .fetch_one(&self.pool)
         .await?;
@@ -183,12 +182,12 @@ impl Store {
         })
     }
 
-    /// The oldest queued Task, time from acceptance to a Task's first claim, and time from
+    /// The oldest queued Run, time from acceptance to a Run's first claim, and time from
     /// claim to start. Records from before these times were kept are left out.
     async fn latency_metrics(&self) -> Result<MetricScheduling> {
         let oldest_queued_at_ms: Option<i64> =
-            sqlx::query_scalar("SELECT MIN(accepted_at_ms) FROM supertag_v2_tasks WHERE state=$1")
-                .bind(TaskState::Queued as i64)
+            sqlx::query_scalar("SELECT MIN(accepted_at_ms) FROM supertag_v2_runs WHERE state=$1")
+                .bind(RunState::Queued as i64)
                 .fetch_one(&self.pool)
                 .await?;
         // Sums are cast so PostgreSQL returns BIGINT rather than NUMERIC.
@@ -197,9 +196,9 @@ impl Store {
              CAST(COALESCE(MAX(wait),0) AS BIGINT) AS longest FROM ( \
                SELECT CASE WHEN MIN(c.claimed_at_ms) < t.accepted_at_ms THEN 0 \
                  ELSE MIN(c.claimed_at_ms) - t.accepted_at_ms END AS wait \
-               FROM supertag_v2_claims c JOIN supertag_v2_tasks t ON t.task_id=c.task_id \
+               FROM supertag_v2_claims c JOIN supertag_v2_runs t ON t.run_id=c.run_id \
                WHERE c.attempt_id IS NOT NULL AND c.claimed_at_ms IS NOT NULL AND t.accepted_at_ms IS NOT NULL \
-               GROUP BY t.task_id, t.accepted_at_ms) waits",
+               GROUP BY t.run_id, t.accepted_at_ms) waits",
         )
         .fetch_one(&self.pool)
         .await?;
@@ -219,7 +218,7 @@ impl Store {
             let average = if count == 0 { 0 } else { total / count };
             Ok((count, average, row.try_get("longest")?))
         };
-        let (placed_tasks, average_queue_wait_ms, maximum_queue_wait_ms) = summary(&queue)?;
+        let (placed_runs, average_queue_wait_ms, maximum_queue_wait_ms) = summary(&queue)?;
         let (started_attempts, average_start_wait_ms, maximum_start_wait_ms) = summary(&start)?;
         // The most recent started Attempts, bounded so the medians are computed here: SQLite has
         // no percentile function.
@@ -259,7 +258,7 @@ impl Store {
             first_event: Some(first_event),
             finalization: Some(metric_phase(finalization)),
             oldest_queued_at_ms,
-            placed_tasks,
+            placed_runs,
             average_queue_wait_ms,
             maximum_queue_wait_ms,
             started_attempts,

@@ -80,7 +80,7 @@ fn size<M: Message>(value: &M, maximum: usize) -> Result<()> {
 pub(crate) fn decode<M: Message + Default>(bytes: &[u8]) -> Result<M> {
     M::decode(bytes).map_err(|_| StoreError::FailedPrecondition("stored policy is invalid".into()))
 }
-pub(crate) fn snapshot_from_row(row: &AnyRow) -> Result<Option<TaskPolicySnapshot>> {
+pub(crate) fn snapshot_from_row(row: &AnyRow) -> Result<Option<RunPolicySnapshot>> {
     let bytes: Vec<u8> = row.try_get("policy_snapshot")?;
     if bytes.is_empty() {
         Ok(None)
@@ -439,7 +439,7 @@ fn validate_context(item: &PolicyContextItem, config: &mut serde_json::Value) ->
             return Err(invalid("skill context requires a reference"));
         }
         if crate::context::is_wildcard(config) {
-            // `*` loads whatever Skills a Task's host has, so it can neither be required nor
+            // `*` loads whatever Skills a Run's host has, so it can neither be required nor
             // pin one package.
             if item.required {
                 return Err(invalid(
@@ -598,7 +598,7 @@ fn responsibilities(input: Vec<RoleResponsibility>) -> Result<Vec<RoleResponsibi
         })
         .collect()
 }
-/// What a Tag reads about one of its Roles at the start of every Task.
+/// What a Tag reads about one of its Roles at the start of every Run.
 pub(crate) fn role_instructions(role: &Role) -> String {
     let mut text = format!(
         "\n\nYou are acting in the {} Role.\nPurpose: {}",
@@ -932,7 +932,7 @@ pub(crate) async fn holdings_in(
     let rows = sqlx::query("SELECT a.* FROM supertag_v2_role_assignments a JOIN supertag_v2_roles r ON a.role_id=r.role_id WHERE a.tag_id=$1 AND a.status=1 AND r.status=1 ORDER BY a.role_id,a.assignment_id").bind(tag_id).fetch_all(&mut **tx).await?;
     if rows.len() > 128 {
         return Err(StoreError::FailedPrecondition(
-            "too many active Role assignments to admit a Task".into(),
+            "too many active Role assignments to admit a Run".into(),
         ));
     }
     let mut roles = Vec::with_capacity(rows.len());
@@ -1713,7 +1713,7 @@ pub(crate) struct AdmissionPolicy {
     pub allowed_actions: Vec<String>,
     pub harness_kind: i32,
     pub approval_rules: Vec<ApprovalRule>,
-    pub snapshot: TaskPolicySnapshot,
+    pub snapshot: RunPolicySnapshot,
     pub effective_digest: String,
 }
 
@@ -1853,7 +1853,7 @@ pub(crate) async fn admission_in(
     let holdings = holdings_in(tx, tag_id).await?;
     let mut permission_ids = holdings.permission_sets();
     let mut context_ids = holdings.context_sets();
-    let mut snapshot = TaskPolicySnapshot {
+    let mut snapshot = RunPolicySnapshot {
         version: 1,
         origin: surface.map(|surface| surface.origin.clone()),
         tag_permission_set_ids: holdings.permission_set_ids,
@@ -1872,7 +1872,7 @@ pub(crate) async fn admission_in(
         });
     }
     if instructions.len() > 256 * 1024 {
-        return Err(invalid("composed Task instructions exceed 256 KiB"));
+        return Err(invalid("composed Run instructions exceed 256 KiB"));
     }
     for id in permission_ids {
         snapshot
@@ -1998,7 +1998,7 @@ pub(crate) async fn admission_in(
     );
     project_runtime(
         &mut policy,
-        TaskRuntimeAuthority {
+        RunRuntimeAuthority {
             actions: actions.into_iter().collect(),
             approvals: approvals.into_values().collect(),
             files,
@@ -2009,27 +2009,27 @@ pub(crate) async fn admission_in(
     Ok(policy)
 }
 
-/// The Task's accepted actions that the Tag's current grants no longer include: its own actions,
+/// The Run's accepted actions that the Tag's current grants no longer include: its own actions,
 /// the Permission Sets it holds itself and through its active Role assignments, and, as they read
 /// now, the sets its location selected at acceptance. Actions granted since acceptance are never
 /// returned.
 pub(crate) async fn revoked_actions_in(
     tx: &mut Transaction<'_, Any>,
-    task: &Task,
+    run: &Run,
 ) -> Result<Vec<String>> {
-    if task.allowed_actions.is_empty() {
+    if run.allowed_actions.is_empty() {
         return Ok(vec![]);
     }
     let Some(tag) = sqlx::query("SELECT allowed_actions FROM supertag_v2_tags WHERE tag_id=$1")
-        .bind(&task.tag_id)
+        .bind(&run.tag_id)
         .fetch_optional(&mut **tx)
         .await?
     else {
-        return Ok(task.allowed_actions.clone());
+        return Ok(run.allowed_actions.clone());
     };
     let mut granted: BTreeSet<String> =
         serde_json::from_str(&tag.try_get::<String, _>("allowed_actions")?)?;
-    let snapshot = task.policy_snapshot.clone().unwrap_or_default();
+    let snapshot = run.policy_snapshot.clone().unwrap_or_default();
     // What the Tag held at acceptance, itself or through its Roles; the rest came from its
     // location.
     let admitted_tag_sets: BTreeSet<&String> = snapshot
@@ -2046,7 +2046,7 @@ pub(crate) async fn revoked_actions_in(
         .filter(|id| !admitted_tag_sets.contains(id))
         .cloned()
         .collect();
-    set_ids.extend(holdings_in(tx, &task.tag_id).await?.permission_sets());
+    set_ids.extend(holdings_in(tx, &run.tag_id).await?.permission_sets());
     for id in set_ids {
         let Some(set) = optional_resource::<PermissionSet>(tx, &id).await? else {
             continue;
@@ -2058,7 +2058,7 @@ pub(crate) async fn revoked_actions_in(
                 .map(|p| p.action),
         );
     }
-    Ok(task
+    Ok(run
         .allowed_actions
         .iter()
         .filter(|action| !granted.contains(*action))
@@ -2110,7 +2110,7 @@ fn merge_runtime_requirement(
     current.approvers.dedup();
 }
 
-/// Whether SuperTag checks `action` per call for a Task on `harness`, so its approval
+/// Whether SuperTag checks `action` per call for a Run on `harness`, so its approval
 /// requirement admits the action instead of dropping it. Coordination tools ask the Control
 /// Plane themselves; a native tool action needs a harness that checks each call, which placement
 /// then requires (see `placement::unsupported_runtime_actions`).
@@ -2125,17 +2125,14 @@ fn supported_runtime_gate(action: &str, harness: i32) -> bool {
 }
 
 /// Whether a native action that requires approval is admitted and asked on each call
-/// (`SUPERTAG_NATIVE_TOOL_APPROVALS=on`). Off, such an action stays out of the Task, as before
+/// (`SUPERTAG_NATIVE_TOOL_APPROVALS=on`). Off, such an action stays out of the Run, as before
 /// per-call checks: a Worker Host from before them would run it without asking, and the Control
 /// Plane does not yet know which hosts check each call. Turn it on once every host does.
 pub(crate) fn native_tool_approvals() -> bool {
     std::env::var("SUPERTAG_NATIVE_TOOL_APPROVALS").is_ok_and(|value| value == "on")
 }
 
-fn project_runtime(
-    policy: &mut AdmissionPolicy,
-    mut authority: TaskRuntimeAuthority,
-) -> Result<()> {
+fn project_runtime(policy: &mut AdmissionPolicy, mut authority: RunRuntimeAuthority) -> Result<()> {
     authority.actions.sort();
     authority.actions.dedup();
     let requirements: BTreeMap<&str, &RuntimeApprovalRequirement> = authority
@@ -2199,24 +2196,24 @@ fn project_runtime(
     Ok(())
 }
 
-pub(crate) fn runtime_authority(task: &Task) -> TaskRuntimeAuthority {
-    if let Some(authority) = task
+pub(crate) fn runtime_authority(run: &Run) -> RunRuntimeAuthority {
+    if let Some(authority) = run
         .policy_snapshot
         .as_ref()
         .and_then(|snapshot| snapshot.runtime_authority.as_ref())
     {
         return authority.clone();
     }
-    let mut actions = task.allowed_actions.clone();
+    let mut actions = run.allowed_actions.clone();
     actions.sort();
     actions.dedup();
     let mut approvals = BTreeMap::new();
-    for rule in &task.approval_rules {
+    for rule in &run.approval_rules {
         if actions.binary_search(&rule.action).is_ok() {
             merge_runtime_requirement(&mut approvals, base_runtime_requirement(rule));
         }
     }
-    TaskRuntimeAuthority {
+    RunRuntimeAuthority {
         actions,
         approvals: approvals.into_values().collect(),
         ..Default::default()
@@ -2252,7 +2249,7 @@ pub(crate) fn apply_project_runtime(
 
 /// Semantic policy excludes mutable catalog identity, revisions and capture time.
 /// Instructions, direct actions, harness and workspace are separately fenced.
-pub(crate) fn effective_digest(snapshot: &TaskPolicySnapshot) -> Result<String> {
+pub(crate) fn effective_digest(snapshot: &RunPolicySnapshot) -> Result<String> {
     let mut permissions: BTreeMap<String, (bool, BTreeSet<String>, BTreeSet<String>)> =
         BTreeMap::new();
     for set in &snapshot.permission_sets {
@@ -2315,7 +2312,7 @@ pub(crate) fn effective_digest(snapshot: &TaskPolicySnapshot) -> Result<String> 
         }
     });
     let runtime = snapshot.runtime_authority.as_ref().and_then(|authority| {
-        // Executable actions are already compared on the Task. Typed gates are
+        // Executable actions are already compared on the Run. Typed gates are
         // additional authority a live-input join must match.
         if authority.approvals.is_empty() {
             return None;
@@ -2602,8 +2599,8 @@ mod tests {
 
     #[test]
     fn a_path_scope_changes_the_effective_policy() {
-        let unscoped = TaskPolicySnapshot {
-            runtime_authority: Some(TaskRuntimeAuthority {
+        let unscoped = RunPolicySnapshot {
+            runtime_authority: Some(RunRuntimeAuthority {
                 actions: vec!["files:write".into()],
                 ..Default::default()
             }),
@@ -2637,7 +2634,7 @@ mod tests {
             approval_required: true,
             ..Default::default()
         };
-        let mut snapshot = TaskPolicySnapshot {
+        let mut snapshot = RunPolicySnapshot {
             version: 1,
             permission_sets: vec![
                 PermissionSet {
@@ -2675,7 +2672,7 @@ mod tests {
 
     #[test]
     fn direct_runtime_and_default_execution_add_no_extended_fence() {
-        let snapshot = TaskPolicySnapshot {
+        let snapshot = RunPolicySnapshot {
             version: 1,
             permission_sets: vec![PermissionSet {
                 permissions: vec![PolicyPermission {
@@ -2697,7 +2694,7 @@ mod tests {
 
     #[test]
     fn context_configuration_and_execution_order_remain_semantic() {
-        let mut snapshot = TaskPolicySnapshot {
+        let mut snapshot = RunPolicySnapshot {
             version: 1,
             context_sets: vec![ContextSet {
                 set_id: "one".into(),

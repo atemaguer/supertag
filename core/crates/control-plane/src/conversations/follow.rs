@@ -33,7 +33,7 @@ const TRACKED: usize = 128;
 pub(crate) struct Live {
     pub(crate) bus: crate::bus::Bus,
     pub(crate) texts: super::texts::Texts,
-    /// Worker Host claims held while they wait for a Task.
+    /// Worker Host claims held while they wait for a Run.
     pub(crate) claims: crate::claims::HeldClaims,
     /// When the sweeps that follow a claim last ran, in milliseconds since the epoch.
     pub(crate) claim_sweep: std::sync::atomic::AtomicI64,
@@ -82,7 +82,7 @@ impl Store {
             cursor: String::new(),
             after: input.after,
             conversation_id: input.conversation_id,
-            refresh_task_ids: input.refresh_task_ids,
+            refresh_run_ids: input.refresh_run_ids,
         };
         // Subscribe, then read, then apply: notices at or below the head read before the first
         // page are already in it. Refuses what ListMessages refuses before the stream opens.
@@ -145,7 +145,7 @@ impl Store {
                     Wake::Timer => false,
                 };
                 if changed || wait_check.is_some_and(|at| at <= Instant::now()) {
-                    read.refresh_task_ids = copy.unfinished();
+                    read.refresh_run_ids = copy.unfinished();
                     store.live.bus.stream_reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     page = Some(store.list_messages(&principal, &read).await.map_err(Status::from)?);
                 }
@@ -173,13 +173,13 @@ impl TextsShown {
         let mut changed = Vec::new();
         let mut current = HashSet::new();
         for turn in copy.unfinished.iter().filter(|turn| !turn.queued) {
-            let Some(shown) = texts.shown(&turn.task_id) else {
+            let Some(shown) = texts.shown(&turn.run_id) else {
                 continue;
             };
-            current.insert(turn.task_id.as_str());
-            if self.sent.insert(turn.task_id.clone(), shown.version) != Some(shown.version) {
+            current.insert(turn.run_id.as_str());
+            if self.sent.insert(turn.run_id.clone(), shown.version) != Some(shown.version) {
                 changed.push(TurnText {
-                    task_id: turn.task_id.clone(),
+                    run_id: turn.run_id.clone(),
                     after_sequence: shown.after_sequence,
                     text: shown.text,
                 });
@@ -191,10 +191,10 @@ impl TextsShown {
             .filter(|id| !current.contains(id.as_str()))
             .cloned()
             .collect();
-        for task_id in gone {
-            self.sent.remove(&task_id);
+        for run_id in gone {
+            self.sent.remove(&run_id);
             changed.push(TurnText {
-                task_id,
+                run_id,
                 after_sequence: 0,
                 text: String::new(),
             });
@@ -235,24 +235,24 @@ impl Copy {
             read.conversation_id = page.conversation_id.clone();
             read.after = 0;
             for message in &page.messages {
-                let task_id = message.task.as_ref().map(|task| task.task_id.as_str());
-                changed |= task_id.and_then(|id| before.get(id)) != Some(&digest(message));
+                let run_id = message.run.as_ref().map(|run| run.run_id.as_str());
+                changed |= run_id.and_then(|id| before.get(id)) != Some(&digest(message));
             }
         }
         page.messages.retain(|message| {
-            let Some(task) = &message.task else {
+            let Some(run) = &message.run else {
                 return false;
             };
             let digest = digest(message);
-            let new = self.sent.insert(task.task_id.clone(), digest) != Some(digest);
-            self.unfinished.retain(|turn| turn.task_id != task.task_id);
-            if !super::finished(task.state()) {
+            let new = self.sent.insert(run.run_id.clone(), digest) != Some(digest);
+            self.unfinished.retain(|turn| turn.run_id != run.run_id);
+            if !super::finished(run.state()) {
                 self.unfinished.push(Unfinished {
-                    task_id: task.task_id.clone(),
+                    run_id: run.run_id.clone(),
                     order: message.order,
                     sent_at_ms: message.sent_at_ms,
-                    queued: task.state() == TaskState::Queued,
-                    holder: task.waiting_for_holder.clone(),
+                    queued: run.state() == RunState::Queued,
+                    holder: run.waiting_for_holder.clone(),
                 });
             }
             read.after = read.after.max(message.order);
@@ -272,7 +272,7 @@ impl Copy {
     fn unfinished(&self) -> Vec<String> {
         self.unfinished
             .iter()
-            .map(|turn| turn.task_id.clone())
+            .map(|turn| turn.run_id.clone())
             .collect()
     }
 
@@ -289,7 +289,7 @@ impl Copy {
 }
 
 struct Unfinished {
-    task_id: String,
+    run_id: String,
     order: u64,
     sent_at_ms: i64,
     queued: bool,
@@ -320,27 +320,27 @@ impl Waits {
         // A running turn that waits for the holder of its Session's last delivery says so at once.
         for (turn, holder) in copy.waiting_for_holder() {
             let reason = supertag_protocol::waiting_for_holder(holder);
-            current.insert(&turn.task_id);
-            if self.sent.get(&turn.task_id) != Some(&reason) {
-                self.sent.insert(turn.task_id.clone(), reason.clone());
+            current.insert(&turn.run_id);
+            if self.sent.get(&turn.run_id) != Some(&reason) {
+                self.sent.insert(turn.run_id.clone(), reason.clone());
                 changed.push(TurnWait {
-                    task_id: turn.task_id.clone(),
+                    run_id: turn.run_id.clone(),
                     reason,
                 });
             }
         }
         for turn in copy.queued() {
-            let task_id = &turn.task_id;
+            let run_id = &turn.run_id;
             if turn.sent_at_ms + WAIT_DELAY_MS > now_ms {
                 continue;
             }
-            let diagnosis = match store.diagnose_task_placement(task_id).await {
+            let diagnosis = match store.diagnose_run_placement(run_id).await {
                 Ok(diagnosis) => diagnosis,
                 Err(StoreError::NotFound(_)) => continue,
                 Err(error) => Err(error)?,
             };
             let reason =
-                if diagnosis.state() == TaskState::Queued && !diagnosis.requirement.is_empty() {
+                if diagnosis.state() == RunState::Queued && !diagnosis.requirement.is_empty() {
                     diagnosis.summary
                 } else {
                     String::new()
@@ -348,11 +348,11 @@ impl Waits {
             if reason.is_empty() {
                 continue;
             }
-            current.insert(task_id);
-            if self.sent.get(task_id) != Some(&reason) {
-                self.sent.insert(task_id.clone(), reason.clone());
+            current.insert(run_id);
+            if self.sent.get(run_id) != Some(&reason) {
+                self.sent.insert(run_id.clone(), reason.clone());
                 changed.push(TurnWait {
-                    task_id: task_id.clone(),
+                    run_id: run_id.clone(),
                     reason,
                 });
             }
@@ -363,10 +363,10 @@ impl Waits {
             .filter(|id| !current.contains(id.as_str()))
             .cloned()
             .collect();
-        for task_id in cleared {
-            self.sent.remove(&task_id);
+        for run_id in cleared {
+            self.sent.remove(&run_id);
             changed.push(TurnWait {
-                task_id,
+                run_id,
                 reason: String::new(),
             });
         }
@@ -390,7 +390,7 @@ impl Waits {
         }
         if copy
             .waiting_for_holder()
-            .any(|(turn, _)| !self.sent.contains_key(&turn.task_id))
+            .any(|(turn, _)| !self.sent.contains_key(&turn.run_id))
         {
             next = Some(now);
         }

@@ -4,26 +4,26 @@ from dataclasses import dataclass, field, fields
 from datetime import datetime, timezone
 from typing import Any, AsyncIterator, Literal, Mapping, Protocol, runtime_checkable
 
-EVENT_STREAM_CAPABILITY = "supertag.task-attempt.events"
-CANCELLATION_CAPABILITY = "supertag.task-attempt.cancellation"
+EVENT_STREAM_CAPABILITY = "supertag.run-attempt.events"
+CANCELLATION_CAPABILITY = "supertag.run-attempt.cancellation"
 JsonRecord = dict[str, Any]
 
 
 @dataclass(frozen=True)
-class TaskProgressItem:
+class RunProgressItem:
     id: str
     text: str
     status: Literal["active", "blocked", "completed", "pending"]
 
     @classmethod
-    def from_wire(cls, value: Mapping[str, Any]) -> TaskProgressItem:
+    def from_wire(cls, value: Mapping[str, Any]) -> RunProgressItem:
         status = required_text(value, "status")
         if status not in {"active", "blocked", "completed", "pending"}:
-            raise ValueError(f"Unsupported Task progress item status: {status}")
+            raise ValueError(f"Unsupported Run progress item status: {status}")
         return cls(
-            id=_bounded_progress_text(required_text(value, "id"), "Task progress item id", 128),
+            id=_bounded_progress_text(required_text(value, "id"), "Run progress item id", 128),
             text=_bounded_progress_text(
-                required_text(value, "text"), "Task progress item text", 160
+                required_text(value, "text"), "Run progress item text", 160
             ),
             status=status,
         )
@@ -33,27 +33,27 @@ class TaskProgressItem:
 
 
 @dataclass(frozen=True)
-class TaskProgress:
+class RunProgress:
     summary: str
-    items: tuple[TaskProgressItem, ...] = ()
+    items: tuple[RunProgressItem, ...] = ()
 
     @classmethod
-    def from_wire(cls, value: Mapping[str, Any]) -> TaskProgress:
+    def from_wire(cls, value: Mapping[str, Any]) -> RunProgress:
         raw_items = value.get("items", [])
         if not isinstance(raw_items, (list, tuple)):
-            raise ValueError("Task progress items must be a list")
+            raise ValueError("Run progress items must be a list")
         if len(raw_items) > 8:
-            raise ValueError("Task progress cannot contain more than 8 items")
+            raise ValueError("Run progress cannot contain more than 8 items")
         items = tuple(
-            TaskProgressItem.from_wire(item) for item in raw_items if isinstance(item, Mapping)
+            RunProgressItem.from_wire(item) for item in raw_items if isinstance(item, Mapping)
         )
         if len(items) != len(raw_items):
-            raise ValueError("Task progress items must be objects")
+            raise ValueError("Run progress items must be objects")
         if len({item.id for item in items}) != len(items):
-            raise ValueError("Task progress item ids must be unique")
+            raise ValueError("Run progress item ids must be unique")
         return cls(
             summary=_bounded_progress_text(
-                required_text(value, "summary"), "Task progress summary", 240
+                required_text(value, "summary"), "Run progress summary", 240
             ),
             items=items,
         )
@@ -88,7 +88,7 @@ class WorkerProfileRef:
 
 @dataclass(frozen=True)
 class ArtifactSelection:
-    """Exact captured artifact entries submitted or selected as Task work."""
+    """Exact captured artifact entries submitted or selected as Run work."""
 
     artifact_id: str
     paths: tuple[str, ...]
@@ -223,7 +223,7 @@ class RuntimeInput:
 @dataclass(frozen=True, kw_only=True)
 class InstructionInput(RuntimeInput):
     content: str
-    scope: Literal["task", "workspace"] = "task"
+    scope: Literal["run", "workspace"] = "run"
     priority: int = 0
     kind: Literal["instruction"] = field(default="instruction", init=False)
 
@@ -290,15 +290,15 @@ class WorkerProfile:
     runtime: ExecutionConfiguration | None = None
 
 
-def validate_task_execution(value: Mapping[str, Any]) -> Mapping[str, Any]:
+def validate_run_execution(value: Mapping[str, Any]) -> Mapping[str, Any]:
     if set(value) - {"requires", "prefers", "profile", "harness", "outputs"}:
-        raise ValueError("Unknown Task execution requirement")
+        raise ValueError("Unknown Run execution requirement")
     for field_name in ("requires", "prefers"):
         if field_name not in value:
             continue
         items = value[field_name]
         if not isinstance(items, list):
-            raise ValueError(f"Task execution {field_name} must be an array")
+            raise ValueError(f"Run execution {field_name} must be an array")
         for item in items:
             if not isinstance(item, dict) or set(item) != {"id", "version"}:
                 raise ValueError("Invalid execution capability")
@@ -314,13 +314,13 @@ def validate_task_execution(value: Mapping[str, Any]) -> Mapping[str, Any]:
     if "harness" in value:
         required_text(value, "harness")
     if "outputs" in value:
-        validate_task_output_policy(required_record(value, "outputs"))
+        validate_run_output_policy(required_record(value, "outputs"))
     return value
 
 
-def validate_task_output_policy(value: Mapping[str, Any]) -> None:
+def validate_run_output_policy(value: Mapping[str, Any]) -> None:
     if set(value) - {"directory", "required", "include", "exclude", "git", "maxFiles", "maxBytes"}:
-        raise ValueError("Unknown Task output policy field")
+        raise ValueError("Unknown Run output policy field")
 
     def path(candidate: Any, pattern: bool) -> None:
         if (
@@ -352,10 +352,10 @@ def validate_task_output_policy(value: Mapping[str, Any]) -> None:
 
 
 @dataclass(frozen=True)
-class TaskAttemptSpec:
+class AttemptSpec:
     """Immutable Control Plane input with an explicit camelCase wire boundary."""
 
-    task_id: str
+    run_id: str
     attempt_id: str
     tag: Mapping[str, Any]
     input: Mapping[str, Any]
@@ -369,9 +369,9 @@ class TaskAttemptSpec:
     version: Literal[2] = 2
 
     @classmethod
-    def from_wire(cls, value: Mapping[str, Any]) -> TaskAttemptSpec:
+    def from_wire(cls, value: Mapping[str, Any]) -> AttemptSpec:
         if value.get("version") != 2:
-            raise ValueError("Task Attempt version must be 2")
+            raise ValueError("Attempt version must be 2")
         profile = required_record(value, "workerProfile")
         authorization = required_record(value, "authorization")
         for identity in (
@@ -390,8 +390,8 @@ class TaskAttemptSpec:
                 raise ValueError("Unknown Session persistence field")
         return cls(
             version=2,
-            execution=validate_task_execution(required_record(value, "execution")),
-            task_id=required_text(value, "taskId"),
+            execution=validate_run_execution(required_record(value, "execution")),
+            run_id=required_text(value, "runId"),
             attempt_id=required_text(value, "attemptId"),
             tag=required_record(value, "tag"),
             input=required_record(value, "input"),
@@ -408,7 +408,7 @@ class TaskAttemptSpec:
                 if key
                 not in {
                     "version",
-                    "taskId",
+                    "runId",
                     "attemptId",
                     "tag",
                     "input",
@@ -429,7 +429,7 @@ class TaskAttemptSpec:
             **_without_none(
                 {
                     "version": self.version,
-                    "taskId": self.task_id,
+                    "runId": self.run_id,
                     "attemptId": self.attempt_id,
                     "tag": wire(self.tag),
                     "input": wire(self.input),
@@ -437,7 +437,7 @@ class TaskAttemptSpec:
                     "contextPlan": wire(self.context_plan),
                     "workspacePlan": wire(self.workspace_plan),
                     "workerProfile": self.worker_profile.to_wire(),
-                    "execution": wire(validate_task_execution(self.execution)),
+                    "execution": wire(validate_run_execution(self.execution)),
                     "session": wire(self.session),
                 }
             ),
@@ -483,7 +483,7 @@ class HarnessContinuity:
 
 @dataclass(frozen=True)
 class ResolutionContext:
-    task: TaskAttemptSpec
+    run: AttemptSpec
     profile: WorkerProfile
 
 
@@ -497,7 +497,7 @@ class ContextInputs:
 
 @dataclass(frozen=True)
 class ExecutionContext:
-    attempt: TaskAttemptSpec
+    attempt: AttemptSpec
     profile: WorkerProfile
     inputs: tuple[Any, ...]
     session_state_store: SessionStateStore
@@ -634,7 +634,7 @@ class CancellationToken:
         import asyncio
 
         self._event = asyncio.Event()
-        self._reason = "Task Attempt cancelled"
+        self._reason = "Attempt cancelled"
 
     @property
     def cancelled(self) -> bool:
@@ -644,7 +644,7 @@ class CancellationToken:
     def reason(self) -> str:
         return self._reason
 
-    def cancel(self, reason: str = "Task Attempt cancelled") -> None:
+    def cancel(self, reason: str = "Attempt cancelled") -> None:
         self._reason = reason
         self._event.set()
 
@@ -653,10 +653,10 @@ class CancellationToken:
 
     def raise_if_cancelled(self) -> None:
         if self.cancelled:
-            raise TaskCancelledError(self.reason)
+            raise RunCancelledError(self.reason)
 
 
-class TaskCancelledError(Exception):
+class RunCancelledError(Exception):
     pass
 
 
@@ -716,11 +716,11 @@ class LocalWorklet:
         raise ValueError("Reserved Worker is unavailable")
 
 
-def task_event(attempt: Mapping[str, Any], event_type: str, **fields: Any) -> dict[str, Any]:
+def run_event(attempt: Mapping[str, Any], event_type: str, **fields: Any) -> dict[str, Any]:
     return {"type": event_type, **event_identity(attempt), **fields}
 
 
-def default_task_result(summary: str) -> dict[str, Any]:
+def default_run_result(summary: str) -> dict[str, Any]:
     return {
         "summary": summary,
         "decisions": [],
@@ -738,7 +738,7 @@ def utc_now() -> str:
 
 def event_identity(attempt: Mapping[str, Any]) -> dict[str, str]:
     return {
-        "taskId": required_text(attempt, "taskId"),
+        "runId": required_text(attempt, "runId"),
         "attemptId": required_text(attempt, "attemptId"),
         "at": utc_now(),
     }
@@ -836,7 +836,7 @@ def _capabilities_for_attempt(
 
 
 def _supports_required_context(descriptor: WorkerDescriptor, attempt: Mapping[str, Any]) -> bool:
-    execution = validate_task_execution(required_record(attempt, "execution"))
+    execution = validate_run_execution(required_record(attempt, "execution"))
     selected = attempt.get("workerProfile")
     if execution.get("profile") is not None and execution["profile"] != selected:
         return False

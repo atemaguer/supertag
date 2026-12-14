@@ -36,21 +36,21 @@ fn create_project(id: &str, tag: &str) -> CreateProjectRequest {
 
 async fn claim(store: &Store, host: &HostAuthority, expected: &str) -> InspectAttemptRequest {
     let claim = store
-        .claim_task(host, &Uuid::new_v4().to_string())
+        .claim_run(host, &Uuid::new_v4().to_string())
         .await
         .unwrap()
         .expect("expected one claim");
-    assert_eq!(claim.task.unwrap().task_id, expected);
+    assert_eq!(claim.run.unwrap().run_id, expected);
     InspectAttemptRequest {
-        task_id: expected.into(),
+        run_id: expected.into(),
         attempt_id: claim.attempt_id,
         lease_token: claim.lease_token,
     }
 }
 
-fn start(attempt: &InspectAttemptRequest) -> StartTaskRequest {
-    StartTaskRequest {
-        task_id: attempt.task_id.clone(),
+fn start(attempt: &InspectAttemptRequest) -> StartRunRequest {
+    StartRunRequest {
+        run_id: attempt.run_id.clone(),
         attempt_id: attempt.attempt_id.clone(),
         lease_token: attempt.lease_token.clone(),
     }
@@ -58,10 +58,10 @@ fn start(attempt: &InspectAttemptRequest) -> StartTaskRequest {
 
 async fn finish(store: &Store, host: &HostAuthority, attempt: &InspectAttemptRequest) {
     store
-        .finish_task(
+        .finish_run(
             host,
-            &FinishTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &FinishRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
                 succeeded: true,
@@ -204,9 +204,9 @@ async fn team_work(store: &Store, clock: &AtomicI64) {
     let other_host = support::register_host(store, "another-worker").await;
     // A root Session that is not a Project's reaches its Tag's one Team's Workstream.
     let rollout = store
-        .submit_task(
+        .submit_run(
             OPERATOR,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 operation_id: "rollout-op".into(),
                 tag_id: "lead".into(),
                 session_id: "rollout".into(),
@@ -216,13 +216,13 @@ async fn team_work(store: &Store, clock: &AtomicI64) {
         )
         .await
         .unwrap();
-    let one = claim(store, &host, &rollout.task_id).await;
-    store.start_task(&host, &start(&one)).await.unwrap();
+    let one = claim(store, &host, &rollout.run_id).await;
+    store.start_run(&host, &start(&one)).await.unwrap();
 
     let unrelated = store
-        .submit_task(
+        .submit_run(
             OPERATOR,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 output_policy: None,
                 execution_limits: None,
                 operation_id: "outside-op".into(),
@@ -234,9 +234,9 @@ async fn team_work(store: &Store, clock: &AtomicI64) {
         )
         .await
         .unwrap();
-    let outside = claim(store, &other_host, &unrelated.task_id).await;
+    let outside = claim(store, &other_host, &unrelated.run_id).await;
     store
-        .start_task(&other_host, &start(&outside))
+        .start_run(&other_host, &start(&outside))
         .await
         .unwrap();
     let denied = PostAttemptWorkstreamRequest {
@@ -340,7 +340,7 @@ async fn team_work(store: &Store, clock: &AtomicI64) {
     store.sweep_mailbox().await.unwrap();
     assert!(
         store
-            .claim_task(&other_host, "addressed-post-inbox")
+            .claim_run(&other_host, "addressed-post-inbox")
             .await
             .unwrap()
             .is_none()
@@ -533,8 +533,8 @@ async fn team_work(store: &Store, clock: &AtomicI64) {
         .create_project(OPERATOR, &create_project("first", "lead"))
         .await
         .unwrap();
-    let owner = claim(store, &host, &project.starting_task_id).await;
-    store.start_task(&host, &start(&owner)).await.unwrap();
+    let owner = claim(store, &host, &project.starting_run_id).await;
+    store.start_run(&host, &start(&owner)).await.unwrap();
     assert!(matches!(
         store
             .post_attempt_workstream(

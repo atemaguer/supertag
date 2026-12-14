@@ -14,7 +14,7 @@ export type SurfaceProvider = "cli" | ConnectedSurfaceProvider;
 
 export type JsonRecord = Readonly<Record<string, unknown>>;
 
-export type TaskReferenceRelationship =
+export type RunReferenceRelationship =
   | "changed"
   | "inspected"
   | "mentioned"
@@ -22,7 +22,7 @@ export type TaskReferenceRelationship =
   | "produced";
 
 /** Stable, provider-aware identity used for deterministic matching of related work. */
-export interface TaskReference {
+export interface RunReference {
   readonly provider: SurfaceProvider;
   readonly surfaceAccountId?: string;
   readonly resourceType:
@@ -36,10 +36,10 @@ export interface TaskReference {
     | "thread";
   readonly resourceId?: string;
   readonly reference: string;
-  readonly relationship: TaskReferenceRelationship;
+  readonly relationship: RunReferenceRelationship;
 }
 
-export interface TaskResult {
+export interface RunResult {
   readonly summary: string;
   readonly decisions: readonly {
     readonly text: string;
@@ -50,6 +50,6 @@ export interface TaskResult {
     readonly reference?: string;
   }[];
   readonly unresolved: readonly string[];
-  readonly references: readonly TaskReference[];
+  readonly references: readonly RunReference[];
   readonly artifacts: readonly import("./artifact-catalog.js").ArtifactSelection[];
 }

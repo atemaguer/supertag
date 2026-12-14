@@ -1,4 +1,4 @@
-import type { TaskEvent } from "./gateway";
+import type { RunEvent } from "./gateway";
 import { linkText } from "./preview-line";
 
 /** What a turn shows from its recorded events, beside its prompt and result. */
@@ -14,7 +14,7 @@ export interface TurnView {
  * writes it and as the turn's result, so trailing messages the result contains are dropped.
  * Activity and plans only show as the latest status line while the turn has no result.
  */
-export function turnView(events: readonly TaskEvent[], result?: string): TurnView {
+export function turnView(events: readonly RunEvent[], result?: string): TurnView {
   const messages = events
     .filter((event) => event.kind === "message" && event.text.trim())
     .map((event) => event.text.trim());
@@ -31,7 +31,7 @@ export function turnView(events: readonly TaskEvent[], result?: string): TurnVie
 }
 
 /** One line for an event: its text, or a plan's summary and current step. */
-export function eventLine(event: TaskEvent): string | undefined {
+export function eventLine(event: RunEvent): string | undefined {
   if (event.kind === "message") return linkText(event.text).trim() || undefined;
   if (event.kind !== "progress") return event.text.trim() || undefined;
   try {
@@ -49,9 +49,9 @@ export function eventLine(event: TaskEvent): string | undefined {
 
 /** Events by sequence, oldest first, each once. */
 export function mergeEvents(
-  known: readonly TaskEvent[],
-  read: readonly TaskEvent[],
-): readonly TaskEvent[] {
+  known: readonly RunEvent[],
+  read: readonly RunEvent[],
+): readonly RunEvent[] {
   if (!read.length) return known;
   if (!known.length) return read;
   return [...new Map([...known, ...read].map((event) => [event.sequence, event])).values()].sort(

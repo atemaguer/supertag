@@ -30,7 +30,7 @@ export interface Project {
   revision: number;
   ongoing: boolean;
   /** The owner's first turn; empty while it could not start. */
-  startingTaskId: string;
+  startingRunId: string;
   deadlineMs?: number;
   budget?: Money;
   /** What its work reported spending, in the budget's currency. */
@@ -257,23 +257,23 @@ export interface InboxItem {
   key: string;
   kind: InboxKind;
   projectId: string;
-  taskId: string;
+  runId: string;
   attemptId?: string;
   /** Why it waits, as the Gateway says. */
   reason: string;
   actionableSinceMs: number;
   question?: { text: string; askedAtMs: number; truncated: boolean };
   approval?: { approvalId: string; tagId: string; summary: string };
-  /** For an uncertain Task Attempt: what it blocks and what its Worker Host confirmed. */
+  /** For an uncertain Attempt: what it blocks and what its Worker Host confirmed. */
   uncertain?: UncertainAttempt;
 }
 
-/** An uncertain Task Attempt waiting for a decision; its Session runs no later turn until then. */
+/** An uncertain Attempt waiting for a decision; its Session runs no later turn until then. */
 export interface UncertainAttempt {
   tagId: string;
   sessionId: string;
   /** The Session's queued turns that wait for the decision. */
-  blockedTasks: number;
+  blockedRuns: number;
   /** What the execution report says of cleanup: `confirmed` once the host saw it stop. */
   cleanup: string;
   /** The execution report classifies every limited dimension of the Attempt. */
@@ -353,13 +353,13 @@ export interface WorkSession {
   tagId: string;
   parentTagId: string;
   parentSessionId: string;
-  starterTaskId: string;
-  latestTaskId: string;
-  latestTaskState: string;
-  /** A running Task, even when a follow-up is already queued. */
-  runningTaskId?: string;
-  reportTaskId?: string;
-  reportTaskState?: string;
+  starterRunId: string;
+  latestRunId: string;
+  latestRunState: string;
+  /** A running Run, even when a follow-up is already queued. */
+  runningRunId?: string;
+  reportRunId?: string;
+  reportRunState?: string;
   projectId?: string;
   delivery?: WorkDelivery;
   /** The question it waits on. */
@@ -373,9 +373,9 @@ export function workState(work: WorkSession): string {
   if (work.closedAtMs !== undefined)
     return work.closeReason ? `closed: ${work.closeReason}` : "closed";
   if (work.question) return "waiting on you";
-  const report = work.reportTaskState;
+  const report = work.reportRunState;
   if (report === "succeeded") return "reported";
-  const state = work.latestTaskState;
+  const state = work.latestRunState;
   if (state === "queued" || state === "running") return "working";
   return state;
 }

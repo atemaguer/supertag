@@ -43,7 +43,7 @@ const MODE_VARIABLE: &str = "SUPERTAG_SUPERVISOR_MODE";
 const MAX_STATUS_BYTES: u64 = 256 * 1024;
 const READY_TIMEOUT: Duration = Duration::from_secs(120);
 const STOP_TIMEOUT: Duration = Duration::from_secs(90);
-/// How long `down` waits for a draining host's running Task Attempts, as the TypeScript CLI did.
+/// How long `down` waits for a draining host's running Attempts, as the TypeScript CLI did.
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(300);
 const DRAIN_PROGRESS: Duration = Duration::from_secs(10);
 /// How the Control Plane's log starts the line that says it migrated the database.
@@ -188,7 +188,7 @@ pub struct ServiceStatus {
     pub host_id: Option<String>,
     /// A host connected to a Control Plane this supervisor does not run.
     pub remote: bool,
-    /// A host's Task Attempts at once, across its harnesses.
+    /// A host's Attempts at once, across its harnesses.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub concurrency: Option<u32>,
     /// A host's state directory, where its Worklet lists the Workers it runs.
@@ -417,9 +417,9 @@ pub struct Background {
 /// Start the supervisor in the background, or under a per-user service unit when a service
 /// sets `restart: unless-stopped`, and return once it is ready. An unchanged running
 /// supervisor is left alone. When only hosts changed, it starts the new ones, stops the removed
-/// ones, and restarts each changed one once its Task Attempts finish; the others keep running.
+/// ones, and restarts each changed one once its Attempts finish; the others keep running.
 /// When the Control Plane, the Gateway or a file-wide setting changed, everything restarts once
-/// no Task Attempt runs. `--force` stops and restarts without waiting.
+/// no Attempt runs. `--force` stops and restarts without waiting.
 pub async fn up(options: Background) -> Result<()> {
     let config = &options.config;
     let fingerprint = config.digest.clone();
@@ -444,12 +444,12 @@ pub async fn up(options: Background) -> Result<()> {
                 supervisor_release(&status),
                 options.state.display()
             );
-            // As `supertag update --wait` does: the restart waits for running Task Attempts
+            // As `supertag update --wait` does: the restart waits for running Attempts
             // rather than cutting them off. `--force` restarts at once.
             if !options.force {
                 crate::update::wait_for_attempts(&options.state, |attempts| {
                     format!(
-                        "Task Attempts are running ({attempts}); the local services restart on SuperTag {} when they finish.",
+                        "Attempts are running ({attempts}); the local services restart on SuperTag {} when they finish.",
                         env!("CARGO_PKG_VERSION")
                     )
                 })
@@ -503,13 +503,13 @@ pub async fn up(options: Background) -> Result<()> {
                 outln!(
                     "SuperTag's Control Plane, Gateway or file-wide settings changed, so every service restarts."
                 );
-                // As `supertag update --wait` does: the restart waits for running Task Attempts
+                // As `supertag update --wait` does: the restart waits for running Attempts
                 // rather than cutting them off. `--force` restarts at once.
                 if !options.force {
                     let hosts = host_names(&status, |_| true);
                     crate::update::wait_for_attempts(&options.state, |attempts| {
                         format!(
-                            "Waiting for {attempts} Task Attempts on {hosts}; SuperTag restarts when they finish. Pass --force to restart now."
+                            "Waiting for {attempts} Attempts on {hosts}; SuperTag restarts when they finish. Pass --force to restart now."
                         )
                     })
                     .await?;
@@ -766,8 +766,8 @@ fn host_changes(status: &SupervisorStatus, config: &local_config::Config) -> Hos
 }
 
 /// Start, stop, restart and resize hosts in the running supervisor, leaving the unchanged ones
-/// and their Task Attempts alone. A host that stops or restarts is drained first, and waited
-/// for until its Task Attempts finish, unless `force`.
+/// and their Attempts alone. A host that stops or restarts is drained first, and waited
+/// for until its Attempts finish, unless `force`.
 async fn change_hosts(
     state: &Path,
     status: &SupervisorStatus,
@@ -832,7 +832,7 @@ async fn change_hosts(
         {
             said = true;
             outln!(
-                "Worker Host {} runs up to {} Task Attempts at once, changed from {before} without a restart.",
+                "Worker Host {} runs up to {} Attempts at once, changed from {before} without a restart.",
                 host.name,
                 host.concurrency
             );
@@ -847,7 +847,7 @@ async fn change_hosts(
     Ok(())
 }
 
-/// Drain the local hosts in `names` and wait until they run no Task Attempt; a host of a remote
+/// Drain the local hosts in `names` and wait until they run no Attempt; a host of a remote
 /// Control Plane is waited for through its slot journal. The other hosts keep taking work.
 async fn wait_for_hosts(
     state: &Path,
@@ -879,7 +879,7 @@ async fn wait_for_hosts(
                 .unwrap_or_else(|| state.join("hosts").join(&service.name));
             let attempts = crate::update::host_journal_attempts(&directory)?;
             if attempts > 0 {
-                running.push(format!("{} ({attempts} Task Attempts)", service.name));
+                running.push(format!("{} ({attempts} Attempts)", service.name));
             }
         }
         if running.is_empty() {
@@ -887,12 +887,12 @@ async fn wait_for_hosts(
         }
         ensure!(
             started.elapsed() < drain_timeout(),
-            "Worker Hosts still run Task Attempts: {}. They keep running with their earlier settings; restart them now with supertag up --force",
+            "Worker Hosts still run Attempts: {}. They keep running with their earlier settings; restart them now with supertag up --force",
             crate::terminal::text(&running.join(", "))
         );
         if !announced {
             outln!(
-                "Waiting for running Task Attempts before restarting: {}. Pass --force to restart now.",
+                "Waiting for running Attempts before restarting: {}. Pass --force to restart now.",
                 crate::terminal::text(&running.join(", "))
             );
             announced = true;
@@ -1096,7 +1096,7 @@ impl Undrained {
         let why = match (&self.peer, self.error.downcast_ref::<NegotiationError>()) {
             (Some((build, spoken)), _) => {
                 return format!(
-                    "Stopped SuperTag {} services ({}) without draining through the Control Plane, because this CLI speaks {}. Their Worklets stopped gracefully; Task Attempts they were running follow the recovery rules.",
+                    "Stopped SuperTag {} services ({}) without draining through the Control Plane, because this CLI speaks {}. Their Worklets stopped gracefully; Attempts they were running follow the recovery rules.",
                     crate::terminal::text(build),
                     spoken,
                     Spoken::current()
@@ -1108,7 +1108,7 @@ impl Undrained {
             _ => "this CLI could not reach it".to_owned(),
         };
         format!(
-            "Stopped SuperTag {} services without draining through the Control Plane, because {why}: {}. Their Worklets stopped gracefully; Task Attempts they were running follow the recovery rules.",
+            "Stopped SuperTag {} services without draining through the Control Plane, because {why}: {}. Their Worklets stopped gracefully; Attempts they were running follow the recovery rules.",
             supervisor_release(status),
             crate::terminal::text(&format!("{:#}", self.error)).trim_end_matches('.')
         )
@@ -1171,11 +1171,11 @@ async fn stop(
     }
 }
 
-/// Take no new Task Attempts on this supervisor's local hosts and wait for running ones.
+/// Take no new Attempts on this supervisor's local hosts and wait for running ones.
 /// Returns why the Control Plane could not drain them, when it could not be reached or
 /// refused this CLI's protocol; fails only when running work outlasts the drain timeout.
 /// Whether the stop is part of a restart. When the drain gives up, a restart's Worker Hosts take
-/// work again, since SuperTag keeps running; a stop's stay drained, so their running Task
+/// work again, since SuperTag keeps running; a stop's stay drained, so their running
 /// Attempts finish and the next `supertag down` stops at once.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Restart {
@@ -1260,7 +1260,7 @@ async fn drain(
                 }
             };
             if attempts > 0 {
-                running.push(format!("{host_id} ({attempts} Task Attempts)"));
+                running.push(format!("{host_id} ({attempts} Attempts)"));
             }
         }
         if running.is_empty() {
@@ -1268,7 +1268,7 @@ async fn drain(
         }
         if started.elapsed() >= drain_timeout() && restart == Restart::No {
             bail!(
-                "Worker Hosts still run Task Attempts: {}. SuperTag remains running; stop now with supertag down --force",
+                "Worker Hosts still run Attempts: {}. SuperTag remains running; stop now with supertag down --force",
                 running.join(", ")
             );
         }
@@ -1296,7 +1296,7 @@ async fn drain(
             }
             clear_drained_hosts(directory)?;
             bail!(
-                "Worker Hosts still run Task Attempts: {}. SuperTag remains running and its Worker Hosts take work again; stop now with supertag down --force",
+                "Worker Hosts still run Attempts: {}. SuperTag remains running and its Worker Hosts take work again; stop now with supertag down --force",
                 running.join(", ")
             );
         }
@@ -1306,7 +1306,7 @@ async fn drain(
                 Restart::No => "stopping",
             };
             outln!(
-                "Waiting for running Task Attempts before {before}: {}. Press Ctrl-C or pass --force to stop waiting.",
+                "Waiting for running Attempts before {before}: {}. Press Ctrl-C or pass --force to stop waiting.",
                 running.join(", ")
             );
             reported = Some(Instant::now());
@@ -1314,7 +1314,7 @@ async fn drain(
         tokio::select! {
             _ = interrupt.recv() => {
                 outln!(
-                    "Stopped waiting for {}; running Task Attempts follow the recovery rules.",
+                    "Stopped waiting for {}; running Attempts follow the recovery rules.",
                     running.join(", ")
                 );
                 return Ok(None);
@@ -1346,7 +1346,7 @@ pub struct DownArgs {
     /// Also uninstall the per-user service unit.
     #[arg(long)]
     remove_services: bool,
-    /// Do not wait for running Task Attempts.
+    /// Do not wait for running Attempts.
     #[arg(long)]
     force: bool,
 }
@@ -1462,7 +1462,7 @@ struct Row {
     uncertain_attempts: Vec<UncertainAttempt>,
     #[serde(skip_serializing_if = "Option::is_none")]
     uncertain_total: Option<u32>,
-    /// A laptop power risk to the host's running Task Attempts.
+    /// A laptop power risk to the host's running Attempts.
     #[serde(skip_serializing_if = "Option::is_none")]
     power_warning: Option<String>,
     /// Why a host stopped for good: the Control Plane fenced or revoked its registration.
@@ -1471,7 +1471,7 @@ struct Row {
     /// Why the host's Worklet is not running while the supervisor starts it again.
     #[serde(skip_serializing_if = "Option::is_none")]
     failing: Option<String>,
-    /// The host's running Worker processes, one per Task Attempt, as its Worklet lists them.
+    /// The host's running Worker processes, one per Attempt, as its Worklet lists them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     workers: Vec<WorkerRow>,
 }
@@ -1481,7 +1481,7 @@ struct WorkerRow {
     pid: u32,
     harness: String,
     slot: String,
-    task_id: String,
+    run_id: String,
     attempt_id: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     tag_id: String,
@@ -1500,7 +1500,7 @@ impl WorkerRow {
             pid: worker.pid,
             harness: worker.harness,
             slot: worker.slot,
-            task_id: worker.task_id,
+            run_id: worker.run_id,
             attempt_id: worker.attempt_id,
             tag_id: worker.tag_id,
         }
@@ -1539,7 +1539,7 @@ fn running_for(seconds: u64) -> String {
 
 #[derive(Serialize)]
 struct UncertainAttempt {
-    task_id: String,
+    run_id: String,
     attempt_id: String,
     reason: String,
     since: Option<String>,
@@ -1551,7 +1551,7 @@ struct UncertainAttempt {
 
 impl UncertainAttempt {
     fn from(attempt: &supertag_protocol::v2::HostUncertainAttempt) -> Self {
-        // A cancelled Task can only be marked failed; the host's own report of stopped
+        // A cancelled Run can only be marked failed; the host's own report of stopped
         // execution stands in for the operator's confirmation.
         let decision = if attempt.cancelled { "failed" } else { "retry" };
         let confirm = if attempt.cleanup_observed {
@@ -1561,10 +1561,10 @@ impl UncertainAttempt {
         };
         Self {
             recover: format!(
-                "supertag task resolve-attempt {} {} --decision {decision} --evidence TEXT{confirm}",
-                attempt.task_id, attempt.attempt_id
+                "supertag run resolve-attempt {} {} --decision {decision} --evidence TEXT{confirm}",
+                attempt.run_id, attempt.attempt_id
             ),
-            task_id: attempt.task_id.clone(),
+            run_id: attempt.run_id.clone(),
             attempt_id: attempt.attempt_id.clone(),
             reason: attempt.reason.clone(),
             since: (attempt.since_ms > 0)
@@ -1828,7 +1828,7 @@ fn format_ps(report: &PsReport, supervisor: &Supervisor) -> String {
                 detail.push("draining".into());
             }
             if let (Some(attempts), Some(capacity)) = (row.attempts, row.capacity) {
-                detail.push(format!("{attempts}/{capacity} Task Attempts"));
+                detail.push(format!("{attempts}/{capacity} Attempts"));
             }
             if let Some(total) = row.uncertain_total {
                 detail.push(format!("{total} uncertain"));
@@ -1897,13 +1897,13 @@ fn format_ps(report: &PsReport, supervisor: &Supervisor) -> String {
                 format!(" of Tag {}", text(&worker.tag_id))
             };
             out.push_str(&format!(
-                "  Worker {}  {}  slot {}  {} for {}  Task {} Attempt {}{tag}\n",
+                "  Worker {}  {}  slot {}  {} for {}  Run {} Attempt {}{tag}\n",
                 worker.pid,
                 text(&worker.harness),
                 text(&worker.slot),
                 worker.state,
                 running_for(worker.running_seconds),
-                text(&worker.task_id),
+                text(&worker.run_id),
                 text(&worker.attempt_id),
             ));
         }
@@ -1913,9 +1913,9 @@ fn format_ps(report: &PsReport, supervisor: &Supervisor) -> String {
     for row in &report.services {
         for attempt in &row.uncertain_attempts {
             out.push_str(&format!(
-                "{}: Task {} Attempt {} may have executed and keeps a slot ({}{}).\n",
+                "{}: Run {} Attempt {} may have executed and keeps a slot ({}{}).\n",
                 text(&row.service),
-                text(&attempt.task_id),
+                text(&attempt.run_id),
                 text(&attempt.attempt_id),
                 text(&attempt.reason),
                 attempt
@@ -1932,7 +1932,7 @@ fn format_ps(report: &PsReport, supervisor: &Supervisor) -> String {
             && total as usize > row.uncertain_attempts.len()
         {
             out.push_str(&format!(
-                "{}: {} more uncertain Task Attempts; list them with supertag get tasks.\n",
+                "{}: {} more uncertain Attempts; list them with supertag get runs.\n",
                 text(&row.service),
                 total as usize - row.uncertain_attempts.len()
             ));
@@ -2176,10 +2176,10 @@ mod tests {
     #[test]
     fn ps_lists_uncertain_attempts_with_the_command_that_frees_their_slot() {
         use supertag_protocol::v2::HostUncertainAttempt;
-        let uncertain = |task: &str, cancelled: bool, cleanup_observed: bool| {
+        let uncertain = |run: &str, cancelled: bool, cleanup_observed: bool| {
             UncertainAttempt::from(&HostUncertainAttempt {
-                task_id: task.into(),
-                attempt_id: format!("{task}-attempt"),
+                run_id: run.into(),
+                attempt_id: format!("{run}-attempt"),
                 reason: "its lease lapsed".into(),
                 since_ms: 1_791_000_000_000,
                 cancelled,
@@ -2199,8 +2199,8 @@ mod tests {
             attempts: Some(2),
             capacity: Some(2),
             uncertain_attempts: vec![
-                uncertain("task-1", false, false),
-                uncertain("task-2", true, true),
+                uncertain("run-1", false, false),
+                uncertain("run-2", true, true),
             ],
             uncertain_total: Some(3),
             power_warning: None,
@@ -2215,36 +2215,34 @@ mod tests {
         };
         let text = format_ps(&report, &Supervisor::Stopped);
         // A full host with nothing running names what holds its slots.
-        assert!(text.contains("2/2 Task Attempts, 3 uncertain"), "{text}");
+        assert!(text.contains("2/2 Attempts, 3 uncertain"), "{text}");
         assert!(
             text.contains(
-                "laptop: Task task-1 Attempt task-1-attempt may have executed and keeps a slot (its lease lapsed, since 2026-10-03T"
+                "laptop: Run run-1 Attempt run-1-attempt may have executed and keeps a slot (its lease lapsed, since 2026-10-03T"
             ),
             "{text}"
         );
         assert!(
             text.contains(
-                "  Once you confirm its execution stopped: supertag task resolve-attempt task-1 task-1-attempt --decision retry --evidence TEXT --confirmed-stopped\n"
+                "  Once you confirm its execution stopped: supertag run resolve-attempt run-1 run-1-attempt --decision retry --evidence TEXT --confirmed-stopped\n"
             ),
             "{text}"
         );
-        // A cancelled Task is only marked failed, and the host's report confirms it stopped.
+        // A cancelled Run is only marked failed, and the host's report confirms it stopped.
         assert!(
             text.contains(
-                "supertag task resolve-attempt task-2 task-2-attempt --decision failed --evidence TEXT\n"
+                "supertag run resolve-attempt run-2 run-2-attempt --decision failed --evidence TEXT\n"
             ),
             "{text}"
         );
         assert!(
-            text.contains(
-                "laptop: 1 more uncertain Task Attempts; list them with supertag get tasks."
-            ),
+            text.contains("laptop: 1 more uncertain Attempts; list them with supertag get runs."),
             "{text}"
         );
         let json = serde_json::to_value(&report).unwrap();
         assert_eq!(
             json["services"][0]["uncertain_attempts"][0]["recover"],
-            "supertag task resolve-attempt task-1 task-1-attempt --decision retry --evidence TEXT --confirmed-stopped"
+            "supertag run resolve-attempt run-1 run-1-attempt --decision retry --evidence TEXT --confirmed-stopped"
         );
     }
 
@@ -2300,7 +2298,7 @@ mod tests {
                 uncertain_attempts: Vec::new(),
                 uncertain_total: None,
                 power_warning: Some(
-                    "warning: Task Attempts are running, but closing the lid will sleep it.".into(),
+                    "warning: Attempts are running, but closing the lid will sleep it.".into(),
                 ),
                 fenced: None,
                 failing: None,
@@ -2310,7 +2308,7 @@ mod tests {
         let text = format_ps(&report, &Supervisor::Stopped);
         assert!(
             text.ends_with(
-                "7  connected, 2/4 Task Attempts\n  warning: Task Attempts are running, but closing the lid will sleep it.\n"
+                "7  connected, 2/4 Attempts\n  warning: Attempts are running, but closing the lid will sleep it.\n"
             ),
             "{text}"
         );
@@ -2371,7 +2369,7 @@ mod tests {
             pid: 4242,
             harness: "claude-code".into(),
             slot: "0".into(),
-            task_id: "task_1".into(),
+            run_id: "run_1".into(),
             attempt_id: "attempt_1".into(),
             tag_id: "tag_1".into(),
             state: supertag_worker_host::RunningState::Executing,
@@ -2402,7 +2400,7 @@ mod tests {
         let text = format_ps(&report, &Supervisor::Stopped);
         assert!(
             text.ends_with(
-                "7  connected, 1/6 Task Attempts\n  Worker 4242  claude-code  slot 0  executing for 12m 34s  Task task_1 Attempt attempt_1 of Tag tag_1\n"
+                "7  connected, 1/6 Attempts\n  Worker 4242  claude-code  slot 0  executing for 12m 34s  Run run_1 Attempt attempt_1 of Tag tag_1\n"
             ),
             "{text}"
         );

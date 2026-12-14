@@ -54,30 +54,30 @@ fn staged(operation: &str, at: &str) -> CreateAttemptScheduleRequest {
     }
 }
 
-/// Claims and starts the next queued Task, or `None` when none may start.
-async fn next(store: &Store, host: &HostAuthority) -> Option<(Task, InspectAttemptRequest)> {
+/// Claims and starts the next queued Run, or `None` when none may start.
+async fn next(store: &Store, host: &HostAuthority) -> Option<(Run, InspectAttemptRequest)> {
     let claim = store
-        .claim_task(host, &Uuid::new_v4().to_string())
+        .claim_run(host, &Uuid::new_v4().to_string())
         .await
         .unwrap()?;
-    let task = claim.task.unwrap();
+    let run = claim.run.unwrap();
     let identity = InspectAttemptRequest {
-        task_id: task.task_id.clone(),
+        run_id: run.run_id.clone(),
         attempt_id: claim.attempt_id,
         lease_token: claim.lease_token,
     };
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: identity.task_id.clone(),
+            &StartRunRequest {
+                run_id: identity.run_id.clone(),
                 attempt_id: identity.attempt_id.clone(),
                 lease_token: identity.lease_token.clone(),
             },
         )
         .await
         .unwrap();
-    Some((task, identity))
+    Some((run, identity))
 }
 
 async fn finish(
@@ -87,10 +87,10 @@ async fn finish(
     succeeded: bool,
 ) {
     store
-        .finish_task(
+        .finish_run(
             host,
-            &FinishTaskRequest {
-                task_id: identity.task_id.clone(),
+            &FinishRunRequest {
+                run_id: identity.run_id.clone(),
                 attempt_id: identity.attempt_id.clone(),
                 lease_token: identity.lease_token.clone(),
                 result: "Handled".into(),
@@ -104,9 +104,9 @@ async fn finish(
 
 async fn submit(store: &Store, tag: &str, session: &str) {
     store
-        .submit_task(
+        .submit_run(
             ALICE,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 tag_id: tag.into(),
                 session_id: session.into(),
                 operation_id: Uuid::new_v4().to_string(),
@@ -168,7 +168,7 @@ async fn one_off_fires_once_in_the_conversation(
         )
         .await
         .unwrap();
-    let session = hello.task.unwrap().session_id;
+    let session = hello.run.unwrap().session_id;
     let (_, first) = next(store, host).await.unwrap();
     finish(store, host, &first, true).await;
 
@@ -227,9 +227,9 @@ async fn one_off_fires_once_in_the_conversation(
         latest.schedule_id.as_deref(),
         Some(schedule.schedule_id.as_str())
     );
-    let shown = latest.task.as_ref().unwrap();
+    let shown = latest.run.as_ref().unwrap();
     assert_eq!(shown.prompt, "");
-    assert_eq!(Some(&shown.task_id), fired.last_task_id.as_ref());
+    assert_eq!(Some(&shown.run_id), fired.last_run_id.as_ref());
     assert_eq!(page.messages[1].schedule_id, None);
     // Until it finishes, the conversation list still shows the previous message, and no work.
     let listed = store
@@ -242,24 +242,20 @@ async fn one_off_fires_once_in_the_conversation(
     assert_eq!(before.latest_order, page.messages[1].order);
 
     // The turn runs in the conversation's Session with the wake-up prompt.
-    let (task, identity) = next(store, host).await.unwrap();
-    assert_eq!(task.session_id, session);
+    let (run, identity) = next(store, host).await.unwrap();
+    assert_eq!(run.session_id, session);
     assert!(
-        task.prompt.starts_with("Scheduled wake-up."),
+        run.prompt.starts_with("Scheduled wake-up."),
         "{}",
-        task.prompt
+        run.prompt
     );
-    assert!(task.prompt.contains("\"Check PR 412\""), "{}", task.prompt);
+    assert!(run.prompt.contains("\"Check PR 412\""), "{}", run.prompt);
     assert!(
-        task.prompt.contains("operator:alice asked"),
+        run.prompt.contains("operator:alice asked"),
         "{}",
-        task.prompt
+        run.prompt
     );
-    assert!(
-        task.prompt.contains("This was a one-off."),
-        "{}",
-        task.prompt
-    );
+    assert!(run.prompt.contains("This was a one-off."), "{}", run.prompt);
     // Running, it is not yet work the conversation shows.
     let listed = store
         .list_conversations(ALICE, &ListConversationsRequest {})
@@ -283,7 +279,7 @@ async fn one_off_fires_once_in_the_conversation(
     let input = joined
         .live_input
         .expect("the message joins the running turn");
-    assert_eq!(input.task_id, task.task_id);
+    assert_eq!(input.run_id, run.run_id);
     assert_eq!(input.state(), LiveInputState::Pending);
     let page = store
         .list_messages(
@@ -299,7 +295,7 @@ async fn one_off_fires_once_in_the_conversation(
     let running = page
         .messages
         .iter()
-        .find(|message| message.task.as_ref().unwrap().task_id == task.task_id)
+        .find(|message| message.run.as_ref().unwrap().run_id == run.run_id)
         .expect("the running turn is in the history");
     assert_eq!(
         running.schedule_id.as_deref(),
@@ -321,7 +317,7 @@ async fn one_off_fires_once_in_the_conversation(
     assert_eq!((before.unread_count, after.unread_count), (1, 2));
     // Her message, not taken in before the turn ended, runs as its own turn.
     let (follower, turn) = next(store, host).await.unwrap();
-    assert_eq!(follower.task_id, input.follower_task_id);
+    assert_eq!(follower.run_id, input.follower_run_id);
     finish(store, host, &turn, true).await;
 }
 
@@ -355,8 +351,8 @@ async fn recurrence_catches_up_once_and_coalesces(
     assert_eq!(caught_up.missed_count, 3);
     assert_eq!(caught_up.next_due_at_ms, Some(SIX_PM + 4 * HOUR));
     assert_eq!(caught_up.state(), ScheduleState::Active);
-    let first = caught_up.last_task_id.clone().unwrap();
-    let queued = store.get_task(&first).await.unwrap();
+    let first = caught_up.last_run_id.clone().unwrap();
+    let queued = store.get_run(&first).await.unwrap();
     assert!(
         queued
             .prompt
@@ -376,10 +372,10 @@ async fn recurrence_catches_up_once_and_coalesces(
     let coalesced = store.get_schedule(ALICE, &id).await.unwrap();
     assert_eq!(coalesced.fire_count, 1);
     assert_eq!(coalesced.missed_count, 4);
-    assert_eq!(coalesced.last_task_id.as_deref(), Some(first.as_str()));
+    assert_eq!(coalesced.last_run_id.as_deref(), Some(first.as_str()));
     assert_eq!(coalesced.next_due_at_ms, Some(SIX_PM + 5 * HOUR));
-    let (task, identity) = next(store, host).await.unwrap();
-    assert_eq!(task.task_id, first);
+    let (run, identity) = next(store, host).await.unwrap();
+    assert_eq!(run.run_id, first);
     finish(store, host, &identity, true).await;
     clock.store(SIX_PM + 5 * HOUR, Ordering::SeqCst);
     assert_eq!(store.sweep_schedules().await.unwrap(), 1);
@@ -582,7 +578,7 @@ async fn tag_schedules_take_effect_when_the_turn_succeeds(
         .unwrap()
         .schedule
         .unwrap();
-    store.cancel_task(&stopped.task_id).await.unwrap();
+    store.cancel_run(&stopped.run_id).await.unwrap();
     store.sweep_schedules().await.unwrap();
     assert!(matches!(
         store.get_schedule(ALICE, &orphan.schedule_id).await,
@@ -624,8 +620,8 @@ async fn tag_schedules_take_effect_when_the_turn_succeeds(
 
 async fn a_tag_without_the_action_cannot_schedule(store: &Store, host: &HostAuthority) {
     submit(store, "plain", "plain").await;
-    let (task, turn) = next(store, host).await.unwrap();
-    assert_eq!(task.allowed_actions, ["files:read"]);
+    let (run, turn) = next(store, host).await.unwrap();
+    assert_eq!(run.allowed_actions, ["files:read"]);
     assert!(
         !store
             .attempt_capabilities(&supertag_control_plane::AttemptAccess::new(host, &turn))
@@ -735,8 +731,8 @@ async fn projects_wait_on_schedules(store: &Store, host: &HostAuthority, clock: 
         .unwrap();
     let status = || async { store.get_project(ALICE, "watch").await.unwrap().status() };
     // A turn that ends with nothing running is woken once.
-    let (task, turn) = next(store, host).await.unwrap();
-    assert_eq!(task.task_id, project.starting_task_id);
+    let (run, turn) = next(store, host).await.unwrap();
+    assert_eq!(run.run_id, project.starting_run_id);
     finish(store, host, &turn, true).await;
     let (idle, turn) = next(store, host).await.unwrap();
     assert!(
@@ -878,9 +874,9 @@ async fn projects_wait_on_schedules(store: &Store, host: &HostAuthority, clock: 
     clock.store(start + 2 * HOUR + HOUR / 2, Ordering::SeqCst);
     assert_eq!(store.sweep_schedules().await.unwrap(), 1);
     let mut fired = Vec::new();
-    while let Some((task, turn)) = next(store, host).await {
-        assert_eq!(task.session_id, project.session_id);
-        fired.push(task.prompt.clone());
+    while let Some((run, turn)) = next(store, host).await {
+        assert_eq!(run.session_id, project.session_id);
+        fired.push(run.prompt.clone());
         finish(store, host, &turn, true).await;
         // A resume notice is queued too, and an idle turn may follow.
         if fired.len() == 6 {
@@ -1028,8 +1024,8 @@ async fn replicas_fire_each_occurrence_once(
     other.close().await;
     // The five turns queue in the conversation's one Session, one at a time.
     for _ in 0..5 {
-        let (task, turn) = next(store, host).await.unwrap();
-        assert!(task.prompt.contains("\"Race\""));
+        let (run, turn) = next(store, host).await.unwrap();
+        assert!(run.prompt.contains("\"Race\""));
         finish(store, host, &turn, true).await;
     }
 }
@@ -1245,19 +1241,15 @@ async fn backfill_replays_missed_occurrences(url: &str, store: &Store, clock: &A
         .backfill_schedule(ALICE, &backfill(start))
         .await
         .unwrap();
-    assert_eq!(replayed.task_ids.len(), 3);
+    assert_eq!(replayed.run_ids.len(), 3);
     assert_eq!(replayed.skipped, 0);
-    let task = store.get_task(&replayed.task_ids[0]).await.unwrap();
+    let run = store.get_run(&replayed.run_ids[0]).await.unwrap();
     assert!(
-        task.prompt.starts_with("Backfilled wake-up."),
+        run.prompt.starts_with("Backfilled wake-up."),
         "{}",
-        task.prompt
+        run.prompt
     );
-    assert!(
-        task.prompt.contains("\"Check the queue\""),
-        "{}",
-        task.prompt
-    );
+    assert!(run.prompt.contains("\"Check the queue\""), "{}", run.prompt);
     assert_eq!(inputs(&hourly.schedule_id).await.len(), 4);
     // Repeating it finds nothing left to replay, and records no input.
     assert!(
@@ -1265,7 +1257,7 @@ async fn backfill_replays_missed_occurrences(url: &str, store: &Store, clock: &A
             .backfill_schedule(ALICE, &backfill(start))
             .await
             .unwrap()
-            .task_ids
+            .run_ids
             .is_empty()
     );
     assert_eq!(inputs(&hourly.schedule_id).await.len(), 4);

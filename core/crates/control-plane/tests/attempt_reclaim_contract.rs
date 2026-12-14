@@ -9,17 +9,16 @@ use sqlx::{Connection, Executor};
 use supertag_control_plane::{HostAuthority, Store, StoreError};
 use supertag_protocol::v2::{
     AppliedExecutionLimits, Assignment, AttemptDecision, ExecutionLimitEnforcement,
-    ExecutionLimits, FinishTaskRequest, InspectAttemptRequest, ProjectSignal,
-    ReclaimAttemptRequest, ReportAppliedLimitsRequest, ResolveAttemptRequest, StartTaskRequest,
-    SubmitTaskRequest, TaskState,
+    ExecutionLimits, FinishRunRequest, InspectAttemptRequest, ProjectSignal, ReclaimAttemptRequest,
+    ReportAppliedLimitsRequest, ResolveAttemptRequest, RunState, StartRunRequest, SubmitRunRequest,
 };
 use uuid::Uuid;
 
 const BASE: i64 = 1_790_000_000_000;
 const LEASE: i64 = 30_000;
 
-fn turn(operation_id: &str, session_id: &str, limited: bool) -> SubmitTaskRequest {
-    SubmitTaskRequest {
+fn turn(operation_id: &str, session_id: &str, limited: bool) -> SubmitRunRequest {
+    SubmitRunRequest {
         output_policy: None,
         execution_limits: limited.then(|| ExecutionLimits {
             max_reported_tokens: Some(100),
@@ -35,7 +34,7 @@ fn turn(operation_id: &str, session_id: &str, limited: bool) -> SubmitTaskReques
 
 fn inspect(assignment: &Assignment) -> InspectAttemptRequest {
     InspectAttemptRequest {
-        task_id: assignment.task.as_ref().unwrap().task_id.clone(),
+        run_id: assignment.run.as_ref().unwrap().run_id.clone(),
         attempt_id: assignment.attempt_id.clone(),
         lease_token: assignment.lease_token.clone(),
     }
@@ -70,16 +69,16 @@ async fn running(
     limited: bool,
 ) -> InspectAttemptRequest {
     store
-        .submit_task("operator:alice", &turn(operation, session, limited))
+        .submit_run("operator:alice", &turn(operation, session, limited))
         .await
         .unwrap();
-    let claim = store.claim_task(host, operation).await.unwrap().unwrap();
+    let claim = store.claim_run(host, operation).await.unwrap().unwrap();
     let attempt = inspect(&claim);
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -100,7 +99,7 @@ async fn reclaim_contract(url: &str) {
     let other = support::register_host(&store, "other").await;
     store.put_tag("worker", "Edit files", vec![]).await.unwrap();
 
-    // The adapter's confirmed limits join the Task execution report, once.
+    // The adapter's confirmed limits join the Run execution report, once.
     let first = running(&store, &host, "first", "first", true).await;
     let report = |limit| ReportAppliedLimitsRequest {
         attempt: Some(first.clone()),
@@ -122,10 +121,10 @@ async fn reclaim_contract(url: &str) {
         store.report_applied_limits(&other, &report(80)).await,
         Err(StoreError::PermissionDenied)
     ));
-    let task = store.get_task(&first.task_id).await.unwrap();
-    assert_eq!(task.applied_execution_limits, report(80).applied);
+    let run = store.get_run(&first.run_id).await.unwrap();
+    assert_eq!(run.applied_execution_limits, report(80).applied);
     assert_eq!(
-        task.execution_limits.unwrap().max_reported_tokens,
+        run.execution_limits.unwrap().max_reported_tokens,
         Some(100),
         "the requested limits stay beside the applied ones"
     );
@@ -156,14 +155,14 @@ async fn reclaim_contract(url: &str) {
         .reclaim_attempt(&host, &reclaim(&first, evidence))
         .await
         .unwrap();
-    // The lost Attempt did nothing that cannot be repeated, so the Control Plane runs its Task
+    // The lost Attempt did nothing that cannot be repeated, so the Control Plane runs its Run
     // again (redelivery_contract.rs covers the rule).
     assert_eq!(resolution.decision(), AttemptDecision::Retry);
     assert_eq!(resolution.worker_host_id, "laptop");
     assert_eq!(resolution.operator_id, "");
-    let task = store.get_task(&first.task_id).await.unwrap();
-    assert_eq!(task.state(), TaskState::Queued);
-    assert!(task.result.is_none());
+    let run = store.get_run(&first.run_id).await.unwrap();
+    assert_eq!(run.state(), RunState::Queued);
+    assert!(run.result.is_none());
     assert_eq!(
         store
             .get_attempt_resolution(&host, &first)
@@ -192,7 +191,7 @@ async fn reclaim_contract(url: &str) {
             .resolve_attempt(
                 "operator:alice",
                 &ResolveAttemptRequest {
-                    task_id: first.task_id.clone(),
+                    run_id: first.run_id.clone(),
                     attempt_id: first.attempt_id.clone(),
                     operation_id: "late-operator".into(),
                     decision: AttemptDecision::Retry.into(),
@@ -203,8 +202,8 @@ async fn reclaim_contract(url: &str) {
             .await,
         Err(StoreError::Conflict(message)) if message.contains("Worker Host laptop reclaimed")
     ));
-    // The redelivered Task is not this contract's subject.
-    store.cancel_task(&first.task_id).await.unwrap();
+    // The redelivered Run is not this contract's subject.
+    store.cancel_run(&first.run_id).await.unwrap();
 
     // A host that registers a new incarnation fences its old Attempt as uncertain; that host
     // still reclaims it once it proves the processes gone.
@@ -215,8 +214,8 @@ async fn reclaim_contract(url: &str) {
         .unwrap();
     let restarted = HostAuthority::new("host:laptop", record.generation).unwrap();
     assert_eq!(
-        store.get_task(&fenced.task_id).await.unwrap().state(),
-        TaskState::Uncertain
+        store.get_run(&fenced.run_id).await.unwrap().state(),
+        RunState::Uncertain
     );
     assert!(matches!(
         store
@@ -229,20 +228,20 @@ async fn reclaim_contract(url: &str) {
         .await
         .unwrap();
     assert_eq!(
-        store.get_task(&fenced.task_id).await.unwrap().state(),
-        TaskState::Queued
+        store.get_run(&fenced.run_id).await.unwrap().state(),
+        RunState::Queued
     );
-    store.cancel_task(&fenced.task_id).await.unwrap();
+    store.cancel_run(&fenced.run_id).await.unwrap();
 
     // Cancellation stays authoritative; reclaim only completes its cleanup.
     let cancelled = running(&store, &restarted, "cancelled", "cancelled", false).await;
-    store.cancel_task(&cancelled.task_id).await.unwrap();
+    store.cancel_run(&cancelled.run_id).await.unwrap();
     store
         .reclaim_attempt(&restarted, &reclaim(&cancelled, evidence))
         .await
         .unwrap();
-    let cancelled = store.get_task(&cancelled.task_id).await.unwrap();
-    assert_eq!(cancelled.state(), TaskState::Cancelled);
+    let cancelled = store.get_run(&cancelled.run_id).await.unwrap();
+    assert_eq!(cancelled.state(), RunState::Cancelled);
     assert!(
         !cancelled
             .result
@@ -255,10 +254,10 @@ async fn reclaim_contract(url: &str) {
     // A finished Attempt needs no recovery.
     let finished = running(&store, &restarted, "finished", "finished", false).await;
     store
-        .finish_task(
+        .finish_run(
             &restarted,
-            &FinishTaskRequest {
-                task_id: finished.task_id.clone(),
+            &FinishRunRequest {
+                run_id: finished.run_id.clone(),
                 attempt_id: finished.attempt_id.clone(),
                 lease_token: finished.lease_token.clone(),
                 result: "Done".into(),
@@ -294,7 +293,7 @@ async fn reclaim_contract(url: &str) {
         .resolve_attempt(
             "operator:alice",
             &ResolveAttemptRequest {
-                task_id: retried.task_id.clone(),
+                run_id: retried.run_id.clone(),
                 attempt_id: retried.attempt_id.clone(),
                 operation_id: "retry".into(),
                 decision: AttemptDecision::Retry.into(),
@@ -311,14 +310,14 @@ async fn reclaim_contract(url: &str) {
         Err(StoreError::Conflict(_))
     ));
     let next = store
-        .claim_task(&restarted, "retried-again")
+        .claim_run(&restarted, "retried-again")
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(next.task.as_ref().unwrap().task_id, retried.task_id);
+    assert_eq!(next.run.as_ref().unwrap().run_id, retried.run_id);
     assert!(
         store
-            .get_task(&retried.task_id)
+            .get_run(&retried.run_id)
             .await
             .unwrap()
             .applied_execution_limits

@@ -283,7 +283,7 @@ impl supertag_protocol::v2::connector_server::Connector for Fixture {
     async fn accept_event(
         &self,
         _request: tonic::Request<supertag_protocol::v2::AcceptEventRequest>,
-    ) -> Result<tonic::Response<supertag_protocol::v2::Task>, tonic::Status> {
+    ) -> Result<tonic::Response<supertag_protocol::v2::Run>, tonic::Status> {
         Err(tonic::Status::unimplemented("lease fixture only"))
     }
     async fn accept_slack_event(

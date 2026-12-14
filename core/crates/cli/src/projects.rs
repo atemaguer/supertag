@@ -19,7 +19,7 @@ use crate::{Connection, connect_operator, request};
 
 #[derive(Subcommand)]
 pub enum ProjectCommand {
-    /// Record a Project and queue the owner's first Task.
+    /// Record a Project and queue the owner's first Run.
     Create(Box<CreateArgs>),
     /// List commit review requests and recorded verdicts for a Project.
     CommitReviews {
@@ -111,7 +111,7 @@ pub enum ProjectCommand {
     Pause(Action),
     /// Resume a paused Project.
     Resume(Action),
-    /// Cancel the Project and its open Tasks.
+    /// Cancel the Project and its open Runs.
     Cancel(Action),
     /// Approve the owner's assessment of a Project ready for review, or
     /// request changes with feedback the owner works from.
@@ -127,7 +127,7 @@ pub enum ProjectCommand {
         operation_id: Option<String>,
     },
     /// Complete an open Project, ongoing or not, with an assessment of its
-    /// outcome and the results that support it. Its open Tasks are cancelled.
+    /// outcome and the results that support it. Its open Runs are cancelled.
     Complete {
         project_id: String,
         /// File holding the assessment; `-` reads standard input.
@@ -170,9 +170,9 @@ pub struct CreateArgs {
     #[arg(long)]
     no_runtime_actions: bool,
     /// Post the Project's limit notices and completion report in the thread of this
-    /// surface Task, in place of its start thread.
+    /// surface Run, in place of its start thread.
     #[arg(long)]
-    notification_task: Option<String>,
+    notification_run: Option<String>,
     /// Standing instructions for the Project's work, up to 16,000 characters. Unlike the
     /// outcome, they can change later with `project set-instructions`.
     #[arg(long, conflicts_with = "instructions_file")]
@@ -190,7 +190,7 @@ pub struct CreateArgs {
     /// Local Git branch whose current commit each new Session starts from, such as main.
     #[arg(long, requires = "workspace")]
     workspace_ref: Option<String>,
-    /// Another Workspace the Project's Tasks read, checked out read-only beside its own and
+    /// Another Workspace the Project's Runs read, checked out read-only beside its own and
     /// never delivered. May be repeated.
     #[arg(
         long = "workspace-reference",
@@ -355,7 +355,7 @@ pub async fn run(connection: Connection, command: ProjectCommand) -> Result<()> 
                 operation_id: id,
                 runtime_actions,
                 no_runtime_actions,
-                notification_task,
+                notification_run,
                 instructions: text,
                 instructions_file,
                 workspace,
@@ -393,7 +393,7 @@ pub async fn run(connection: Connection, command: ProjectCommand) -> Result<()> 
                         runtime_actions: requested_actions
                             .clone()
                             .map(|actions| RuntimeActions { actions }),
-                        notification_task_id: notification_task,
+                        notification_run_id: notification_run,
                         instructions: instructions(text, instructions_file)?.unwrap_or_default(),
                         workspace,
                     },
@@ -576,7 +576,7 @@ fn commit_review_output(review: CommitReview) -> Value {
         "project_id": review.project_id,
         "commit": review.commit,
         "workspace_id": review.workspace_id,
-        "source_task_id": review.source_task_id,
+        "source_run_id": review.source_run_id,
         "requester_tag_id": review.requester_tag_id,
         "reviewer_tag_id": review.reviewer_tag_id,
         "requested_at_ms": review.requested_at_ms,
@@ -587,7 +587,7 @@ fn commit_review_output(review: CommitReview) -> Value {
                 CommitReviewDecision::Unspecified => "unspecified",
             },
             "summary": verdict.summary,
-            "task_id": verdict.task_id,
+            "run_id": verdict.run_id,
             "recorded_at_ms": verdict.recorded_at_ms,
         })),
     })
@@ -610,7 +610,7 @@ pub(crate) fn output(project: Project) -> Value {
             "references": crate::describe_references(&spec.references),
         })),
         "ongoing": project.ongoing,
-        "starting_task_id": project.starting_task_id,
+        "starting_run_id": project.starting_run_id,
         "status": project.status().as_str_name(),
         "revision": project.revision,
         "deadline_ms": project.deadline_ms,

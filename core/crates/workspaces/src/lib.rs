@@ -171,30 +171,30 @@ pub struct WorkspaceConfig {
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct PrepareRequest {
-    pub task_id: String,
+    pub run_id: String,
     pub attempt_id: String,
     pub session_id: String,
-    /// Explicit Control Plane continuation pin. Required after a Session's first Task.
+    /// Explicit Control Plane continuation pin. Required after a Session's first Run.
     pub expected_head: Option<String>,
     /// The Workspace's operator-chosen setup command; see [`setup`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub setup: Option<String>,
     /// A merge follow-up: the commit to merge into the checkout. The checkout starts with the
-    /// merge already made, conflict markers left in conflicting files, and the Task's commit gets
+    /// merge already made, conflict markers left in conflicting files, and the Run's commit gets
     /// this commit as its second parent. The commit must already be in this Workspace's
     /// repository ([`Workspace::import_merge_bundle`] or [`Workspace::import_source_commit`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merge_commit: Option<String>,
-    /// Who the Task's commit names as its author; SuperTag's own identity when absent.
+    /// Who the Run's commit names as its author; SuperTag's own identity when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub author: Option<CommitAuthor>,
-    /// What the commit SuperTag makes of the Task's changes is titled after; its result's first
+    /// What the commit SuperTag makes of the Run's changes is titled after; its result's first
     /// sentence when absent. A harness's own commit keeps its message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<CommitTitle>,
 }
 
-/// The title of the commit SuperTag makes of a Task's changes, such as its Work Session's: the
+/// The title of the commit SuperTag makes of a Run's changes, such as its Work Session's: the
 /// result then goes in the commit's body, so a reply such as "I stopped where you asked." never
 /// titles a commit.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -227,7 +227,7 @@ struct PreparedMerge {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Checkout {
     pub path: PathBuf,
-    pub task_id: String,
+    pub run_id: String,
     pub attempt_id: String,
     pub session_id: String,
     pub base_commit: String,
@@ -248,7 +248,7 @@ pub struct FinalizeRequest {
     pub outcome: Outcome,
     #[serde(default)]
     pub output_directory: Option<String>,
-    /// The Task's path scope. A completed Attempt that changed a path outside it is not
+    /// The Run's path scope. A completed Attempt that changed a path outside it is not
     /// delivered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file_scope: Option<supertag_protocol::file_scope::Rules>,
@@ -267,7 +267,7 @@ impl std::fmt::Display for ScopeViolation {
         const SHOWN: usize = 20;
         write!(
             formatter,
-            "The Task changed files outside its path scope, so its changes were not delivered: "
+            "The Run changed files outside its path scope, so its changes were not delivered: "
         )?;
         let named: Vec<String> = self
             .paths
@@ -288,7 +288,7 @@ impl std::error::Error for ScopeViolation {}
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Delivery {
     pub delivery_id: String,
-    pub task_id: String,
+    pub run_id: String,
     pub attempt_id: String,
     pub session_id: String,
     pub base_commit: String,
@@ -301,15 +301,15 @@ pub struct Delivery {
     pub patch_sha256: String,
     pub bundle_path: PathBuf,
     pub bundle_sha256: String,
-    /// Submodule paths where the Task left something other than the empty directory it was
+    /// Submodule paths where the Run left something other than the empty directory it was
     /// given. None of it is delivered: the commit pins each submodule where the start commit does.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ignored_submodules: Vec<String>,
 }
 
 impl Delivery {
-    /// What to tell whoever reads the Task's result about [`Self::ignored_submodules`]; `None`
-    /// when the Task left every submodule directory empty.
+    /// What to tell whoever reads the Run's result about [`Self::ignored_submodules`]; `None`
+    /// when the Run left every submodule directory empty.
     pub fn submodule_note(&self) -> Option<String> {
         const SHOWN: usize = 10;
         if self.ignored_submodules.is_empty() {
@@ -325,7 +325,7 @@ impl Delivery {
             named.push(format!("{} more", self.ignored_submodules.len() - SHOWN));
         }
         Some(format!(
-            "SuperTag did not deliver what this Task left inside Git submodules ({}). A delivery holds the repository's own files and keeps each submodule at the commit the repository pins.",
+            "SuperTag did not deliver what this Run left inside Git submodules ({}). A delivery holds the repository's own files and keeps each submodule at the commit the repository pins.",
             named.join(", ")
         ))
     }
@@ -470,7 +470,7 @@ impl Workspace {
         check_cancelled(cancel)?;
         let _guard = self.inner.gate.lock().await;
         check_cancelled(cancel)?;
-        for value in [&request.task_id, &request.attempt_id, &request.session_id] {
+        for value in [&request.run_id, &request.attempt_id, &request.session_id] {
             validate_identity(value)?;
         }
         if let Some(pin) = &request.expected_head {
@@ -480,14 +480,14 @@ impl Workspace {
                 "continuation hash format differs from base"
             );
         }
-        let id = identity(&request.task_id, &request.attempt_id);
+        let id = identity(&request.run_id, &request.attempt_id);
         let record_dir = self.inner.root.join("records").join(&id);
         paths::create_private_root(&record_dir)?;
         let record_path = record_dir.join("prepare.json");
         if let Some(prior) = read_json::<Preparation>(&record_path)? {
             ensure!(
                 prior.request == request,
-                "Task Attempt was prepared with a different request"
+                "Attempt was prepared with a different request"
             );
             if prior.ready {
                 transfer::require_restored(&record_dir)?;
@@ -500,9 +500,9 @@ impl Workspace {
             .root
             .join("sessions")
             .join(format!("{}.json", sha256(request.session_id.as_bytes())));
-        if let Some(first_task) = read_json::<String>(&session_path)? {
+        if let Some(first_run) = read_json::<String>(&session_path)? {
             ensure!(
-                request.expected_head.is_some() || first_task == request.task_id,
+                request.expected_head.is_some() || first_run == request.run_id,
                 "a Session continuation requires its explicit accepted head commit"
             );
         }
@@ -517,7 +517,7 @@ impl Workspace {
             .await?;
         let checkout = Checkout {
             path: self.inner.root.join("checkouts").join(&id),
-            task_id: request.task_id.clone(),
+            run_id: request.run_id.clone(),
             attempt_id: request.attempt_id.clone(),
             session_id: request.session_id.clone(),
             base_commit: self.inner.config.base_commit.clone(),
@@ -579,7 +579,7 @@ impl Workspace {
         }
         if let Some(merge) = merge.as_ref().filter(|merge| !merge.conflicts.is_empty()) {
             // A submodule's two sides are commits of a repository SuperTag does not hold, and a
-            // Task cannot change which one is pinned.
+            // Run cannot change which one is pinned.
             let pinned = repository.tree(&start, cancel).await?.submodules;
             if let Some(path) = merge
                 .conflicts
@@ -587,7 +587,7 @@ impl Workspace {
                 .find(|path| entries.submodules.contains_key(*path) || pinned.contains_key(*path))
             {
                 return Err(Refusal(format!(
-                    "merging the target into the Session conflicts in the Git submodule at `{path}`, and a Task cannot change which commit a submodule pins. Merge the Session's branch by hand"
+                    "merging the target into the Session conflicts in the Git submodule at `{path}`, and a Run cannot change which commit a submodule pins. Merge the Session's branch by hand"
                 ))
                 .into());
             }
@@ -644,7 +644,7 @@ impl Workspace {
             None => reused.unwrap_or_default(),
             Some(held) => {
                 let copied = held.restore(&checkout.path, cancel)?;
-                // Only what Git ignores at the Task's commit stays, so setup never changes a
+                // Only what Git ignores at the Run's commit stays, so setup never changes a
                 // delivery.
                 let ignored = repository
                     .ignored(&checkout.path, &start, &copied, None, cancel)
@@ -666,7 +666,7 @@ impl Workspace {
         preparation.ready = true;
         atomic_json(&record_path, &preparation)?;
         if read_json::<String>(&session_path)?.is_none() {
-            atomic_json(&session_path, &request.task_id)?;
+            atomic_json(&session_path, &request.run_id)?;
         }
         Ok(checkout)
     }
@@ -719,10 +719,10 @@ impl Workspace {
             request.summary.len() <= 262_144,
             "result summary exceeds its size limit"
         );
-        let id = identity(&checkout.task_id, &checkout.attempt_id);
+        let id = identity(&checkout.run_id, &checkout.attempt_id);
         let record_dir = self.inner.root.join("records").join(&id);
         let prior: Preparation = read_json(&record_dir.join("prepare.json"))?
-            .context("Task Attempt has no workspace preparation")?;
+            .context("Attempt has no workspace preparation")?;
         ensure!(
             prior.ready && prior.checkout == *checkout,
             "checkout differs from the accepted preparation"
@@ -730,7 +730,7 @@ impl Workspace {
         if let Some(finalized) = read_json::<Finalization>(&record_dir.join("finalize.json"))? {
             ensure!(
                 finalized.request == request,
-                "Task Attempt was finalized with a different result"
+                "Attempt was finalized with a different result"
             );
             self.verify_delivery(&finalized.delivery)?;
             return Ok(finalized.delivery);
@@ -756,7 +756,7 @@ impl Workspace {
                 .context("workspace capture stopped")?
                 .map_err(|error| match error.downcast::<paths::TooManyFiles>() {
                     Ok(_) => Refusal(format!(
-                        "the Task left more than {MAX_ADDED_FILES} files in its checkout that the repository does not track, such as installed dependencies or build output, and SuperTag does not look through that many to find its changes. Have the Tag remove them before it finishes, or install dependencies with the Workspace's setup command instead"
+                        "the Run left more than {MAX_ADDED_FILES} files in its checkout that the repository does not track, such as installed dependencies or build output, and SuperTag does not look through that many to find its changes. Have the Tag remove them before it finishes, or install dependencies with the Workspace's setup command instead"
                     ))
                     .into(),
                     Err(error) => error,
@@ -940,14 +940,14 @@ impl Workspace {
                 &checkout.path,
                 &checkout.start_commit,
                 &tree,
-                (&checkout.task_id, author),
+                (&checkout.run_id, author),
                 cancel,
             )
             .await
             {
                 Some(message) => message,
                 None => match &prior.request.title {
-                    None => commit_message(&request.summary, &checkout.task_id, author),
+                    None => commit_message(&request.summary, &checkout.run_id, author),
                     Some(title) => {
                         let title = match title {
                             CommitTitle::Given(title) => Some(title.clone()),
@@ -963,9 +963,9 @@ impl Workspace {
                         };
                         match title {
                             Some(title) => {
-                                titled_message(&title, &request.summary, &checkout.task_id, author)
+                                titled_message(&title, &request.summary, &checkout.run_id, author)
                             }
-                            None => commit_message(&request.summary, &checkout.task_id, author),
+                            None => commit_message(&request.summary, &checkout.run_id, author),
                         }
                     }
                 },
@@ -1022,7 +1022,7 @@ impl Workspace {
         File::open(artifacts.parent().expect("artifact parent"))?.sync_all()?;
         let delivery = Delivery {
             delivery_id: id,
-            task_id: checkout.task_id.clone(),
+            run_id: checkout.run_id.clone(),
             attempt_id: checkout.attempt_id.clone(),
             session_id: checkout.session_id.clone(),
             base_commit: checkout.base_commit.clone(),
@@ -1047,14 +1047,14 @@ impl Workspace {
         Ok(delivery)
     }
 
-    pub fn delivery(&self, task_id: &str, attempt_id: &str) -> Result<Option<Delivery>> {
-        validate_identity(task_id)?;
+    pub fn delivery(&self, run_id: &str, attempt_id: &str) -> Result<Option<Delivery>> {
+        validate_identity(run_id)?;
         validate_identity(attempt_id)?;
         let path = self
             .inner
             .root
             .join("records")
-            .join(identity(task_id, attempt_id))
+            .join(identity(run_id, attempt_id))
             .join("finalize.json");
         read_json::<Finalization>(&path)?
             .map(|record| {
@@ -1065,10 +1065,10 @@ impl Workspace {
     }
 
     pub fn verify_delivery(&self, delivery: &Delivery) -> Result<()> {
-        let expected = identity(&delivery.task_id, &delivery.attempt_id);
+        let expected = identity(&delivery.run_id, &delivery.attempt_id);
         ensure!(
             delivery.delivery_id == expected,
-            "delivery identity differs from Task Attempt"
+            "delivery identity differs from Attempt"
         );
         let root = self.inner.root.join("artifacts").join(expected);
         ensure!(
@@ -1110,7 +1110,7 @@ impl Workspace {
     }
 
     /// Import only objects from a Control Plane-approved delivery. An imported head
-    /// becomes executable only when a later accepted Task explicitly pins it.
+    /// becomes executable only when a later accepted Run explicitly pins it.
     /// Whether this host's repository already holds `head`, a commit that contains the
     /// Workspace's base, so a continuation that ends at it needs no bundle. Git names a commit
     /// by its content, so the commit held is the one approved.
@@ -1256,20 +1256,20 @@ impl Workspace {
     }
 
     /// Materializes the base commit, exactly as pinned, in a Worker-owned directory outside every
-    /// Task checkout, and returns it. A Workspace MCP server is read from and runs in it, so
+    /// Run checkout, and returns it. A Workspace MCP server is read from and runs in it, so
     /// nothing the harness writes in its checkout changes what the Worker Host launches. Each call
     /// recreates the snapshot from Git objects.
     pub async fn mcp_snapshot(
         &self,
-        task_id: &str,
+        run_id: &str,
         attempt_id: &str,
         cancel: &CancellationToken,
     ) -> Result<PathBuf> {
         check_cancelled(cancel)?;
         let _guard = self.inner.gate.lock().await;
-        validate_identity(task_id)?;
+        validate_identity(run_id)?;
         validate_identity(attempt_id)?;
-        let path = self.mcp_snapshot_path(task_id, attempt_id);
+        let path = self.mcp_snapshot_path(run_id, attempt_id);
         if fs::symlink_metadata(&path).is_ok() {
             paths::remove_owned_directory(&path)?;
         }
@@ -1320,19 +1320,19 @@ impl Workspace {
     }
 
     /// Removes an Attempt's MCP snapshot, if any.
-    pub fn remove_mcp_snapshot(&self, task_id: &str, attempt_id: &str) -> Result<()> {
-        let path = self.mcp_snapshot_path(task_id, attempt_id);
+    pub fn remove_mcp_snapshot(&self, run_id: &str, attempt_id: &str) -> Result<()> {
+        let path = self.mcp_snapshot_path(run_id, attempt_id);
         if fs::symlink_metadata(&path).is_ok() {
             paths::remove_owned_directory(&path)?;
         }
         Ok(())
     }
 
-    fn mcp_snapshot_path(&self, task_id: &str, attempt_id: &str) -> PathBuf {
+    fn mcp_snapshot_path(&self, run_id: &str, attempt_id: &str) -> PathBuf {
         self.inner
             .root
             .join("mcp")
-            .join(identity(task_id, attempt_id))
+            .join(identity(run_id, attempt_id))
     }
 
     /// Remove only a finalized working copy. Immutable delivery artifacts remain available.
@@ -1354,7 +1354,7 @@ impl Workspace {
             .gate
             .try_lock()
             .context("workspace operation is in progress")?;
-        let id = identity(&checkout.task_id, &checkout.attempt_id);
+        let id = identity(&checkout.run_id, &checkout.attempt_id);
         ensure!(
             checkout.path == self.inner.root.join("checkouts").join(&id)
                 && checkout.base_commit == self.inner.config.base_commit,
@@ -1368,7 +1368,7 @@ impl Workspace {
                 .join(&id)
                 .join("prepare.json"),
         )?
-        .context("Task Attempt has no workspace preparation")?;
+        .context("Attempt has no workspace preparation")?;
         ensure!(
             prepared.checkout == *checkout,
             "checkout differs from the accepted preparation"
@@ -1376,7 +1376,7 @@ impl Workspace {
         ensure!(
             !require_delivery
                 || self
-                    .delivery(&checkout.task_id, &checkout.attempt_id)?
+                    .delivery(&checkout.run_id, &checkout.attempt_id)?
                     .is_some(),
             "cannot remove a checkout before its delivery receipt is durable"
         );
@@ -1413,7 +1413,7 @@ impl Workspace {
     }
 
     /// This workspace state and the ones beside it that hold parked checkouts: one per base
-    /// commit of the same Worker slot, which runs one Task Attempt at a time.
+    /// commit of the same Worker slot, which runs one Attempt at a time.
     fn parking_states(&self) -> Result<Vec<PathBuf>> {
         let mut states = vec![self.inner.root.clone()];
         if let Some(parent) = self.inner.root.parent() {
@@ -1453,7 +1453,7 @@ impl Workspace {
             }
             anyhow::bail!("the disk is low on free space");
         }
-        let id = identity(&checkout.task_id, &checkout.attempt_id);
+        let id = identity(&checkout.run_id, &checkout.attempt_id);
         ensure!(
             checkout.path == self.inner.root.join("checkouts").join(&id)
                 && checkout.base_commit == self.inner.config.base_commit,
@@ -1461,7 +1461,7 @@ impl Workspace {
         );
         let record_dir = self.inner.root.join("records").join(&id);
         let prepared: Preparation = read_json(&record_dir.join("prepare.json"))?
-            .context("Task Attempt has no workspace preparation")?;
+            .context("Attempt has no workspace preparation")?;
         ensure!(
             prepared.ready && prepared.checkout == *checkout,
             "checkout differs from the accepted preparation"
@@ -1693,7 +1693,7 @@ const MAX_REUSED_PACK_FILES: usize = 96;
 
 /// Moves an owned directory into `discarded` with one rename, so the caller does not wait for
 /// its files to be deleted. A checkout of a large repository took seconds to delete, and the
-/// Worker Host claimed its next Task only after it.
+/// Worker Host claimed its next Run only after it.
 /// Discards all but the `keep` most recently parked checkouts across `states`, oldest first; a
 /// parked checkout without its record counts as oldest.
 fn keep_newest_parked(states: &[PathBuf], discarded: &Path, keep: usize) -> Result<()> {
@@ -1735,7 +1735,7 @@ fn discard(directory: &Path, discarded: &Path) -> Result<()> {
 
 /// Deletes what checkout removal moved aside in the workspace state directory `state_dir`.
 /// Needs no workspace lock: nothing else reads or writes `discarded`, so a Worker Host runs this
-/// in the background while it claims and prepares its next Task, and again at start for
+/// in the background while it claims and prepares its next Run, and again at start for
 /// anything a crash left. Two concurrent purges are harmless.
 pub fn purge_discarded(state_dir: &Path) -> Result<()> {
     let discarded = paths::planned_path(state_dir)?.join(DISCARDED);
@@ -1764,8 +1764,8 @@ pub fn purge_discarded(state_dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn identity(task_id: &str, attempt_id: &str) -> String {
-    sha256(&serde_json::to_vec(&(task_id, attempt_id)).expect("string tuple serializes"))
+fn identity(run_id: &str, attempt_id: &str) -> String {
+    sha256(&serde_json::to_vec(&(run_id, attempt_id)).expect("string tuple serializes"))
 }
 fn sha256(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
@@ -1826,14 +1826,14 @@ fn delivery_excludes<T>(base_tree: &BTreeMap<String, T>) -> String {
 
 /// The commit message: the subject, the whole first sentence when the subject had to shorten
 /// it, and the requester as a `Co-authored-by` trailer.
-fn commit_message(summary: &str, task: &str, author: Option<&CommitAuthor>) -> String {
+fn commit_message(summary: &str, run: &str, author: Option<&CommitAuthor>) -> String {
     let line = summary_line(summary);
     let subject = commit_subject(summary);
     let mut message = subject.clone();
     if subject != line {
         message.push_str(&format!("\n\n{line}"));
     }
-    with_trailers(message, task, author)
+    with_trailers(message, run, author)
 }
 
 /// The most characters of a result a titled commit's body keeps.
@@ -1841,7 +1841,7 @@ const BODY_CHARS: usize = 4_000;
 
 /// A commit titled `title`, with the result as its body and the requester as a
 /// `Co-authored-by` trailer.
-fn titled_message(title: &str, summary: &str, task: &str, author: Option<&CommitAuthor>) -> String {
+fn titled_message(title: &str, summary: &str, run: &str, author: Option<&CommitAuthor>) -> String {
     let title: String = title
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -1867,7 +1867,7 @@ fn titled_message(title: &str, summary: &str, task: &str, author: Option<&Commit
         }
         message.push_str(&format!("\n\n{kept}"));
     }
-    with_trailers(message, task, author)
+    with_trailers(message, run, author)
 }
 
 /// The message the harness gave its own commit, when the checkout's `HEAD` is a new commit
@@ -1877,7 +1877,7 @@ async fn own_message(
     checkout: &Path,
     start: &str,
     tree: &str,
-    (task, author): (&str, Option<&CommitAuthor>),
+    (run, author): (&str, Option<&CommitAuthor>),
     cancel: &CancellationToken,
 ) -> Option<String> {
     let repository = git::Repository::of_checkout(checkout, start.len());
@@ -1894,7 +1894,7 @@ async fn own_message(
     if subject.is_empty() {
         return None;
     }
-    Some(with_trailers(message.to_owned(), task, author))
+    Some(with_trailers(message.to_owned(), run, author))
 }
 
 /// Whether `line` is a trailer, such as `Co-authored-by: A <a@example.com>`.
@@ -1908,11 +1908,11 @@ fn trailer(line: &str) -> bool {
     })
 }
 
-/// `message` with its trailers: the Task that made the commit as `SuperTag-Task`, which leads
+/// `message` with its trailers: the Run that made the commit as `SuperTag-Run`, which leads
 /// to the turn's trace, and the requester as `Co-authored-by`. They join the trailers a
 /// harness's own message ends with, so git reads them all as one block.
-fn with_trailers(message: String, task: &str, author: Option<&CommitAuthor>) -> String {
-    let mut added = vec![format!("SuperTag-Task: {task}")];
+fn with_trailers(message: String, run: &str, author: Option<&CommitAuthor>) -> String {
+    let mut added = vec![format!("SuperTag-Run: {run}")];
     match author.map(|author| author.co_author.as_str()) {
         Some(co_author) if !co_author.is_empty() && !co_author.chars().any(char::is_control) => {
             added.push(format!("Co-authored-by: {co_author}"));
@@ -2105,7 +2105,7 @@ fn left_in_submodules(
         while let Some((parent, _)) = above.rsplit_once('/') {
             if all_files.contains_key(parent) {
                 return Err(Refusal(format!(
-                    "the Task replaced `{parent}`, the directory that holds the Git submodule `{path}`, with a file, and a delivery cannot remove a submodule. Have the Tag restore the directory"
+                    "the Run replaced `{parent}`, the directory that holds the Git submodule `{path}`, with a file, and a delivery cannot remove a submodule. Have the Tag restore the directory"
                 ))
                 .into());
             }
@@ -2275,47 +2275,47 @@ mod tests {
         );
         assert!(subject.chars().count() <= SUBJECT_CHARS);
         assert_eq!(
-            commit_message(summary, "task-1", None),
+            commit_message(summary, "run-1", None),
             format!(
-                "{subject}\n\nAdded `subtract(a, b)` with a docstring to calc.py and tests for both operations in test_calc.py.\n\nSuperTag-Task: task-1\n"
+                "{subject}\n\nAdded `subtract(a, b)` with a docstring to calc.py and tests for both operations in test_calc.py.\n\nSuperTag-Run: run-1\n"
             )
         );
         // A short one stays as it is, with no body.
         assert_eq!(
-            commit_message("Fix the parser.", "task-1", None),
-            "Fix the parser.\n\nSuperTag-Task: task-1\n"
+            commit_message("Fix the parser.", "run-1", None),
+            "Fix the parser.\n\nSuperTag-Run: run-1\n"
         );
         // Only the first sentence becomes the message; a period inside code doesn't end it.
         assert_eq!(
-            commit_message("Rewrapped the header. No words changed.", "task-1", None),
-            "Rewrapped the header.\n\nSuperTag-Task: task-1\n"
+            commit_message("Rewrapped the header. No words changed.", "run-1", None),
+            "Rewrapped the header.\n\nSuperTag-Run: run-1\n"
         );
         assert_eq!(
-            commit_message("Renamed `a. b` to c. Tests pass.", "task-1", None),
-            "Renamed `a. b` to c.\n\nSuperTag-Task: task-1\n"
+            commit_message("Renamed `a. b` to c. Tests pass.", "run-1", None),
+            "Renamed `a. b` to c.\n\nSuperTag-Run: run-1\n"
         );
     }
 
     #[test]
-    fn a_commit_names_its_task_and_requester_in_one_block_of_trailers() {
+    fn a_commit_names_its_run_and_requester_in_one_block_of_trailers() {
         let author = CommitAuthor {
             name: "docs".into(),
             email: "docs@example.invalid".into(),
             co_author: "Ada <ada@example.com>".into(),
         };
         assert_eq!(
-            with_trailers("Fix the parser.".into(), "task-1", Some(&author)),
-            "Fix the parser.\n\nSuperTag-Task: task-1\nCo-authored-by: Ada <ada@example.com>\n"
+            with_trailers("Fix the parser.".into(), "run-1", Some(&author)),
+            "Fix the parser.\n\nSuperTag-Run: run-1\nCo-authored-by: Ada <ada@example.com>\n"
         );
         // A harness's own message that ends with trailers keeps them in the same block.
         assert_eq!(
             with_trailers(
                 "Fix the parser\n\nIt read past the end.\n\nSigned-off-by: Bo <bo@example.com>\n"
                     .into(),
-                "task-1",
+                "run-1",
                 None
             ),
-            "Fix the parser\n\nIt read past the end.\n\nSigned-off-by: Bo <bo@example.com>\nSuperTag-Task: task-1\n"
+            "Fix the parser\n\nIt read past the end.\n\nSigned-off-by: Bo <bo@example.com>\nSuperTag-Run: run-1\n"
         );
         // A last paragraph of prose is not trailers, nor is a subject alone.
         for message in [
@@ -2323,8 +2323,8 @@ mod tests {
             "Fix the parser\n\nNote: it read past the end.\nNow it stops.",
         ] {
             assert_eq!(
-                with_trailers(message.into(), "task-1", None),
-                format!("{message}\n\nSuperTag-Task: task-1\n")
+                with_trailers(message.into(), "run-1", None),
+                format!("{message}\n\nSuperTag-Run: run-1\n")
             );
         }
     }

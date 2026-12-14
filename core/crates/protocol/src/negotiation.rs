@@ -47,11 +47,11 @@ use crate::v2::{
 };
 
 /// The protocol version this build speaks.
-pub const PROTOCOL: Version = Version::new(0, 2, 1);
+pub const PROTOCOL: Version = Version::new(0, 3, 0);
 /// The legacy major of [`PROTOCOL`]'s compatibility unit, which releases before protocol
 /// versions read, and which every call names in [`PROTOCOL_HEADER`]. It changes only when the
-/// unit does: `0.1` was 8, and `0.2` is 9.
-pub const LEGACY_PROTOCOL_MAJOR: u32 = 9;
+/// unit does: `0.1` was 8, `0.2` was 9, and `0.3` is 10.
+pub const LEGACY_PROTOCOL_MAJOR: u32 = 10;
 /// The legacy minor this build sends. Frozen: releases before protocol versions gate calls on
 /// it, and this build serves everything they know.
 pub const LEGACY_PROTOCOL_MINOR: u32 = 8;
@@ -1823,7 +1823,7 @@ mod tests {
             }
             headers
         };
-        let operator = "/supertag.runtime.v2.Operator/GetTask";
+        let operator = "/supertag.runtime.v2.Operator/GetRun";
         assert!(
             fence
                 .refusal(

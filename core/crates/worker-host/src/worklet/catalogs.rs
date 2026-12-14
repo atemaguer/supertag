@@ -1,6 +1,6 @@
 //! The host catalogs: the MCP catalog a Worker Host's local Claude Code harness serves, and each
 //! harness's Skill catalog. The Worklet reads them when it starts and again when its supervisor
-//! asks it to reload. What a reload changes reaches the Task Attempts whose Workers start after
+//! asks it to reload. What a reload changes reaches the Attempts whose Workers start after
 //! it: each Worker takes the catalogs current when it starts, in its `Assign`, and never reads
 //! the files itself.
 

@@ -3,7 +3,7 @@
 //!
 //! A turn no person is waiting on (a Schedule fire, a Project notice, a memory review, or an
 //! inbox turn) may finish quietly with `stay_quiet`: it posts nothing and its conversation does not
-//! show it, though its Task, events, and result stay in the Tag's history. A person's message is
+//! show it, though its Run, events, and result stay in the Tag's history. A person's message is
 //! always answered: a quiet finish from any other turn, including one a person's message joined,
 //! is ignored and the reply posts.
 //!
@@ -20,7 +20,7 @@
 //! conversation, since clients show no other unprompted turn before it finishes; on a surface
 //! every unprompted turn is. A reported Project status or a wait for approvals never waits.
 use sqlx::{Any, Transaction};
-use supertag_protocol::v2::{AttentionSummary, FinishTaskRequest, ProjectSignal, Task};
+use supertag_protocol::v2::{AttentionSummary, FinishRunRequest, ProjectSignal, Run};
 
 use crate::store::Result;
 
@@ -33,7 +33,7 @@ const SCHEDULE_FIRES: i64 = 10;
 pub(crate) const PACE_MS: i64 = 30 * 60 * 1000;
 /// Held posts that have not gone out yet; `m` is the conversation's message.
 pub(crate) const NOT_HELD: &str = "NOT EXISTS (SELECT 1 FROM supertag_v2_proactive_posts hp
-    WHERE hp.task_id=m.task_id AND hp.held_until_ms IS NOT NULL AND hp.released_at_ms IS NULL)";
+    WHERE hp.run_id=m.run_id AND hp.held_until_ms IS NOT NULL AND hp.released_at_ms IS NULL)";
 
 /// Whether a finished turn's reply is delivered.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,8 +42,8 @@ pub(crate) enum Attention {
     Quiet,
 }
 
-pub(crate) fn attention(task: &Task) -> Attention {
-    if task.quiet {
+pub(crate) fn attention(run: &Run) -> Attention {
+    if run.quiet {
         Attention::Quiet
     } else {
         Attention::Post
@@ -65,36 +65,36 @@ enum Turn {
     Internal,
 }
 
-async fn turn_in(tx: &mut Transaction<'_, Any>, task: &Task) -> Result<Turn> {
-    if crate::memories::review_session(&task.session_id)
-        || crate::mailbox::private_session(&task.session_id)
+async fn turn_in(tx: &mut Transaction<'_, Any>, run: &Run) -> Result<Turn> {
+    if crate::memories::review_session(&run.session_id)
+        || crate::mailbox::private_session(&run.session_id)
     {
         return Ok(Turn::Internal);
     }
-    if crate::work_sessions::reserved_session(&task.session_id)
-        || crate::work_sessions::task_scope_in(tx, &task.task_id)
+    if crate::work_sessions::reserved_session(&run.session_id)
+        || crate::work_sessions::run_scope_in(tx, &run.run_id)
             .await?
             .is_some()
     {
         return Ok(Turn::WorkSession);
     }
     let unprompted: Option<i64> = sqlx::query_scalar(
-        "SELECT 1 FROM supertag_v2_schedule_fires WHERE task_id=$1
-         UNION ALL SELECT 1 FROM supertag_v2_project_notices WHERE task_id=$1
-         UNION ALL SELECT 1 FROM supertag_v2_message_asks WHERE answer_task_id=$1
-         UNION ALL SELECT 1 FROM supertag_v2_session_messages WHERE task_id=$1
-         UNION ALL SELECT 1 FROM supertag_v2_session_conflict_wakes WHERE task_id=$1",
+        "SELECT 1 FROM supertag_v2_schedule_fires WHERE run_id=$1
+         UNION ALL SELECT 1 FROM supertag_v2_project_notices WHERE run_id=$1
+         UNION ALL SELECT 1 FROM supertag_v2_message_asks WHERE answer_run_id=$1
+         UNION ALL SELECT 1 FROM supertag_v2_session_messages WHERE run_id=$1
+         UNION ALL SELECT 1 FROM supertag_v2_session_conflict_wakes WHERE run_id=$1",
     )
-    .bind(&task.task_id)
+    .bind(&run.run_id)
     .fetch_optional(&mut **tx)
     .await?;
     if unprompted.is_none() {
         return Ok(Turn::Person);
     }
     let joined: Option<String> = sqlx::query_scalar(
-        "SELECT input_id FROM supertag_v2_session_inputs WHERE offer_task_id=$1 LIMIT 1",
+        "SELECT input_id FROM supertag_v2_session_inputs WHERE offer_run_id=$1 LIMIT 1",
     )
-    .bind(&task.task_id)
+    .bind(&run.run_id)
     .fetch_optional(&mut **tx)
     .await?;
     Ok(if joined.is_some() {
@@ -106,14 +106,14 @@ async fn turn_in(tx: &mut Transaction<'_, Any>, task: &Task) -> Result<Turn> {
 
 /// Whether a person is waiting on this turn: their message started or joined it, or they acted
 /// on its approval.
-pub(crate) async fn person_turn_in(tx: &mut Transaction<'_, Any>, task: &Task) -> Result<bool> {
-    Ok(turn_in(tx, task).await? == Turn::Person)
+pub(crate) async fn person_turn_in(tx: &mut Transaction<'_, Any>, run: &Run) -> Result<bool> {
+    Ok(turn_in(tx, run).await? == Turn::Person)
 }
 
 /// Whether no person is waiting on this turn, so it may finish quietly.
-pub(crate) async fn may_stay_quiet_in(tx: &mut Transaction<'_, Any>, task: &Task) -> Result<bool> {
+pub(crate) async fn may_stay_quiet_in(tx: &mut Transaction<'_, Any>, run: &Run) -> Result<bool> {
     Ok(matches!(
-        turn_in(tx, task).await?,
+        turn_in(tx, run).await?,
         Turn::Unprompted | Turn::Internal
     ))
 }
@@ -122,21 +122,21 @@ pub(crate) async fn may_stay_quiet_in(tx: &mut Transaction<'_, Any>, task: &Task
 /// approvals always posts, and so does every turn a person is waiting on.
 pub(crate) async fn quiet_finish_in(
     tx: &mut Transaction<'_, Any>,
-    task: &Task,
-    input: &FinishTaskRequest,
+    run: &Run,
+    input: &FinishRunRequest,
 ) -> Result<bool> {
     if !input.quiet || !input.succeeded {
         return Ok(false);
     }
     if input.project_signal == ProjectSignal::Progress as i32
         && input.waiting_approval_ids.is_empty()
-        && may_stay_quiet_in(tx, task).await?
+        && may_stay_quiet_in(tx, run).await?
     {
         return Ok(true);
     }
     supertag_protocol::terminal_text::warn(&format!(
-        "Task {} asked to finish quietly, but a person is waiting on it or it reported a change; its reply posts",
-        task.task_id
+        "Run {} asked to finish quietly, but a person is waiting on it or it reported a change; its reply posts",
+        run.run_id
     ));
     Ok(false)
 }
@@ -146,49 +146,49 @@ pub(crate) async fn quiet_finish_in(
 /// messages.
 pub(crate) async fn finish_in(
     tx: &mut Transaction<'_, Any>,
-    task: &Task,
-    input: &FinishTaskRequest,
+    run: &Run,
+    input: &FinishRunRequest,
     now: i64,
 ) -> Result<()> {
-    match turn_in(tx, task).await? {
-        Turn::Unprompted if task.state() == supertag_protocol::v2::TaskState::Succeeded => {
+    match turn_in(tx, run).await? {
+        Turn::Unprompted if run.state() == supertag_protocol::v2::RunState::Succeeded => {
             // The turn's place in its person's conversation, and that person.
             let conversation: Option<(i64, String)> = sqlx::query_as(
                 "SELECT m.seq,p.member_id FROM supertag_v2_messages m
                  JOIN supertag_v2_conversation_members p
                    ON p.conversation_id=m.conversation_id AND p.member_kind=2
-                 WHERE m.task_id=$1",
+                 WHERE m.run_id=$1",
             )
-            .bind(&task.task_id)
+            .bind(&run.run_id)
             .fetch_optional(&mut **tx)
             .await?;
             let audience = match &conversation {
                 Some((_, principal)) => format!("conversation:{principal}"),
-                None => match crate::store::reply_route_in(tx, task).await? {
+                None => match crate::store::reply_route_in(tx, run).await? {
                     Some(route) => thread_audience(&route)?,
                     None => return Ok(()),
                 },
             };
             let fired: Option<i64> =
-                sqlx::query_scalar("SELECT 1 FROM supertag_v2_schedule_fires WHERE task_id=$1")
-                    .bind(&task.task_id)
+                sqlx::query_scalar("SELECT 1 FROM supertag_v2_schedule_fires WHERE run_id=$1")
+                    .bind(&run.run_id)
                     .fetch_optional(&mut **tx)
                     .await?;
             // A conversation shows only a Schedule's turn after it finishes, so only that one
             // can wait there; a reported change or a wait for approvals always goes out.
-            let paced = !task.quiet
+            let paced = !run.quiet
                 && (fired.is_some() || conversation.is_none())
                 && input.project_signal == ProjectSignal::Progress as i32
                 && input.waiting_approval_ids.is_empty();
             let held_until = if paced {
-                held_until_in(tx, &task.tag_id, &audience, now).await?
+                held_until_in(tx, &run.tag_id, &audience, now).await?
             } else {
                 None
             };
-            let delivered = (!task.quiet && held_until.is_none()).then_some(now);
-            sqlx::query("INSERT INTO supertag_v2_proactive_posts (task_id,tag_id,session_id,conversation_seq,posted_at_ms,quiet,audience,held_until_ms,delivered_at_ms) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT(task_id) DO NOTHING")
-                .bind(&task.task_id).bind(&task.tag_id).bind(&task.session_id)
-                .bind(conversation.map(|(seq, _)| seq)).bind(now).bind(i64::from(task.quiet))
+            let delivered = (!run.quiet && held_until.is_none()).then_some(now);
+            sqlx::query("INSERT INTO supertag_v2_proactive_posts (run_id,tag_id,session_id,conversation_seq,posted_at_ms,quiet,audience,held_until_ms,delivered_at_ms) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT(run_id) DO NOTHING")
+                .bind(&run.run_id).bind(&run.tag_id).bind(&run.session_id)
+                .bind(conversation.map(|(seq, _)| seq)).bind(now).bind(i64::from(run.quiet))
                 .bind(&audience).bind(held_until).bind(delivered)
                 .execute(&mut **tx).await?;
         }
@@ -196,7 +196,7 @@ pub(crate) async fn finish_in(
         Turn::Person => {
             let at = now;
             sqlx::query("UPDATE supertag_v2_proactive_posts SET answered_at_ms=$1 WHERE tag_id=$2 AND session_id=$3 AND quiet=0 AND answered_at_ms IS NULL AND posted_at_ms<=$1 AND posted_at_ms>=$4")
-                .bind(at).bind(&task.tag_id).bind(&task.session_id).bind(at - DAY_MS)
+                .bind(at).bind(&run.tag_id).bind(&run.session_id).bind(at - DAY_MS)
                 .execute(&mut **tx).await?;
         }
         _ => {}
@@ -248,11 +248,11 @@ async fn held_until_in(
 }
 
 /// Whether a finished turn's post is waiting for its window.
-pub(crate) async fn held_in(tx: &mut Transaction<'_, Any>, task_id: &str) -> Result<bool> {
+pub(crate) async fn held_in(tx: &mut Transaction<'_, Any>, run_id: &str) -> Result<bool> {
     Ok(sqlx::query_scalar::<_, i64>(
-        "SELECT 1 FROM supertag_v2_proactive_posts WHERE task_id=$1 AND held_until_ms IS NOT NULL AND released_at_ms IS NULL",
+        "SELECT 1 FROM supertag_v2_proactive_posts WHERE run_id=$1 AND held_until_ms IS NOT NULL AND released_at_ms IS NULL",
     )
-    .bind(task_id)
+    .bind(run_id)
     .fetch_optional(&mut **tx)
     .await?
     .is_some())
@@ -267,9 +267,9 @@ pub(crate) async fn release_in(
     now: i64,
 ) -> Result<bool> {
     let held: Vec<String> = sqlx::query_scalar(
-        "SELECT task_id FROM supertag_v2_proactive_posts
+        "SELECT run_id FROM supertag_v2_proactive_posts
          WHERE tag_id=$1 AND audience=$2 AND held_until_ms IS NOT NULL AND released_at_ms IS NULL
-         ORDER BY posted_at_ms,task_id",
+         ORDER BY posted_at_ms,run_id",
     )
     .bind(tag)
     .bind(audience)
@@ -282,35 +282,35 @@ pub(crate) async fn release_in(
         .bind(now).bind(tag).bind(audience)
         .execute(&mut **tx).await?;
     if audience.starts_with("conversation:") {
-        for task_id in &held {
+        for run_id in &held {
             // It reaches the conversation now, so it takes the newest place and counts unread. No
             // reader saw it at its old place.
             let place: Option<(String, i64)> = sqlx::query_as(
-                "SELECT conversation_id,seq FROM supertag_v2_messages WHERE task_id=$1",
+                "SELECT conversation_id,seq FROM supertag_v2_messages WHERE run_id=$1",
             )
-            .bind(task_id)
+            .bind(run_id)
             .fetch_optional(&mut **tx)
             .await?;
             if let Some((conversation_id, seq)) = place {
                 let seq = crate::messages::move_to_end_in(tx, &conversation_id, seq).await?;
                 sqlx::query(
-                    "UPDATE supertag_v2_proactive_posts SET conversation_seq=$1 WHERE task_id=$2",
+                    "UPDATE supertag_v2_proactive_posts SET conversation_seq=$1 WHERE run_id=$2",
                 )
                 .bind(seq)
-                .bind(task_id)
+                .bind(run_id)
                 .execute(&mut **tx)
                 .await?;
             }
-            sqlx::query("INSERT INTO supertag_v2_watch_append SELECT 3, 1, task_id, tag_id, session_id, project_id, '', conversation, owner FROM supertag_v2_watch_tasks WHERE task_id=$1")
-                .bind(task_id).execute(&mut **tx).await?;
+            sqlx::query("INSERT INTO supertag_v2_watch_append SELECT 3, 1, run_id, tag_id, session_id, project_id, '', conversation, owner FROM supertag_v2_watch_runs WHERE run_id=$1")
+                .bind(run_id).execute(&mut **tx).await?;
         }
     } else {
         let mut earlier = Vec::with_capacity(held.len() - 1);
-        for task_id in &held[..held.len() - 1] {
-            let task = crate::store::task_in(tx, task_id).await?;
-            earlier.push(first_line(task.result.as_deref().unwrap_or_default()));
+        for run_id in &held[..held.len() - 1] {
+            let run = crate::store::run_in(tx, run_id).await?;
+            earlier.push(first_line(run.result.as_deref().unwrap_or_default()));
         }
-        let task = crate::store::task_in(tx, newest).await?;
+        let run = crate::store::run_in(tx, newest).await?;
         let name: Option<String> = sqlx::query_scalar(
             "SELECT COALESCE(name, tag_id) FROM supertag_v2_tags WHERE tag_id=$1",
         )
@@ -320,28 +320,28 @@ pub(crate) async fn release_in(
         let text = released_text(
             name.as_deref().unwrap_or(tag),
             &earlier,
-            task.result.as_deref().unwrap_or_default(),
+            run.result.as_deref().unwrap_or_default(),
         );
         let order = crate::store::next_order(tx).await?;
-        crate::store::enqueue_reply_text(tx, &task, order, &text).await?;
+        crate::store::enqueue_reply_text(tx, &run, order, &text).await?;
     }
     Ok(true)
 }
 
 /// Releases the posts waiting for a person who just wrote to the Tag in a surface thread, so
 /// they arrive before the Tag's answer. Called when the person's turn is claimed.
-pub(crate) async fn claimed_in(tx: &mut Transaction<'_, Any>, task: &Task, now: i64) -> Result<()> {
+pub(crate) async fn claimed_in(tx: &mut Transaction<'_, Any>, run: &Run, now: i64) -> Result<()> {
     let waiting: Option<i64> = sqlx::query_scalar(
         "SELECT 1 FROM supertag_v2_proactive_posts WHERE tag_id=$1 AND held_until_ms IS NOT NULL AND released_at_ms IS NULL LIMIT 1",
     )
-    .bind(&task.tag_id)
+    .bind(&run.tag_id)
     .fetch_optional(&mut **tx)
     .await?;
-    if waiting.is_none() || turn_in(tx, task).await? != Turn::Person {
+    if waiting.is_none() || turn_in(tx, run).await? != Turn::Person {
         return Ok(());
     }
-    if let Some(route) = crate::store::reply_route_in(tx, task).await? {
-        release_in(tx, &task.tag_id, &thread_audience(&route)?, now).await?;
+    if let Some(route) = crate::store::reply_route_in(tx, run).await? {
+        release_in(tx, &run.tag_id, &thread_audience(&route)?, now).await?;
     }
     Ok(())
 }
@@ -465,7 +465,7 @@ pub(crate) async fn schedule_line_in(
 ) -> Result<Option<String>> {
     let row = sqlx::query(&format!(
         "SELECT {COUNTS} FROM (SELECT q.quiet,q.read_at_ms,q.answered_at_ms FROM supertag_v2_proactive_posts q
-             JOIN supertag_v2_schedule_fires f ON f.task_id=q.task_id
+             JOIN supertag_v2_schedule_fires f ON f.run_id=q.run_id
              WHERE f.schedule_id=$1 ORDER BY q.posted_at_ms DESC LIMIT $2) p"
     ))
     .bind(schedule_id)

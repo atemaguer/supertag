@@ -11,8 +11,8 @@ use uuid::Uuid;
 const OPERATOR: &str = "operator:alice";
 const NOW: i64 = 1_893_456_000_000;
 
-fn submit(id: &str, tag: &str) -> SubmitTaskRequest {
-    SubmitTaskRequest {
+fn submit(id: &str, tag: &str) -> SubmitRunRequest {
+    SubmitRunRequest {
         operation_id: format!("submit-{id}"),
         tag_id: tag.into(),
         session_id: id.into(),
@@ -52,15 +52,15 @@ async fn set_team_halted(store: &Store, name: &str, operation: &str, halted: boo
         .unwrap()
 }
 
-/// Claims every Task the host may take now, returning their IDs.
+/// Claims every Run the host may take now, returning their IDs.
 async fn claim_all(store: &Store, host: &HostAuthority) -> Vec<String> {
     let mut claimed = vec![];
     while let Some(claim) = store
-        .claim_task(host, &Uuid::new_v4().to_string())
+        .claim_run(host, &Uuid::new_v4().to_string())
         .await
         .unwrap()
     {
-        claimed.push(claim.task.unwrap().task_id);
+        claimed.push(claim.run.unwrap().run_id);
     }
     claimed.sort();
     claimed
@@ -96,19 +96,19 @@ async fn halt_and_resume(store: &Store) {
 
     // A running Attempt of a member Tag.
     let running = store
-        .submit_task(OPERATOR, &submit("running", "lead"))
+        .submit_run(OPERATOR, &submit("running", "lead"))
         .await
         .unwrap();
     let claim = store
-        .claim_task(&host, "claim-running")
+        .claim_run(&host, "claim-running")
         .await
         .unwrap()
         .unwrap();
     store
-        .start_task(
+        .start_run(
             &host,
-            &StartTaskRequest {
-                task_id: running.task_id.clone(),
+            &StartRunRequest {
+                run_id: running.run_id.clone(),
                 attempt_id: claim.attempt_id.clone(),
                 lease_token: claim.lease_token.clone(),
             },
@@ -136,7 +136,7 @@ async fn halt_and_resume(store: &Store) {
         .await
         .unwrap();
     let queued = store
-        .submit_task(OPERATOR, &submit("queued", "reviewer"))
+        .submit_run(OPERATOR, &submit("queued", "reviewer"))
         .await
         .unwrap();
 
@@ -155,31 +155,28 @@ async fn halt_and_resume(store: &Store) {
 
     // The running Attempt is cancelled so its Worker Host stops it.
     assert_eq!(
-        store.get_task(&running.task_id).await.unwrap().state(),
-        TaskState::Cancelled
+        store.get_run(&running.run_id).await.unwrap().state(),
+        RunState::Cancelled
     );
     assert!(paused(store, &open.project_id).await);
     assert!(paused(store, &held.project_id).await);
 
     // Its Tags start nothing, and say why; a Tag outside the Team still runs.
     let outside = store
-        .submit_task(OPERATOR, &submit("outside", "outsider"))
+        .submit_run(OPERATOR, &submit("outside", "outsider"))
         .await
         .unwrap();
-    assert_eq!(claim_all(store, &host).await, [outside.task_id]);
-    let diagnosis = store
-        .diagnose_task_placement(&queued.task_id)
-        .await
-        .unwrap();
+    assert_eq!(claim_all(store, &host).await, [outside.run_id]);
+    let diagnosis = store.diagnose_run_placement(&queued.run_id).await.unwrap();
     assert_eq!(diagnosis.requirement, "team-halted");
     assert!(diagnosis.summary.contains("Team Release is halted"));
 
-    // Once the host confirms the cancelled Attempt stopped, its Task is queued, not cancelled.
+    // Once the host confirms the cancelled Attempt stopped, its Run is queued, not cancelled.
     store
-        .finish_task(
+        .finish_run(
             &host,
-            &FinishTaskRequest {
-                task_id: running.task_id.clone(),
+            &FinishRunRequest {
+                run_id: running.run_id.clone(),
                 attempt_id: claim.attempt_id.clone(),
                 lease_token: claim.lease_token.clone(),
                 succeeded: false,
@@ -189,8 +186,8 @@ async fn halt_and_resume(store: &Store) {
         )
         .await
         .unwrap();
-    let requeued = store.get_task(&running.task_id).await.unwrap();
-    assert_eq!(requeued.state(), TaskState::Queued);
+    let requeued = store.get_run(&running.run_id).await.unwrap();
+    assert_eq!(requeued.state(), RunState::Queued);
     assert_eq!(requeued.attempt_id, None);
     assert!(claim_all(store, &host).await.is_empty());
 
@@ -202,17 +199,17 @@ async fn halt_and_resume(store: &Store) {
     assert!(paused(store, &held.project_id).await);
     assert_ne!(
         store
-            .diagnose_task_placement(&queued.task_id)
+            .diagnose_run_placement(&queued.run_id)
             .await
             .unwrap()
             .requirement,
         "team-halted"
     );
-    // The requeued Task and the queued one run again.
+    // The requeued Run and the queued one run again.
     let claimed = claim_all(store, &host).await;
-    assert!(claimed.contains(&running.task_id), "{claimed:?}");
-    assert!(claimed.contains(&queued.task_id), "{claimed:?}");
-    assert!(!claimed.contains(&held.starting_task_id), "{claimed:?}");
+    assert!(claimed.contains(&running.run_id), "{claimed:?}");
+    assert!(claimed.contains(&queued.run_id), "{claimed:?}");
+    assert!(!claimed.contains(&held.starting_run_id), "{claimed:?}");
 }
 
 /// The halted Teams the operator Inbox shows, as (Team ID, halted at).
@@ -307,10 +304,10 @@ async fn set_members(store: &Store, operation: &str, team: &str, members: &[&str
     .await;
 }
 
-/// The halted Team that stops the Tag's queued Task, as placement explains it; `None` when no
+/// The halted Team that stops the Tag's queued Run, as placement explains it; `None` when no
 /// halt stops it.
-async fn stopped_by(store: &Store, task_id: &str) -> Option<String> {
-    let diagnosis = store.diagnose_task_placement(task_id).await.unwrap();
+async fn stopped_by(store: &Store, run_id: &str) -> Option<String> {
+    let diagnosis = store.diagnose_run_placement(run_id).await.unwrap();
     (diagnosis.requirement == "team-halted").then(|| {
         diagnosis
             .summary
@@ -322,11 +319,11 @@ async fn stopped_by(store: &Store, task_id: &str) -> Option<String> {
     })
 }
 
-/// Claims every Task the host may take now, returning the Tags that started work.
+/// Claims every Run the host may take now, returning the Tags that started work.
 async fn starting(store: &Store, host: &HostAuthority) -> Vec<String> {
     let mut tags = vec![];
-    for task in claim_all(store, host).await {
-        tags.push(store.get_task(&task).await.unwrap().tag_id);
+    for run in claim_all(store, host).await {
+        tags.push(store.get_run(&run).await.unwrap().tag_id);
     }
     tags.sort();
     tags.dedup();
@@ -373,32 +370,32 @@ async fn halt_reaches_the_teams_below(store: &Store) {
 
     // A running Attempt two levels under the Team that is halted.
     let running = store
-        .submit_task(OPERATOR, &submit("tree-running", "builder"))
+        .submit_run(OPERATOR, &submit("tree-running", "builder"))
         .await
         .unwrap();
     let claim = store
-        .claim_task(&host, "claim-tree-running")
+        .claim_run(&host, "claim-tree-running")
         .await
         .unwrap()
         .unwrap();
     store
-        .start_task(
+        .start_run(
             &host,
-            &StartTaskRequest {
-                task_id: running.task_id.clone(),
+            &StartRunRequest {
+                run_id: running.run_id.clone(),
                 attempt_id: claim.attempt_id.clone(),
                 lease_token: claim.lease_token.clone(),
             },
         )
         .await
         .unwrap();
-    let mut tasks = std::collections::BTreeMap::new();
+    let mut runs = std::collections::BTreeMap::new();
     for tag in ["builder", "planner", "roamer"] {
         let open = store
             .create_project(OPERATOR, &project(&format!("{tag}-open"), tag))
             .await
             .unwrap();
-        tasks.insert(tag, open.starting_task_id);
+        runs.insert(tag, open.starting_run_id);
     }
     let own = store
         .create_project(OPERATOR, &project("builder-held", "builder"))
@@ -427,19 +424,19 @@ async fn halt_reaches_the_teams_below(store: &Store) {
         );
     }
     assert_eq!(
-        store.get_task(&running.task_id).await.unwrap().state(),
-        TaskState::Cancelled
+        store.get_run(&running.run_id).await.unwrap().state(),
+        RunState::Cancelled
     );
     assert!(paused(store, "builder-open").await);
     assert!(paused(store, "planner-open").await);
     assert!(!paused(store, "roamer-open").await);
     for tag in ["builder", "planner"] {
         assert_eq!(
-            stopped_by(store, &tasks[tag]).await.as_deref(),
+            stopped_by(store, &runs[tag]).await.as_deref(),
             Some("company")
         );
     }
-    assert_eq!(stopped_by(store, &tasks["roamer"]).await, None);
+    assert_eq!(stopped_by(store, &runs["roamer"]).await, None);
     // The organization shows the halt, and which Team stops each Team under it.
     assert_eq!(shown(store, "company").await, (Some(NOW), String::new()));
     assert_eq!(shown(store, "engineering").await, (None, "company".into()));
@@ -448,10 +445,10 @@ async fn halt_reaches_the_teams_below(store: &Store) {
     // Only the Tag outside the halted tree starts work.
     assert_eq!(starting(store, &host).await, ["roamer"]);
     store
-        .finish_task(
+        .finish_run(
             &host,
-            &FinishTaskRequest {
-                task_id: running.task_id.clone(),
+            &FinishRunRequest {
+                run_id: running.run_id.clone(),
                 attempt_id: claim.attempt_id.clone(),
                 lease_token: claim.lease_token.clone(),
                 succeeded: false,
@@ -462,8 +459,8 @@ async fn halt_reaches_the_teams_below(store: &Store) {
         .await
         .unwrap();
     assert_eq!(
-        store.get_task(&running.task_id).await.unwrap().state(),
-        TaskState::Queued
+        store.get_run(&running.run_id).await.unwrap().state(),
+        RunState::Queued
     );
     assert!(claim_all(store, &host).await.is_empty());
 
@@ -476,7 +473,7 @@ async fn halt_reaches_the_teams_below(store: &Store) {
     halt(store, "resume-platform", "platform", false).await;
     assert!(paused(store, "builder-open").await);
     assert_eq!(
-        stopped_by(store, &tasks["builder"]).await.as_deref(),
+        stopped_by(store, &runs["builder"]).await.as_deref(),
         Some("company")
     );
     assert!(claim_all(store, &host).await.is_empty());
@@ -486,9 +483,9 @@ async fn halt_reaches_the_teams_below(store: &Store) {
     halt(store, "resume-company", "company", false).await;
     assert!(!paused(store, "planner-open").await);
     assert!(paused(store, "builder-open").await);
-    assert_eq!(stopped_by(store, &tasks["planner"]).await, None);
+    assert_eq!(stopped_by(store, &runs["planner"]).await, None);
     assert_eq!(
-        stopped_by(store, &tasks["builder"]).await.as_deref(),
+        stopped_by(store, &runs["builder"]).await.as_deref(),
         Some("platform")
     );
     assert_eq!(starting(store, &host).await, ["planner"]);
@@ -497,17 +494,17 @@ async fn halt_reaches_the_teams_below(store: &Store) {
     // The Project the operator paused separately stays paused through every resume.
     assert!(paused(store, "builder-held").await);
     let claimed = claim_all(store, &host).await;
-    assert!(claimed.contains(&running.task_id), "{claimed:?}");
-    assert!(claimed.contains(&tasks["builder"]), "{claimed:?}");
+    assert!(claimed.contains(&running.run_id), "{claimed:?}");
+    assert!(claimed.contains(&runs["builder"]), "{claimed:?}");
 
     // Moving a Team under a halted Team stops its Tags at once; moving it out frees them.
     let mut queued = std::collections::BTreeMap::new();
     for tag in ["builder", "planner", "roamer", "free"] {
-        let task = store
-            .submit_task(OPERATOR, &submit(&format!("later-{tag}"), tag))
+        let run = store
+            .submit_run(OPERATOR, &submit(&format!("later-{tag}"), tag))
             .await
             .unwrap();
-        queued.insert(tag, task.task_id);
+        queued.insert(tag, run.run_id);
     }
     halt(store, "halt-company-2", "company", true).await;
     assert_eq!(stopped_by(store, &queued["roamer"]).await, None);
@@ -517,7 +514,7 @@ async fn halt_reaches_the_teams_below(store: &Store) {
         Some("company")
     );
     // The halt paused the Projects of the Tags under it then; a Tag that arrives later keeps
-    // its Projects open and starts no Task Attempt.
+    // its Projects open and starts no Attempt.
     assert!(!paused(store, "roamer-open").await);
     assert!(paused(store, "planner-open").await);
     reparent(store, "sales-out", "sales", "").await;
@@ -573,7 +570,7 @@ async fn halt_items(store: &Store, principal: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-/// A Tag in two Teams starts no Task Attempt while either is halted, and runs again only once
+/// A Tag in two Teams starts no Attempt while either is halted, and runs again only once
 /// neither is. The Inbox lists each halted Team, not the Teams under it, until it is resumed.
 async fn a_tag_in_two_teams_waits_for_both(store: &Store) {
     store
@@ -584,11 +581,11 @@ async fn a_tag_in_two_teams_waits_for_both(store: &Store) {
     team(store, "support", "", &["shared"]).await;
     team(store, "support-tier", "support", &[]).await;
     let host = support::register_host(store, "shared-worker").await;
-    let task = store
-        .submit_task(OPERATOR, &submit("shared-task", "shared"))
+    let run = store
+        .submit_run(OPERATOR, &submit("shared-run", "shared"))
         .await
         .unwrap()
-        .task_id;
+        .run_id;
     assert!(halt_items(store, OPERATOR).await.is_empty());
 
     halt(store, "halt-docs", "docs", true).await;
@@ -598,7 +595,7 @@ async fn a_tag_in_two_teams_waits_for_both(store: &Store) {
         (
             format!("team_halt:{name}"),
             format!(
-                "Team {name} is halted: its Tags and the Tags of every Team under it start no Task Attempt. Resume it with `supertag team resume {name}`."
+                "Team {name} is halted: its Tags and the Tags of every Team under it start no Attempt. Resume it with `supertag team resume {name}`."
             ),
         )
     };
@@ -625,19 +622,19 @@ async fn a_tag_in_two_teams_waits_for_both(store: &Store) {
     // Either halt alone keeps the Tag from starting work.
     halt(store, "resume-docs", "docs", false).await;
     assert_eq!(halt_items(store, OPERATOR).await, [resume("support")]);
-    assert_eq!(stopped_by(store, &task).await.as_deref(), Some("support"));
+    assert_eq!(stopped_by(store, &run).await.as_deref(), Some("support"));
     assert!(claim_all(store, &host).await.is_empty());
     halt(store, "halt-docs-2", "docs", true).await;
     halt(store, "resume-support", "support", false).await;
     assert_eq!(halt_items(store, OPERATOR).await, [resume("docs")]);
-    assert_eq!(stopped_by(store, &task).await.as_deref(), Some("docs"));
+    assert_eq!(stopped_by(store, &run).await.as_deref(), Some("docs"));
     assert!(claim_all(store, &host).await.is_empty());
 
     // With neither halted, it runs, and the Inbox lists no halt.
     halt(store, "resume-docs-2", "docs", false).await;
     assert!(halt_items(store, OPERATOR).await.is_empty());
-    assert_eq!(stopped_by(store, &task).await, None);
-    assert_eq!(claim_all(store, &host).await, [task]);
+    assert_eq!(stopped_by(store, &run).await, None);
+    assert_eq!(claim_all(store, &host).await, [run]);
 }
 
 /// A Team that does not exist is named in the answer, wherever a caller names one.
@@ -712,7 +709,7 @@ async fn two_teams(store: &Store) {
     assert!(claim_all(store, &host).await.is_empty());
     assert_eq!(
         store
-            .diagnose_task_placement(&late.starting_task_id)
+            .diagnose_run_placement(&late.starting_run_id)
             .await
             .unwrap()
             .requirement,
@@ -723,8 +720,8 @@ async fn two_teams(store: &Store) {
     assert!(inbox_halts(store, OPERATOR).await.is_empty());
     assert!(!paused(store, &early.project_id).await);
     let claimed = claim_all(store, &host).await;
-    assert!(claimed.contains(&late.starting_task_id), "{claimed:?}");
-    assert!(claimed.contains(&early.starting_task_id), "{claimed:?}");
+    assert!(claimed.contains(&late.starting_run_id), "{claimed:?}");
+    assert!(claimed.contains(&early.starting_run_id), "{claimed:?}");
 }
 
 async fn contract(url: String) {

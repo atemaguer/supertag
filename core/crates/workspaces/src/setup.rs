@@ -1,10 +1,10 @@
 //! A Workspace's `setup` command: one operator-chosen shell command, such as `npm ci`, that
-//! prepares each Task checkout. As in TypeScript, it runs on the Worker Host outside any harness
-//! sandbox, in the Task checkout itself at the Workspace's base commit, with its own temporary
+//! prepares each Run checkout. As in TypeScript, it runs on the Worker Host outside any harness
+//! sandbox, in the Run checkout itself at the Workspace's base commit, with its own temporary
 //! directory and a 10-minute limit. Its untracked outputs, such as `node_modules/`, then stay at
-//! the same absolute paths while the checkout moves to the Task's start commit, so outputs that
+//! the same absolute paths while the checkout moves to the Run's start commit, so outputs that
 //! embed their own path, such as a virtualenv, keep working. Any output file with another hard
-//! link, such as one into a package store, first gets a private copy, so a Task never changes
+//! link, such as one into a package store, first gets a private copy, so a Run never changes
 //! the store. Symlinks are kept as setup made them and are never followed.
 use std::{
     collections::BTreeSet,
@@ -37,7 +37,7 @@ impl std::error::Error for SetupFailed {}
 pub const MAX_SETUP_COMMAND_BYTES: usize = 4096;
 /// TypeScript's default `setupTimeoutMs`.
 pub const SETUP_TIMEOUT: Duration = Duration::from_secs(600);
-/// Setup output kept in a failed Task's result.
+/// Setup output kept in a failed Run's result.
 const OUTPUT_TAIL_BYTES: usize = 4096;
 /// Top-level setup outputs.
 const MAX_OUTPUTS: usize = 10_000;
@@ -57,14 +57,14 @@ pub fn validate_command(command: &str) -> Result<()> {
     Ok(())
 }
 
-/// Setup outputs moved aside while the checkout moves to the Task's start commit.
+/// Setup outputs moved aside while the checkout moves to the Run's start commit.
 pub(crate) struct Held {
     directory: PathBuf,
     outputs: Vec<String>,
 }
 
 /// Checks out `base_commit` at `checkout`, runs `command` there, and moves its untracked outputs
-/// into `scratch/held`. The checkout directory is removed; the caller checks out the Task's start
+/// into `scratch/held`. The checkout directory is removed; the caller checks out the Run's start
 /// commit at the same path and calls [`Held::restore`].
 pub(crate) async fn run(
     repository: &git::Repository,
@@ -107,7 +107,7 @@ pub(crate) async fn run(
 }
 
 impl Held {
-    /// Moves outputs back to their paths in the Task checkout where the parent directory exists
+    /// Moves outputs back to their paths in the Run checkout where the parent directory exists
     /// and nothing occupies the path. Returns the outputs restored; the rest are discarded.
     pub(crate) fn restore(
         self,
@@ -295,7 +295,7 @@ async fn tail(reader: &mut (impl tokio::io::AsyncRead + Unpin), limit: usize) ->
 /// tracked file.
 fn untracked(tree: &Path, entries: &git::Tree, cancel: &CancellationToken) -> Result<Vec<String>> {
     // A submodule's directory is the repository's, like a tracked file: what setup puts in it
-    // is not an output, and the Task's checkout starts with it empty.
+    // is not an output, and the Run's checkout starts with it empty.
     let mut tracked_directories = BTreeSet::new();
     for path in entries.files.keys().chain(entries.submodules.keys()) {
         let mut parent = Path::new(path).parent();

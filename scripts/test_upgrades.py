@@ -3,8 +3,8 @@
 
 For each published release from SUPPORTED_FROM on, older than this build, the script downloads
 that release's archive for this platform, starts its local services in a throwaway state
-directory, records a Tag and a Task, and stops them. Then this build's `supertag up` starts on
-the same state directory, migrates its database, and must still list that Tag and Task.
+directory, records a Tag and a Run, and stops them. Then this build's `supertag up` starts on
+the same state directory, migrates its database, and must still list that Tag and Run.
 
     cargo build -p supertag-cli --bin supertag
     SUPERTAG_UPGRADE_BINARY=core/target/debug/supertag python3 scripts/test_upgrades.py
@@ -138,11 +138,11 @@ class Upgrades(unittest.TestCase):
                 machine.run(old, "up")
                 try:
                     machine.run(old, "tag", "put", "lead", "--instructions", "Lead the work.")
-                    task = json.loads(
+                    run = json.loads(
                         machine.run(
-                            old, "task", "submit", "--tag", "lead", "--session", "upgrade", "Hello."
+                            old, "run", "submit", "--tag", "lead", "--session", "upgrade", "Hello."
                         )
-                    )["task_id"]
+                    )["run_id"]
                 finally:
                     machine.run(old, "down", "--force")
                 # This build starts on the older release's state and migrates it.
@@ -150,8 +150,8 @@ class Upgrades(unittest.TestCase):
                 try:
                     tags = json.loads(machine.run(BINARY, "get", "tags"))
                     self.assertIn("lead", [tag["tag_id"] for tag in tags["tags"]], tags)
-                    found = json.loads(machine.run(BINARY, "get", "task", task))
-                    self.assertEqual(found["task_id"], task)
+                    found = json.loads(machine.run(BINARY, "get", "run", run))
+                    self.assertEqual(found["run_id"], run)
                     self.assertEqual(found["tag_id"], "lead")
                 finally:
                     machine.run(BINARY, "down", "--force")

@@ -208,7 +208,7 @@ async fn contract(url: &str) {
         .accept_slack_event("connector:editing", &first)
         .await
         .unwrap()
-        .task
+        .run
         .unwrap();
     assert_eq!(admitted.allowed_actions, ["files:read", "files:write"]);
     // A chat message is a person's message in its thread's Session, acting for the account.
@@ -234,7 +234,7 @@ async fn contract(url: &str) {
         .accept_slack_event("connector:plain", &event("plain", "T999", "C123", 1))
         .await
         .unwrap()
-        .task
+        .run
         .unwrap();
     assert_eq!(other.allowed_actions, ["files:read"]);
     assert!(other.policy_snapshot.unwrap().context_sets.is_empty());
@@ -247,7 +247,7 @@ async fn contract(url: &str) {
             .accept_slack_event("connector:editing", &wrong_tag)
             .await
             .unwrap()
-            .task
+            .run
             .is_none()
     );
     for mismatched in [
@@ -263,9 +263,9 @@ async fn contract(url: &str) {
     }
 
     let internal = store
-        .submit_task(
+        .submit_run(
             OPERATOR,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 output_policy: None,
                 execution_limits: None,
                 tag_id: "engineer".into(),
@@ -298,7 +298,7 @@ async fn contract(url: &str) {
             .accept_slack_event("connector:editing", &first)
             .await
             .unwrap()
-            .task
+            .run
             .unwrap(),
         admitted
     );
@@ -307,7 +307,7 @@ async fn contract(url: &str) {
             .accept_slack_event("connector:editing", &event("editing", "T123", "C123", 2))
             .await
             .unwrap()
-            .task
+            .run
             .is_none()
     );
     let mut logical_replay = first.clone();
@@ -317,7 +317,7 @@ async fn contract(url: &str) {
             .accept_slack_event("connector:editing", &logical_replay)
             .await
             .unwrap()
-            .task,
+            .run,
         Some(admitted.clone())
     );
     let mut generic = AcceptEventRequest {
@@ -365,7 +365,7 @@ async fn contract(url: &str) {
             .accept_slack_event("connector:editing", &event("editing", "T123", "C123", 2))
             .await
             .unwrap()
-            .task
+            .run
             .is_none()
     );
     store
@@ -383,24 +383,21 @@ async fn contract(url: &str) {
     store.close().await;
 
     let reopened = Store::open(url).await.unwrap();
-    assert_eq!(
-        reopened.get_task(&admitted.task_id).await.unwrap(),
-        admitted
-    );
+    assert_eq!(reopened.get_run(&admitted.run_id).await.unwrap(), admitted);
     let host = support::register_host(&reopened, "surface-policy-worker").await;
     let assignment = reopened
-        .claim_task(&host, "claim-surface-task")
+        .claim_run(&host, "claim-surface-run")
         .await
         .unwrap()
         .unwrap();
-    let claimed = assignment.task.unwrap();
-    assert_eq!(claimed.task_id, admitted.task_id);
+    let claimed = assignment.run.unwrap();
+    assert_eq!(claimed.run_id, admitted.run_id);
     assert_eq!(claimed.policy_snapshot, admitted.policy_snapshot);
     reopened
-        .start_task(
+        .start_run(
             &host,
-            &StartTaskRequest {
-                task_id: admitted.task_id.clone(),
+            &StartRunRequest {
+                run_id: admitted.run_id.clone(),
                 attempt_id: assignment.attempt_id.clone(),
                 lease_token: assignment.lease_token.clone(),
             },
@@ -408,10 +405,10 @@ async fn contract(url: &str) {
         .await
         .unwrap();
     reopened
-        .finish_task(
+        .finish_run(
             &host,
-            &FinishTaskRequest {
-                task_id: admitted.task_id.clone(),
+            &FinishRunRequest {
+                run_id: admitted.run_id.clone(),
                 attempt_id: assignment.attempt_id,
                 lease_token: assignment.lease_token,
                 result: "Reviewed.".into(),
@@ -436,7 +433,7 @@ async fn contract(url: &str) {
         .unwrap()
         .reply
         .unwrap();
-    assert!(notice.task_id.is_empty());
+    assert!(notice.run_id.is_empty());
     assert!(notice.text.starts_with("This thread belongs to engineer."));
     let reply = reopened
         .claim_reply("connector:editing", "original-reply-claim")
@@ -444,21 +441,21 @@ async fn contract(url: &str) {
         .unwrap()
         .reply
         .unwrap();
-    assert_eq!(reply.task_id, admitted.task_id);
+    assert_eq!(reply.run_id, admitted.run_id);
     assert_eq!(reply.destination, generic.destination);
 
     let mut sessions = Vec::new();
     for alias in ["unmanaged-one", "unmanaged-two"] {
-        let task = reopened
+        let run = reopened
             .accept_slack_event(
                 &format!("connector:{alias}"),
                 &event(alias, "T321", "C321", 1),
             )
             .await
             .unwrap()
-            .task
+            .run
             .unwrap();
-        sessions.push(task.session_id);
+        sessions.push(run.session_id);
     }
     assert_ne!(sessions[0], sessions[1]);
     verify_other_providers(&reopened, &pool).await;
@@ -510,14 +507,14 @@ async fn bind_provider(store: &Store, alias: &str, identity: Identity, scope: Sc
         .unwrap();
 }
 
-/// The admitted Task's own Session input: its kind (2 a person's message, 3 a surface event), its
+/// The admitted Run's own Session input: its kind (2 a person's message, 3 a surface event), its
 /// source key (or its start), and who it acts for. A thread's reply goes to no audience.
-async fn assert_input(pool: &AnyPool, task: &Task, kind: i64, key: &str, requester: &str) {
+async fn assert_input(pool: &AnyPool, run: &Run, kind: i64, key: &str, requester: &str) {
     let row = sqlx::query(
-        "SELECT kind,source_key,requester,audience,task_id FROM supertag_v2_session_inputs
-         WHERE admitted_task_id=$1",
+        "SELECT kind,source_key,requester,audience,run_id FROM supertag_v2_session_inputs
+         WHERE admitted_run_id=$1",
     )
-    .bind(&task.task_id)
+    .bind(&run.run_id)
     .fetch_one(pool)
     .await
     .unwrap();
@@ -526,21 +523,21 @@ async fn assert_input(pool: &AnyPool, task: &Task, kind: i64, key: &str, request
     assert!(source_key.starts_with(key), "{source_key:?}");
     assert_eq!(row.get::<String, _>("requester"), requester);
     assert_eq!(row.get::<String, _>("audience"), "");
-    assert_eq!(row.get::<Option<String>, _>("task_id"), None, "pending");
+    assert_eq!(row.get::<Option<String>, _>("run_id"), None, "pending");
 }
 
 /// `event` is the provider event's ID; a Teams activity is keyed by a digest of its IDs.
-async fn assert_origin(pool: &AnyPool, task: Option<Task>, alias: &str, kind: i64, event: &str) {
-    let task = task.unwrap();
+async fn assert_origin(pool: &AnyPool, run: Option<Run>, alias: &str, kind: i64, event: &str) {
+    let run = run.unwrap();
     assert_input(
         pool,
-        &task,
+        &run,
         kind,
         &format!("surface\n{alias}\n{event}"),
         &format!("connector:{alias}"),
     )
     .await;
-    let policy = task.policy_snapshot.unwrap();
+    let policy = run.policy_snapshot.unwrap();
     assert_eq!(policy.origin.unwrap().connector_account_id, alias);
     assert_eq!(policy.context_sets[0].set_id, "runbook");
 }
@@ -582,7 +579,7 @@ async fn verify_other_providers(store: &Store, pool: &AnyPool) {
             .accept_github_event("connector:github/surface", &issue)
             .await
             .unwrap()
-            .task,
+            .run,
         github,
         3,
         "delivery",
@@ -630,7 +627,7 @@ async fn verify_other_providers(store: &Store, pool: &AnyPool) {
             .accept_linear_event("connector:linear/surface", &issue)
             .await
             .unwrap()
-            .task,
+            .run,
         linear,
         3,
         "delivery",
@@ -678,7 +675,7 @@ async fn verify_other_providers(store: &Store, pool: &AnyPool) {
             .accept_lark_event("connector:lark/surface", &message)
             .await
             .unwrap()
-            .task,
+            .run,
         lark,
         2,
         "delivery",
@@ -726,7 +723,7 @@ async fn verify_other_providers(store: &Store, pool: &AnyPool) {
             .accept_microsoft_teams_activity("connector:teams/surface", &activity)
             .await
             .unwrap()
-            .task,
+            .run,
         teams,
         2,
         "",

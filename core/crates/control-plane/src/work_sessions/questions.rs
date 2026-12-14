@@ -2,7 +2,7 @@
 use crate::AttemptAccess;
 use sqlx::{Any, Row, Transaction, any::AnyRow};
 use supertag_protocol::v2::{
-    AskWorkSessionQuestionRequest, FinishTaskRequest, ProjectSignal, Task, TaskState,
+    AskWorkSessionQuestionRequest, FinishRunRequest, ProjectSignal, Run, RunState,
     WorkSessionQuestion,
 };
 
@@ -17,12 +17,12 @@ const QUESTION_MAX: usize = 2_000;
 fn question_row(row: &AnyRow) -> Result<WorkSessionQuestion> {
     Ok(WorkSessionQuestion {
         work_session_id: row.try_get("work_session_id")?,
-        task_id: row.try_get("task_id")?,
+        run_id: row.try_get("run_id")?,
         attempt_id: row.try_get("attempt_id")?,
         text: row.try_get("text")?,
         asked_at_ms: row.try_get("asked_at_ms")?,
         published_at_ms: row.try_get("published_at_ms")?,
-        answer_task_id: row.try_get("answer_task_id")?,
+        answer_run_id: row.try_get("answer_run_id")?,
     })
 }
 
@@ -42,27 +42,27 @@ impl Store {
             ));
         }
         let (mut tx, _) = self.write().await?;
-        let task = owned(
+        let run = owned(
             &mut tx,
             host,
-            &attempt.task_id,
+            &attempt.run_id,
             &attempt.attempt_id,
             &attempt.lease_token,
         )
         .await?;
         let session: String = sqlx::query_scalar(
-            "SELECT work_session_id FROM supertag_v2_work_session_tasks WHERE task_id=$1 AND kind=$2",
+            "SELECT work_session_id FROM supertag_v2_work_session_runs WHERE run_id=$1 AND kind=$2",
         )
-        .bind(&attempt.task_id)
+        .bind(&attempt.run_id)
         .bind(CHILD)
         .fetch_optional(&mut *tx)
         .await?
         .ok_or(StoreError::PermissionDenied)?;
         if let Some(row) = sqlx::query(
-            "SELECT * FROM supertag_v2_work_session_questions WHERE attempt_id=$1 AND task_id=$2",
+            "SELECT * FROM supertag_v2_work_session_questions WHERE attempt_id=$1 AND run_id=$2",
         )
         .bind(&attempt.attempt_id)
-        .bind(&attempt.task_id)
+        .bind(&attempt.run_id)
         .fetch_optional(&mut *tx)
         .await?
         {
@@ -78,8 +78,7 @@ impl Store {
             return Ok(result);
         }
         let now = self.execution_now_ms();
-        if task.try_get::<i64, _>("state")? != TaskState::Running as i64
-            || !lease_is_live(&task, now)?
+        if run.try_get::<i64, _>("state")? != RunState::Running as i64 || !lease_is_live(&run, now)?
         {
             return Err(StoreError::FailedPrecondition(
                 "a Work Session question requires a live running Attempt".into(),
@@ -88,11 +87,11 @@ impl Store {
         crate::mcp_effects::require_no_pending_approval_in(&mut tx, &attempt.attempt_id).await?;
         let row = sqlx::query(
             "INSERT INTO supertag_v2_work_session_questions
-             (attempt_id,task_id,work_session_id,operation_id,text,asked_at_ms)
+             (attempt_id,run_id,work_session_id,operation_id,text,asked_at_ms)
              VALUES ($1,$2,$3,$4,$5,$6) RETURNING *",
         )
         .bind(&attempt.attempt_id)
-        .bind(&attempt.task_id)
+        .bind(&attempt.run_id)
         .bind(&session)
         .bind(&input.operation_id)
         .bind(text)
@@ -107,18 +106,18 @@ impl Store {
 
 pub(crate) async fn finish_in(
     tx: &mut Transaction<'_, Any>,
-    task: &Task,
-    input: &FinishTaskRequest,
+    run: &Run,
+    input: &FinishRunRequest,
     now: i64,
 ) -> Result<()> {
-    if task.state() != TaskState::Succeeded {
+    if run.state() != RunState::Succeeded {
         return Ok(());
     }
     let question: Option<String> = sqlx::query_scalar(
         "SELECT attempt_id FROM supertag_v2_work_session_questions
-         WHERE task_id=$1 AND attempt_id=$2",
+         WHERE run_id=$1 AND attempt_id=$2",
     )
-    .bind(&task.task_id)
+    .bind(&run.run_id)
     .bind(&input.attempt_id)
     .fetch_optional(&mut **tx)
     .await?;
@@ -134,10 +133,10 @@ pub(crate) async fn finish_in(
     }
     sqlx::query(
         "UPDATE supertag_v2_work_session_questions SET published_at_ms=$1
-         WHERE task_id=$2 AND attempt_id=$3 AND published_at_ms IS NULL",
+         WHERE run_id=$2 AND attempt_id=$3 AND published_at_ms IS NULL",
     )
     .bind(now)
-    .bind(&task.task_id)
+    .bind(&run.run_id)
     .bind(&input.attempt_id)
     .execute(&mut **tx)
     .await?;
@@ -146,16 +145,16 @@ pub(crate) async fn finish_in(
 
 pub(crate) async fn continued_in(
     tx: &mut Transaction<'_, Any>,
-    previous_child_task_id: &str,
-    new_child_task_id: &str,
+    previous_child_run_id: &str,
+    new_child_run_id: &str,
 ) -> Result<()> {
     sqlx::query(
-        "UPDATE supertag_v2_work_session_questions SET answer_task_id=$2
-         WHERE task_id=$1 AND published_at_ms IS NOT NULL AND answer_task_id IS NULL
-         AND attempt_id=(SELECT attempt_id FROM supertag_v2_tasks WHERE task_id=$1)",
+        "UPDATE supertag_v2_work_session_questions SET answer_run_id=$2
+         WHERE run_id=$1 AND published_at_ms IS NOT NULL AND answer_run_id IS NULL
+         AND attempt_id=(SELECT attempt_id FROM supertag_v2_runs WHERE run_id=$1)",
     )
-    .bind(previous_child_task_id)
-    .bind(new_child_task_id)
+    .bind(previous_child_run_id)
+    .bind(new_child_run_id)
     .execute(&mut **tx)
     .await?;
     Ok(())

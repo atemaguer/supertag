@@ -6,9 +6,9 @@ import type {
   GatewayRelease,
   HarnessMemory,
   Message,
+  RunEvent,
   Tag,
   TagAdmin,
-  TaskEvent,
 } from "@supertag/client/model";
 import type { UpdateStatus } from "../electron/update-state";
 import type { UpdateSource } from "./components/update";
@@ -51,7 +51,7 @@ const tags: Tag[] = [
 let order = 0;
 
 function sample(
-  taskId: string,
+  runId: string,
   prompt: string,
   result?: string,
   minutesAgo?: number,
@@ -64,7 +64,7 @@ function sample(
   order += 1;
   return {
     order,
-    task: { taskId, tagId, sessionId: `preview/${tagId}`, prompt, state, result, createdAtMs },
+    run: { runId, tagId, sessionId: `preview/${tagId}`, prompt, state, result, createdAtMs },
     ...(result !== undefined && createdAtMs !== undefined
       ? { completedAtMs: createdAtMs + tookSeconds * 1000 }
       : {}),
@@ -160,7 +160,7 @@ let harnessMemories: HarnessMemory[] = [
   },
 ];
 
-const previewFiles: Record<string, import("@supertag/client/model").TaskFileEntry[]> = {
+const previewFiles: Record<string, import("@supertag/client/model").RunFileEntry[]> = {
   "": [
     { name: "src", path: "src", kind: "directory", size: 96, modifiedMs: Date.now(), text: false },
     {
@@ -217,7 +217,7 @@ export const previewGateway: Gateway = {
         key: approval.approvalId,
         kind: "approval" as const,
         projectId: "",
-        taskId: "moss-1",
+        runId: "moss-1",
         reason: "",
         actionableSinceMs: Date.now() - 60_000,
         approval: {
@@ -241,8 +241,8 @@ export const previewGateway: Gateway = {
     );
     return decided;
   },
-  async locateTaskFiles(taskId) {
-    return taskId.startsWith("moss")
+  async locateRunFiles(runId) {
+    return runId.startsWith("moss")
       ? {
           local: false,
           live: true,
@@ -251,17 +251,17 @@ export const previewGateway: Gateway = {
         }
       : { local: true, live: true, hostId: "laptop" };
   },
-  async listTaskFiles(_taskId, path) {
+  async listRunFiles(_runId, path) {
     return previewFiles[path] ?? [];
   },
-  async readTaskFile(_taskId, path) {
+  async readRunFile(_runId, path) {
     const text =
       path === "README.md"
         ? "# Deadline fix\nCovers SQLite and PostgreSQL.\n"
         : "export const grace = 5_000;\n";
     return { path, text, size: text.length };
   },
-  async revealTaskFile() {},
+  async revealRunFile() {},
   async tagActivity(tagId) {
     return tagId === "finch"
       ? {
@@ -297,18 +297,18 @@ export const previewGateway: Gateway = {
     return [...messages].flatMap(([tagId, entries]): Conversation[] => {
       const latest = entries.at(-1);
       if (!latest) return [];
-      const reply = latest.task.result;
+      const reply = latest.run.result;
       return [
         {
           tagId,
           conversationId: `preview/${tagId}`,
-          preview: reply ?? latest.task.prompt ?? "",
+          preview: reply ?? latest.run.prompt ?? "",
           previewFromTag: reply !== undefined,
-          lastActivityAtMs: latest.task.createdAtMs ?? 0,
+          lastActivityAtMs: latest.run.createdAtMs ?? 0,
           latestOrder: latest.order,
           readOrder: asking.has(tagId) || unread.has(tagId) ? latest.order - 1 : latest.order,
           unreadCount: asking.has(tagId) || unread.has(tagId) ? 1 : 0,
-          working: latest.task.state === "running",
+          working: latest.run.state === "running",
           ...(asking.has(tagId) ? { asking: true } : {}),
         },
       ];
@@ -319,25 +319,25 @@ export const previewGateway: Gateway = {
       conversationId: `preview/${tagId}`,
       messages: [...conversationFor(tagId)].reverse().map((message) => {
         // As the Gateway does: each message the Tag wrote, and its latest activity.
-        const events = previewEvents(message.task.taskId);
+        const events = previewEvents(message.run.runId);
         return { ...message, events: [events[0], events.at(-1)].filter((e) => e !== undefined) };
       }),
     };
   },
   async send(tagId, text, operationId) {
     const entries = conversationFor(tagId);
-    const prior = entries.find(({ task }) => task.taskId === operationId);
+    const prior = entries.find(({ run }) => run.runId === operationId);
     if (prior) return prior;
     order += 1;
     const message: Message = {
       order,
-      task: {
-        taskId: operationId,
+      run: {
+        runId: operationId,
         tagId,
         sessionId: `preview/${tagId}`,
         prompt: text,
         state: "succeeded",
-        result: "This is a local preview. Connect a Gateway to run Tasks with your Tags.",
+        result: "This is a local preview. Connect a Gateway to run Runs with your Tags.",
         createdAtMs: Date.now(),
       },
     };
@@ -351,8 +351,8 @@ export const previewGateway: Gateway = {
     if (!conversation) throw new Error("No conversation with that Tag yet.");
     return conversation;
   },
-  async events(taskId, afterSequence) {
-    return previewEvents(taskId).filter(({ sequence }) => sequence > afterSequence);
+  async events(runId, afterSequence) {
+    return previewEvents(runId).filter(({ sequence }) => sequence > afterSequence);
   },
   scope: "preview",
   async readCache() {
@@ -361,14 +361,14 @@ export const previewGateway: Gateway = {
   async writeCache() {},
 };
 
-function previewEvents(taskId: string): TaskEvent[] {
+function previewEvents(runId: string): RunEvent[] {
   // Moss has not written anything yet, so it shows as typing; wren only asked its question.
-  if (taskId.startsWith("moss") || taskId.startsWith("wren")) return [];
+  if (runId.startsWith("moss") || runId.startsWith("wren")) return [];
   return [
     {
       sequence: 1,
       kind: "message",
-      text: taskId.startsWith("ci-health")
+      text: runId.startsWith("ci-health")
         ? "I'll look at the deadline and cancellation paths first."
         : "I'll prepare the preview result.",
     },
@@ -376,7 +376,7 @@ function previewEvents(taskId: string): TaskEvent[] {
     {
       sequence: 3,
       kind: "activity",
-      text: taskId.startsWith("ci-health")
+      text: runId.startsWith("ci-health")
         ? "Running pnpm test -- deadline"
         : "Writing the preview result",
     },

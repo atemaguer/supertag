@@ -1,4 +1,4 @@
-# An outcome, not a task list: what must be true, how it will be checked, what must not change,
+# An outcome, not a run list: what must be true, how it will be checked, what must not change,
 # and the limits. The lead plans the work and delivers it with its Team. Applying this file starts
 # the lead. Apply organization.yaml first.
 apiVersion: supertag/v1

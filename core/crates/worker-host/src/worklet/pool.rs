@@ -92,7 +92,7 @@ pub(crate) struct WorkerProcess {
     reader: Option<OwnedReadHalf>,
     writer: Arc<Mutex<OwnedWriteHalf>>,
     group: i32,
-    /// Whether the Worker was waited for. One dropped before, as when its slot's task is
+    /// Whether the Worker was waited for. One dropped before, as when its slot's run is
     /// aborted, has its whole process group killed.
     reaped: bool,
 }
@@ -335,7 +335,7 @@ pub(crate) async fn serve(
         let status = process.wait().await;
         return WorkerEnd { outcome, status };
     }
-    // A frame is read whole in its own task: a read cut short by another event would lose the
+    // A frame is read whole in its own run: a read cut short by another event would lose the
     // bytes it consumed and put the stream out of step.
     let (frames, mut incoming) = tokio::sync::mpsc::channel(1);
     let mut reader = process
@@ -518,7 +518,7 @@ mod tests {
         crate::worklet::journal::Attempt {
             trace_store: None,
             trace_search_index: false,
-            task_id: "task".into(),
+            run_id: "run".into(),
             attempt_id: "attempt".into(),
             lease_token: "lease".into(),
             attempt_credential: "stat_worker".into(),
@@ -536,7 +536,7 @@ mod tests {
             slot: "0".into(),
             state_directory: "/nonexistent".into(),
             attempt: attempt(),
-            task: Proto(Default::default()),
+            run: Proto(Default::default()),
             workspace: None,
             checkpoint: None,
             valid_for_ms: 1_000,
@@ -575,7 +575,7 @@ mod tests {
         FromWorker::Request {
             id: 1,
             call: HostCall::Renew(Proto(InspectAttemptRequest {
-                task_id: "task".into(),
+                run_id: "run".into(),
                 attempt_id: attempt_id.into(),
                 lease_token: "lease".into(),
             })),
@@ -756,7 +756,7 @@ mod tests {
             slot: "0".into(),
             state_directory: "/state/slots/0".into(),
             attempt: attempt(),
-            task: Proto(Default::default()),
+            run: Proto(Default::default()),
             workspace: None,
             checkpoint: None,
             valid_for_ms: 1_000,
@@ -828,12 +828,12 @@ mod tests {
     #[test]
     fn a_workers_deadlines_follow_its_attempt() {
         let hour = Duration::from_secs(3600);
-        // A local Worker of an hour-long Task Attempt: thirty minutes to capture, five to clean up.
+        // A local Worker of an hour-long Attempt: thirty minutes to capture, five to clean up.
         let local = Limits::derived(hour, Duration::ZERO);
         assert_eq!(local.executing, hour + CAPTURE_CEILING);
         assert_eq!(local.cleanup, CLEANUP_FLOOR);
         assert_eq!(local.stop, STOP_GRACE);
-        // A short Task Attempt captures for its own time limit, but never less than the floor.
+        // A short Attempt captures for its own time limit, but never less than the floor.
         let minutes = Duration::from_secs(600);
         assert_eq!(
             Limits::derived(minutes, Duration::ZERO).executing,

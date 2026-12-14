@@ -1,7 +1,7 @@
 //! A minimal S3 client for Workspace Volume copies. The Worker Host owner
 //! maps a Volume's credential name to an endpoint, a region and the names of
 //! the environment variables that hold its keys. Keys never leave this
-//! process: Tasks see only the staged copy.
+//! process: Runs see only the staged copy.
 use anyhow::{Context, Result, bail, ensure};
 use aws_credential_types::Credentials;
 use aws_sigv4::{

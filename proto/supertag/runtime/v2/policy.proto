@@ -1,7 +1,7 @@
 syntax = "proto3";
 package supertag.runtime.v2;
 
-// Operator-managed reusable policy. Admission freezes resolved copies on each Task.
+// Operator-managed reusable policy. Admission freezes resolved copies on each Run.
 service PolicyCatalog {
   rpc PutPermissionSet(PutPermissionSetRequest) returns (PermissionSet);
   rpc GetPermissionSet(GetPolicyResourceRequest) returns (PermissionSet);
@@ -173,7 +173,7 @@ message PolicyPermission {
   // files:write, readable on files:read.
   repeated string additional_directories = 11;
   // Network scopes, on runtime web:fetch only. `https://NAME[:PORT]` or `https://*.NAME[:PORT]`
-  // origins the Task may reach; empty means any origin. On web:fetch, `paths` above are URL path
+  // origins the Run may reach; empty means any origin. On web:fetch, `paths` above are URL path
   // prefixes on these origins.
   repeated string hosts = 12;
   // HTTP methods allowed on `hosts`, uppercase; empty means any method.
@@ -260,7 +260,7 @@ message ResourceEntry {
   uint64 revision = 2;
   ResourceLimit rule = 3;
   string tag_id = 4;
-  string task_id = 5;
+  string run_id = 5;
   // Empty for a wait, which granted no attempt.
   string attempt_id = 6;
   int64 recorded_at_ms = 7;
@@ -272,7 +272,7 @@ message ResourceEntry {
   bool estimated = 11;
   // The claim still has execution authority or awaits resolution or cleanup.
   bool active = 12;
-  // The balance that first blocked this Task on this rule revision. Waits charge nothing.
+  // The balance that first blocked this Run on this rule revision. Waits charge nothing.
   ResourceBalance blocked_by = 13;
 }
 message PolicyExecutionSettings {
@@ -331,14 +331,14 @@ message PolicyRoleSnapshot {
   RoleAssignment assignment = 1;
   Role role = 2;
 }
-message TaskPolicySnapshot {
+message RunPolicySnapshot {
   uint32 version = 1;
   repeated PolicyRoleSnapshot roles = 2;
   repeated PermissionSet permission_sets = 3;
   repeated ContextSet context_sets = 4;
   PolicyExecutionSettings execution = 5;
   SurfacePolicyOrigin origin = 6;
-  TaskRuntimeAuthority runtime_authority = 7;
+  RunRuntimeAuthority runtime_authority = 7;
   // The Permission Sets the Tag held itself, outside its Roles, by ID. `permission_sets` holds
   // their contents.
   repeated string tag_permission_set_ids = 7800;
@@ -351,15 +351,15 @@ message RuntimeApprovalRequirement {
   repeated string approvers = 3;
 }
 
-message TaskRuntimeAuthority {
+message RunRuntimeAuthority {
   // Accepted semantic grants, including gated and coordination-only actions.
   repeated string actions = 1;
   repeated RuntimeApprovalRequirement approvals = 2;
   optional string project_id = 3;
   optional uint64 project_revision = 4;
-  // Work Sessions run on their parent's Tag, so no Task is delegated to another.
+  // Work Sessions run on their parent's Tag, so no Run is delegated to another.
   reserved 5;
-  reserved "delegating_task_id";
+  reserved "delegating_run_id";
   // The path scope composed from the accepted Permission Sets. Absent: no restriction beyond
   // the accepted actions.
   FileScope files = 6;
@@ -368,11 +368,11 @@ message TaskRuntimeAuthority {
   NetworkScope network = 7;
 }
 
-// A Task's file scope, composed when it is accepted. Workspace entries are relative to the
+// A Run's file scope, composed when it is accepted. Workspace entries are relative to the
 // Workspace root and match the path after symlinks resolve. Precedence: hidden beats read-only
 // beats write.
 message FileScope {
-  // Workspace directories or exact paths the Task may write. Empty: the whole Workspace.
+  // Workspace directories or exact paths the Run may write. Empty: the whole Workspace.
   repeated string write = 1;
   // Workspace directories or exact paths that stay readable but are never written.
   repeated string read_only = 2;
@@ -384,7 +384,7 @@ message FileScope {
   repeated string outside_read = 5;
 }
 
-// A Task's network scope, composed when it is accepted. A request is allowed when `any_origin` is
+// A Run's network scope, composed when it is accepted. A request is allowed when `any_origin` is
 // set or a rule matches its origin and method. A credential is injected only where a rule naming
 // it matches.
 message NetworkScope {
@@ -475,7 +475,7 @@ message PolicyArtifactContextEntry {
   string title = 2;
   string kind = 3;
   optional string summary = 4;
-  string task_id = 5;
+  string run_id = 5;
   string attempt_id = 6;
   string tag_id = 7;
   string session_id = 8;

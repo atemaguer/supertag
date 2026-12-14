@@ -93,15 +93,15 @@ pub(crate) fn direct_key(a: Member<'_>, b: Member<'_>) -> String {
 pub(crate) struct NewMessage<'a> {
     pub conversation_id: &'a str,
     pub sender: Member<'a>,
-    /// Empty only for a person conversation's turn, whose content is its Task.
+    /// Empty only for a person conversation's turn, whose content is its Run.
     pub text: &'a str,
     pub hops: i64,
-    pub source_task_id: Option<&'a str>,
-    /// The Task that started the chain this message continues.
-    pub origin_task_id: Option<&'a str>,
+    pub source_run_id: Option<&'a str>,
+    /// The Run that started the chain this message continues.
+    pub origin_run_id: Option<&'a str>,
     pub project_id: Option<&'a str>,
-    /// A person conversation's turn: the Task the message is.
-    pub task_id: Option<&'a str>,
+    /// A person conversation's turn: the Run the message is.
+    pub run_id: Option<&'a str>,
     pub effect_digest: Option<&'a str>,
     /// The Tags a Tag's message names. The sender and repeats are skipped.
     pub addressees: &'a [String],
@@ -123,10 +123,10 @@ pub(crate) struct MessageRow {
     pub sender_id: String,
     pub text: String,
     pub hops: i64,
-    pub source_task_id: Option<String>,
-    pub origin_task_id: Option<String>,
+    pub source_run_id: Option<String>,
+    pub origin_run_id: Option<String>,
     pub project_id: Option<String>,
-    pub task_id: Option<String>,
+    pub run_id: Option<String>,
     pub effect_digest: Option<String>,
     pub created_at_ms: i64,
     /// Sorted.
@@ -151,9 +151,9 @@ pub(crate) struct MemberRow {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(i64)]
 pub(crate) enum OperationScope {
-    /// A Task's Mailbox sends; the scope ID is the source Task.
+    /// A Run's Mailbox sends; the scope ID is the source Run.
     Mailbox = 1,
-    /// A Task's Workstream posts; the scope ID is the source Task.
+    /// A Run's Workstream posts; the scope ID is the source Run.
     Workstream = 2,
     /// A principal's conversation messages; the scope ID is the principal.
     Conversation = 3,
@@ -412,7 +412,7 @@ pub(crate) async fn insert_message_in(
     tx: &mut Transaction<'_, Any>,
     message: &NewMessage<'_>,
 ) -> Result<Stored> {
-    if message.task_id.is_none() && message.text.is_empty() {
+    if message.run_id.is_none() && message.text.is_empty() {
         return Err(invalid("a message needs text"));
     }
     if !(0..=4).contains(&message.hops) {
@@ -445,8 +445,8 @@ pub(crate) async fn insert_message_in(
     let message_id = Uuid::new_v4().to_string();
     sqlx::query(
         "INSERT INTO supertag_v2_messages
-            (conversation_id,seq,message_id,sender_kind,sender_id,kind,text,hops,source_task_id,
-             origin_task_id,project_id,task_id,effect_digest,created_at_ms)
+            (conversation_id,seq,message_id,sender_kind,sender_id,kind,text,hops,source_run_id,
+             origin_run_id,project_id,run_id,effect_digest,created_at_ms)
          VALUES ($1,$2,$3,$4,$5,1,$6,$7,$8,$9,$10,$11,$12,$13)",
     )
     .bind(message.conversation_id)
@@ -456,10 +456,10 @@ pub(crate) async fn insert_message_in(
     .bind(message.sender.id())
     .bind(message.text)
     .bind(message.hops)
-    .bind(message.source_task_id)
-    .bind(message.origin_task_id)
+    .bind(message.source_run_id)
+    .bind(message.origin_run_id)
     .bind(message.project_id)
-    .bind(message.task_id)
+    .bind(message.run_id)
     .bind(message.effect_digest)
     .bind(message.now)
     .execute(&mut **tx)
@@ -543,10 +543,10 @@ fn message_row(row: &AnyRow) -> Result<MessageRow> {
         sender_id: row.try_get("sender_id")?,
         text: row.try_get("text")?,
         hops: row.try_get("hops")?,
-        source_task_id: row.try_get("source_task_id")?,
-        origin_task_id: row.try_get("origin_task_id")?,
+        source_run_id: row.try_get("source_run_id")?,
+        origin_run_id: row.try_get("origin_run_id")?,
         project_id: row.try_get("project_id")?,
-        task_id: row.try_get("task_id")?,
+        run_id: row.try_get("run_id")?,
         effect_digest: row.try_get("effect_digest")?,
         created_at_ms: row.try_get("created_at_ms")?,
         addressees: Vec::new(),

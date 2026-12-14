@@ -1,4 +1,4 @@
-//! The trace of each Task Attempt: what its harness reasoned, called, and said, shipped by its
+//! The trace of each Attempt: what its harness reasoned, called, and said, shipped by its
 //! Worker as ordered segments of the harness's own records and of their normalized form.
 //!
 //! The organization keeps traces in one store ([`Store::with_trace_store`]): this database, a
@@ -45,10 +45,10 @@ async fn record_in(
     tx: &mut Transaction<'_, Any>,
     host: &HostAuthority,
     store: &TraceStore,
-    (task, attempt_id): (&Task, &str),
+    (run, attempt_id): (&Run, &str),
     now: i64,
 ) -> Result<AnyRow> {
-    let harness = task
+    let harness = run
         .attempt_execution
         .as_ref()
         .and_then(|execution| supertag_protocol::checkpoint_harness(execution.harness_kind()))
@@ -56,24 +56,24 @@ async fn record_in(
     let holder = (store.backend() == TraceBackend::Host).then(|| host.id());
     let volume = (store.backend() == TraceBackend::Volume).then_some(store.volume_id.as_str());
     sqlx::query(
-        "INSERT INTO supertag_v2_task_traces
-            (attempt_id,task_id,tag_id,session_id,backend,volume_id,holder_host_id,key_prefix,harness,created_at_ms)
+        "INSERT INTO supertag_v2_run_traces
+            (attempt_id,run_id,tag_id,session_id,backend,volume_id,holder_host_id,key_prefix,harness,created_at_ms)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT(attempt_id) DO NOTHING",
     )
     .bind(attempt_id)
-    .bind(&task.task_id)
-    .bind(&task.tag_id)
-    .bind(&task.session_id)
+    .bind(&run.run_id)
+    .bind(&run.tag_id)
+    .bind(&run.session_id)
     .bind(store.backend as i64)
     .bind(volume)
     .bind(holder)
-    .bind(traces::key_prefix(&task.tag_id, &task.session_id, attempt_id))
+    .bind(traces::key_prefix(&run.tag_id, &run.session_id, attempt_id))
     .bind(harness)
     .bind(now)
     .execute(&mut **tx)
     .await?;
     Ok(
-        sqlx::query("SELECT * FROM supertag_v2_task_traces WHERE attempt_id=$1")
+        sqlx::query("SELECT * FROM supertag_v2_run_traces WHERE attempt_id=$1")
             .bind(attempt_id)
             .fetch_one(&mut **tx)
             .await?,
@@ -82,7 +82,7 @@ async fn record_in(
 
 /// The complete objects of a trace, by name and then segment number. An object the database
 /// store holds in parts is complete once every part has arrived.
-const COMPLETE: &str = "SELECT name,segment,byte_length,sha256 FROM supertag_v2_task_trace_objects
+const COMPLETE: &str = "SELECT name,segment,byte_length,sha256 FROM supertag_v2_run_trace_objects
     WHERE attempt_id=$1 GROUP BY name,segment,byte_length,sha256
     HAVING COUNT(*)=MAX(parts) ORDER BY name,segment";
 
@@ -96,7 +96,7 @@ async fn put_in(
     content: Option<&[u8]>,
 ) -> Result<()> {
     let prior: Option<String> = sqlx::query_scalar(
-        "SELECT sha256 FROM supertag_v2_task_trace_objects
+        "SELECT sha256 FROM supertag_v2_run_trace_objects
          WHERE attempt_id=$1 AND name=$2 AND segment=$3 AND part=$4",
     )
     .bind(attempt_id)
@@ -115,7 +115,7 @@ async fn put_in(
         None => {}
     }
     sqlx::query(
-        "INSERT INTO supertag_v2_task_trace_objects (attempt_id,name,segment,part,parts,byte_length,sha256,content)
+        "INSERT INTO supertag_v2_run_trace_objects (attempt_id,name,segment,part,parts,byte_length,sha256,content)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
     )
     .bind(attempt_id)
@@ -136,7 +136,7 @@ async fn put_in(
     let row = sqlx::query(
         "SELECT COUNT(*) AS arrived, CAST(COALESCE(SUM(LENGTH(content)),0) AS BIGINT) AS bytes,
                 COUNT(DISTINCT sha256) AS digests, MIN(parts) AS fewest, MAX(parts) AS most
-         FROM supertag_v2_task_trace_objects WHERE attempt_id=$1 AND name=$2 AND segment=$3",
+         FROM supertag_v2_run_trace_objects WHERE attempt_id=$1 AND name=$2 AND segment=$3",
     )
     .bind(attempt_id)
     .bind(&object.name)
@@ -161,12 +161,12 @@ pub(crate) async fn grant_in(
     tx: &mut Transaction<'_, Any>,
     host: &HostAuthority,
     store: &TraceStore,
-    (task, attempt_id): (&Task, &str),
+    (run, attempt_id): (&Run, &str),
     input: &VolumeObjectGrantRequest,
     now: i64,
 ) -> Result<(String, String, BlobReference)> {
     let object = checked(input.trace_object.as_ref())?;
-    let record = record_in(tx, host, store, (task, attempt_id), now).await?;
+    let record = record_in(tx, host, store, (run, attempt_id), now).await?;
     if backend(&record)? != TraceBackend::Volume {
         return Err(StoreError::FailedPrecondition(
             "this Attempt's trace is not kept on a Volume".into(),
@@ -189,23 +189,23 @@ pub(crate) async fn grant_in(
     ))
 }
 
-/// The traces of the Task's Attempts, oldest first, each with its segments: two reads, whatever
+/// The traces of the Run's Attempts, oldest first, each with its segments: two reads, whatever
 /// the number of Attempts.
-pub(crate) async fn for_task(pool: &sqlx::Pool<Any>, task_id: &str) -> Result<Vec<TaskTrace>> {
+pub(crate) async fn for_run(pool: &sqlx::Pool<Any>, run_id: &str) -> Result<Vec<RunTrace>> {
     let (rows, objects) = tokio::try_join!(
         sqlx::query(
-            "SELECT * FROM supertag_v2_task_traces WHERE task_id=$1 ORDER BY created_at_ms,attempt_id",
+            "SELECT * FROM supertag_v2_run_traces WHERE run_id=$1 ORDER BY created_at_ms,attempt_id",
         )
-        .bind(task_id)
+        .bind(run_id)
         .fetch_all(pool),
         sqlx::query(
             "SELECT o.attempt_id,o.name,o.segment,o.byte_length,o.sha256
-             FROM supertag_v2_task_trace_objects o
-             JOIN supertag_v2_task_traces t ON t.attempt_id=o.attempt_id
-             WHERE t.task_id=$1 GROUP BY o.attempt_id,o.name,o.segment,o.byte_length,o.sha256
+             FROM supertag_v2_run_trace_objects o
+             JOIN supertag_v2_run_traces t ON t.attempt_id=o.attempt_id
+             WHERE t.run_id=$1 GROUP BY o.attempt_id,o.name,o.segment,o.byte_length,o.sha256
              HAVING COUNT(*)=MAX(o.parts) ORDER BY o.attempt_id,o.name,o.segment",
         )
-        .bind(task_id)
+        .bind(run_id)
         .fetch_all(pool),
     )?;
     let mut by_attempt: std::collections::HashMap<String, Vec<TraceObject>> =
@@ -228,8 +228,8 @@ pub(crate) async fn for_task(pool: &sqlx::Pool<Any>, task_id: &str) -> Result<Ve
 }
 
 /// A trace's record with `objects`.
-fn trace(row: &AnyRow, objects: Vec<TraceObject>) -> Result<TaskTrace> {
-    Ok(TaskTrace {
+fn trace(row: &AnyRow, objects: Vec<TraceObject>) -> Result<RunTrace> {
+    Ok(RunTrace {
         objects,
         attempt_id: row.try_get("attempt_id")?,
         backend: backend(row)?.into(),
@@ -251,12 +251,12 @@ fn trace(row: &AnyRow, objects: Vec<TraceObject>) -> Result<TaskTrace> {
     })
 }
 
-/// The record of the trace a Tag reads of one of its Tasks: the named Attempt's, or with no
-/// name the latest Attempt's that stored one. Whether the Tag may read the Task is the
-/// caller's to decide first, from the Task.
-pub(crate) async fn of_task_in(
+/// The record of the trace a Tag reads of one of its Runs: the named Attempt's, or with no
+/// name the latest Attempt's that stored one. Whether the Tag may read the Run is the
+/// caller's to decide first, from the Run.
+pub(crate) async fn of_run_in(
     tx: &mut Transaction<'_, Any>,
-    task_id: &str,
+    run_id: &str,
     attempt_id: &str,
 ) -> Result<Option<AnyRow>> {
     let named = if attempt_id.is_empty() {
@@ -265,23 +265,23 @@ pub(crate) async fn of_task_in(
         " AND attempt_id=$2"
     };
     let sql = format!(
-        "SELECT * FROM supertag_v2_task_traces WHERE task_id=$1{named}
+        "SELECT * FROM supertag_v2_run_traces WHERE run_id=$1{named}
          ORDER BY created_at_ms DESC, attempt_id DESC LIMIT 1"
     );
-    let mut query = sqlx::query(&sql).bind(task_id);
+    let mut query = sqlx::query(&sql).bind(run_id);
     if !attempt_id.is_empty() {
         query = query.bind(attempt_id);
     }
     Ok(query.fetch_optional(&mut **tx).await?)
 }
 
-/// What `read_turn` says of a Task's trace: that its latest Attempt that stored one has it, and
+/// What `read_turn` says of a Run's trace: that its latest Attempt that stored one has it, and
 /// how many steps its normalized form holds.
 pub(crate) async fn turn_in(
     tx: &mut Transaction<'_, Any>,
-    task_id: &str,
+    run_id: &str,
 ) -> Result<Option<TagTurnTrace>> {
-    of_task_in(tx, task_id, "")
+    of_run_in(tx, run_id, "")
         .await?
         .map(|record| {
             Ok(TagTurnTrace {
@@ -300,7 +300,7 @@ pub(crate) async fn normalized_in(
     tx: &mut Transaction<'_, Any>,
     record: &AnyRow,
     part: u32,
-) -> Result<(TaskTrace, Option<StoredTraceObject>)> {
+) -> Result<(RunTrace, Option<StoredTraceObject>)> {
     if record.try_get::<i64, _>("normalized")? == 0 {
         return Ok((trace(record, vec![])?, None));
     }
@@ -319,7 +319,7 @@ async fn stored_in(
     (name, segment, part): (&str, u32, u32),
 ) -> Result<StoredTraceObject> {
     let row = sqlx::query(
-        "SELECT * FROM supertag_v2_task_trace_objects
+        "SELECT * FROM supertag_v2_run_trace_objects
          WHERE attempt_id=$1 AND name=$2 AND segment=$3 AND part=$4",
     )
     .bind(record.try_get::<String, _>("attempt_id")?)
@@ -413,18 +413,18 @@ impl Store {
         let row = crate::store::owned(
             &mut tx,
             host,
-            &attempt.task_id,
+            &attempt.run_id,
             &attempt.attempt_id,
             &attempt.lease_token,
         )
         .await?;
         crate::artifact_captures::running(&row, now)?;
-        let task = crate::store::task_row(&row)?;
+        let run = crate::store::run_row(&row)?;
         let record = record_in(
             &mut tx,
             host,
             &self.trace_store,
-            (&task, &attempt.attempt_id),
+            (&run, &attempt.attempt_id),
             now,
         )
         .await?;
@@ -492,14 +492,14 @@ impl Store {
         let row = crate::store::owned(
             &mut tx,
             host,
-            &attempt.task_id,
+            &attempt.run_id,
             &attempt.attempt_id,
             &attempt.lease_token,
         )
         .await?;
         crate::artifact_captures::running(&row, now)?;
         sqlx::query(
-            "UPDATE supertag_v2_task_traces SET normalized=$1, schema_version=$2, step_count=$3, closed_at_ms=$4
+            "UPDATE supertag_v2_run_traces SET normalized=$1, schema_version=$2, step_count=$3, closed_at_ms=$4
              WHERE attempt_id=$5",
         )
         .bind(i64::from(input.normalized))
@@ -525,7 +525,7 @@ impl Store {
         // Reads only, outside a transaction: a trace is read one segment per call, so each
         // call's round trips to the database add up over the trace.
         let mut connection = self.pool.acquire().await?;
-        let record = sqlx::query("SELECT * FROM supertag_v2_task_traces WHERE attempt_id=$1")
+        let record = sqlx::query("SELECT * FROM supertag_v2_run_traces WHERE attempt_id=$1")
             .bind(&input.attempt_id)
             .fetch_optional(&mut *connection)
             .await?
@@ -560,7 +560,7 @@ pub(crate) async fn delete_in(
     tx: &mut Transaction<'_, Any>,
     attempt_id: &str,
 ) -> Result<Vec<String>> {
-    let Some(record) = sqlx::query("SELECT * FROM supertag_v2_task_traces WHERE attempt_id=$1")
+    let Some(record) = sqlx::query("SELECT * FROM supertag_v2_run_traces WHERE attempt_id=$1")
         .bind(attempt_id)
         .fetch_optional(&mut **tx)
         .await?
@@ -602,8 +602,8 @@ pub(crate) async fn delete_in(
     // The search index goes with the trace it points into.
     for table in [
         "supertag_v2_trace_steps",
-        "supertag_v2_task_trace_objects",
-        "supertag_v2_task_traces",
+        "supertag_v2_run_trace_objects",
+        "supertag_v2_run_traces",
     ] {
         sqlx::query(&format!("DELETE FROM {table} WHERE attempt_id=$1"))
             .bind(attempt_id)

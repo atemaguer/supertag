@@ -96,7 +96,7 @@ async fn prepare(root: &Path, source: &Path, base: &str) -> anyhow::Result<PathB
     let checkout = workspace
         .prepare(
             PrepareRequest {
-                task_id: "task".into(),
+                run_id: "run".into(),
                 attempt_id: "attempt".into(),
                 session_id: "session".into(),
                 expected_head: None,
@@ -111,7 +111,7 @@ async fn prepare(root: &Path, source: &Path, base: &str) -> anyhow::Result<PathB
     Ok(checkout.path)
 }
 
-/// The cause a failed Task would show.
+/// The cause a failed Run would show.
 fn shown_cause(result: anyhow::Result<PathBuf>) -> String {
     supertag_workspaces::failure_cause(&result.expect_err("the repository is refused"))
 }
@@ -308,7 +308,7 @@ async fn a_clone_without_all_its_objects_prepares_or_says_how_to_fix_it() {
     assert_eq!(fs::read(checkout.join("a.txt")).unwrap(), b"two\n");
 
     // A shallow clone lacks the history before its boundary, and prepares with what it has:
-    // the Task's checkout never held more than the commit it starts from.
+    // the Run's checkout never held more than the commit it starts from.
     git(&root, &["clone", "--quiet", "--depth=1", &url, "shallow"]);
     let shallow = root.join("shallow");
     let checkout = prepare(&root, &shallow, &head(&shallow)).await.unwrap();

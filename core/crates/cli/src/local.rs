@@ -46,7 +46,7 @@ const CONTROL_PLANE_ADDRESS: &str = "control-plane-address";
 /// The local Gateway's last address, kept across `supertag down` so it comes back on the same
 /// port and a desktop app left open reconnects.
 const GATEWAY_ADDRESS: &str = "gateway-address";
-/// Where the Control Plane tells Worker Hosts their Workers send Task Attempts' data calls.
+/// Where the Control Plane tells Worker Hosts their Workers send Attempts' data calls.
 const DATA_ENDPOINT: &str = "SUPERTAG_DATA_ENDPOINT";
 /// Non-secret variables every local service inherits from the supervisor.
 const BASE_ENVIRONMENT: [&str; 8] = [
@@ -1261,7 +1261,7 @@ pub async fn configured(
         } else {
             None
         };
-        // Before any host registers or takes work: a Codex CLI that cannot run Tasks, or a
+        // Before any host registers or takes work: a Codex CLI that cannot run Runs, or a
         // configured model its provider does not offer, stops startup here. Every host's checks
         // run together, so they fit within `up`'s readiness wait however many hosts there are.
         let services = HostServices {
@@ -1378,7 +1378,7 @@ pub async fn configured(
     }
     while let Some(stopped) = stops.join_next().await {
         if let Err(error) = stopped
-            .context("Worklet shutdown task failed")
+            .context("Worklet shutdown run failed")
             .and_then(|r| r)
         {
             failures.push(format!("{error:#}"));
@@ -1720,7 +1720,7 @@ impl HostServices<'_> {
     }
 
     /// Check, enroll and start these hosts. Before any host registers or takes work: a Codex
-    /// CLI that cannot run Tasks, or a configured model its provider does not offer, stops the
+    /// CLI that cannot run Runs, or a configured model its provider does not offer, stops the
     /// start here. Every host's checks run together, so they fit within `up`'s readiness wait
     /// however many hosts there are.
     async fn start(
@@ -1775,7 +1775,7 @@ impl HostServices<'_> {
     /// Bring the running hosts to `config`, whose Control Plane and Gateway settings did not
     /// change: stop the hosts it no longer names and those in `restart`, start those it adds
     /// and the restarted ones with their new settings, and resize the others in place. The
-    /// unchanged hosts keep running their Task Attempts; `supertag up` drained the others first.
+    /// unchanged hosts keep running their Attempts; `supertag up` drained the others first.
     async fn reconfigure(
         &self,
         hosts: &mut Vec<ManagedHost>,
@@ -1945,7 +1945,7 @@ async fn supervise_host(host: &mut ManagedHost, executable: &Path) -> Result<boo
 /// Return Worker Hosts that `supertag down` drained to service. An operator's own drain, made
 /// with `supertag host drain`, is not recorded here and survives a restart.
 /// Says which remote Workspaces a host serves that this Control Plane does not define: such a
-/// host waits for Tasks it can never be given until one is created with `supertag workspace put`.
+/// host waits for Runs it can never be given until one is created with `supertag workspace put`.
 async fn warn_missing_workspaces(endpoint: &str, operator: &str, ids: &[String]) {
     use supertag_protocol::v2::{GetWorkspaceRequest, workspaces_client::WorkspacesClient};
     if ids.is_empty() {

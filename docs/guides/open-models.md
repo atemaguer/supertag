@@ -60,7 +60,7 @@ table above (`opencode-go/kimi-k3`, `opencode-go/glm-5.3`, then
 `opencode/deepseek-v4.1-flash-free`), then any model of a provider you are signed in to, then a
 free `opencode/...` model.
 
-`init` finds the provider's key the way the **Worker Host**, the machine that runs Tasks, will:
+`init` finds the provider's key the way the **Worker Host**, the machine that runs Runs, will:
 
 1. An API key for the provider in OpenCode's sign-in file, `~/.local/share/opencode/auth.json`
    (`$XDG_DATA_HOME/opencode/auth.json` when that is set). `init` reads only which providers the
@@ -128,11 +128,11 @@ models, and name OpenCode's sign-in file:
 | --- | --- |
 | `harnesses` | Add `opencode` |
 | `models.opencode` | One `provider/model`, or a list whose first is the default. A Tag's model must be on the list |
-| `opencode-auth-file` | OpenCode's sign-in file, for providers without a key variable. SuperTag stores only the path, and each Task Attempt copies only its provider's entry |
+| `opencode-auth-file` | OpenCode's sign-in file, for providers without a key variable. SuperTag stores only the path, and each Attempt copies only its provider's entry |
 
 `opencode-auth-file` is not needed for OpenCode Zen's free models, or for the providers whose key
 variable SuperTag passes, such as `DEEPSEEK_API_KEY` or `OPENROUTER_API_KEY`; see
-[OpenCode sign-in](../reference/supertag-yaml.md#opencode-sign-in). Each Task Attempt reads the file
+[OpenCode sign-in](../reference/supertag-yaml.md#opencode-sign-in). Each Attempt reads the file
 afresh, so a new `opencode auth login` needs no restart.
 
 Run `supertag up` to apply the file. Then create a Tag on the model with a manifest:
@@ -170,8 +170,8 @@ host:
     environment: local-vm
 ```
 
-Each Task Attempt's checkout then lives in a container with no network and none of your other
-files. OpenCode and its key stay on the host. The first Task Attempt builds the container image,
+Each Attempt's checkout then lives in a container with no network and none of your other
+files. OpenCode and its key stay on the host. The first Attempt builds the container image,
 which takes a few minutes. The containers have no network, so `init` gives a lead whose commands
 run there no `web:fetch`, and it can't read web pages. See [local-vm containers](../reference/supertag-yaml.md#local-vm-containers).
 
@@ -211,13 +211,13 @@ services:
     workspaces: { app: ~/code/app }
 ```
 
-Both hosts map the same Workspace. Each Tag's Tasks go to the host that lists its model.
+Both hosts map the same Workspace. Each Tag's Runs go to the host that lists its model.
 
 ## DeepSeek on OpenCode Go needs Global hosting
 
 OpenCode Go serves some models, such as its DeepSeek models, from outside Europe and the United
 States. An account limited to those regions can't use them. Turn on **Global** in the OpenCode
-Console's privacy settings, under regions. Until then, each Task fails with:
+Console's privacy settings, under regions. Until then, each Run fails with:
 
 ```text
 OpenCode execution failed: This OpenCode Go model is hosted outside Europe and the United States.
@@ -228,8 +228,8 @@ OpenCode Zen's free `opencode/deepseek-v4.1-flash-free` is not affected.
 
 ## Troubleshooting
 
-When a provider refuses a turn, the Task fails with the provider's reason. Keys and tokens in it
-are hidden. The reply shows it, and so do `supertag describe task TASK_ID` and
+When a provider refuses a turn, the Run fails with the provider's reason. Keys and tokens in it
+are hidden. The reply shows it, and so do `supertag describe run RUN_ID` and
 `supertag logs`.
 
 | Error | Do this |
@@ -237,7 +237,7 @@ are hidden. The reply shows it, and so do `supertag describe task TASK_ID` and
 | `This API key has expired. Create a new API key in OpenCode Console...` | Create a key in the OpenCode Console and run `opencode auth login` again, under the right provider entry |
 | `This OpenCode Go model is hosted outside Europe and the United States. Select Global...` | Turn on Global hosting; see [DeepSeek on OpenCode Go](#deepseek-on-opencode-go-needs-global-hosting) |
 | `Model not found: PROVIDER/MODEL.` | Use the ID exactly as `opencode models` prints it, on the host's list and the Tag |
-| The Task stays queued | `supertag placement explain TASK_ID` names the cause, such as no host listing the Tag's model |
+| The Run stays queued | `supertag placement explain RUN_ID` names the cause, such as no host listing the Tag's model |
 
 For anything else, try the model outside SuperTag with `opencode run -m PROVIDER/MODEL "Reply with
 OK only."`. It shows the provider's full error. See also
@@ -245,6 +245,6 @@ OK only."`. It shows the provider's full error. See also
 
 ## Other coding agents
 
-Claude Code and Codex can't run open-weight models in SuperTag yet. Each of their Tasks gets a
+Claude Code and Codex can't run open-weight models in SuperTag yet. Each of their Runs gets a
 private configuration without your own settings, so neither can be pointed at another provider's
 endpoint. Use OpenCode for open-weight models.

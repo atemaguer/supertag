@@ -19,7 +19,7 @@ export interface SplitExecutionBridgeOptions {
   readOnlyRoots?: readonly string[];
   /** Read-write Workspace Volume copies outside the checkout, writable with files:write. */
   writableRoots?: readonly string[];
-  /** Worker-managed Task output directory, writable with files:write. */
+  /** Worker-managed Run output directory, writable with files:write. */
   outputDirectory?: string;
   /**
    * The Tag's memory folder the Worker Host keeps for a harness with no memory of its own, outside
@@ -29,7 +29,7 @@ export interface SplitExecutionBridgeOptions {
   /** `filesRead: false` refuses reads outside the memory folder; reads are allowed by default. */
   permissions: { filesRead?: boolean; filesWrite: boolean; commandsExecute: boolean };
   /**
-   * The Task's path scope over the Workspace root, applied after symlinks resolve. Workspace
+   * The Run's path scope over the Workspace root, applied after symlinks resolve. Workspace
    * copies, staged inputs, and the output directory keep their own access.
    */
   fileScope?: { write: readonly string[]; readOnly: readonly string[]; hidden: readonly string[] };
@@ -126,7 +126,7 @@ const DEFAULT_READ = 30 * 1024;
 const DEFAULT_TIMEOUT = 120_000;
 const MAX_EDIT_BYTES = 8 * 1024 * 1024;
 // Caller-supplied variables are deliberately narrow. Provider credentials may use new names
-// or mixed case; only the Task scratch path and the bridge's own locale are needed remotely.
+// or mixed case; only the Run scratch path and the bridge's own locale are needed remotely.
 const SAFE_CALLER_ENVIRONMENT = new Set(["SUPERTAG_SCRATCH_DIR", "LC_ALL"]);
 
 const READ_LINES = `
@@ -399,7 +399,7 @@ export function createWorkspaceToolBridge(
     const selected = roots.find(({ path }) => contained(path, candidate));
     if (!selected)
       throw new Error(`Execution path escapes workspace or allowed roots: ${inputPath}`);
-    // The memory folder is the Tag's own; everything else follows the Task's file permissions.
+    // The memory folder is the Tag's own; everything else follows the Run's file permissions.
     if (selected.path !== memoryRoot) {
       if (write && !permissions.filesWrite) throw new Error("files:write permission is required");
       if (!write && !filesRead) throw new Error("files:read permission is required");

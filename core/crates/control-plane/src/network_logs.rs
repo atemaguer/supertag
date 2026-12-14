@@ -1,8 +1,8 @@
 //! Each Attempt's egress proxy log, reported by the Worker Host that runs it.
 //!
-//! The host's proxy decides every web request a Task with a network scope makes and keeps the
+//! The host's proxy decides every web request a Run with a network scope makes and keeps the
 //! first [`MAX_REQUESTS`] with totals. The host reports the log, cumulatively, while it still owns
-//! the Attempt; a later report replaces an earlier one. `GetTask` returns every Attempt's log.
+//! the Attempt; a later report replaces an earlier one. `GetRun` returns every Attempt's log.
 
 use crate::AttemptAccess;
 use prost::Message;
@@ -82,16 +82,16 @@ impl Store {
         crate::store::owned(
             &mut transaction,
             host,
-            &attempt.task_id,
+            &attempt.run_id,
             &attempt.attempt_id,
             &attempt.lease_token,
         )
         .await?;
         sqlx::query(
-            "INSERT INTO supertag_v2_attempt_network_logs (task_id,attempt_id,recorded_order,log) VALUES ($1,$2,$3,$4)
-             ON CONFLICT(task_id,attempt_id) DO UPDATE SET log=excluded.log",
+            "INSERT INTO supertag_v2_attempt_network_logs (run_id,attempt_id,recorded_order,log) VALUES ($1,$2,$3,$4)
+             ON CONFLICT(run_id,attempt_id) DO UPDATE SET log=excluded.log",
         )
-        .bind(&attempt.task_id)
+        .bind(&attempt.run_id)
         .bind(&attempt.attempt_id)
         .bind(order)
         .bind(log.encode_to_vec())
@@ -105,12 +105,12 @@ impl Store {
 /// Every Attempt's network log, oldest Attempt first.
 pub(crate) async fn logs_for(
     pool: &sqlx::Pool<Any>,
-    task_id: &str,
+    run_id: &str,
 ) -> Result<Vec<AttemptNetworkLog>> {
     let rows = sqlx::query(
-        "SELECT attempt_id,log FROM supertag_v2_attempt_network_logs WHERE task_id=$1 ORDER BY recorded_order",
+        "SELECT attempt_id,log FROM supertag_v2_attempt_network_logs WHERE run_id=$1 ORDER BY recorded_order",
     )
-    .bind(task_id)
+    .bind(run_id)
     .fetch_all(pool)
     .await?;
     rows.iter()
@@ -126,7 +126,7 @@ pub(crate) async fn logs_for(
 }
 
 impl Store {
-    /// A Tag's newest Task Attempts with a network log, newest first.
+    /// A Tag's newest Attempts with a network log, newest first.
     pub async fn list_network_logs(
         &self,
         input: &supertag_protocol::v2::ListNetworkLogsRequest,
@@ -137,8 +137,8 @@ impl Store {
             limit => limit.min(100),
         };
         let rows = sqlx::query(
-            "SELECT l.task_id, l.attempt_id, l.log FROM supertag_v2_attempt_network_logs l
-             JOIN supertag_v2_tasks t ON t.task_id = l.task_id
+            "SELECT l.run_id, l.attempt_id, l.log FROM supertag_v2_attempt_network_logs l
+             JOIN supertag_v2_runs t ON t.run_id = l.run_id
              WHERE t.tag_id = $1 ORDER BY l.recorded_order DESC LIMIT $2",
         )
         .bind(&input.tag_id)
@@ -148,8 +148,8 @@ impl Store {
         let logs = rows
             .iter()
             .map(|row| {
-                Ok(supertag_protocol::v2::TaskNetworkLog {
-                    task_id: row.try_get("task_id")?,
+                Ok(supertag_protocol::v2::RunNetworkLog {
+                    run_id: row.try_get("run_id")?,
                     attempt_id: row.try_get("attempt_id")?,
                     log: Some(crate::policy::decode::<NetworkLog>(
                         &row.try_get::<Vec<u8>, _>("log")?,

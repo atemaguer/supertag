@@ -1,5 +1,5 @@
 //! `supertag worklet` runs a Worker Host's Worklet; the hidden `supertag __worker` is the
-//! process the Worklet starts for each Task Attempt. Both read the same arguments for a harness,
+//! process the Worklet starts for each Attempt. Both read the same arguments for a harness,
 //! so a Worker runs exactly what its Worklet claimed for.
 
 use std::{collections::BTreeMap, ffi::OsString, net::SocketAddr, path::PathBuf, time::Duration};
@@ -84,7 +84,7 @@ pub(crate) struct WorkerHostArgs {
     /// A Worker Host variable passed to your own sandbox provider, such as its API key. Repeat for more; no other variable reaches it.
     #[arg(long, requires = "workspace_provider", value_name = "NAME")]
     pub(crate) workspace_provider_env: Vec<String>,
-    /// Run each Task's commands and file tools in a container on this machine's Docker, through the installed local-vm provider.
+    /// Run each Run's commands and file tools in a container on this machine's Docker, through the installed local-vm provider.
     #[arg(
         long,
         conflicts_with_all = ["modal_workspace_provider", "workspace_provider"]
@@ -103,15 +103,15 @@ pub(crate) struct WorkerHostArgs {
         allow_hyphen_values = true
     )]
     pub(crate) local_vm_workspace_provider_arg: Vec<std::ffi::OsString>,
-    /// Owner-only JSON catalog of HTTP and stdio MCP tools for Claude Code Tasks.
+    /// Owner-only JSON catalog of HTTP and stdio MCP tools for Claude Code Runs.
     #[arg(
         long,
         conflicts_with_all = ["modal_workspace_provider", "workspace_provider", "local_vm", "local_vm_workspace_provider"],
-        long_help = r#"Owner-only JSON catalog of HTTP and stdio MCP tools for Claude Code Tasks.
+        long_help = r#"Owner-only JSON catalog of HTTP and stdio MCP tools for Claude Code Runs.
 
 Use {"version":1,"servers":[{"name":"catalog","url":"https://example.com/mcp","headerEnv":{"Authorization":"CATALOG_AUTH"}}]}. Set CATALOG_AUTH to the full header value in the Worker Host environment, or use "headerFile":{"Authorization":"/PATH"} to read it from a file. An HTTP server with "oauth":true instead uses the login `supertag mcp login NAME --mcp-catalog PATH` stores on this host.
 
-An HTTP server may instead mint its credentials for each Task Attempt, with exactly one of: "oauth":{"refreshTokenEnv":"VAR"} (a refresh token, or the JSON `supertag mcp login NAME --export` prints); "clientCredentials":{"clientId":"ID","clientSecretEnv":"VAR"} or {"clientId":"ID","assertionKeyEnv":"VAR"} (a client secret, or an RSA or EC private key for a signed JWT client assertion; also "clientIdEnv", "scope", and "tokenUrl"); "githubApp":{"appId":1,"installationId":2,"privateKeyEnv":"VAR"} (a GitHub App installation token); or "helper":["/path/to/command","arg"] (a host command that prints a JSON object of header names to values). Each VAR names a Worker Host variable; each *Env field may instead be the matching *File field naming a file, such as "clientSecretFile" or "privateKeyFile". Without "tokenUrl", the token endpoint comes from the server's OAuth metadata and must share the server's origin.
+An HTTP server may instead mint its credentials for each Attempt, with exactly one of: "oauth":{"refreshTokenEnv":"VAR"} (a refresh token, or the JSON `supertag mcp login NAME --export` prints); "clientCredentials":{"clientId":"ID","clientSecretEnv":"VAR"} or {"clientId":"ID","assertionKeyEnv":"VAR"} (a client secret, or an RSA or EC private key for a signed JWT client assertion; also "clientIdEnv", "scope", and "tokenUrl"); "githubApp":{"appId":1,"installationId":2,"privateKeyEnv":"VAR"} (a GitHub App installation token); or "helper":["/path/to/command","arg"] (a host command that prints a JSON object of header names to values). Each VAR names a Worker Host variable; each *Env field may instead be the matching *File field naming a file, such as "clientSecretFile" or "privateKeyFile". Without "tokenUrl", the token endpoint comes from the server's OAuth metadata and must share the server's origin.
 
 A stdio server has a command instead of a url, such as {"name":"db","command":["npx","-y","@acme/db-mcp"],"env":{"DB_TOKEN":"ACME_DB_TOKEN"}}. The Worker Host launches it once, when it starts, with only its env, each value read from the named Worker Host variable or, for {"file":"/PATH"}, from that file, plus HOME, PATH, and a few locale variables. It keeps it running for every Tag on the host, starts it again when it stops answering or one of its files changes, and stops its process group when the host stops.
 
@@ -121,24 +121,24 @@ A preset names an official HTTP server instead of a url, with its URL and resour
 
 A file path is absolute or starts with ~/. The file must be a regular file, not a symbolic link, owned by the Worker Host's user and not readable or writable by group or others, holding one value (a private key or refresh token JSON may span lines). The Worklet reads it at start, so a missing file leaves its server out, and the Worker reads it again at each use, so a replaced file takes effect without a restart.
 
-Edits take effect without a restart: the Worklet reads the catalog again when it changes, and SIGHUP forces a reload. It starts added servers, stops removed ones, starts changed ones again, and uses the catalog for the Task Attempts that start afterwards.
+Edits take effect without a restart: the Worklet reads the catalog again when it changes, and SIGHUP forces a reload. It starts added servers, stops removed ones, starts changed ones again, and uses the catalog for the Attempts that start afterwards.
 
 A server that fails its checks, such as one that names a SUPERTAG_* variable, is left out, at start and at each reload, and the Worklet prints a warning naming it and why; the other servers are offered. A file that cannot be read as a catalog starts the host without MCP servers, and at a reload leaves the servers in use.
 
-Catalog entries expose tools only when the Task's accepted Permission Sets grant them. Calls requiring approval appear in the operator Inbox. Endpoints must use HTTPS or literal loopback HTTP."#
+Catalog entries expose tools only when the Run's accepted Permission Sets grant them. Calls requiring approval appear in the operator Inbox. Endpoints must use HTTPS or literal loopback HTTP."#
     )]
     pub(crate) mcp_catalog: Option<PathBuf>,
     /// Private host allowlist of Skill packages.
     #[arg(long, long_help = SKILL_CATALOG_HELP)]
     pub(crate) skill_catalog: Option<PathBuf>,
-    /// Seconds a Task Attempt may run before this host stops it, from 1 through 86400.
+    /// Seconds an Attempt may run before this host stops it, from 1 through 86400.
     #[arg(long, default_value_t = local_config::DEFAULT_ATTEMPT_TIMEOUT_SECONDS, value_parser = clap::value_parser!(u64).range(1..=local_config::MAX_ATTEMPT_TIMEOUT_SECONDS))]
     pub(crate) attempt_timeout_seconds: u64,
-    /// Task Attempts this host runs at once across all its harnesses: the slots of its Worker
+    /// Attempts this host runs at once across all its harnesses: the slots of its Worker
     /// pool, from 1 through 16.
     #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=16))]
     pub(crate) concurrency: u32,
-    /// At most this many of this harness's Task Attempts at once, within --concurrency, from 1
+    /// At most this many of this harness's Attempts at once, within --concurrency, from 1
     /// through 16. Without it, the harness may use every slot.
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..=16))]
     pub(crate) harness_limit: Option<u32>,
@@ -147,7 +147,7 @@ Catalog entries expose tools only when the Task's accepted Permission Sets grant
     /// host service with several harnesses.
     #[arg(long, hide = true, value_name = "PATH")]
     pub(crate) harness_set: Option<PathBuf>,
-    /// Exit after running one Task Attempt.
+    /// Exit after running one Attempt.
     #[arg(long)]
     pub(crate) once: bool,
     /// Stay connected while an interrupted Attempt waits for an operator decision, instead of exiting.
@@ -196,7 +196,7 @@ impl CatalogFiles {
     /// The harness's Skill catalog, read and checked now.
     fn load_skills(&self) -> Result<supertag_worker_host::context::ContextCatalog> {
         use supertag_worker_host::context::{ContextCatalog, harness_loads_skills};
-        // A harness that loads Skills gets the configured catalog, the Task's repository Skills,
+        // A harness that loads Skills gets the configured catalog, the Run's repository Skills,
         // and those of the user this host runs as.
         Ok(if harness_loads_skills(self.harness) {
             ContextCatalog::load(
@@ -491,7 +491,7 @@ async fn build(args: WorkerHostArgs, worker: bool) -> Result<Built> {
             config.codex_version = Some(version);
         }
         execution_profile.remote_file_workspace = true;
-        execution_profile.declared_task_outputs = true;
+        execution_profile.declared_run_outputs = true;
         execution_profile.unverified_workspace_provider = remote_provider
             .as_ref()
             .is_some_and(|provider| !provider.verified());
@@ -503,14 +503,14 @@ async fn build(args: WorkerHostArgs, worker: bool) -> Result<Built> {
         );
     }
     let (adapter, adapter_args) = adapter.launch(attempt_timeout_seconds)?;
-    // MCP catalog tools serve Claude Code Tasks run on this host. Another harness on the same
+    // MCP catalog tools serve Claude Code Runs execute on this host. Another harness on the same
     // Worker Host (a harness set) runs without the catalog rather than refusing it.
     ensure!(
         mcp_catalog.is_none() || (harness == HarnessKind::ClaudeCode && remote_provider.is_none()),
-        "an MCP catalog serves local Claude Code Tasks; give --mcp-catalog to the Claude Code harness only"
+        "an MCP catalog serves local Claude Code Runs; give --mcp-catalog to the Claude Code harness only"
     );
-    execution_profile.task_artifact_inputs = !workspaces.is_empty()
-        && supertag_protocol::task_artifact_inputs::supports_harness(harness);
+    execution_profile.run_artifact_inputs =
+        !workspaces.is_empty() && supertag_protocol::run_artifact_inputs::supports_harness(harness);
     let tls = match artifact_transfer_tls_cert.zip(artifact_transfer_tls_key) {
         Some((cert, key)) => Some(tonic::transport::Identity::from_pem(
             tokio::fs::read(cert)
@@ -574,7 +574,7 @@ async fn build(args: WorkerHostArgs, worker: bool) -> Result<Built> {
     }
     // A Workspace's own `.mcp.json` reads only `SUPERTAG_MCP_*` variables, and only the harnesses
     // that run MCP servers read it.
-    if supertag_protocol::harness::has_anywhere(harness, supertag_protocol::harness::MCP_TASK) {
+    if supertag_protocol::harness::has_anywhere(harness, supertag_protocol::harness::MCP_RUN) {
         environment.extend(
             std::env::vars_os()
                 .filter_map(|(name, _)| name.into_string().ok())
@@ -809,7 +809,7 @@ pub(crate) async fn run_worklet(args: WorkerHostArgs) -> Result<()> {
         }
     });
     // An edited catalog file is read again within a second, and SIGHUP reads them all again
-    // at once. The Worklet runs the new catalogs for the Task Attempts that start from then on,
+    // at once. The Worklet runs the new catalogs for the Attempts that start from then on,
     // leaving out MCP servers that fail their checks as it does at start. A Skill catalog that
     // fails its checks, or an MCP catalog file that cannot be read, leaves the ones it runs.
     let mut reloading = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
@@ -845,7 +845,7 @@ pub(crate) async fn run_worklet(args: WorkerHostArgs) -> Result<()> {
     result
 }
 
-/// `supertag __worker`: one Task Attempt its Worklet assigns, read from descriptor 3.
+/// `supertag __worker`: one Attempt its Worklet assigns, read from descriptor 3.
 pub(crate) async fn run_worker(args: WorkerHostArgs) -> Result<()> {
     // Before anything that can start a process, such as `codex --version` below.
     supertag_worker_host::protect_worker_channel()?;

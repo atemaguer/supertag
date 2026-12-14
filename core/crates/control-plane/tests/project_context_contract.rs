@@ -6,8 +6,8 @@
 //!   holds it from then on.
 //! - Every turn of a Work Session beneath the Project reads it, its later turns too.
 //! - A turn handed to another host than the holder is told which host holds it.
-//! - The Task a Worklet starts, reads again, or gets with its lease renewal carries the grant
-//!   and the Project's instructions, as the claimed Task does: the last is the one its Worker runs.
+//! - The Run a Worklet starts, reads again, or gets with its lease renewal carries the grant
+//!   and the Project's instructions, as the claimed Run does: the last is the one its Worker runs.
 //! - The Workspace a Project names is refused in the Project's name.
 
 mod support;
@@ -41,12 +41,12 @@ async fn report(store: &Store, host: &HostAuthority) {
         .unwrap();
 }
 
-/// Claims the next Task on `host` and starts it. The Task is as the claim handed it.
-async fn run(store: &Store, host: &HostAuthority) -> (Task, InspectAttemptRequest) {
+/// Claims the next Run on `host` and starts it. The Run is as the claim handed it.
+async fn run(store: &Store, host: &HostAuthority) -> (Run, InspectAttemptRequest) {
     let assignment = store
-        .claim_task_waiting(
+        .claim_run_waiting(
             host,
-            &ClaimTaskRequest {
+            &ClaimRunRequest {
                 operation_id: Uuid::new_v4().to_string(),
                 workspace_ids: vec!["site".into()],
                 ..Default::default()
@@ -55,49 +55,49 @@ async fn run(store: &Store, host: &HostAuthority) -> (Task, InspectAttemptReques
         )
         .await
         .unwrap()
-        .expect("a Task waits");
-    let task = assignment.task.unwrap();
+        .expect("a Run waits");
+    let run = assignment.run.unwrap();
     let attempt = InspectAttemptRequest {
-        task_id: task.task_id.clone(),
+        run_id: run.run_id.clone(),
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     };
-    // The Task the Worklet starts, which it hands its Worker, carries the same grant.
+    // The Run the Worklet starts, which it hands its Worker, carries the same grant.
     let started = store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
         )
         .await
         .unwrap();
-    assert_eq!(started.task.unwrap().project_context, task.project_context);
-    // So does the Task a Worklet reads again for an Attempt it resumes.
+    assert_eq!(started.run.unwrap().project_context, run.project_context);
+    // So does the Run a Worklet reads again for an Attempt it resumes.
     let inspected = store
         .inspect_attempt(
             host,
-            &attempt.task_id,
+            &attempt.run_id,
             &attempt.attempt_id,
             &attempt.lease_token,
         )
         .await
         .unwrap();
-    assert_eq!(inspected.project_context, task.project_context);
-    // The Worklet hands its Worker the Task its lease renewal returns.
+    assert_eq!(inspected.project_context, run.project_context);
+    // The Worklet hands its Worker the Run its lease renewal returns.
     let renewed = store
         .renew_attempt(host, &attempt)
         .await
         .unwrap()
-        .task
+        .run
         .unwrap();
-    assert_eq!(renewed.project_context, task.project_context);
-    // It carries the Project's instructions as the claimed Task does.
-    assert_eq!(renewed.instructions, task.instructions);
-    assert_eq!(renewed.prompt, task.prompt);
-    (task, attempt)
+    assert_eq!(renewed.project_context, run.project_context);
+    // It carries the Project's instructions as the claimed Run does.
+    assert_eq!(renewed.instructions, run.instructions);
+    assert_eq!(renewed.prompt, run.prompt);
+    (run, attempt)
 }
 
 async fn finish(store: &Store, host: &HostAuthority, attempt: &InspectAttemptRequest) {
@@ -112,7 +112,7 @@ async fn finish(store: &Store, host: &HostAuthority, attempt: &InspectAttemptReq
             delivery_id: format!(
                 "{:x}",
                 Sha256::digest(
-                    serde_json::to_vec(&(&attempt.task_id, &attempt.attempt_id)).unwrap()
+                    serde_json::to_vec(&(&attempt.run_id, &attempt.attempt_id)).unwrap()
                 )
             ),
             base_commit: SITE.into(),
@@ -133,10 +133,10 @@ async fn finish(store: &Store, host: &HostAuthority, attempt: &InspectAttemptReq
         .await
         .unwrap();
     store
-        .finish_task(
+        .finish_run(
             host,
-            &FinishTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &FinishRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
                 succeeded: true,
@@ -183,9 +183,9 @@ async fn contract(url: String) {
 
     // A turn outside any Project is granted none.
     store
-        .submit_task(
+        .submit_run(
             OP,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 tag_id: "lead".into(),
                 session_id: "chat".into(),
                 operation_id: Uuid::new_v4().to_string(),
@@ -200,7 +200,7 @@ async fn contract(url: String) {
     assert_eq!(chat.project_context, None);
     finish(&store, &laptop, &chat_attempt).await;
 
-    // No host holds a new Project's context. The stored Task carries no grant.
+    // No host holds a new Project's context. The stored Run carries no grant.
     let project = store
         .create_project(
             OP,
@@ -218,7 +218,7 @@ async fn contract(url: String) {
     assert_eq!(project.context_host_id, "");
     assert_eq!(
         store
-            .get_task(&project.starting_task_id)
+            .get_run(&project.starting_run_id)
             .await
             .unwrap()
             .project_context,
@@ -227,7 +227,7 @@ async fn contract(url: String) {
 
     // The first host handed a turn of the conversation holds the context from then on.
     let (starting, starting_attempt) = run(&store, &laptop).await;
-    assert_eq!(starting.task_id, project.starting_task_id);
+    assert_eq!(starting.run_id, project.starting_run_id);
     assert_eq!(starting.project_context, grant(true, ""));
     assert!(
         starting.instructions.ends_with("Use British spelling."),
@@ -262,7 +262,7 @@ async fn contract(url: String) {
         .unwrap();
     finish(&store, &laptop, &starting_attempt).await;
     let (first, first_attempt) = run(&store, &laptop).await;
-    assert_eq!(first.task_id, session.latest_task_id);
+    assert_eq!(first.run_id, session.latest_run_id);
     assert_eq!(first.project_context, grant(false, ""));
     assert!(
         first.prompt.ends_with("Use British spelling."),
@@ -275,12 +275,12 @@ async fn contract(url: String) {
     // told which host holds the context, and the holder stays.
     let (report_turn, report_attempt) = run(&store, &desk).await;
     assert_eq!(
-        Some(report_turn.task_id.clone()),
+        Some(report_turn.run_id.clone()),
         store
             .get_work_session(OP, &session.work_session_id)
             .await
             .unwrap()
-            .report_task_id
+            .report_run_id
     );
     assert_eq!(report_turn.project_context, grant(true, "laptop"));
     assert_eq!(
@@ -306,7 +306,7 @@ async fn contract(url: String) {
         .unwrap();
     finish(&store, &desk, &report_attempt).await;
     let (second, second_attempt) = run(&store, &desk).await;
-    assert_eq!(second.task_id, continued.latest_task_id);
+    assert_eq!(second.run_id, continued.latest_run_id);
     assert_eq!(second.project_context, grant(false, "laptop"));
     finish(&store, &desk, &second_attempt).await;
 

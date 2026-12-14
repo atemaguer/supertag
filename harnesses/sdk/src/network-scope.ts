@@ -1,5 +1,5 @@
 /**
- * A Task's network scope, as the Control Plane composed it from its Permission Sets' `web:fetch`
+ * A Run's network scope, as the Control Plane composed it from its Permission Sets' `web:fetch`
  * grants. The semantics match `supertag_protocol::network_scope`: a request is allowed when
  * `anyOrigin` is set or a rule matches its origin, method, and path. A rule origin
  * `https://*.example.com` names every subdomain of `example.com`, at any depth, but not
@@ -17,7 +17,7 @@ export interface NetworkScopeLike {
   readonly rules: readonly NetworkRuleLike[];
 }
 
-interface TaskLike {
+interface RunLike {
   readonly allowedActions: readonly string[];
   readonly policySnapshot?:
     | {
@@ -26,10 +26,10 @@ interface TaskLike {
     | undefined;
 }
 
-/** The accepted Task's network scope, or `undefined` when it has none or lacks `web:fetch`. */
-export function networkScopeOf(task: TaskLike): NetworkScopeLike | undefined {
-  if (!task.allowedActions.includes("web:fetch")) return undefined;
-  const scope = task.policySnapshot?.runtimeAuthority?.network;
+/** The accepted Run's network scope, or `undefined` when it has none or lacks `web:fetch`. */
+export function networkScopeOf(run: RunLike): NetworkScopeLike | undefined {
+  if (!run.allowedActions.includes("web:fetch")) return undefined;
+  const scope = run.policySnapshot?.runtimeAuthority?.network;
   return scope && scope.rules.length > 0 ? scope : undefined;
 }
 

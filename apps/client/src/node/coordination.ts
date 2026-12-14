@@ -18,8 +18,8 @@ import {
   type Team as ProtoTeam,
   type WorkSession as ProtoWorkSession,
   type WorkstreamPost as ProtoWorkstreamPost,
-  TaskEventKind,
-  TaskState,
+  RunEventKind,
+  RunState,
   WorkSessionCloseReason,
 } from "../../../../harnesses/sdk/src/rust-harness/gen/supertag/runtime/v2/runtime_pb";
 import type {
@@ -60,7 +60,7 @@ export function project(value: ProtoProject): Project {
     status: STATUSES[value.status] ?? "unspecified",
     revision: num(value.revision),
     ongoing: value.ongoing,
-    startingTaskId: value.startingTaskId,
+    startingRunId: value.startingRunId,
     deadlineMs: optionalNum(value.deadlineMs),
     budget:
       limit === undefined ? undefined : { minor: limit, currency: value.budgetCurrency ?? "" },
@@ -77,7 +77,7 @@ const KINDS: Record<number, InboxKind> = {
   [InboxItemKind.APPROVAL]: "approval",
   [InboxItemKind.PROJECT_BUDGET]: "budget",
   [InboxItemKind.PROJECT_LIMIT]: "limit",
-  [InboxItemKind.TASK_ATTENTION]: "attention",
+  [InboxItemKind.RUN_ATTENTION]: "attention",
   [InboxItemKind.MCP_LOGIN]: "mcp_login",
   [InboxItemKind.TEAM_HALT]: "team_halt",
   [InboxItemKind.CREDENTIAL_EXPIRY]: "credential_expiry",
@@ -95,7 +95,7 @@ function uncertainAttempt(
   return compact({
     tagId: value.tagId,
     sessionId: value.sessionId,
-    blockedTasks: value.blockedTasks,
+    blockedRuns: value.blockedRuns,
     cleanup: cleanupWord(value.executionReport?.cleanup),
     complete: value.executionReport?.complete ?? false,
     autoResolveAtMs: autoResolveAtMs > 0 ? autoResolveAtMs : undefined,
@@ -112,7 +112,7 @@ export function inboxItem(item: ProtoInboxItem): InboxItem {
     key: item.key,
     kind: KINDS[item.kind] ?? "attention",
     projectId: item.projectId,
-    taskId: item.taskId,
+    runId: item.runId,
     attemptId: item.attemptId,
     reason: item.reason,
     actionableSinceMs: num(item.actionableSinceMs),
@@ -199,13 +199,13 @@ export function workSession(value: ProtoWorkSession): WorkSession {
     tagId: value.tagId,
     parentTagId: value.parentTagId,
     parentSessionId: value.parentSessionId,
-    starterTaskId: value.starterTaskId,
-    latestTaskId: value.latestTaskId,
-    latestTaskState: enumName(TaskState, value.latestTaskState),
-    runningTaskId: value.runningTaskId,
-    reportTaskId: value.reportTaskId,
-    reportTaskState:
-      value.reportTaskId === undefined ? undefined : enumName(TaskState, value.reportTaskState),
+    starterRunId: value.starterRunId,
+    latestRunId: value.latestRunId,
+    latestRunState: enumName(RunState, value.latestRunState),
+    runningRunId: value.runningRunId,
+    reportRunId: value.reportRunId,
+    reportRunState:
+      value.reportRunId === undefined ? undefined : enumName(RunState, value.reportRunState),
     projectId: value.projectId,
     delivery:
       delivery && (delivery.headCommit !== "" || delivery.workspaceId !== "")
@@ -218,7 +218,7 @@ export function workSession(value: ProtoWorkSession): WorkSession {
           }
         : undefined,
     question:
-      question && question.text !== "" && question.answerTaskId === undefined
+      question && question.text !== "" && question.answerRunId === undefined
         ? question.text
         : undefined,
     closedAtMs: optionalNum(value.closedAtMs),
@@ -290,12 +290,12 @@ export async function createProject(client: GatewayClient, created: NewProject) 
   return project(read);
 }
 
-/** Sends a follow-up to a Project's owner in the Project's Session; returns its Task. */
+/** Sends a follow-up to a Project's owner in the Project's Session; returns its Run. */
 export async function messageProject(client: GatewayClient, projectId: string, text: string) {
   const read = await getProject(client, projectId);
-  const task = await rpc(
+  const run = await rpc(
     () =>
-      client.operator.submitTask(
+      client.operator.submitRun(
         {
           tagId: read.ownerTagId,
           sessionId: read.sessionId,
@@ -306,7 +306,7 @@ export async function messageProject(client: GatewayClient, projectId: string, t
       ),
     said,
   );
-  return { taskId: task.taskId, tagId: task.tagId };
+  return { runId: run.runId, tagId: run.tagId };
 }
 
 /** Approves a Project ready for review, or asks for changes with feedback. */
@@ -328,18 +328,18 @@ export async function reviewProject(
   );
 }
 
-/** What a Task says now: its state and, once it finished, its result. */
-export async function taskResult(client: GatewayClient, taskId: string) {
-  const task = await rpc(() => client.operator.getTask({ taskId }, CALL));
-  return { state: enumName(TaskState, task.state), result: task.result ?? "" };
+/** What a Run says now: its state and, once it finished, its result. */
+export async function runResult(client: GatewayClient, runId: string) {
+  const run = await rpc(() => client.operator.getRun({ runId }, CALL));
+  return { state: enumName(RunState, run.state), result: run.result ?? "" };
 }
 
-/** Offer an operator's message to a running Task; its queued Task remains the fallback. */
-export async function steerTask(client: GatewayClient, taskId: string, text: string) {
+/** Offer an operator's message to a running Run; its queued Run remains the fallback. */
+export async function steerRun(client: GatewayClient, runId: string, text: string) {
   const input = await rpc(() =>
-    client.liveInputs.queueInput({ taskId, text, operationId: operationId() }, CALL),
+    client.liveInputs.queueInput({ runId, text, operationId: operationId() }, CALL),
   );
-  return { state: enumName(LiveInputState, input.state), followerTaskId: input.followerTaskId };
+  return { state: enumName(LiveInputState, input.state), followerRunId: input.followerRunId };
 }
 
 /** The inbox items an operator decides, oldest first, as the Gateway orders them. */
@@ -362,34 +362,34 @@ export async function getApproval(client: GatewayClient, approvalId: string) {
 }
 
 /** Answers a question; the owner's next turn in the same Session reads it. */
-export async function answerQuestion(client: GatewayClient, taskId: string, text: string) {
-  const task = await rpc(
-    () => client.inbox.answerQuestion({ taskId, operationId: operationId(), text }, CALL),
+export async function answerQuestion(client: GatewayClient, runId: string, text: string) {
+  const run = await rpc(
+    () => client.inbox.answerQuestion({ runId, operationId: operationId(), text }, CALL),
     said,
   );
-  return { taskId: task.taskId };
+  return { runId: run.runId };
 }
 
 /**
- * Decides about an uncertain Task Attempt from `app`, as `principal`, once its Worker Host
+ * Decides about an uncertain Attempt from `app`, as `principal`, once its Worker Host
  * confirmed it stopped: the Gateway refuses a decision without that confirmation from anyone but
  * an operator who checked the host, so the app never claims it. The evidence names the app, the
  * caller, and the execution report's cleanup and completeness.
  */
 export async function resolveAttempt(
   client: GatewayClient,
-  taskId: string,
+  runId: string,
   attemptId: string,
   decision: AttemptDecisionName,
   app: string,
   principal: string,
 ): Promise<{ state: string }> {
-  const task = await rpc(() => client.operator.getTask({ taskId }, CALL));
-  if (enumName(TaskState, task.state) !== "uncertain" || task.attemptId !== attemptId)
+  const run = await rpc(() => client.operator.getRun({ runId }, CALL));
+  if (enumName(RunState, run.state) !== "uncertain" || run.attemptId !== attemptId)
     throw "This turn no longer waits for a decision.";
-  const report = task.executionReport;
+  const report = run.executionReport;
   if (report?.cleanup !== AttemptCleanup.CONFIRMED)
-    throw `Its Worker Host has not confirmed this turn stopped. An operator who checked the host can resolve it: supertag task resolve-attempt ${taskId} ${attemptId} --decision ${decision} --confirmed-stopped --evidence TEXT`;
+    throw `Its Worker Host has not confirmed this turn stopped. An operator who checked the host can resolve it: supertag run resolve-attempt ${runId} ${attemptId} --decision ${decision} --confirmed-stopped --evidence TEXT`;
   const evidence = resolutionEvidence(app, principal, {
     cleanup: cleanupWord(report.cleanup),
     complete: report.complete,
@@ -398,7 +398,7 @@ export async function resolveAttempt(
     () =>
       client.operator.resolveAttempt(
         {
-          taskId,
+          runId,
           attemptId,
           operationId: operationId(),
           decision: decision === "retry" ? AttemptDecision.RETRY : AttemptDecision.FAILED,
@@ -531,17 +531,17 @@ export async function workBranch(
   return branch;
 }
 
-/** The commands and tools a Task ran, as its activity lines, oldest first. */
-export async function taskActivity(client: GatewayClient, taskId: string): Promise<string[]> {
+/** The commands and tools a Run ran, as its activity lines, oldest first. */
+export async function runActivity(client: GatewayClient, runId: string): Promise<string[]> {
   const lines: string[] = [];
   let after = 0n;
   for (let page = 0; page < MAX_PAGES; page++) {
     const listed = (
-      await rpc(() => client.operator.listEvents({ taskId, afterSequence: after, limit: 32 }, CALL))
+      await rpc(() => client.operator.listEvents({ runId, afterSequence: after, limit: 32 }, CALL))
     ).events;
     for (const event of listed) {
       if (event.sequence > after) after = event.sequence;
-      if (event.kind === TaskEventKind.ACTIVITY && event.text.trim() !== "") lines.push(event.text);
+      if (event.kind === RunEventKind.ACTIVITY && event.text.trim() !== "") lines.push(event.text);
     }
     if (listed.length < 32) break;
   }

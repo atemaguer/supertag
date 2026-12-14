@@ -1,5 +1,5 @@
-//! Task Attempt traces for operators: what `describe task` shows of each, `task trace`, which
-//! prints one, and `task search`, which finds steps in them. A trace is read through the trace
+//! Attempt traces for operators: what `describe run` shows of each, `run trace`, which
+//! prints one, and `run search`, which finds steps in them. A trace is read through the trace
 //! store (`supertag_worker_host::traces`), so the command is the same wherever the organization
 //! keeps traces; the search index is the Control Plane's.
 use std::{path::PathBuf, sync::Arc, time::Duration};
@@ -12,9 +12,9 @@ use supertag_protocol::{
     negotiation::ProtocolChannel,
     traces::{NORMALIZED, describe_store},
     v2::{
-        DeleteTraceRequest, DeleteTraceResponse, GetTaskRequest, GetTraceObjectRequest,
-        SearchTracesRequest, SearchTracesResponse, StoredTraceObject, TaskTrace, TraceBackend,
-        TraceObject, VolumeObjectGrant, artifact_volumes_client::ArtifactVolumesClient,
+        DeleteTraceRequest, DeleteTraceResponse, GetRunRequest, GetTraceObjectRequest, RunTrace,
+        SearchTracesRequest, SearchTracesResponse, StoredTraceObject, TraceBackend, TraceObject,
+        VolumeObjectGrant, artifact_volumes_client::ArtifactVolumesClient,
         operator_client::OperatorClient,
     },
 };
@@ -23,9 +23,9 @@ use tonic::Status;
 
 use crate::{Connection, request};
 
-/// One Attempt's trace as `describe task` shows it: where it is kept, how much, and whether its
+/// One Attempt's trace as `describe run` shows it: where it is kept, how much, and whether its
 /// normalized form exists. Never its content.
-pub(crate) fn describe(trace: &TaskTrace) -> Value {
+pub(crate) fn describe(trace: &RunTrace) -> Value {
     let bytes = |normalized: bool| -> u64 {
         trace
             .objects
@@ -68,14 +68,14 @@ pub(crate) fn time_ms(flag: &str, value: &str) -> Result<i64> {
         })
 }
 
-/// What `task search` prints: each hit as a pointer to its step with a snippet, and where the
+/// What `run search` prints: each hit as a pointer to its step with a snippet, and where the
 /// next page starts.
 fn found(response: &SearchTracesResponse) -> Value {
     json!({
         "hits": response.hits.iter().map(|hit| json!({
             "tag_id": hit.tag_id,
             "session_id": hit.session_id,
-            "task_id": hit.task_id,
+            "run_id": hit.run_id,
             "attempt_id": hit.attempt_id,
             "trajectory_id": (!hit.trajectory_id.is_empty()).then_some(&hit.trajectory_id),
             "step": hit.step,
@@ -88,7 +88,7 @@ fn found(response: &SearchTracesResponse) -> Value {
     })
 }
 
-/// `supertag task search`: the indexed steps of stored traces that match, newest first.
+/// `supertag run search`: the indexed steps of stored traces that match, newest first.
 pub(crate) async fn search(connection: Connection, search: SearchTracesRequest) -> Result<()> {
     let (channel, token) = crate::connect_operator(connection).await?;
     let response = ArtifactVolumesClient::new(channel)
@@ -112,7 +112,7 @@ pub(crate) async fn search(connection: Connection, search: SearchTracesRequest) 
 struct OperatorCatalog {
     channel: ProtocolChannel,
     token: String,
-    trace: TaskTrace,
+    trace: RunTrace,
 }
 
 impl OperatorCatalog {
@@ -132,7 +132,7 @@ impl OperatorCatalog {
 
 fn read_only<T>() -> Result<T, Status> {
     Err(Status::permission_denied(
-        "only the Worker of a running Task Attempt writes its trace",
+        "only the Worker of a running Attempt writes its trace",
     ))
 }
 
@@ -190,7 +190,7 @@ fn deadline(bytes: u64) -> Duration {
     Duration::from_secs(10 + bytes / (64 * 1024))
 }
 
-/// How many segments `task trace` reads at once. Each is a call, so on a distant Control Plane
+/// How many segments `run trace` reads at once. Each is a call, so on a distant Control Plane
 /// a trace of many segments takes their round trips divided by this.
 const CONCURRENT_SEGMENTS: usize = 8;
 
@@ -200,7 +200,7 @@ const CONCURRENT_SEGMENTS: usize = 8;
 pub(crate) fn open(
     channel: ProtocolChannel,
     token: &str,
-    trace: TaskTrace,
+    trace: RunTrace,
     host_storage: Option<PathBuf>,
 ) -> Result<Box<dyn TraceStore>> {
     let host_storage = host_storage.or_else(|| {
@@ -227,36 +227,36 @@ pub(crate) fn open(
     )?)
 }
 
-/// `supertag task trace`: prints an Attempt's normalized trace, or its harness's own records.
+/// `supertag run trace`: prints an Attempt's normalized trace, or its harness's own records.
 pub(crate) async fn print(
     connection: Connection,
-    task_id: String,
+    run_id: String,
     attempt: Option<String>,
     raw: bool,
     host_storage: Option<PathBuf>,
 ) -> Result<()> {
     let (channel, token) = crate::connect_operator(connection).await?;
-    let task = OperatorClient::new(channel.clone())
+    let run = OperatorClient::new(channel.clone())
         .max_decoding_message_size(MAX_MESSAGE_BYTES)
         .max_encoding_message_size(MAX_MESSAGE_BYTES)
-        .get_task(request(GetTaskRequest { task_id }, &token)?)
+        .get_run(request(GetRunRequest { run_id }, &token)?)
         .await?
         .into_inner();
     let trace = match &attempt {
-        Some(attempt) => task
+        Some(attempt) => run
             .traces
             .iter()
             .find(|trace| trace.attempt_id == *attempt)
-            .with_context(|| format!("Task Attempt {attempt} of this Task stored no trace"))?,
-        // The Task's latest Attempt that stored one.
-        None => task.traces.last().context(
-            "this Task stored no trace: its turn ran before traces were kept, or on a harness that keeps none",
+            .with_context(|| format!("Attempt {attempt} of this Run stored no trace"))?,
+        // The Run's latest Attempt that stored one.
+        None => run.traces.last().context(
+            "this Run stored no trace: its turn ran before traces were kept, or on a harness that keeps none",
         )?,
     }
     .clone();
     if !raw && !trace.normalized {
         bail!(
-            "Task Attempt {} left no normalized trace; print its harness's own records with --raw",
+            "Attempt {} left no normalized trace; print its harness's own records with --raw",
             trace.attempt_id
         );
     }
@@ -307,7 +307,7 @@ mod tests {
             hits: vec![supertag_protocol::v2::TraceSearchHit {
                 tag_id: "lead".into(),
                 session_id: "conversation/1".into(),
-                task_id: "task-1".into(),
+                run_id: "run-1".into(),
                 attempt_id: "attempt-1".into(),
                 trajectory_id: String::new(),
                 step: 7,
@@ -324,7 +324,7 @@ mod tests {
                 "hits": [{
                     "tag_id": "lead",
                     "session_id": "conversation/1",
-                    "task_id": "task-1",
+                    "run_id": "run-1",
                     "attempt_id": "attempt-1",
                     "trajectory_id": null,
                     "step": 7,
@@ -350,14 +350,14 @@ mod tests {
     }
 
     #[test]
-    fn describe_task_shows_where_a_trace_is_kept_and_how_much_never_its_content() {
+    fn describe_run_shows_where_a_trace_is_kept_and_how_much_never_its_content() {
         let object = |name: &str, segment: u32, byte_length: u64| TraceObject {
             name: name.into(),
             segment,
             byte_length,
             sha256: "c".repeat(64),
         };
-        let trace = TaskTrace {
+        let trace = RunTrace {
             attempt_id: "attempt-1".into(),
             backend: TraceBackend::Host.into(),
             holder_host_id: "laptop".into(),
@@ -398,7 +398,7 @@ mod tests {
             })
         );
         // The database store has no holder or key, and a crashed adapter leaves raw records only.
-        let shown = describe(&TaskTrace {
+        let shown = describe(&RunTrace {
             backend: TraceBackend::Database.into(),
             holder_host_id: String::new(),
             normalized: false,
@@ -421,7 +421,7 @@ mod tests {
             (&json!(false), &json!(0))
         );
         assert_eq!(
-            describe(&TaskTrace {
+            describe(&RunTrace {
                 backend: TraceBackend::Volume.into(),
                 volume_id: "vault".into(),
                 ..trace

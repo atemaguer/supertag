@@ -1,5 +1,5 @@
 /**
- * Unit tests of the main process's Gateway backend: the cache, task files, new Tags, activity,
+ * Unit tests of the main process's Gateway backend: the cache, run files, new Tags, activity,
  * network, schedules, and Watch registration.
  */
 import { chmod, mkdir, mkdtemp, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
@@ -13,11 +13,11 @@ import {
   HarnessKind,
   HostPhase,
   LiveInputState,
+  RunEventKind,
+  RunFileLocationSchema,
+  RunNetworkLogSchema,
+  RunState,
   TagSchema,
-  TaskEventKind,
-  TaskFileLocationSchema,
-  TaskNetworkLogSchema,
-  TaskState,
   WatchChangeSchema,
   WatchKind,
   WatchReason,
@@ -45,10 +45,10 @@ import { endpoint, gatewayOrigin } from "./endpoint";
 import { checkBearer, rpcError } from "./errors";
 import { parseLocalGateway } from "./local";
 import { branchToFollow, optionsOf, putTagRequest, workspaceRequest } from "./new-tag";
+import { list, looksLikeText, place, read } from "./run-files";
 import { Code, ConnectError, createGatewayClient } from "./sdk";
 import { Session } from "./session";
 import { deviceName, GatewayState } from "./state";
-import { list, looksLikeText, place, read } from "./task-files";
 import { invalidation } from "./watch";
 
 let root: string;
@@ -142,35 +142,35 @@ it("never exposes upstream diagnostics, only the Gateway's invalid-argument reas
 it("keeps structured live input state and camel-cased fields", () => {
   const shown = message(
     create(ConversationMessageSchema, {
-      task: {
-        taskId: "follower",
+      run: {
+        runId: "follower",
         tagId: "engineer",
         prompt: "Operator message",
-        state: TaskState.QUEUED,
+        state: RunState.QUEUED,
       },
       liveInput: {
         inputId: "input",
-        taskId: "running",
-        followerTaskId: "follower",
+        runId: "running",
+        followerRunId: "follower",
         state: LiveInputState.DISPATCHING,
         order: 4n,
       },
-      events: [{ sequence: 3n, text: "Looking at the build.", kind: TaskEventKind.MESSAGE }],
+      events: [{ sequence: 3n, text: "Looking at the build.", kind: RunEventKind.MESSAGE }],
       eventsTruncated: true,
       order: 9n,
       sentAtMs: 1000n,
     }),
   ) as unknown as Record<string, Record<string, unknown> & { [key: string]: unknown }>;
-  const task = shown["task"] as Record<string, unknown>;
-  expect(task["taskId"]).toBe("follower");
-  expect(task["state"]).toBe("queued");
-  expect(task["prompt"]).toBe("Operator message");
-  expect(task).not.toHaveProperty("result");
-  expect(task).not.toHaveProperty("quiet");
-  expect(task["createdAtMs"]).toBe(1000);
+  const run = shown["run"] as Record<string, unknown>;
+  expect(run["runId"]).toBe("follower");
+  expect(run["state"]).toBe("queued");
+  expect(run["prompt"]).toBe("Operator message");
+  expect(run).not.toHaveProperty("result");
+  expect(run).not.toHaveProperty("quiet");
+  expect(run["createdAtMs"]).toBe(1000);
   expect(shown).not.toHaveProperty("workSessionReportId");
   expect(shown).not.toHaveProperty("completedAtMs");
-  expect(shown["liveInput"]).toMatchObject({ state: "dispatching", followerTaskId: "follower" });
+  expect(shown["liveInput"]).toMatchObject({ state: "dispatching", followerRunId: "follower" });
   expect(shown["events"]).toEqual([
     { sequence: 3, kind: "message", text: "Looking at the build." },
   ]);
@@ -182,10 +182,10 @@ it("keeps structured live input state and camel-cased fields", () => {
 it("shows quiet turns and open questions", () => {
   const quiet = message(
     create(ConversationMessageSchema, {
-      task: {
-        taskId: "check",
+      run: {
+        runId: "check",
         tagId: "engineer",
-        state: TaskState.SUCCEEDED,
+        state: RunState.SUCCEEDED,
         result: "CI is green",
         quiet: true,
       },
@@ -193,7 +193,7 @@ it("shows quiet turns and open questions", () => {
       order: 12n,
     }),
   );
-  expect(quiet.task.quiet).toBe(true);
+  expect(quiet.run.quiet).toBe(true);
   const asking = conversation(
     create(ConversationSchema, {
       tagId: "engineer",
@@ -209,11 +209,11 @@ it("shows quiet turns and open questions", () => {
 it("keeps a work Session report's result and identity but strips internal input", () => {
   const report = message(
     create(ConversationMessageSchema, {
-      task: {
-        taskId: "report-task",
+      run: {
+        runId: "report-run",
         tagId: "engineer",
         sessionId: "conversation/planning",
-        state: TaskState.SUCCEEDED,
+        state: RunState.SUCCEEDED,
         prompt: "Internal report instructions with raw child output",
         result: "The dependency update passed verification.",
         artifacts: [{ artifactId: "report-capture", paths: ["outputs/review.md"] }],
@@ -228,13 +228,13 @@ it("keeps a work Session report's result and identity but strips internal input"
   );
   expect(report.workSessionReportId).toBe("work/dependency");
   expect(report.workSessionClosed).toBe("idle");
-  expect(report.task).toMatchObject({
-    taskId: "report-task",
+  expect(report.run).toMatchObject({
+    runId: "report-run",
     state: "succeeded",
     result: "The dependency update passed verification.",
   });
-  expect(report.task).not.toHaveProperty("artifacts");
-  expect(report.task).not.toHaveProperty("prompt");
+  expect(report.run).not.toHaveProperty("artifacts");
+  expect(report.run).not.toHaveProperty("prompt");
   expect(report).not.toHaveProperty("liveInput");
   expect(report).not.toHaveProperty("eventsTruncated");
   expect(report.completedAtMs).toBe(2000);
@@ -253,11 +253,11 @@ it("keeps a work Session report's result and identity but strips internal input"
 
   const scheduled = message(
     create(ConversationMessageSchema, {
-      task: {
-        taskId: "woken",
+      run: {
+        runId: "woken",
         tagId: "engineer",
         sessionId: "conversation/planning",
-        state: TaskState.SUCCEEDED,
+        state: RunState.SUCCEEDED,
         prompt: "Scheduled wake-up.",
         result: "CI is green.",
       },
@@ -267,9 +267,9 @@ it("keeps a work Session report's result and identity but strips internal input"
     }),
   );
   expect(scheduled.scheduleId).toBe("sch_1");
-  expect(scheduled.task).not.toHaveProperty("prompt");
+  expect(scheduled.run).not.toHaveProperty("prompt");
   expect(scheduled).not.toHaveProperty("liveInput");
-  expect(scheduled.task.result).toBe("CI is green.");
+  expect(scheduled.run.result).toBe("CI is green.");
   expect(() => message(create(ConversationMessageSchema, {}))).toThrow(
     "The Gateway returned an incomplete message.",
   );
@@ -280,7 +280,7 @@ it("keeps cache entries scoped, private, bounded and forgettable", async () => {
   const alice: CacheScope = { gateway: "https://one.example.com", principal: "operator:alice" };
   const bob: CacheScope = { ...alice, principal: "client:bob" };
   const other: CacheScope = { ...alice, gateway: "https://two.example.com" };
-  const value = { messages: [{ task: { taskId: "one" } }] };
+  const value = { messages: [{ run: { runId: "one" } }] };
   const file = entryPath(cache, alice, "tag:engineer");
   await writeEntry(file, value);
   expect(await readEntry(file)).toEqual(value);
@@ -319,7 +319,7 @@ it("lists and reads text only beneath the located root", async () => {
   await writeFile(path.join(checkout, "blob"), Buffer.from("a\0b"));
   await symlink("/etc/hosts", path.join(checkout, "hosts"));
   const located = (directory: string) =>
-    create(TaskFileLocationSchema, {
+    create(RunFileLocationSchema, {
       id: "attempt:a",
       kind: { case: "localPath", value: { path: directory } },
       live: true,
@@ -349,9 +349,9 @@ it("lists and reads text only beneath the located root", async () => {
   ]) {
     await expect(read("c1", "t1", refused), refused).rejects.toBeTypeOf("string");
   }
-  await expect(list("c1", "t1", "..")).rejects.toBe("That path is outside the Task's files.");
-  await expect(list("c1", "other-task", "")).rejects.toBe(
-    "This Task's files aren't on this machine.",
+  await expect(list("c1", "t1", "..")).rejects.toBe("That path is outside the Run's files.");
+  await expect(list("c1", "other-run", "")).rejects.toBe(
+    "This Run's files aren't on this machine.",
   );
 
   // A path on another machine is unreachable and forgets the root.
@@ -363,7 +363,7 @@ it("lists and reads text only beneath the located root", async () => {
   const remote = await place(
     "c2",
     "t3",
-    create(TaskFileLocationSchema, {
+    create(RunFileLocationSchema, {
       unavailableReason: "Files on Worker Host build-1 are unreachable from here.",
       hostId: "build-1",
     }),
@@ -372,7 +372,7 @@ it("lists and reads text only beneath the located root", async () => {
   expect(await place("c2", "t4", undefined)).toEqual({
     local: false,
     live: false,
-    reason: "SuperTag doesn't know where this Task's files are.",
+    reason: "SuperTag doesn't know where this Run's files are.",
   });
 });
 
@@ -428,7 +428,7 @@ it("gives a new Tag the lead Tag defaults and never replaces another", () => {
     "schedule:create",
     "web:fetch",
   ]);
-  // Cursor has no web fetch tool, and runs no Task that may use one.
+  // Cursor has no web fetch tool, and runs no Run that may use one.
   expect(putTagRequest({ ...base, harness: "cursor" }, true).allowedActions).not.toContain(
     "web:fetch",
   );
@@ -526,7 +526,7 @@ it("offers every ready host's harnesses and Workspaces", () => {
     ["supertag"],
   );
   expect(optionsOf([sandboxed]).noCommands).toEqual([]);
-  // A lane that runs Tasks in a remote sandbox or local-vm container has no network.
+  // A lane that runs Runs in a remote sandbox or local-vm container has no network.
   const vm = host(
     HostPhase.READY,
     [slot(HarnessKind.CLAUDE_CODE, false, false, true)],
@@ -560,8 +560,8 @@ it("shows a Tag's activity, network log and Schedules as the window reads them",
   expect(without).not.toHaveProperty("idleProjects");
 
   const log = networkLog(
-    create(TaskNetworkLogSchema, {
-      taskId: "task",
+    create(RunNetworkLogSchema, {
+      runId: "run",
       attemptId: "attempt",
       log: {
         requests: [
@@ -570,7 +570,7 @@ it("shows a Tag's activity, network log and Schedules as the window reads them",
             method: "CONNECT",
             origin: "https://example.org",
             allowed: false,
-            reason: "origin is not in the Task's network scope",
+            reason: "origin is not in the Run's network scope",
           },
         ],
         allowed: 3n,
@@ -608,10 +608,10 @@ it("tells the window which views a Watch change invalidates", () => {
     kind: "conversation",
     tagId: "engineer",
   });
-  // Creation has the message's own notice; later changes to a conversation's Tasks count.
+  // Creation has the message's own notice; later changes to a conversation's Runs count.
   expect(
     change({
-      kind: WatchKind.TASK,
+      kind: WatchKind.RUN,
       tagId: "engineer",
       sessionId: "conversation/x",
       reason: WatchReason.CREATED,
@@ -619,17 +619,19 @@ it("tells the window which views a Watch change invalidates", () => {
   ).toBeUndefined();
   expect(
     change({
-      kind: WatchKind.TASK,
+      kind: WatchKind.RUN,
       tagId: "engineer",
       sessionId: "conversation/x",
       reason: WatchReason.CHANGED,
     }),
   ).toEqual({ kind: "conversation", tagId: "engineer" });
-  // A Task outside a conversation (a Work Session's, a Project's, a surface thread's) is work.
-  expect(change({ kind: WatchKind.TASK, tagId: "engineer", sessionId: "slack:T1/C1/1.0" })).toEqual(
-    { kind: "work", tagId: "engineer", sessionId: "slack:T1/C1/1.0" },
-  );
-  expect(change({ kind: WatchKind.TASK, tagId: "engineer", sessionId: "" })).toBeUndefined();
+  // A Run outside a conversation (a Work Session's, a Project's, a surface thread's) is work.
+  expect(change({ kind: WatchKind.RUN, tagId: "engineer", sessionId: "slack:T1/C1/1.0" })).toEqual({
+    kind: "work",
+    tagId: "engineer",
+    sessionId: "slack:T1/C1/1.0",
+  });
+  expect(change({ kind: WatchKind.RUN, tagId: "engineer", sessionId: "" })).toBeUndefined();
   expect(change({ kind: WatchKind.PROJECT, id: "ship", projectId: "ship" })).toEqual({
     kind: "project",
     projectId: "ship",

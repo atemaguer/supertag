@@ -32,10 +32,10 @@ impl Store {
         }
         let (mut tx, _) = self.write().await?;
         let now_ms = self.execution_now_ms();
-        let task = owned(
+        let run = owned(
             &mut tx,
             host,
-            &attempt.task_id,
+            &attempt.run_id,
             &attempt.attempt_id,
             &attempt.lease_token,
         )
@@ -79,13 +79,13 @@ impl Store {
                 return Ok(());
             }
         }
-        if task.try_get::<i64, _>("state")? != TaskState::Running as i64
-            || !lease_is_live(&task, now_ms)?
+        if run.try_get::<i64, _>("state")? != RunState::Running as i64
+            || !lease_is_live(&run, now_ms)?
         {
-            return Err(StoreError::FailedPrecondition("Task is not running".into()));
+            return Err(StoreError::FailedPrecondition("Run is not running".into()));
         }
-        sqlx::query("INSERT INTO supertag_v2_attempt_usage (attempt_id,task_id) VALUES ($1,$2) ON CONFLICT(attempt_id) DO NOTHING")
-            .bind(&attempt.attempt_id).bind(&attempt.task_id).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO supertag_v2_attempt_usage (attempt_id,run_id) VALUES ($1,$2) ON CONFLICT(attempt_id) DO NOTHING")
+            .bind(&attempt.attempt_id).bind(&attempt.run_id).execute(&mut *tx).await?;
         let head = sqlx::query("SELECT * FROM supertag_v2_attempt_usage WHERE attempt_id=$1")
             .bind(&attempt.attempt_id)
             .fetch_one(&mut *tx)
@@ -127,8 +127,8 @@ impl Store {
                     "native usage sequence has a gap".into(),
                 ));
             }
-            sqlx::query("INSERT INTO supertag_v2_native_usage (attempt_id,task_id,sequence,input_tokens,cached_input_tokens,output_tokens,observed_model,total_tokens,amount_minor,currency,estimated) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)")
-                .bind(&attempt.attempt_id).bind(&attempt.task_id).bind(sequence)
+            sqlx::query("INSERT INTO supertag_v2_native_usage (attempt_id,run_id,sequence,input_tokens,cached_input_tokens,output_tokens,observed_model,total_tokens,amount_minor,currency,estimated) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)")
+                .bind(&attempt.attempt_id).bind(&attempt.run_id).bind(sequence)
                 .bind(usage.input_tokens as i64).bind(usage.cached_input_tokens as i64).bind(usage.output_tokens as i64).bind(&usage.observed_model)
                 .bind(usage.total_tokens.map(|v| v as i64)).bind(input.amount_minor.map(|v| v as i64)).bind(&input.currency).bind(i64::from(input.estimated))
                 .execute(&mut *tx).await?;
@@ -159,8 +159,8 @@ impl Store {
             }
         }
         let project_id: Option<String> =
-            sqlx::query_scalar("SELECT project_id FROM supertag_v2_project_tasks WHERE task_id=$1")
-                .bind(&attempt.task_id)
+            sqlx::query_scalar("SELECT project_id FROM supertag_v2_project_runs WHERE run_id=$1")
+                .bind(&attempt.run_id)
                 .fetch_optional(&mut *tx)
                 .await?;
         if let Some(id) = project_id {
@@ -174,7 +174,7 @@ impl Store {
         &self,
         request: &ListNativeUsageRequest,
     ) -> Result<ListNativeUsageResponse> {
-        name("Task ID", &request.task_id)?;
+        name("Run ID", &request.run_id)?;
         name("Attempt ID", &request.attempt_id)?;
         let after = i64::try_from(request.after_sequence)
             .map_err(|_| invalid("usage sequence is too large"))?;
@@ -183,8 +183,8 @@ impl Store {
         } else {
             request.limit.min(1000)
         };
-        let rows = sqlx::query("SELECT * FROM supertag_v2_native_usage WHERE task_id=$1 AND attempt_id=$2 AND sequence>$3 ORDER BY sequence LIMIT $4")
-            .bind(&request.task_id).bind(&request.attempt_id).bind(after).bind(i64::from(limit)).fetch_all(&self.pool).await?;
+        let rows = sqlx::query("SELECT * FROM supertag_v2_native_usage WHERE run_id=$1 AND attempt_id=$2 AND sequence>$3 ORDER BY sequence LIMIT $4")
+            .bind(&request.run_id).bind(&request.attempt_id).bind(after).bind(i64::from(limit)).fetch_all(&self.pool).await?;
         Ok(ListNativeUsageResponse {
             reports: rows.iter().map(receipt_row).collect::<Result<_>>()?,
         })
@@ -197,10 +197,10 @@ impl Store {
 /// exceed every accepted budget rather than wrap around and create new capacity.
 pub(crate) async fn pool_spend_in(
     tx: &mut Transaction<'_, Any>,
-    task_ids: &[String],
+    run_ids: &[String],
     currency: Option<&str>,
 ) -> Result<crate::budget_pool::PoolSpend> {
-    let unique = task_ids
+    let unique = run_ids
         .iter()
         .collect::<BTreeSet<_>>()
         .into_iter()
@@ -214,7 +214,7 @@ pub(crate) async fn pool_spend_in(
             .collect::<Vec<_>>()
             .join(",");
         let native_sql = format!(
-            "SELECT n.* FROM supertag_v2_native_usage n WHERE n.task_id IN ({markers}) AND NOT EXISTS (SELECT 1 FROM supertag_v2_native_usage newer WHERE newer.attempt_id=n.attempt_id AND newer.sequence>n.sequence)"
+            "SELECT n.* FROM supertag_v2_native_usage n WHERE n.run_id IN ({markers}) AND NOT EXISTS (SELECT 1 FROM supertag_v2_native_usage newer WHERE newer.attempt_id=n.attempt_id AND newer.sequence>n.sequence)"
         );
         let mut native = sqlx::query(&native_sql);
         for id in chunk {
@@ -227,7 +227,7 @@ pub(crate) async fn pool_spend_in(
         }
         if let Some(unit) = currency {
             let cost_sql = format!(
-                "SELECT amount_minor FROM supertag_v2_attempt_usage WHERE task_id IN ({markers}) AND currency=${}",
+                "SELECT amount_minor FROM supertag_v2_attempt_usage WHERE run_id IN ({markers}) AND currency=${}",
                 chunk.len() + 1
             );
             let mut cost = sqlx::query_scalar::<Any, Option<i64>>(&cost_sql);
@@ -350,12 +350,12 @@ mod tests {
         .await
         .unwrap();
         store.put_tag("pool", "Measure", vec![]).await.unwrap();
-        let mut tasks = vec![];
+        let mut runs = vec![];
         for id in ["one", "two"] {
-            let task = store
-                .submit_task(
+            let run = store
+                .submit_run(
                     "operator:test",
-                    &SubmitTaskRequest {
+                    &SubmitRunRequest {
                         tag_id: "pool".into(),
                         session_id: id.into(),
                         operation_id: id.into(),
@@ -365,43 +365,43 @@ mod tests {
                 )
                 .await
                 .unwrap();
-            tasks.push(task.task_id);
+            runs.push(run.run_id);
         }
         let (mut tx, _) = store.write().await.unwrap();
-        for (attempt, task, seq, input, cached, output, total) in [
-            ("a", &tasks[0], 1i64, 10i64, 2i64, 3i64, Some(20i64)),
-            ("a", &tasks[0], 2, 20, 4, 5, Some(30)),
-            ("b", &tasks[0], 1, 7, 2, 4, None),
-            ("c", &tasks[1], 1, 5, 0, 5, None),
+        for (attempt, run, seq, input, cached, output, total) in [
+            ("a", &runs[0], 1i64, 10i64, 2i64, 3i64, Some(20i64)),
+            ("a", &runs[0], 2, 20, 4, 5, Some(30)),
+            ("b", &runs[0], 1, 7, 2, 4, None),
+            ("c", &runs[1], 1, 5, 0, 5, None),
         ] {
-            sqlx::query("INSERT INTO supertag_v2_native_usage (attempt_id,task_id,sequence,input_tokens,cached_input_tokens,output_tokens,total_tokens) VALUES ($1,$2,$3,$4,$5,$6,$7)")
-                .bind(attempt).bind(task).bind(seq).bind(input).bind(cached).bind(output).bind(total).execute(&mut *tx).await.unwrap();
+            sqlx::query("INSERT INTO supertag_v2_native_usage (attempt_id,run_id,sequence,input_tokens,cached_input_tokens,output_tokens,total_tokens) VALUES ($1,$2,$3,$4,$5,$6,$7)")
+                .bind(attempt).bind(run).bind(seq).bind(input).bind(cached).bind(output).bind(total).execute(&mut *tx).await.unwrap();
         }
-        for (attempt, task, amount, unit) in [
-            ("a", &tasks[0], Some(15i64), Some("USD")),
-            ("b", &tasks[0], Some(7), Some("EUR")),
-            ("c", &tasks[1], None, None),
+        for (attempt, run, amount, unit) in [
+            ("a", &runs[0], Some(15i64), Some("USD")),
+            ("b", &runs[0], Some(7), Some("EUR")),
+            ("c", &runs[1], None, None),
         ] {
-            sqlx::query("INSERT INTO supertag_v2_attempt_usage (attempt_id,task_id,amount_minor,currency) VALUES ($1,$2,$3,$4)")
-                .bind(attempt).bind(task).bind(amount).bind(unit).execute(&mut *tx).await.unwrap();
+            sqlx::query("INSERT INTO supertag_v2_attempt_usage (attempt_id,run_id,amount_minor,currency) VALUES ($1,$2,$3,$4)")
+                .bind(attempt).bind(run).bind(amount).bind(unit).execute(&mut *tx).await.unwrap();
         }
-        tasks.push(tasks[0].clone());
+        runs.push(runs[0].clone());
         assert_eq!(
-            pool_spend_in(&mut tx, &tasks, Some("USD")).await.unwrap(),
+            pool_spend_in(&mut tx, &runs, Some("USD")).await.unwrap(),
             crate::budget_pool::PoolSpend {
                 tokens: 51,
                 cost_minor: 15
             }
         );
         assert_eq!(
-            pool_spend_in(&mut tx, &tasks, Some("EUR")).await.unwrap(),
+            pool_spend_in(&mut tx, &runs, Some("EUR")).await.unwrap(),
             crate::budget_pool::PoolSpend {
                 tokens: 51,
                 cost_minor: 7
             }
         );
         assert_eq!(
-            pool_spend_in(&mut tx, &tasks, None).await.unwrap(),
+            pool_spend_in(&mut tx, &runs, None).await.unwrap(),
             crate::budget_pool::PoolSpend {
                 tokens: 51,
                 cost_minor: 0
@@ -445,21 +445,21 @@ mod tests {
             .await
             .unwrap();
         let assigned = store
-            .claim_task(&host, "overflow-claim")
+            .claim_run(&host, "overflow-claim")
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(assigned.task.unwrap().task_id, project.starting_task_id);
+        assert_eq!(assigned.run.unwrap().run_id, project.starting_run_id);
         let attempt = InspectAttemptRequest {
-            task_id: project.starting_task_id,
+            run_id: project.starting_run_id,
             attempt_id: assigned.attempt_id,
             lease_token: assigned.lease_token,
         };
         store
-            .start_task(
+            .start_run(
                 &host,
-                &StartTaskRequest {
-                    task_id: attempt.task_id.clone(),
+                &StartRunRequest {
+                    run_id: attempt.run_id.clone(),
                     attempt_id: attempt.attempt_id.clone(),
                     lease_token: attempt.lease_token.clone(),
                 },
@@ -469,11 +469,11 @@ mod tests {
         let (mut tx, _) = store.write().await.unwrap();
         // 2,049 individually valid receipts are enough to exceed u64 in total.
         for n in 0..2049 {
-            sqlx::query("INSERT INTO supertag_v2_attempt_usage (attempt_id,task_id,amount_minor,currency,measured_amount_minor) VALUES ($1,$2,$3,'USD',$3)")
-                .bind(format!("historical-{n}")).bind(&attempt.task_id).bind(9_007_199_254_740_991i64).execute(&mut *tx).await.unwrap();
+            sqlx::query("INSERT INTO supertag_v2_attempt_usage (attempt_id,run_id,amount_minor,currency,measured_amount_minor) VALUES ($1,$2,$3,'USD',$3)")
+                .bind(format!("historical-{n}")).bind(&attempt.run_id).bind(9_007_199_254_740_991i64).execute(&mut *tx).await.unwrap();
         }
         assert_eq!(
-            pool_spend_in(&mut tx, std::slice::from_ref(&attempt.task_id), Some("USD"))
+            pool_spend_in(&mut tx, std::slice::from_ref(&attempt.run_id), Some("USD"))
                 .await
                 .unwrap()
                 .cost_minor,

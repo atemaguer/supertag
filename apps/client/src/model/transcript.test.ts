@@ -10,14 +10,14 @@ import {
 } from "./transcript";
 
 const message = (
-  taskId: string,
-  extra: { [K in keyof Message["task"]]?: Message["task"][K] | undefined } = {},
+  runId: string,
+  extra: { [K in keyof Message["run"]]?: Message["run"][K] | undefined } = {},
   more: Partial<Message> = {},
 ) =>
   ({
     conversation: "default",
-    task: {
-      taskId,
+    run: {
+      runId,
       tagId: "lead",
       sessionId: "s",
       prompt: "Check it",
@@ -32,7 +32,7 @@ it("shows Sent until a Worker Host takes the message up, then Seen, or why it di
   for (const state of ["claimed", "running", "succeeded", "failed"])
     expect(deliveryStatus(message("a", { state }))).toBe("Seen");
   const joined = (state: string) =>
-    message("a", { state: "running" }, { liveInput: { taskId: "b", state } });
+    message("a", { state: "running" }, { liveInput: { runId: "b", state } });
   expect(deliveryStatus(joined("pending"))).toBe("Sent");
   expect(deliveryStatus(joined("accepted"))).toBe("Seen");
   expect(deliveryStatus(joined("unknown"))).toBe("Delivery uncertain");

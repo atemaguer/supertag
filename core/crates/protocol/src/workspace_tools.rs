@@ -13,7 +13,7 @@ const MAX_PATH_BYTES: usize = 4096;
 const MAX_TIMEOUT_MS: u32 = 120_000;
 
 /// Validate the caller's operation before it reaches the sandbox provider, including the
-/// Task's path scope on the paths as named. The provider still confines physical paths to the
+/// Run's path scope on the paths as named. The provider still confines physical paths to the
 /// prepared Workspace, and applies the scope again after resolving symlinks.
 pub fn validate_workspace_operation(
     request: &HarnessWorkspaceRequest,
@@ -83,7 +83,7 @@ pub fn validate_workspace_operation(
                     Ok(())
                 } else {
                     Err(Status::permission_denied(
-                        "workspace commands cannot be kept inside the Task's path scope",
+                        "workspace commands cannot be kept inside the Run's path scope",
                     ))
                 };
             }
@@ -218,7 +218,7 @@ mod tests {
             check(write("README.md"))
                 .unwrap_err()
                 .message()
-                .contains("outside the paths the Task may write")
+                .contains("outside the paths the Run may write")
         );
         // A search over the Workspace passes here; the provider filters hidden results.
         assert!(

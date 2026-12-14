@@ -47,7 +47,7 @@ interface StartFrame {
     readonly splitTools?: readonly CursorSplitToolDefinition[];
     readonly allowNativeWebSearch?: true;
     readonly localCommandTool?: CursorSplitToolDefinition;
-    /** The Task Attempt's trace directory, when the Worker keeps a trace of it. */
+    /** The Attempt's trace directory, when the Worker keeps a trace of it. */
     readonly traceDirectory?: string;
   };
 }

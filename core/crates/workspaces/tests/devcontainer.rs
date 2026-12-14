@@ -448,7 +448,7 @@ fn runs_only_update_content_command_on_warm_preparation() {
 }
 
 #[test]
-fn reads_the_trusted_commit_not_the_task_branch_or_working_tree() {
+fn reads_the_trusted_commit_not_the_run_branch_or_working_tree() {
     let repository = repository();
     let path = repository.path();
     let trusted = commit(

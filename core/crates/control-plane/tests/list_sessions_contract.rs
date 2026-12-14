@@ -14,21 +14,21 @@ const BOB: &str = "operator:bob";
 
 async fn claim(store: &Store, host: &HostAuthority, id: &str) -> InspectAttemptRequest {
     let assignment = store
-        .claim_task(host, &Uuid::new_v4().to_string())
+        .claim_run(host, &Uuid::new_v4().to_string())
         .await
         .unwrap()
-        .expect("expected Task");
-    assert_eq!(assignment.task.unwrap().task_id, id);
+        .expect("expected Run");
+    assert_eq!(assignment.run.unwrap().run_id, id);
     let attempt = InspectAttemptRequest {
-        task_id: id.into(),
+        run_id: id.into(),
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     };
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -38,32 +38,32 @@ async fn claim(store: &Store, host: &HostAuthority, id: &str) -> InspectAttemptR
     attempt
 }
 
-/// Claims and starts Task `id`, finishing the turns queued ahead of it, such as a Project's
+/// Claims and starts Run `id`, finishing the turns queued ahead of it, such as a Project's
 /// report or idle turn.
 async fn reach(store: &Store, host: &HostAuthority, id: &str) -> InspectAttemptRequest {
     loop {
         let assignment = store
-            .claim_task(host, &Uuid::new_v4().to_string())
+            .claim_run(host, &Uuid::new_v4().to_string())
             .await
             .unwrap()
-            .unwrap_or_else(|| panic!("Task {id} was never queued"));
+            .unwrap_or_else(|| panic!("Run {id} was never queued"));
         let attempt = InspectAttemptRequest {
-            task_id: assignment.task.unwrap().task_id,
+            run_id: assignment.run.unwrap().run_id,
             attempt_id: assignment.attempt_id,
             lease_token: assignment.lease_token,
         };
         store
-            .start_task(
+            .start_run(
                 host,
-                &StartTaskRequest {
-                    task_id: attempt.task_id.clone(),
+                &StartRunRequest {
+                    run_id: attempt.run_id.clone(),
                     attempt_id: attempt.attempt_id.clone(),
                     lease_token: attempt.lease_token.clone(),
                 },
             )
             .await
             .unwrap();
-        if attempt.task_id == id {
+        if attempt.run_id == id {
             return attempt;
         }
         finish(store, host, &attempt, "Noted").await;
@@ -77,10 +77,10 @@ async fn finish(
     result: &str,
 ) {
     store
-        .finish_task(
+        .finish_run(
             host,
-            &FinishTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &FinishRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
                 succeeded: true,
@@ -92,7 +92,7 @@ async fn finish(
         .unwrap();
 }
 
-async fn say(store: &Store, principal: &str, text: &str) -> Task {
+async fn say(store: &Store, principal: &str, text: &str) -> Run {
     store
         .send_message(
             principal,
@@ -105,15 +105,15 @@ async fn say(store: &Store, principal: &str, text: &str) -> Task {
         )
         .await
         .unwrap()
-        .task
+        .run
         .unwrap()
 }
 
-async fn submit(store: &Store, session: &str, prompt: &str) -> Task {
+async fn submit(store: &Store, session: &str, prompt: &str) -> Run {
     store
-        .submit_task(
+        .submit_run(
             ALICE,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 tag_id: "owner".into(),
                 session_id: session.into(),
                 operation_id: Uuid::new_v4().to_string(),
@@ -171,10 +171,10 @@ async fn contract(url: &str) {
 
     // Alice's ad hoc Session, Bob's conversation, and an operator's Project.
     let adhoc = submit(&store, "alice-adhoc", "Check the search index").await;
-    let attempt = claim(&store, &host, &adhoc.task_id).await;
+    let attempt = claim(&store, &host, &adhoc.run_id).await;
     finish(&store, &host, &attempt, "Search index healthy").await;
     let b1 = say(&store, BOB, "Plan the Q3 hiring").await;
-    let attempt = claim(&store, &host, &b1.task_id).await;
+    let attempt = claim(&store, &host, &b1.run_id).await;
     finish(&store, &host, &attempt, "Hiring plan drafted").await;
     let docs = store
         .create_project(
@@ -189,7 +189,7 @@ async fn contract(url: &str) {
         )
         .await
         .unwrap();
-    let attempt = claim(&store, &host, &docs.starting_task_id).await;
+    let attempt = claim(&store, &host, &docs.starting_run_id).await;
     finish(&store, &host, &attempt, "Docs audit done").await;
     store
         .pause_project(
@@ -206,7 +206,7 @@ async fn contract(url: &str) {
     // Alice's conversation starts a Work Session, whose turn asks it a question.
     let a1 = say(&store, ALICE, "Compare the v1 and v2 notes").await;
     let alice = a1.session_id.clone();
-    let a1 = claim(&store, &host, &a1.task_id).await;
+    let a1 = claim(&store, &host, &a1.run_id).await;
     let work = store
         .start_work_session(
             &AttemptAccess::new(&host, &a1),
@@ -220,7 +220,7 @@ async fn contract(url: &str) {
         .await
         .unwrap();
     finish(&store, &host, &a1, "Started a comparison").await;
-    let child = claim(&store, &host, &work.latest_task_id).await;
+    let child = claim(&store, &host, &work.latest_run_id).await;
     store
         .ask_work_session_question(
             &AttemptAccess::new(&host, &child),
@@ -236,7 +236,7 @@ async fn contract(url: &str) {
         .get_work_session(ALICE, &work.work_session_id)
         .await
         .unwrap()
-        .report_task_id
+        .report_run_id
         .unwrap();
     let report = claim(&store, &host, &report).await;
     finish(&store, &host, &report, "Asked Alice which version").await;
@@ -244,7 +244,7 @@ async fn contract(url: &str) {
     // Alice's next turn lists the Tag's other Sessions it may see.
     let a2 = say(&store, ALICE, "Use v1.3").await;
     let harness = a2.harness_kind;
-    let a2 = claim(&store, &host, &a2.task_id).await;
+    let a2 = claim(&store, &host, &a2.run_id).await;
     let all = list(&store, &host, &a2, &[], &[], false).await.unwrap();
     assert_eq!(
         ids(&all),
@@ -385,7 +385,7 @@ async fn contract(url: &str) {
 
     // Bob sees neither Alice's ad hoc Session nor her Work Session.
     let b2 = say(&store, BOB, "Anything new?").await;
-    let b2 = claim(&store, &host, &b2.task_id).await;
+    let b2 = claim(&store, &host, &b2.run_id).await;
     assert_eq!(
         ids(&list(&store, &host, &b2, &[], &[], false).await.unwrap()),
         [docs.session_id.as_str()]
@@ -442,51 +442,51 @@ async fn project_scope(url: &str) {
     // Alice's private conversation and its Work Session.
     let a1 = say(&store, ALICE, "Compare the notes").await;
     let alice = a1.session_id.clone();
-    let a1 = reach(&store, &host, &a1.task_id).await;
+    let a1 = reach(&store, &host, &a1.run_id).await;
     let private = work(a1.clone(), "Compare notes").await;
     finish(&store, &host, &a1, "Started a comparison").await;
-    let child = reach(&store, &host, &private.latest_task_id).await;
+    let child = reach(&store, &host, &private.latest_run_id).await;
     finish(&store, &host, &child, "Compared").await;
     let report = store
         .get_work_session(ALICE, &private.work_session_id)
         .await
         .unwrap()
-        .report_task_id
+        .report_run_id
         .unwrap();
     let report = reach(&store, &host, &report).await;
     finish(&store, &host, &report, "Notes compared").await;
 
     // Another Project with a Work Session of its own.
     let api = project("api").await;
-    let api_turn = reach(&store, &host, &api.starting_task_id).await;
+    let api_turn = reach(&store, &host, &api.starting_run_id).await;
     let api_work = work(api_turn.clone(), "Regenerate the reference").await;
     finish(&store, &host, &api_turn, "Started the reference").await;
-    let child = reach(&store, &host, &api_work.latest_task_id).await;
+    let child = reach(&store, &host, &api_work.latest_run_id).await;
     finish(&store, &host, &child, "Reference regenerated").await;
     let report = store
         .get_work_session(ALICE, &api_work.work_session_id)
         .await
         .unwrap()
-        .report_task_id
+        .report_run_id
         .unwrap();
     let report = reach(&store, &host, &report).await;
     finish(&store, &host, &report, "Reference done").await;
 
     // The docs Project: one Work Session closed, one open.
     let docs = project("docs").await;
-    let docs_turn = reach(&store, &host, &docs.starting_task_id).await;
+    let docs_turn = reach(&store, &host, &docs.starting_run_id).await;
     let audit = work(docs_turn.clone(), "Audit the links").await;
     let guide = work(docs_turn.clone(), "Write the guide").await;
     finish(&store, &host, &docs_turn, "Started two Sessions").await;
-    let child = reach(&store, &host, &audit.latest_task_id).await;
+    let child = reach(&store, &host, &audit.latest_run_id).await;
     finish(&store, &host, &child, "Links audited: 3 fixed").await;
-    let child = reach(&store, &host, &guide.latest_task_id).await;
+    let child = reach(&store, &host, &guide.latest_run_id).await;
     finish(&store, &host, &child, "Guide drafted").await;
     let report = store
         .get_work_session(ALICE, &audit.work_session_id)
         .await
         .unwrap()
-        .report_task_id
+        .report_run_id
         .unwrap();
     let turn = reach(&store, &host, &report).await;
     store
@@ -573,7 +573,7 @@ async fn project_scope(url: &str) {
     // Outside a Project nothing changes: Alice's conversation lists the Tag's Sessions it may
     // see, with or without `all`, and each Work Session of a Project names it.
     let a2 = say(&store, ALICE, "Anything new?").await;
-    let a2 = reach(&store, &host, &a2.task_id).await;
+    let a2 = reach(&store, &host, &a2.run_id).await;
     let outside = listing(a2.clone(), false).await;
     assert_eq!(ids(&outside), ids(&listing(a2.clone(), true).await));
     assert!(ids(&outside).contains(&private.work_session_id.as_str()));

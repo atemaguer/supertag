@@ -8,7 +8,7 @@ use std::{
 use supertag_protocol::{
     authenticated_request,
     redaction::{redact_text, streamable_prefix},
-    v2::{HarnessPublishTextRequest, HarnessPublishTextResponse, PublishTaskTextRequest},
+    v2::{HarnessPublishTextRequest, HarnessPublishTextResponse, PublishRunTextRequest},
 };
 use tokio::time::Instant;
 use tonic::{Request, Response, Status};
@@ -94,7 +94,7 @@ impl Bridge {
             stream.sent_at = Some(Instant::now());
             stream.sent_bytes = stream.raw.len();
             stream.shown.clone_from(&text);
-            PublishTaskTextRequest {
+            PublishRunTextRequest {
                 after_sequence: stream.after_sequence,
                 revision: stream.revision,
                 text,

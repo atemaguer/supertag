@@ -1,4 +1,4 @@
-//! Clients, and a running Task Attempt's data calls, reach the Control Plane through a Gateway,
+//! Clients, and a running Attempt's data calls, reach the Control Plane through a Gateway,
 //! and the Gateway never widens what a caller may do: the Control Plane authorizes every forwarded
 //! call as the caller's own principal.
 #[path = "support/children.rs"]
@@ -117,7 +117,7 @@ struct Stack {
     host_token: String,
 }
 
-/// The Gateway URL the Control Plane names to registering hosts for Task Attempts' data calls.
+/// The Gateway URL the Control Plane names to registering hosts for Attempts' data calls.
 const DATA_ENDPOINT: &str = "https://gateway.example.test:8443";
 
 async fn stack(database: String) -> Result<Stack> {
@@ -384,7 +384,7 @@ async fn a_gateway_forwards_calls_as_their_caller_and_never_widens_them(
     ];
     // Writing a Tag reaches the Control Plane, which refuses any Tag but the User's own.
     assert_eq!(denied, [Code::PermissionDenied; 5]);
-    // A Tag's network log names other people's Tasks' origins and paths: operators only.
+    // A Tag's network log names other people's Runs' origins and paths: operators only.
     let network_logs = "/supertag.runtime.v2.NetworkLogs/List";
     assert_eq!(
         raw_code(
@@ -583,7 +583,7 @@ async fn a_gateway_forwards_calls_as_their_caller_and_never_widens_them(
     Ok(())
 }
 
-/// A Worker sends its Task Attempt's data calls through a Gateway with the Attempt credential. The
+/// A Worker sends its Attempt's data calls through a Gateway with the Attempt credential. The
 /// Gateway forwards them as that Attempt and nothing more: no host call crosses it, with either
 /// credential, and the Control Plane still refuses a lease call the Gateway is made to forward.
 async fn a_gateway_forwards_an_attempts_data_calls_and_no_host_call(
@@ -593,9 +593,9 @@ async fn a_gateway_forwards_an_attempts_data_calls_and_no_host_call(
         ATTEMPT_CREDENTIAL_SECRET_PREFIX, HOST_GENERATION_HEADER,
         authorization::{ENROLL, HOST, OPERATOR, gateway_forwards},
         v2::{
-            AppendEventRequest, ClaimTaskRequest, FinishTaskRequest, GetAttemptHistoryRequest,
-            InspectAttemptRequest, ListEventsRequest, PublishTaskTextRequest, ReadMailboxRequest,
-            RegisterHostRequest, ServiceRole, StartTaskRequest, SubmitTaskRequest, TaskEventKind,
+            AppendEventRequest, ClaimRunRequest, FinishRunRequest, GetAttemptHistoryRequest,
+            InspectAttemptRequest, ListEventsRequest, PublishRunTextRequest, ReadMailboxRequest,
+            RegisterHostRequest, RunEventKind, ServiceRole, StartRunRequest, SubmitRunRequest,
             attempt_mailbox_client::AttemptMailboxClient, worker_host_client::WorkerHostClient,
         },
     };
@@ -614,12 +614,12 @@ async fn a_gateway_forwards_an_attempts_data_calls_and_no_host_call(
             admin,
         ))
         .await?;
-    let mut tasks = vec![];
+    let mut runs = vec![];
     for operation in ["first", "second"] {
-        tasks.push(
+        runs.push(
             OperatorClient::new(operator.clone())
-                .submit_task(call(
-                    SubmitTaskRequest {
+                .submit_run(call(
+                    SubmitRunRequest {
                         tag_id: "worker".into(),
                         session_id: operation.into(),
                         operation_id: operation.into(),
@@ -645,7 +645,7 @@ async fn a_gateway_forwards_an_attempts_data_calls_and_no_host_call(
         ))
         .await?
         .into_inner();
-    // Registration names the Gateway the deployment set for Task Attempts' data calls.
+    // Registration names the Gateway the deployment set for Attempts' data calls.
     assert_eq!(registration.data_endpoint, DATA_ENDPOINT);
     let generation = registration.generation;
     // A call naming the host's generation, as a Worklet's does.
@@ -654,8 +654,8 @@ async fn a_gateway_forwards_an_attempts_data_calls_and_no_host_call(
     let mut credentials = vec![];
     for operation in ["claim-first", "claim-second"] {
         let assignment = host
-            .claim_task(as_host.call(
-                ClaimTaskRequest {
+            .claim_run(as_host.call(
+                ClaimRunRequest {
                     operation_id: operation.into(),
                     ..Default::default()
                 },
@@ -666,14 +666,14 @@ async fn a_gateway_forwards_an_attempts_data_calls_and_no_host_call(
             .assignment
             .context("Attempt missing")?;
         let lease = InspectAttemptRequest {
-            task_id: assignment.task.context("Task missing")?.task_id,
+            run_id: assignment.run.context("Run missing")?.run_id,
             attempt_id: assignment.attempt_id,
             lease_token: assignment.lease_token,
         };
         let started = host
-            .start_task(as_host.call(
-                StartTaskRequest {
-                    task_id: lease.task_id.clone(),
+            .start_run(as_host.call(
+                StartRunRequest {
+                    run_id: lease.run_id.clone(),
                     attempt_id: lease.attempt_id.clone(),
                     lease_token: lease.lease_token.clone(),
                 },
@@ -704,14 +704,14 @@ async fn a_gateway_forwards_an_attempts_data_calls_and_no_host_call(
     let event = |sequence: u64, text: &str| AppendEventRequest {
         sequence,
         text: text.into(),
-        kind: TaskEventKind::Message as i32,
+        kind: RunEventKind::Message as i32,
     };
 
     // 1. The Attempt's data calls go through, as that Attempt alone.
     data.append_event(call(event(1, "Working on it"), credential))
         .await?;
     data.publish_text(call(
-        PublishTaskTextRequest {
+        PublishRunTextRequest {
             after_sequence: 1,
             revision: 1,
             text: "Working on it, still".into(),
@@ -730,28 +730,28 @@ async fn a_gateway_forwards_an_attempts_data_calls_and_no_host_call(
             credential,
         ))
         .await?;
-    let events = |task_id: &str| {
+    let events = |run_id: &str| {
         call(
             ListEventsRequest {
-                task_id: task_id.into(),
+                run_id: run_id.into(),
                 ..Default::default()
             },
             admin,
         )
     };
     let listed = OperatorClient::new(operator.clone())
-        .list_events(events(&tasks[0].task_id))
+        .list_events(events(&runs[0].run_id))
         .await?
         .into_inner();
     assert_eq!(listed.events.len(), 1);
-    assert_eq!(first.task_id, tasks[0].task_id);
+    assert_eq!(first.run_id, runs[0].run_id);
     let listed = OperatorClient::new(operator.clone())
-        .list_events(events(&tasks[1].task_id))
+        .list_events(events(&runs[1].run_id))
         .await?
         .into_inner();
     assert!(
         listed.events.is_empty(),
-        "the first Attempt's credential wrote to the second Task through the Gateway"
+        "the first Attempt's credential wrote to the second Run through the Gateway"
     );
 
     // A forged principal or host generation header changes nothing: the call is still the
@@ -817,8 +817,8 @@ async fn a_gateway_forwards_an_attempts_data_calls_and_no_host_call(
     }
     assert!(checked > 20, "too few host methods checked: {checked}");
     let refused_claim = WorkerHostClient::new(worker.clone())
-        .claim_task(as_host.call(
-            ClaimTaskRequest {
+        .claim_run(as_host.call(
+            ClaimRunRequest {
                 operation_id: "through-the-gateway".into(),
                 ..Default::default()
             },
@@ -844,8 +844,8 @@ async fn a_gateway_forwards_an_attempts_data_calls_and_no_host_call(
     let lease_calls = [
         code(
             open_host
-                .claim_task(as_host.call(
-                    ClaimTaskRequest {
+                .claim_run(as_host.call(
+                    ClaimRunRequest {
                         operation_id: "attempt-claim".into(),
                         ..Default::default()
                     },
@@ -860,9 +860,9 @@ async fn a_gateway_forwards_an_attempts_data_calls_and_no_host_call(
         ),
         code(
             open_host
-                .start_task(as_host.call(
-                    StartTaskRequest {
-                        task_id: first.task_id.clone(),
+                .start_run(as_host.call(
+                    StartRunRequest {
+                        run_id: first.run_id.clone(),
                         attempt_id: first.attempt_id.clone(),
                         lease_token: first.lease_token.clone(),
                     },
@@ -872,9 +872,9 @@ async fn a_gateway_forwards_an_attempts_data_calls_and_no_host_call(
         ),
         code(
             open_host
-                .finish_task(as_host.call(
-                    FinishTaskRequest {
-                        task_id: first.task_id.clone(),
+                .finish_run(as_host.call(
+                    FinishRunRequest {
+                        run_id: first.run_id.clone(),
                         attempt_id: first.attempt_id.clone(),
                         lease_token: first.lease_token.clone(),
                         succeeded: true,
@@ -905,9 +905,9 @@ async fn a_gateway_forwards_an_attempts_data_calls_and_no_host_call(
 
     // 5. Finishing the Attempt on the Control Plane ends its credential at the Gateway too; the
     // other Attempt's still works.
-    host.finish_task(as_host.call(
-        FinishTaskRequest {
-            task_id: first.task_id.clone(),
+    host.finish_run(as_host.call(
+        FinishRunRequest {
+            run_id: first.run_id.clone(),
             attempt_id: first.attempt_id.clone(),
             lease_token: first.lease_token.clone(),
             succeeded: true,

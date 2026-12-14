@@ -1,5 +1,5 @@
-//! Pin a remote Workspace's branch to one commit per Session, before its Tasks are claimable.
-//! Git delivery reads the branch; every Task of the Session starts from the pinned commit.
+//! Pin a remote Workspace's branch to one commit per Session, before its Runs are claimable.
+//! Git delivery reads the branch; every Run of the Session starts from the pinned commit.
 use crate::{
     Store, StoreError, policy,
     store::{Result, invalid},
@@ -118,7 +118,7 @@ pub(crate) async fn bind_in(
     Ok(())
 }
 
-/// The Session's pin of one Workspace (`reference` names a reference; empty is the Task's own),
+/// The Session's pin of one Workspace (`reference` names a reference; empty is the Run's own),
 /// recording a pending pin the first time. None while it is pending.
 async fn bind_one_in(
     tx: &mut Transaction<'_, Any>,
@@ -149,7 +149,7 @@ async fn bind_one_in(
     Ok(None)
 }
 
-/// Applies a reference pin's outcome to the Session's queued Tasks that read it unpinned: each
+/// Applies a reference pin's outcome to the Session's queued Runs that read it unpinned: each
 /// gets the resolved Workspace, or with `failed` fails with that reason.
 async fn apply_reference_pin_in(
     tx: &mut Transaction<'_, Any>,
@@ -159,16 +159,16 @@ async fn apply_reference_pin_in(
     now_ms: i64,
 ) -> Result<()> {
     let rows = sqlx::query(
-        "SELECT task_id, workspace_references FROM supertag_v2_tasks
+        "SELECT run_id, workspace_references FROM supertag_v2_runs
          WHERE tag_id=$1 AND session_id=$2 AND state=$3 AND workspace_references IS NOT NULL",
     )
     .bind(&pin.tag_id)
     .bind(&pin.session_id)
-    .bind(TaskState::Queued as i64)
+    .bind(RunState::Queued as i64)
     .fetch_all(&mut **tx)
     .await?;
     for row in rows {
-        let task_id: String = row.try_get("task_id")?;
+        let run_id: String = row.try_get("run_id")?;
         let mut references =
             crate::workspace_references::decode(row.try_get("workspace_references")?)?;
         let mut matched = false;
@@ -192,17 +192,15 @@ async fn apply_reference_pin_in(
                     references,
                     ..Default::default()
                 };
-                sqlx::query(
-                    "UPDATE supertag_v2_tasks SET workspace_references=$1 WHERE task_id=$2",
-                )
-                .bind(crate::workspace_references::encode(Some(&spec)))
-                .bind(&task_id)
-                .execute(&mut **tx)
-                .await?;
+                sqlx::query("UPDATE supertag_v2_runs SET workspace_references=$1 WHERE run_id=$2")
+                    .bind(crate::workspace_references::encode(Some(&spec)))
+                    .bind(&run_id)
+                    .execute(&mut **tx)
+                    .await?;
             }
             Err(reason) => {
-                sqlx::query("UPDATE supertag_v2_tasks SET state=$1,result=$2,completed_at_ms=$3 WHERE task_id=$4 AND state=$5")
-                    .bind(TaskState::Failed as i64).bind(reason).bind(now_ms).bind(&task_id).bind(TaskState::Queued as i64).execute(&mut **tx).await?;
+                sqlx::query("UPDATE supertag_v2_runs SET state=$1,result=$2,completed_at_ms=$3 WHERE run_id=$4 AND state=$5")
+                    .bind(RunState::Failed as i64).bind(reason).bind(now_ms).bind(&run_id).bind(RunState::Queued as i64).execute(&mut **tx).await?;
             }
         }
     }
@@ -223,8 +221,8 @@ impl Store {
         } else {
             input.limit.min(100)
         } as usize;
-        let rows=sqlx::query("SELECT pin.* FROM supertag_v2_workspace_source_pins pin WHERE resolved IS NULL AND created_order>$1 AND EXISTS(SELECT 1 FROM supertag_v2_tasks t WHERE t.tag_id=pin.tag_id AND t.session_id=pin.session_id AND t.state=$2) ORDER BY created_order LIMIT $3")
-            .bind(after).bind(TaskState::Queued as i64).bind((limit+1) as i64).fetch_all(&self.pool).await?;
+        let rows=sqlx::query("SELECT pin.* FROM supertag_v2_workspace_source_pins pin WHERE resolved IS NULL AND created_order>$1 AND EXISTS(SELECT 1 FROM supertag_v2_runs t WHERE t.tag_id=pin.tag_id AND t.session_id=pin.session_id AND t.state=$2) ORDER BY created_order LIMIT $3")
+            .bind(after).bind(RunState::Queued as i64).bind((limit+1) as i64).fetch_all(&self.pool).await?;
         let mut pins = Vec::new();
         let mut bytes = 0;
         let mut more = false;
@@ -248,7 +246,7 @@ impl Store {
         })
     }
 
-    /// Pins a Session's source. With `error`, the Session's queued Tasks fail with it instead and
+    /// Pins a Session's source. With `error`, the Session's queued Runs fail with it instead and
     /// the pin is forgotten, so the Session's next message tries again.
     pub async fn pin_workspace_source(
         &self,
@@ -300,8 +298,8 @@ impl Store {
                 tx.commit().await?;
                 return Ok(pin);
             }
-            sqlx::query("UPDATE supertag_v2_tasks SET state=$1,result=$2,completed_at_ms=$3 WHERE tag_id=$4 AND session_id=$5 AND workspace_remote=$6 AND state=$7")
-                .bind(TaskState::Failed as i64).bind(&reason).bind(self.execution_now_ms()).bind(&pin.tag_id).bind(&pin.session_id).bind(selector.encode_to_vec()).bind(TaskState::Queued as i64).execute(&mut *tx).await?;
+            sqlx::query("UPDATE supertag_v2_runs SET state=$1,result=$2,completed_at_ms=$3 WHERE tag_id=$4 AND session_id=$5 AND workspace_remote=$6 AND state=$7")
+                .bind(RunState::Failed as i64).bind(&reason).bind(self.execution_now_ms()).bind(&pin.tag_id).bind(&pin.session_id).bind(selector.encode_to_vec()).bind(RunState::Queued as i64).execute(&mut *tx).await?;
             sqlx::query("DELETE FROM supertag_v2_workspace_source_pins WHERE pin_id=$1")
                 .bind(&pin.pin_id)
                 .execute(&mut *tx)
@@ -332,8 +330,8 @@ impl Store {
             )
             .await?;
         } else {
-            sqlx::query("UPDATE supertag_v2_tasks SET workspace_base_commit=$1,workspace_remote=$2 WHERE tag_id=$3 AND session_id=$4 AND workspace_remote=$5 AND state=$6")
-                .bind(&input.commit).bind(resolved.encode_to_vec()).bind(&pin.tag_id).bind(&pin.session_id).bind(selector.encode_to_vec()).bind(TaskState::Queued as i64).execute(&mut *tx).await?;
+            sqlx::query("UPDATE supertag_v2_runs SET workspace_base_commit=$1,workspace_remote=$2 WHERE tag_id=$3 AND session_id=$4 AND workspace_remote=$5 AND state=$6")
+                .bind(&input.commit).bind(resolved.encode_to_vec()).bind(&pin.tag_id).bind(&pin.session_id).bind(selector.encode_to_vec()).bind(RunState::Queued as i64).execute(&mut *tx).await?;
         }
         sqlx::query("UPDATE supertag_v2_workspace_source_pins SET resolved=$1 WHERE pin_id=$2")
             .bind(resolved.encode_to_vec())

@@ -11,7 +11,7 @@ import { claudeQuery } from "./src/query.js";
 // 2026-11-17 on 2.1.323), unless the message is client-composed; prompts carry untrusted surface
 // text, so every message SuperTag sends must stay unexpanded.
 it.skipIf(process.env["SUPERTAG_TEST_CLAUDE_LIVE"] !== "1")(
-  "never lets Claude Code expand an @path mention in a Task's prompt",
+  "never lets Claude Code expand an @path mention in a Run's prompt",
   async () => {
     const directory = await mkdtemp(join(tmpdir(), "supertag-at-path-"));
     try {

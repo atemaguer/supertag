@@ -26,7 +26,7 @@ if _version_not_supported:
 
 
 class ArtifactCatalogStub:
-    """Operator catalog reads are scoped to the producing Task's audience.
+    """Operator catalog reads are scoped to the producing Run's audience.
     """
 
     def __init__(self, channel):
@@ -48,7 +48,7 @@ class ArtifactCatalogStub:
 
 
 class ArtifactCatalogServicer:
-    """Operator catalog reads are scoped to the producing Task's audience.
+    """Operator catalog reads are scoped to the producing Run's audience.
     """
 
     def Get(self, request, context):
@@ -85,7 +85,7 @@ def add_ArtifactCatalogServicer_to_server(servicer, server):
 
  # This class is part of an EXPERIMENTAL API.
 class ArtifactCatalog:
-    """Operator catalog reads are scoped to the producing Task's audience.
+    """Operator catalog reads are scoped to the producing Run's audience.
     """
 
     @staticmethod
@@ -1467,7 +1467,7 @@ class ArtifactVolumesServicer:
         raise NotImplementedError('Method not implemented!')
 
     def GetTraceObject(self, request, context):
-        """One segment of a Task Attempt's trace, from whichever store holds it: its bytes for the
+        """One segment of an Attempt's trace, from whichever store holds it: its bytes for the
         database store, a presigned GET or the object's key for a Volume, the holder and key for
         host storage. Operators only. Since protocol 8.7.
         """
@@ -1476,7 +1476,7 @@ class ArtifactVolumesServicer:
         raise NotImplementedError('Method not implemented!')
 
     def DeleteTrace(self, request, context):
-        """Deletes a Task Attempt's trace record and its stored segments. Operators only.
+        """Deletes an Attempt's trace record and its stored segments. Operators only.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -1928,7 +1928,7 @@ class ArtifactVolumeDirectoryServicer:
         raise NotImplementedError('Method not implemented!')
 
     def GetTraceObject(self, request, context):
-        """One segment of a Task Attempt's trace, from whichever store holds it: its bytes for the
+        """One segment of an Attempt's trace, from whichever store holds it: its bytes for the
         database store, a presigned GET or the object's key for a Volume, the holder and key for
         host storage. Operators only. Since protocol 8.7.
         """
@@ -1937,7 +1937,7 @@ class ArtifactVolumeDirectoryServicer:
         raise NotImplementedError('Method not implemented!')
 
     def DeleteTrace(self, request, context):
-        """Deletes a Task Attempt's trace record and its stored segments. Operators only.
+        """Deletes an Attempt's trace record and its stored segments. Operators only.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')

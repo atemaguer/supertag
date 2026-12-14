@@ -28,7 +28,7 @@ const CONVERSATION_SESSION = "conversation/";
 const KINDS = [
   WatchKind.TAG,
   WatchKind.CONVERSATION_MESSAGE,
-  WatchKind.TASK,
+  WatchKind.RUN,
   WatchKind.SCHEDULE,
   WatchKind.PROJECT,
   WatchKind.TEAM,
@@ -51,14 +51,14 @@ export function invalidation(change: WatchChange): WatchUpdate | undefined {
       return change.teamId === "" ? undefined : { kind: "team", teamId: change.teamId };
     case WatchKind.CONVERSATION_MESSAGE:
       break;
-    case WatchKind.TASK:
-      // A Task outside a conversation is a Work Session's or a Project's turn.
+    case WatchKind.RUN:
+      // A Run outside a conversation is a Work Session's or a Project's turn.
       if (!change.sessionId.startsWith(CONVERSATION_SESSION)) {
         return change.tagId === "" || change.sessionId === ""
           ? undefined
           : { kind: "work", tagId: change.tagId, sessionId: change.sessionId };
       }
-      // Message creation has its own notice. Later changes to a conversation's Tasks carry
+      // Message creation has its own notice. Later changes to a conversation's Runs carry
       // the result and status invalidation for it.
       if (change.reason === WatchReason.CREATED) return undefined;
       break;

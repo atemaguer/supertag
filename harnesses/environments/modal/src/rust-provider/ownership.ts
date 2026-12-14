@@ -26,7 +26,7 @@ function ownerDigest(owner: SandboxOwner): Buffer {
   if (
     owner.hostGeneration < 1n ||
     owner.hostGeneration > 18_446_744_073_709_551_615n ||
-    [owner.hostId, owner.taskId, owner.attemptId, owner.allocationId].some(
+    [owner.hostId, owner.runId, owner.attemptId, owner.allocationId].some(
       (value) => !value || value.length > 256 || /\p{Cc}/u.test(value),
     )
   )
@@ -37,7 +37,7 @@ function ownerDigest(owner: SandboxOwner): Buffer {
         "supertag.modal.allocation.v1",
         owner.hostId,
         owner.hostGeneration.toString(),
-        owner.taskId,
+        owner.runId,
         owner.attemptId,
         owner.allocationId,
       ]),

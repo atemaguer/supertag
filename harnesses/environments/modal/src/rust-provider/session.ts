@@ -225,7 +225,7 @@ async function readTransfer(
 /**
  * Starts the egress relay as the sandbox's privileged user, before the session records the
  * sandbox's own processes, as one long-lived exec whose standard input and output carry every
- * Task connection to the egress proxy on the Worker Host. The sandbox keeps blockNetwork.
+ * Run connection to the egress proxy on the Worker Host. The sandbox keeps blockNetwork.
  */
 async function startEgressRelay(
   sandbox: ModalWorkspaceSandbox,

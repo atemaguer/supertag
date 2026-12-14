@@ -49,7 +49,7 @@ def bootstrap_target(bootstrap: runtime.AdapterBootstrap) -> str:
 
 
 class HarnessConnection:
-    """Generated gRPC services scoped to one Task Attempt."""
+    """Generated gRPC services scoped to one Attempt."""
 
     def __init__(self, channel: grpc.aio.Channel) -> None:
         from ._runtime_v2 import (

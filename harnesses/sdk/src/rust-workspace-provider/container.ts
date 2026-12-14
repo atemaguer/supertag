@@ -4,7 +4,7 @@
  * against (docs/reference/sandbox-providers.md).
  *
  * Each sandbox is a container with no network, labelled with its owner, whose first process
- * ends at the requested lifetime. Task processes run as the image's unprivileged user, with no
+ * ends at the requested lifetime. Run processes run as the image's unprivileged user, with no
  * capability and no way to gain one. The seal, Capture, and the egress relay run as root through
  * the runtime's own exec, holding only the few capabilities the container keeps for root
  * (`ROOT_CAPABILITIES`), never `--privileged`.
@@ -12,12 +12,12 @@
  * Root runs only programs the Workspace user cannot change: at allocation the provider refuses
  * the container when that user can write the interpreter root runs, anything it maps or imports,
  * or a directory on the way to them. It also refuses one holding a setuid or setgid program that
- * user can run, which would hand a Task another identity even without new privileges. With that, the seal is a boundary here: the Task can neither
+ * user can run, which would hand a Run another identity even without new privileges. With that, the seal is a boundary here: the Run can neither
  * replace the program that stops it nor hide from it. Snapshots are `<runtime> commit` images. A
  * devcontainer's image and layers are built with an empty context, on the host's native platform.
  *
  * The Workspace user's operations go through one long-lived exec server per container
- * (exec-server.ts), started after the process record, so the seal stops it like any Task
+ * (exec-server.ts), started after the process record, so the seal stops it like any Run
  * process; a stopped server is replaced on the next operation.
  */
 import { spawn } from "node:child_process";
@@ -157,8 +157,8 @@ export const DEPENDENCY_CACHE_VARIABLES: Readonly<Record<string, string>> = {
 export const CONTAINER_ALLOCATE_TIMEOUT_MS = BUILD_TIMEOUT_MS;
 
 /**
- * What root keeps in the container: stopping the Task's processes, reading and returning its
- * files. Only root holds them; a Task process, never root and unable to gain privileges, holds
+ * What root keeps in the container: stopping the Run's processes, reading and returning its
+ * files. Only root holds them; a Run process, never root and unable to gain privileges, holds
  * none.
  */
 export const ROOT_CAPABILITIES = ["KILL", "DAC_OVERRIDE", "DAC_READ_SEARCH", "CHOWN", "FOWNER"];
@@ -229,7 +229,7 @@ if git:
             running.stdin.close()
 for path in found[:20]:
     print("writable " + path)
-# A setuid or setgid program the Workspace user can run would give a Task process another user's
+# A setuid or setgid program the Workspace user can run would give a Run process another user's
 # identity, root's above all, and with it the power to stop the seal. The container's own
 # filesystem is walked; /proc, /sys, /dev, and other mounts, such as a cache volume, are not.
 import stat
@@ -302,7 +302,7 @@ function cli(
 function labels(owner: SandboxOwner, label: string): Record<string, string> {
   if (
     owner.hostGeneration < 1n ||
-    [owner.hostId, owner.taskId, owner.attemptId, owner.allocationId].some(
+    [owner.hostId, owner.runId, owner.attemptId, owner.allocationId].some(
       (value) => !value || value.length > 256 || /\p{Cc}/u.test(value),
     )
   )
@@ -311,7 +311,7 @@ function labels(owner: SandboxOwner, label: string): Record<string, string> {
     [label]: "1",
     "supertag.hostId": owner.hostId,
     "supertag.hostGeneration": owner.hostGeneration.toString(),
-    "supertag.taskId": owner.taskId,
+    "supertag.runId": owner.runId,
     "supertag.attemptId": owner.attemptId,
     "supertag.allocationId": owner.allocationId,
   };
@@ -378,7 +378,7 @@ export function containerSandboxProvider(
         "exec",
         "-i",
         // The container drops every capability, so the seal and Capture, which must stop and
-        // read the Task's processes and files, get them back here, for this one process only.
+        // read the Run's processes and files, get them back here, for this one process only.
         // Root holds only the capabilities the container keeps; every other process runs as
         // the container's own unprivileged user, with none.
         ...(rest.privileged ? ["-u", "0"] : []),
@@ -396,7 +396,7 @@ export function containerSandboxProvider(
   const interpreters = new Map<string, string>();
 
   /**
-   * A Task command outside the exec server: it starts with every capability set empty, as one
+   * A Run command outside the exec server: it starts with every capability set empty, as one
    * the server starts does, whatever the runtime handed the Workspace user.
    */
   function withoutCapabilities(id: string, argv: readonly string[]): string[] {
@@ -648,9 +648,9 @@ export function containerSandboxProvider(
   const relays = new Map<string, EgressRelayHost>();
 
   /**
-   * Starts the egress relay in the container as one long-lived exec, as root, so no Task
+   * Starts the egress relay in the container as one long-lived exec, as root, so no Run
    * process can signal or replace it. Its standard input and output carry
-   * every Task connection to the Attempt's egress proxy on this host; the container keeps no
+   * every Run connection to the Attempt's egress proxy on this host; the container keeps no
    * network. It starts before the session records the container's processes, so the seal spares it.
    */
   async function startEgressRelay(
@@ -844,7 +844,7 @@ export function containerSandboxProvider(
       const found = await inspect(id);
       if (!found || !Object.entries(owned).every(([key, value]) => found[key] === value))
         throw new Error("Unexpected container ownership");
-      // The seal is a boundary only while no Task process shares root's user ID.
+      // The seal is a boundary only while no Run process shares root's user ID.
       const uid = await exec(id, ["id", "-u"], { signal });
       if (uid.exitCode !== 0 || !/^[1-9][0-9]*$/u.test(uid.stdout.trim())) {
         await cli(runtime, ["rm", "-f", id]);
@@ -874,7 +874,7 @@ export function containerSandboxProvider(
           writable
             ? `The Workspace user can change what the sandbox runs as root: ${writable}`
             : setuid
-              ? `The Workspace image has setuid or setgid programs its user can run, which could give a Task root and let it stop the seal; remove their setuid and setgid bits (chmod u-s,g-s): ${setuid}`
+              ? `The Workspace image has setuid or setgid programs its user can run, which could give a Run root and let it stop the seal; remove their setuid and setgid bits (chmod u-s,g-s): ${setuid}`
               : "The Workspace image has no usable python3",
         );
       }
@@ -954,7 +954,7 @@ export function containerSandboxProvider(
               timeoutMs: privilegedTimeoutMs,
             });
           } finally {
-            // A seal stops the exec server with every other Task process: the next operation
+            // A seal stops the exec server with every other Run process: the next operation
             // starts a new one rather than finding the old one gone.
             servers.get(id)?.reset();
           }

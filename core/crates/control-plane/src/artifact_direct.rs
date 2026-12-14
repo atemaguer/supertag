@@ -151,7 +151,7 @@ impl Store {
         let row = owned(
             &mut tx,
             host,
-            &attempt.task_id,
+            &attempt.run_id,
             &attempt.attempt_id,
             &attempt.lease_token,
         )
@@ -226,10 +226,10 @@ impl Store {
         let now = self.execution_now_ms();
         let row = sqlx::query(
             "SELECT g.consumer_host_id,g.consumer_generation,g.source_storage_id,g.expires_at_ms,
-                    a.acquisition_id,a.task_id,a.attempt_id,t.lease_token
+                    a.acquisition_id,a.run_id,a.attempt_id,t.lease_token
              FROM supertag_v2_artifact_transfer_grants g
              JOIN supertag_v2_artifact_acquisitions a ON a.acquisition_id=g.acquisition_id
-             JOIN supertag_v2_tasks t ON t.task_id=a.task_id AND t.attempt_id=a.attempt_id
+             JOIN supertag_v2_runs t ON t.run_id=a.run_id AND t.attempt_id=a.attempt_id
              WHERE g.token_digest=$1 AND g.source_host_id=$2 AND g.source_generation=$3
                AND g.path=$4 AND a.artifact_id=$5 AND g.expires_at_ms>$6",
         )
@@ -249,7 +249,7 @@ impl Store {
             row.try_get::<i64, _>("consumer_generation")? as u64,
         )?;
         let attempt = InspectAttemptRequest {
-            task_id: row.try_get("task_id")?,
+            run_id: row.try_get("run_id")?,
             attempt_id: row.try_get("attempt_id")?,
             lease_token: row
                 .try_get::<Option<String>, _>("lease_token")?

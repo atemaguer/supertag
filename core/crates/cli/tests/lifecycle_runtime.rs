@@ -1366,8 +1366,8 @@ fn down_drains_running_work_and_leaves_services_running_until_forced() -> Result
         "--instructions",
         "Lead.",
     ])?;
-    let task: Value = serde_json::from_str(&machine.ok(&[
-        "task",
+    let run: Value = serde_json::from_str(&machine.ok(&[
+        "run",
         "submit",
         "--state-directory",
         &state,
@@ -1381,7 +1381,7 @@ fn down_drains_running_work_and_leaves_services_running_until_forced() -> Result
     while service(&machine.ps()?, "laptop")?["attempts"] != 1 {
         ensure!(
             Instant::now() < deadline,
-            "the Task Attempt never started: {task}"
+            "the Attempt never started: {run}"
         );
         std::thread::sleep(Duration::from_millis(100));
     }
@@ -1390,7 +1390,7 @@ fn down_drains_running_work_and_leaves_services_running_until_forced() -> Result
     // Down drains the host, waits its bound, then refuses and leaves everything running.
     let refused = machine.fails(&["down"])?;
     assert!(
-        refused.contains("still run Task Attempts: laptop (1 Task Attempts)"),
+        refused.contains("still run Attempts: laptop (1 Attempts)"),
         "{refused}"
     );
     assert!(refused.contains("supertag down --force"), "{refused}");
@@ -1414,7 +1414,7 @@ fn down_drains_running_work_and_leaves_services_running_until_forced() -> Result
     });
     let waiting = lines.recv_timeout(WAIT)?;
     assert!(
-        waiting.contains("Waiting for running Task Attempts") && waiting.contains("Ctrl-C"),
+        waiting.contains("Waiting for running Attempts") && waiting.contains("Ctrl-C"),
         "{waiting}"
     );
     unsafe {
@@ -1437,7 +1437,7 @@ fn down_drains_running_work_and_leaves_services_running_until_forced() -> Result
     Ok(())
 }
 
-/// A changed host restarts only once its running Task Attempt finishes; the other host keeps
+/// A changed host restarts only once its running Attempt finishes; the other host keeps
 /// running throughout, and `--force` restarts a changed host at once.
 #[test]
 fn up_restarts_a_changed_host_after_its_attempts_and_leaves_the_others() -> Result<()> {
@@ -1464,8 +1464,8 @@ fn up_restarts_a_changed_host_after_its_attempts_and_leaves_the_others() -> Resu
         "--instructions",
         "Lead.",
     ])?;
-    let task: Value = serde_json::from_str(&machine.ok(&[
-        "task",
+    let run: Value = serde_json::from_str(&machine.ok(&[
+        "run",
         "submit",
         "--state-directory",
         &state,
@@ -1475,7 +1475,7 @@ fn up_restarts_a_changed_host_after_its_attempts_and_leaves_the_others() -> Resu
         "s1",
         "Wait.",
     ])?)?;
-    let task_id = task["task_id"].as_str().context("task_id")?.to_owned();
+    let run_id = run["run_id"].as_str().context("run_id")?.to_owned();
     let deadline = Instant::now() + WAIT;
     let busy = loop {
         let ps = machine.ps()?;
@@ -1487,7 +1487,7 @@ fn up_restarts_a_changed_host_after_its_attempts_and_leaves_the_others() -> Resu
         }
         ensure!(
             Instant::now() < deadline,
-            "the Task Attempt never started: {task}"
+            "the Attempt never started: {run}"
         );
         std::thread::sleep(Duration::from_millis(100));
     };
@@ -1513,14 +1513,14 @@ fn up_restarts_a_changed_host_after_its_attempts_and_leaves_the_others() -> Resu
     });
     let waiting = lines.recv_timeout(WAIT)?;
     assert!(
-        waiting.contains("Waiting for running Task Attempts before restarting")
-            && waiting.contains(&format!("{busy} (1 Task Attempts)")),
+        waiting.contains("Waiting for running Attempts before restarting")
+            && waiting.contains(&format!("{busy} (1 Attempts)")),
         "{waiting}"
     );
     let ps = machine.ps()?;
     assert_eq!(service(&ps, busy)?["pid"].as_u64(), Some(busy_pid), "{ps}");
     assert_eq!(service(&ps, busy)?["attempts"], 1, "{ps}");
-    machine.ok(&["task", "cancel", "--state-directory", &state, &task_id])?;
+    machine.ok(&["run", "cancel", "--state-directory", &state, &run_id])?;
     let output = up.wait_with_output()?;
     let text = lines.iter().collect::<Vec<_>>().join("\n");
     ensure!(
@@ -1747,7 +1747,7 @@ fn down_and_up_replace_services_from_an_older_release() -> Result<()> {
     machine.ok(&up)?;
     let mut status: Value =
         serde_json::from_str(&fs::read_to_string(machine.state.join("supervisor.json"))?)?;
-    assert_eq!(status["protocols"], json!([9]), "{status}");
+    assert_eq!(status["protocols"], json!([10]), "{status}");
     assert!(status["executable"]["path"].is_string(), "{status}");
     assert_eq!(machine.ps()?["supervisor"]["matches_cli"], true);
     machine.ok(&["down", "--force"])?;
@@ -1802,7 +1802,7 @@ fn down_and_up_replace_services_from_an_older_release() -> Result<()> {
     // Plane migrates the database the old one left.
     let mut old = old_supervisor(&machine, &template)?;
     let latest = previous_schema(&machine)?;
-    // While a Task Attempt runs, `up` waits for it, as `supertag update --wait` does, and the
+    // While an Attempt runs, `up` waits for it, as `supertag update --wait` does, and the
     // old build keeps running until it finishes.
     let slot = machine.state.join("hosts/laptop/slots/0");
     fs::create_dir_all(&slot)?;
@@ -1824,21 +1824,21 @@ fn down_and_up_replace_services_from_an_older_release() -> Result<()> {
     let mut seen = Vec::new();
     while !seen
         .iter()
-        .any(|line: &String| line.contains("Task Attempts are running"))
+        .any(|line: &String| line.contains("Attempts are running"))
     {
         ensure!(Instant::now() < deadline, "up never waited: {seen:?}");
         seen.push(lines.recv_timeout(WAIT)?);
     }
     assert!(
         seen.last().unwrap().contains(&format!(
-            "Task Attempts are running (1); the local services restart on SuperTag {version} when they finish."
+            "Attempts are running (1); the local services restart on SuperTag {version} when they finish."
         )),
         "{seen:?}"
     );
     std::thread::sleep(Duration::from_secs(3));
     ensure!(
         old.try_wait()?.is_none(),
-        "up restarted under a running Task Attempt"
+        "up restarted under a running Attempt"
     );
     fs::remove_file(slot.join("attempt.json"))?;
     let output = waiting.wait_with_output()?;

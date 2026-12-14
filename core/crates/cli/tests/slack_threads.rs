@@ -32,7 +32,7 @@ use sqlx::Connection as _;
 use supertag_protocol::{
     authenticated_request,
     v2::{
-        AcceptSlackEventRequest, GetTaskRequest, PutTagRequest, ReplyState, Task, TaskState,
+        AcceptSlackEventRequest, GetRunRequest, PutTagRequest, ReplyState, Run, RunState,
         connector_client::ConnectorClient, operator_client::OperatorClient,
     },
 };
@@ -395,7 +395,7 @@ async fn receipt(
     client: &mut ConnectorClient<ProtocolChannel>,
     credentials: &Credentials,
     payload: &Value,
-) -> Result<Task> {
+) -> Result<Run> {
     let event = &payload["event"];
     let input = AcceptSlackEventRequest {
         account_id: ACCOUNT.into(),
@@ -412,13 +412,13 @@ async fn receipt(
         .accept_slack_event(credentials.connector(input)?)
         .await?
         .into_inner()
-        .task
+        .run
         .context("signed event was not accepted")
 }
 
-async fn task_count(database: &str) -> Result<i64> {
+async fn run_count(database: &str) -> Result<i64> {
     let mut connection = database::connect(database).await?;
-    Ok(sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_tasks")
+    Ok(sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_runs")
         .fetch_one(&mut connection)
         .await?)
 }
@@ -428,7 +428,7 @@ async fn execute(
     directory: &Path,
     gateway: &str,
     name: &str,
-    task: &Task,
+    run: &Run,
     database: &str,
 ) -> Result<()> {
     let mut command = credentials.command(&[
@@ -444,22 +444,22 @@ async fn execute(
     Process::spawn(command, directory, name)?.success().await?;
     let mut operator = OperatorClient::new(protocol::dial(gateway.to_owned()).await?);
     let completed = operator
-        .get_task(credentials.operator(GetTaskRequest {
-            task_id: task.task_id.clone(),
+        .get_run(credentials.operator(GetRunRequest {
+            run_id: run.run_id.clone(),
         })?)
         .await?
         .into_inner();
-    assert_eq!(completed.state(), TaskState::Succeeded);
+    assert_eq!(completed.state(), RunState::Succeeded);
     assert_eq!(
         completed.result.as_deref(),
-        Some(format!("Original Tag: {} [files:read]", task.prompt).as_str())
+        Some(format!("Original Tag: {} [files:read]", run.prompt).as_str())
     );
     let mut connection = database::connect(database).await?;
     let deadline = Instant::now() + WAIT;
     loop {
         let state: Option<i64> =
-            sqlx::query_scalar("SELECT state FROM supertag_v2_replies WHERE task_id=$1")
-                .bind(&task.task_id)
+            sqlx::query_scalar("SELECT state FROM supertag_v2_replies WHERE run_id=$1")
+                .bind(&run.run_id)
                 .fetch_optional(&mut connection)
                 .await?;
         if state == Some(ReplyState::Delivered as i64) {
@@ -485,7 +485,7 @@ database_tests! {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     three_quick_messages_get_one_acknowledgement_and_one_reply;
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    a_delivery_retried_during_a_slow_ingest_makes_one_task_and_one_reply;
+    a_delivery_retried_during_a_slow_ingest_makes_one_run_and_one_reply;
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     a_schedule_set_in_a_slack_thread_replies_in_that_thread;
 }
@@ -546,12 +546,12 @@ async fn a_schedule_set_in_a_slack_thread_replies_in_that_thread(database: Strin
         .await?;
     let mut operator = OperatorClient::new(protocol::dial(public.clone()).await?);
     let done = operator
-        .get_task(credentials.operator(GetTaskRequest {
-            task_id: first.task_id.clone(),
+        .get_run(credentials.operator(GetRunRequest {
+            run_id: first.run_id.clone(),
         })?)
         .await?
         .into_inner();
-    assert_eq!(done.state(), TaskState::Succeeded);
+    assert_eq!(done.state(), RunState::Succeeded);
     assert!(
         done.result().contains("Scheduled sch_"),
         "{:?}",
@@ -565,12 +565,12 @@ async fn a_schedule_set_in_a_slack_thread_replies_in_that_thread(database: Strin
     let deadline = Instant::now() + WAIT;
     let woken: String = loop {
         let fired: Option<Option<String>> = sqlx::query_scalar(
-            "SELECT last_task_id FROM supertag_v2_schedules WHERE tag_id='builder' AND fire_count=1",
+            "SELECT last_run_id FROM supertag_v2_schedules WHERE tag_id='builder' AND fire_count=1",
         )
         .fetch_optional(&mut connection)
         .await?;
-        if let Some(Some(task)) = fired {
-            break task;
+        if let Some(Some(run)) = fired {
+            break run;
         }
         ensure!(Instant::now() < deadline, "the Schedule did not fire");
         sleep(Duration::from_millis(100)).await;
@@ -579,10 +579,10 @@ async fn a_schedule_set_in_a_slack_thread_replies_in_that_thread(database: Strin
         .success()
         .await?;
     let woken = operator
-        .get_task(credentials.operator(GetTaskRequest { task_id: woken })?)
+        .get_run(credentials.operator(GetRunRequest { run_id: woken })?)
         .await?
         .into_inner();
-    assert_eq!(woken.state(), TaskState::Succeeded);
+    assert_eq!(woken.state(), RunState::Succeeded);
     assert_eq!(woken.session_id, first.session_id);
     let reply = delivered_final(&mock, 2).await?;
     serving.stop().await?;
@@ -604,8 +604,8 @@ async fn a_schedule_set_in_a_slack_thread_replies_in_that_thread(database: Strin
 /// into its run, and one reply replaces the acknowledgement. Nothing else is posted.
 /// Slack redelivers an event it got no 2xx for within three seconds. While the Control Plane is
 /// too slow to admit a mention, the Gateway answers 503 and Slack sends it again; whether a
-/// stalled attempt committed or not, the message becomes one Task and one reply.
-async fn a_delivery_retried_during_a_slow_ingest_makes_one_task_and_one_reply(
+/// stalled attempt committed or not, the message becomes one Run and one reply.
+async fn a_delivery_retried_during_a_slow_ingest_makes_one_run_and_one_reply(
     database: String,
 ) -> Result<()> {
     let directory = tempfile::tempdir()?;
@@ -654,18 +654,18 @@ async fn a_delivery_retried_during_a_slow_ingest_makes_one_task_and_one_reply(
         }
     }
     assert_eq!(
-        task_count(&database.url).await?,
+        run_count(&database.url).await?,
         1,
-        "one Task for the message"
+        "one Run for the message"
     );
     let mut connector = ConnectorClient::new(protocol::dial(private.clone()).await?);
-    let task = receipt(&mut connector, &credentials, &mention).await?;
+    let run = receipt(&mut connector, &credentials, &mention).await?;
     execute(
         &credentials,
         directory.path(),
         &public,
         "host",
-        &task,
+        &run,
         &database.url,
     )
     .await?;
@@ -681,7 +681,7 @@ async fn a_delivery_retried_during_a_slow_ingest_makes_one_task_and_one_reply(
         .filter(|(_, body)| body["text"] == ACKNOWLEDGEMENT)
         .count();
     assert!(acknowledgements <= 1, "duplicate acknowledgement");
-    assert_eq!(task_count(&database.url).await?, 1);
+    assert_eq!(run_count(&database.url).await?, 1);
     serving.stop().await?;
     cp.stop().await?;
     Ok(())
@@ -718,7 +718,7 @@ async fn three_quick_messages_get_one_acknowledgement_and_one_reply(
     ] {
         assert_eq!(signed(&http, &message).await?, reqwest::StatusCode::OK);
     }
-    assert_eq!(task_count(&database.url).await?, 3);
+    assert_eq!(run_count(&database.url).await?, 3);
     // The acknowledgement is posted before any work starts.
     let deadline = tokio::time::Instant::now() + WAIT;
     while mock.requests.lock().await.is_empty() {
@@ -793,7 +793,7 @@ async fn three_quick_messages_get_one_acknowledgement_and_one_reply(
         sleep(Duration::from_millis(50)).await;
     }
     assert_eq!(signed(&http, &hijack).await?, reqwest::StatusCode::OK);
-    assert_eq!(task_count(&database.url).await?, 3);
+    assert_eq!(run_count(&database.url).await?, 3);
     other.stop().await?;
     serving.stop().await?;
     cp.stop().await?;
@@ -874,7 +874,7 @@ async fn signed_thread_replies_survive_restart_and_deduplicate_across_two_gatewa
     reply["event"]["user"] = "UBOB1".into();
     assert_eq!(signed(&http, &reply).await?, reqwest::StatusCode::OK);
     assert_eq!(
-        task_count(&database).await?,
+        run_count(&database).await?,
         0,
         "pre-activation reply must be ignored"
     );
@@ -919,14 +919,14 @@ async fn signed_thread_replies_survive_restart_and_deduplicate_across_two_gatewa
     let followup = receipt(&mut connector, &credentials, &reply).await?;
     assert_eq!(followup.tag_id, initial.tag_id);
     assert_eq!(followup.session_id, initial.session_id);
-    assert_ne!(followup.task_id, initial.task_id);
+    assert_ne!(followup.run_id, initial.run_id);
     let mut twin = reply.clone();
     twin["event_id"] = "EvMENTIONTWIN".into();
     twin["event"]["type"] = "app_mention".into();
     assert_eq!(signed(&http, &twin).await?, reqwest::StatusCode::OK);
     assert_eq!(
-        receipt(&mut connector, &credentials, &twin).await?.task_id,
-        followup.task_id
+        receipt(&mut connector, &credentials, &twin).await?.run_id,
+        followup.run_id
     );
     let mut conflict = reply.clone();
     conflict["event"]["text"] = "Changed provider content".into();
@@ -954,7 +954,7 @@ async fn signed_thread_replies_survive_restart_and_deduplicate_across_two_gatewa
             reqwest::StatusCode::OK
         );
     }
-    assert_eq!(task_count(&database).await?, 2);
+    assert_eq!(run_count(&database).await?, 2);
     execute(
         &credentials,
         directory.path(),
@@ -980,7 +980,7 @@ async fn signed_thread_replies_survive_restart_and_deduplicate_across_two_gatewa
     .await?;
     let three = delivered_final(&mock, 3).await?;
     assert_eq!(signed(&second_http, &reply).await?, reqwest::StatusCode::OK);
-    assert_eq!(task_count(&database).await?, 3);
+    assert_eq!(run_count(&database).await?, 3);
     restarted.stop().await?;
     second.stop().await?;
     cp.stop().await?;
@@ -992,7 +992,7 @@ async fn signed_thread_replies_survive_restart_and_deduplicate_across_two_gatewa
     );
     // Each logical message is one segment: at most one acknowledgement, even when both
     // Gateways received it, then exactly one final answer. Whether the acknowledgement is
-    // sent races the fixture Task finishing; when it is, the final replaces it in place.
+    // sent races the fixture Run finishing; when it is, the final replaces it in place.
     for (start, end) in [(0, one), (one + 1, two), (two + 1, three)] {
         let acknowledgements: Vec<_> = (start..end)
             .filter(|index| requests[*index].1["text"] == ACKNOWLEDGEMENT)
@@ -1137,7 +1137,7 @@ async fn signed_slack_artifact_context_pins_catalog_and_bytes_across_threads(
         request
     };
     let claim = host
-        .claim_task(auth(ClaimTaskRequest {
+        .claim_run(auth(ClaimRunRequest {
             operation_id: "capture".into(),
             ..Default::default()
         }))
@@ -1145,7 +1145,7 @@ async fn signed_slack_artifact_context_pins_catalog_and_bytes_across_threads(
         .into_inner()
         .assignment
         .context("missing source claim")?;
-    assert_eq!(claim.task.as_ref().unwrap().task_id, source.task_id);
+    assert_eq!(claim.run.as_ref().unwrap().run_id, source.run_id);
     fn host_request<T>(input: T, credentials: &Credentials, generation: u64) -> Result<Request<T>> {
         let mut request = authenticated_request(input, &credentials.host, None)?;
         request
@@ -1154,14 +1154,14 @@ async fn signed_slack_artifact_context_pins_catalog_and_bytes_across_threads(
         Ok(request)
     }
     let attempt = InspectAttemptRequest {
-        task_id: source.task_id.clone(),
+        run_id: source.run_id.clone(),
         attempt_id: claim.attempt_id,
         lease_token: claim.lease_token,
     };
     let attempt_credential = host
-        .start_task(host_request(
-            StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+        .start_run(host_request(
+            StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -1200,9 +1200,9 @@ async fn signed_slack_artifact_context_pins_catalog_and_bytes_across_threads(
         )
         .await?;
     let artifact = captured.summary.context("missing summary")?.artifact_id;
-    host.finish_task(host_request(
-        FinishTaskRequest {
-            task_id: attempt.task_id,
+    host.finish_run(host_request(
+        FinishRunRequest {
+            run_id: attempt.run_id,
             attempt_id: attempt.attempt_id,
             lease_token: attempt.lease_token,
             succeeded: true,
@@ -1245,7 +1245,7 @@ async fn signed_slack_artifact_context_pins_catalog_and_bytes_across_threads(
         artifact
     );
     let claim = host
-        .claim_task(auth(ClaimTaskRequest {
+        .claim_run(auth(ClaimRunRequest {
             operation_id: "consume".into(),
             ..Default::default()
         }))
@@ -1253,16 +1253,16 @@ async fn signed_slack_artifact_context_pins_catalog_and_bytes_across_threads(
         .into_inner()
         .assignment
         .context("missing consumer claim")?;
-    assert_eq!(claim.task.as_ref().unwrap().task_id, consumer.task_id);
+    assert_eq!(claim.run.as_ref().unwrap().run_id, consumer.run_id);
     let attempt = InspectAttemptRequest {
-        task_id: consumer.task_id,
+        run_id: consumer.run_id,
         attempt_id: claim.attempt_id,
         lease_token: claim.lease_token,
     };
     let attempt_credential = host
-        .start_task(host_request(
-            StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+        .start_run(host_request(
+            StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -1324,11 +1324,11 @@ impl Database {
         database::connect(&self.url).await
     }
 
-    async fn reply(&self, task: &str) -> Result<Option<(i64, Option<String>)>> {
+    async fn reply(&self, run: &str) -> Result<Option<(i64, Option<String>)>> {
         let mut connection = self.connect().await?;
         let row =
-            sqlx::query("SELECT state, provider_receipt FROM supertag_v2_replies WHERE task_id=$1")
-                .bind(task)
+            sqlx::query("SELECT state, provider_receipt FROM supertag_v2_replies WHERE run_id=$1")
+                .bind(run)
                 .fetch_optional(&mut connection)
                 .await?;
         connection.close().await?;
@@ -1339,10 +1339,10 @@ impl Database {
         })
     }
 
-    async fn delivered(&self, task: &str) -> Result<()> {
+    async fn delivered(&self, run: &str) -> Result<()> {
         let deadline = Instant::now() + WAIT;
         loop {
-            if let Some((state, receipt)) = self.reply(task).await? {
+            if let Some((state, receipt)) = self.reply(run).await? {
                 if state == ReplyState::Delivered as i64 {
                     ensure!(receipt.is_some(), "delivered reply has no provider receipt");
                     return Ok(());
@@ -1407,8 +1407,8 @@ async fn run_host(
     directory: &Path,
     gateway: &str,
     name: &str,
-    task: &Task,
-) -> Result<Task> {
+    run: &Run,
+) -> Result<Run> {
     // A Project may queue its own owner turns ahead of this one; run them too.
     for _ in 0..4 {
         let mut command = credentials.command(&[
@@ -1423,16 +1423,16 @@ async fn run_host(
         command.arg(directory.join(name));
         Process::spawn(command, directory, name)?.success().await?;
         let completed = OperatorClient::new(protocol::dial(gateway.to_owned()).await?)
-            .get_task(credentials.operator(GetTaskRequest {
-                task_id: task.task_id.clone(),
+            .get_run(credentials.operator(GetRunRequest {
+                run_id: run.run_id.clone(),
             })?)
             .await?
             .into_inner();
-        if completed.state() == TaskState::Succeeded {
+        if completed.state() == RunState::Succeeded {
             return Ok(completed);
         }
     }
-    anyhow::bail!("Task did not succeed")
+    anyhow::bail!("Run did not succeed")
 }
 
 async fn control_plane(
@@ -1490,13 +1490,13 @@ async fn drain_hands_connector_to_second_gateway(database: String) -> Result<()>
         reqwest::StatusCode::OK
     );
     let mut connector = ConnectorClient::new(protocol::dial(private.clone()).await?);
-    let first_task = receipt(&mut connector, &credentials, &mention).await?;
+    let first_run = receipt(&mut connector, &credentials, &mention).await?;
     run_host(
         &credentials,
         directory,
         &second_public,
         "host-one",
-        &first_task,
+        &first_run,
     )
     .await?;
     // The owner acknowledges the mention first; let that through and hold the final reply.
@@ -1551,7 +1551,7 @@ async fn drain_hands_connector_to_second_gateway(database: String) -> Result<()>
     sleep(Duration::from_millis(300)).await;
     assert_eq!(
         database
-            .reply(&first_task.task_id)
+            .reply(&first_run.run_id)
             .await?
             .map(|(state, _)| state),
         Some(ReplyState::Claimed as i64)
@@ -1559,7 +1559,7 @@ async fn drain_hands_connector_to_second_gateway(database: String) -> Result<()>
     assert!(standby.requests.lock().await.is_empty());
     held.release();
     first.success().await?;
-    database.delivered(&first_task.task_id).await?;
+    database.delivered(&first_run.run_id).await?;
     ensure!(
         !directory.join("gateway-a/reply.json").exists(),
         "drained Gateway left an unsettled delivery"
@@ -1574,17 +1574,17 @@ async fn drain_hands_connector_to_second_gateway(database: String) -> Result<()>
         signed(&second_http, &refused).await?,
         reqwest::StatusCode::OK
     );
-    let second_task = receipt(&mut connector, &credentials, &refused).await?;
-    assert_eq!(second_task.session_id, first_task.session_id);
+    let second_run = receipt(&mut connector, &credentials, &refused).await?;
+    assert_eq!(second_run.session_id, first_run.session_id);
     run_host(
         &credentials,
         directory,
         &second_public,
         "host-two",
-        &second_task,
+        &second_run,
     )
     .await?;
-    database.delivered(&second_task.task_id).await?;
+    database.delivered(&second_run.run_id).await?;
     second.stop().await?;
     cp.stop().await?;
     // Each Gateway sent one final reply, after at most one acknowledgement it replaced.
@@ -1652,7 +1652,7 @@ async fn slack_thread_starts_and_steers_an_project(database: String) -> Result<(
     assert_eq!(projects.len(), 1);
     let project = &projects[0];
     assert_eq!(project.outcome, "Validate the fixture");
-    assert_eq!(project.starting_task_id, starting.task_id);
+    assert_eq!(project.starting_run_id, starting.run_id);
     assert!(!starting.session_id.starts_with("slack:"));
     let completed = run_host(&credentials, directory, &public, "host-start", &starting).await?;
     assert!(
@@ -1661,7 +1661,7 @@ async fn slack_thread_starts_and_steers_an_project(database: String) -> Result<(
             .as_deref()
             .is_some_and(|result| result.contains("Validate the fixture"))
     );
-    database.delivered(&starting.task_id).await?;
+    database.delivered(&starting.run_id).await?;
 
     let mut steer = payload(
         "EvSTEER",
@@ -1674,13 +1674,13 @@ async fn slack_thread_starts_and_steers_an_project(database: String) -> Result<(
     let turn = receipt(&mut connector, &credentials, &steer).await?;
     assert_eq!(turn.session_id, starting.session_id);
     run_host(&credentials, directory, &public, "host-steer", &turn).await?;
-    database.delivered(&turn.task_id).await?;
+    database.delivered(&turn.run_id).await?;
 
     let pause = payload("EvPAUSE", "1794470002.100000", true, "<@UBOT1> pause");
     assert_eq!(signed(&http, &pause).await?, reqwest::StatusCode::OK);
     let answered = receipt(&mut connector, &credentials, &pause).await?;
-    assert_eq!(answered.state(), TaskState::Succeeded);
-    database.delivered(&answered.task_id).await?;
+    assert_eq!(answered.state(), RunState::Succeeded);
+    database.delivered(&answered.run_id).await?;
     gateway.stop().await?;
     cp.stop().await?;
     let requests = mock.requests.lock().await;

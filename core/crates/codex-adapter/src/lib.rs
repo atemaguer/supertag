@@ -32,8 +32,8 @@ use supertag_protocol::{
     MAX_CHECKPOINT_BYTES, MAX_MESSAGE_BYTES, authenticated_request,
     v2::{
         AdapterBootstrap, AppliedExecutionLimits, ExecutionLimitEnforcement, ExecutionLimits,
-        HarnessAttachRequest, HarnessCompleteRequest, HarnessPublishRequest, ProjectSignal,
-        SessionCheckpoint, Task, TaskEventKind, harness_client::HarnessClient,
+        HarnessAttachRequest, HarnessCompleteRequest, HarnessPublishRequest, ProjectSignal, Run,
+        RunEventKind, SessionCheckpoint, harness_client::HarnessClient,
     },
 };
 use tokio::{
@@ -53,7 +53,7 @@ pub struct CodexOptions {
     pub state_directory: PathBuf,
     pub model: Option<String>,
     pub timeout: Duration,
-    /// Set only for an isolated Task checkout or explicitly disposable workspace.
+    /// Set only for an isolated Run checkout or explicitly disposable workspace.
     pub allow_workspace_write: bool,
     /// The entry point supplies its environment; only explicit launch/auth keys are selected.
     pub environment: BTreeMap<OsString, OsString>,
@@ -72,14 +72,14 @@ const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
 /// Bounds one call to the supervising Worker Host. The host repeats an
 /// idempotent upstream call across a Gateway partition until its execution
 /// authority (a 30-second lease) ends, so the adapter waits longer than that
-/// lease for the host's answer instead of failing the Task on its own timer.
+/// lease for the host's answer instead of failing the Run on its own timer.
 const HOST_CALL_TIMEOUT: Duration = Duration::from_secs(65);
 const MAX_LINE: usize = 4 * 1024 * 1024;
 const MAX_STREAM: usize = 64 * 1024 * 1024;
 const MAX_EVENT: usize = 16_384;
 const MAX_RESULT: usize = 262_144;
 
-/// Execute exactly one attached Task. Failure results contain controlled messages,
+/// Execute exactly one attached Run. Failure results contain controlled messages,
 /// never native stderr, provider error bodies, or authentication material.
 pub async fn run(options: CodexOptions, bootstrap: AdapterBootstrap) -> Result<()> {
     let endpoint = Endpoint::from_shared(bootstrap.endpoint).context("invalid Harness endpoint")?;
@@ -109,7 +109,7 @@ pub async fn run(options: CodexOptions, bootstrap: AdapterBootstrap) -> Result<(
         .await
         .context("attach Codex adapter")?
         .into_inner();
-    let task = attached.task.context("Worker Host returned no Task")?;
+    let run = attached.run.context("Worker Host returned no Run")?;
     let capabilities =
         attached
             .coordination
@@ -177,7 +177,7 @@ pub async fn run(options: CodexOptions, bootstrap: AdapterBootstrap) -> Result<(
     let mut questions = questions::Bridge::new(
         (channel, artifact_channel),
         &bootstrap.token,
-        &task,
+        &run,
         &attached.attempt_id,
         capabilities,
         tools,
@@ -186,7 +186,7 @@ pub async fn run(options: CodexOptions, bootstrap: AdapterBootstrap) -> Result<(
     questions.mascc = observer;
     let outcome = execute(
         &options,
-        (&task, &attached.resolved_skills),
+        (&run, &attached.resolved_skills),
         (
             attached.checkpoint.as_ref(),
             (&attached.history, attached.summary.as_ref()),
@@ -250,7 +250,7 @@ fn transient(status: &tonic::Status) -> bool {
 
 async fn execute(
     options: &CodexOptions,
-    task_and_skills: (&Task, &[supertag_protocol::v2::ResolvedSkill]),
+    run_and_skills: (&Run, &[supertag_protocol::v2::ResolvedSkill]),
     (previous_checkpoint, (history, summary), reread): (
         Option<&SessionCheckpoint>,
         (
@@ -264,8 +264,8 @@ async fn execute(
     questions: &mut questions::Bridge,
     token: &str,
 ) -> Result<(String, Option<SessionCheckpoint>)> {
-    let (task, resolved_skills) = task_and_skills;
-    let applied_limits = execution_limits(task.execution_limits.as_ref())?;
+    let (run, resolved_skills) = run_and_skills;
+    let applied_limits = execution_limits(run.execution_limits.as_ref())?;
     let max_reported_tokens = applied_limits
         .as_ref()
         .and_then(|applied| applied.limits.as_ref())
@@ -289,12 +289,12 @@ async fn execute(
         Some(socket) => remote::checkout(socket, options.timeout).await?,
         None => local_workspace.clone(),
     };
-    let model = match &task.attempt_execution {
+    let model = match &run.attempt_execution {
         Some(attempt) => attempt
             .selection
             .as_ref()
             .and_then(|selection| selection.model.as_deref()),
-        None => task
+        None => run
             .policy_snapshot
             .as_ref()
             .and_then(|snapshot| snapshot.execution.as_ref())
@@ -302,9 +302,9 @@ async fn execute(
             .map(String::as_str)
             .or(options.model.as_deref()),
     };
-    let mut policy = config::Policy::from_task(task, options.allow_workspace_write)?;
+    let mut policy = config::Policy::from_run(run, options.allow_workspace_write)?;
     policy.remote = exec_socket.is_some();
-    policy.writable_roots = task
+    policy.writable_roots = run
         .workspace
         .iter()
         .flat_map(|workspace| &workspace.mounts)
@@ -316,14 +316,14 @@ async fn execute(
         .get(&OsString::from("SUPERTAG_OUTPUT_DIR"))
         .map(|path| PathBuf::from(path).canonicalize())
         .transpose()?;
-    if let Some(files) = supertag_protocol::file_scope::of_task(task) {
+    if let Some(files) = supertag_protocol::file_scope::of_run(run) {
         ensure!(
             supertag_protocol::file_scope::harness_reason(
-                task,
+                run,
                 supertag_protocol::v2::HarnessKind::Codex
             )
             .is_none(),
-            "Codex cannot apply this Task's path scope; see supertag placement explain"
+            "Codex cannot apply this Run's path scope; see supertag placement explain"
         );
         let home = config::user_home()?;
         let reserved = [workspace.as_path(), options.state_directory.as_path()];
@@ -340,11 +340,10 @@ async fn execute(
     }
     // A remote sandbox's commands reach the network only through its relay, set up by the
     // provider; Codex here takes no part.
-    if let Some(scope) = supertag_protocol::network_scope::of_task(task).filter(|_| !policy.remote)
-    {
+    if let Some(scope) = supertag_protocol::network_scope::of_run(run).filter(|_| !policy.remote) {
         policy.egress = Some(egress(&options.environment, scope)?);
     }
-    let effort = task
+    let effort = run
         .attempt_execution
         .as_ref()
         .and_then(|attempt| attempt.selection.as_ref())
@@ -355,14 +354,14 @@ async fn execute(
     // The Tag's daily review consolidates the notes its turns kept into the summary Codex loads
     // into every later turn, against the folder as it last consolidated it.
     if policy.memory
-        && task
+        && run
             .session_id
             .starts_with(supertag_protocol::MEMORY_REVIEW_SESSION_PREFIX)
     {
         policy.consolidate = Some(authentication.home().to_path_buf());
     }
     if !policy.remote {
-        // The Task's own CODEX_HOME holds a copy of the sign-in; Codex reads it, its commands never.
+        // The Run's own CODEX_HOME holds a copy of the sign-in; Codex reads it, its commands never.
         let sign_in = authentication.home().join("auth.json");
         // The Worker Host's state directory, wherever it is: its credential and every Tag's files.
         let host_state = options
@@ -380,13 +379,13 @@ async fn execute(
         let kept: Vec<&std::path::Path> = [workspace.as_path(), authentication.home()]
             .into_iter()
             .chain(git_directories.iter().map(PathBuf::as_path))
-            .chain(workspace_copies(task))
+            .chain(workspace_copies(run))
             .collect();
         policy.denied = config::denied_paths(&config::user_home()?, &extra, &kept);
     }
     let arguments = config::arguments(&workspace, model, effort, &policy)?;
     let thread_parameters = config::thread_parameters(&workspace, &policy, &arguments)?;
-    let skills = skills::prepare(task, resolved_skills, authentication.home())?;
+    let skills = skills::prepare(run, resolved_skills, authentication.home())?;
     let consolidate = policy.consolidate.is_some();
     if let Some(directory) = &native_memory {
         native_memory::copy_in(directory, authentication.home(), consolidate)?;
@@ -406,19 +405,19 @@ async fn execute(
         let relative = path
             .strip_prefix(&workspace)?
             .to_str()
-            .context("invalid Task output path")?;
-        let expected = if let Some(policy) = &task.output_policy {
+            .context("invalid Run output path")?;
+        let expected = if let Some(policy) = &run.output_policy {
             policy.directory.as_deref().unwrap_or("outputs").to_owned()
         } else {
             supertag_protocol::artifacts::managed_output_directory(
-                task.attempt_id
+                run.attempt_id
                     .as_deref()
-                    .context("Task output directory requires an Attempt")?,
+                    .context("Run output directory requires an Attempt")?,
             )
         };
         ensure!(
             relative == expected,
-            "Task output directory is outside this Attempt"
+            "Run output directory is outside this Attempt"
         );
         environment.insert("SUPERTAG_OUTPUT_DIR".into(), path.into_os_string());
     }
@@ -438,7 +437,7 @@ async fn execute(
         .map(|checkpoint| {
             checkpoint::restore(
                 checkpoint,
-                task,
+                run,
                 &questions.manifest(),
                 authentication.home(),
                 &workspace,
@@ -458,7 +457,7 @@ async fn execute(
     };
     // A fresh thread starts from the Session's recap; a resumed one already holds it.
     let recap = if previous_checkpoint.is_none() {
-        recap::render(history, summary, &task.session_id, &secrets, reread)
+        recap::render(history, summary, &run.session_id, &secrets, reread)
     } else {
         String::new()
     };
@@ -504,7 +503,7 @@ async fn execute(
         let (result, thread) = app_server::execute(
             input,
             output,
-            task,
+            run,
             attempt_id,
             thread_parameters,
             policy,
@@ -529,7 +528,7 @@ async fn execute(
         // A thread too big to keep leaves no checkpoint: the turn succeeds, and the next one
         // starts fresh from the recap.
         let checkpoint = match checkpoint::capture(
-            task,
+            run,
             &questions.manifest(),
             authentication.home(),
             &workspace,
@@ -557,7 +556,7 @@ async fn execute(
     child.wait().await.context("could not reap Codex process")?;
     // Whatever the outcome, and however big the thread, the turn leaves its trace.
     if let Some(trace) = trace {
-        trace.finish(task, attempt_id, &secrets).await;
+        trace.finish(run, attempt_id, &secrets).await;
     }
     // Whatever the outcome, the Worker Host decides what of the turn's memory to keep.
     if let Some(directory) = &native_memory {
@@ -566,10 +565,10 @@ async fn execute(
     outcome.context("Codex execution timed out")?
 }
 
-/// The directories beside the checkout the Task reads: its Workspace copies and the Workspace
+/// The directories beside the checkout the Run reads: its Workspace copies and the Workspace
 /// references its Worker Host checked out. A reference without a destination was not checked out.
-fn workspace_copies(task: &Task) -> impl Iterator<Item = &std::path::Path> {
-    task.workspace.iter().flat_map(|workspace| {
+fn workspace_copies(run: &Run) -> impl Iterator<Item = &std::path::Path> {
+    run.workspace.iter().flat_map(|workspace| {
         workspace
             .mounts
             .iter()
@@ -624,7 +623,7 @@ async fn publish(
     harness: &mut HarnessClient<Channel>,
     token: &str,
     sequence: &mut u64,
-    kind: TaskEventKind,
+    kind: RunEventKind,
     mut text: &str,
 ) -> Result<()> {
     while !text.is_empty() {
@@ -743,8 +742,8 @@ async fn verify_version(
     outcome.context("Codex version probe timed out")?
 }
 
-/// The Worker Host's egress proxy for a Task with a network scope. Without it Codex cannot keep
-/// the Task to its scope, so the Attempt fails before Codex starts.
+/// The Worker Host's egress proxy for a Run with a network scope. Without it Codex cannot keep
+/// the Run to its scope, so the Attempt fails before Codex starts.
 fn egress(
     environment: &BTreeMap<OsString, OsString>,
     scope: &supertag_protocol::v2::NetworkScope,
@@ -755,7 +754,7 @@ fn egress(
             .and_then(|value| value.to_str())
             .map(str::to_owned)
             .with_context(|| {
-                format!("Codex cannot apply this Task's network scope without the Worker Host's egress proxy ({name} is missing)")
+                format!("Codex cannot apply this Run's network scope without the Worker Host's egress proxy ({name} is missing)")
             })
     };
     let placeholders: BTreeMap<String, String> =
@@ -780,11 +779,11 @@ mod tests {
     use super::*;
     use supertag_protocol::v2::{WorkspaceCopyMount, WorkspaceReference, WorkspaceSpec};
 
-    /// The Task's Workspace copies and checked-out references stay readable to its commands, even
+    /// The Run's Workspace copies and checked-out references stay readable to its commands, even
     /// though they sit in the host's state directory, which the profile otherwise denies.
     #[test]
     fn workspace_copies_and_references_stay_readable() {
-        let task = Task {
+        let run = Run {
             workspace: Some(WorkspaceSpec {
                 mounts: vec![WorkspaceCopyMount {
                     destination: "/state/mounts/data".into(),
@@ -807,7 +806,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            workspace_copies(&task).collect::<Vec<_>>(),
+            workspace_copies(&run).collect::<Vec<_>>(),
             [
                 std::path::Path::new("/state/mounts/data"),
                 std::path::Path::new("/state/referenced/a/api")

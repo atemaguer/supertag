@@ -32,28 +32,28 @@ fn message(thread: &str, ts: &str, text: &str) -> AcceptSlackEventRequest {
     }
 }
 
-async fn send(store: &Store, thread: &str, ts: &str, text: &str) -> Task {
+async fn send(store: &Store, thread: &str, ts: &str, text: &str) -> Run {
     store
         .accept_slack_event(PRINCIPAL, &message(thread, ts, text))
         .await
         .unwrap()
-        .task
+        .run
         .unwrap()
 }
 
-struct Run {
+struct Claimed {
     assignment: Assignment,
 }
 
-impl Run {
+impl Claimed {
     async fn claim(store: &Store, host: &HostAuthority, op: &str) -> Self {
         Self {
-            assignment: store.claim_task(host, op).await.unwrap().unwrap(),
+            assignment: store.claim_run(host, op).await.unwrap().unwrap(),
         }
     }
 
-    fn task_id(&self) -> &str {
-        &self.assignment.task.as_ref().unwrap().task_id
+    fn run_id(&self) -> &str {
+        &self.assignment.run.as_ref().unwrap().run_id
     }
 
     fn joined(&self) -> Vec<&str> {
@@ -66,7 +66,7 @@ impl Run {
 
     fn attempt(&self) -> InspectAttemptRequest {
         InspectAttemptRequest {
-            task_id: self.task_id().into(),
+            run_id: self.run_id().into(),
             attempt_id: self.assignment.attempt_id.clone(),
             lease_token: self.assignment.lease_token.clone(),
         }
@@ -74,10 +74,10 @@ impl Run {
 
     async fn start(&self, store: &Store, host: &HostAuthority) {
         store
-            .start_task(
+            .start_run(
                 host,
-                &StartTaskRequest {
-                    task_id: self.task_id().into(),
+                &StartRunRequest {
+                    run_id: self.run_id().into(),
                     attempt_id: self.assignment.attempt_id.clone(),
                     lease_token: self.assignment.lease_token.clone(),
                 },
@@ -88,13 +88,13 @@ impl Run {
 
     async fn finish(&self, store: &Store, host: &HostAuthority) {
         store
-            .finish_task(
+            .finish_run(
                 host,
-                &FinishTaskRequest {
-                    task_id: self.task_id().into(),
+                &FinishRunRequest {
+                    run_id: self.run_id().into(),
                     attempt_id: self.assignment.attempt_id.clone(),
                     lease_token: self.assignment.lease_token.clone(),
-                    result: format!("Answer to {}", self.task_id()),
+                    result: format!("Answer to {}", self.run_id()),
                     succeeded: true,
                     ..Default::default()
                 },
@@ -104,11 +104,11 @@ impl Run {
     }
 }
 
-/// The acknowledgement text of each Task that has one.
+/// The acknowledgement text of each Run that has one.
 async fn acknowledgements(url: &str) -> Vec<(String, String)> {
     let mut connection = sqlx::AnyConnection::connect(url).await.unwrap();
     let rows =
-        sqlx::query_as("SELECT task_id,text FROM supertag_v2_reply_progress ORDER BY ready_order")
+        sqlx::query_as("SELECT run_id,text FROM supertag_v2_reply_progress ORDER BY ready_order")
             .fetch_all(&mut connection)
             .await
             .unwrap();
@@ -116,10 +116,10 @@ async fn acknowledgements(url: &str) -> Vec<(String, String)> {
     rows
 }
 
-/// The Tasks and notices each reply answers, oldest first.
+/// The Runs and notices each reply answers, oldest first.
 async fn replies(url: &str) -> Vec<(Option<String>, String)> {
     let mut connection = sqlx::AnyConnection::connect(url).await.unwrap();
-    let rows = sqlx::query_as("SELECT task_id,text FROM supertag_v2_replies ORDER BY ready_order")
+    let rows = sqlx::query_as("SELECT run_id,text FROM supertag_v2_replies ORDER BY ready_order")
         .fetch_all(&mut connection)
         .await
         .unwrap();
@@ -127,12 +127,12 @@ async fn replies(url: &str) -> Vec<(Option<String>, String)> {
     rows
 }
 
-async fn assert_joined(store: &Store, follower: &Task, answering: &str) {
-    let stored = store.get_task(&follower.task_id).await.unwrap();
-    assert_eq!(stored.state(), TaskState::Succeeded);
+async fn assert_joined(store: &Store, follower: &Run, answering: &str) {
+    let stored = store.get_run(&follower.run_id).await.unwrap();
+    assert_eq!(stored.state(), RunState::Succeeded);
     assert_eq!(
         stored.result.as_deref(),
-        Some(format!("Input accepted by Task {answering}.").as_str())
+        Some(format!("Input accepted by Run {answering}.").as_str())
     );
 }
 
@@ -162,23 +162,23 @@ async fn contract(url: String) {
     let third = send(&store, one, "1794470000.000003", "and open a PR").await;
     assert_eq!(
         acknowledgements(&url).await,
-        [(first.task_id.clone(), ACKNOWLEDGEMENT.into())]
+        [(first.run_id.clone(), ACKNOWLEDGEMENT.into())]
     );
-    let run = Run::claim(&store, &host, "claim-one").await;
-    assert_eq!(run.task_id(), first.task_id);
-    assert_eq!(run.joined(), ["also the flaky test", "and open a PR"]);
-    assert_joined(&store, &second, &first.task_id).await;
-    assert_joined(&store, &third, &first.task_id).await;
+    let claimed = Claimed::claim(&store, &host, "claim-one").await;
+    assert_eq!(claimed.run_id(), first.run_id);
+    assert_eq!(claimed.joined(), ["also the flaky test", "and open a PR"]);
+    assert_joined(&store, &second, &first.run_id).await;
+    assert_joined(&store, &third, &first.run_id).await;
     assert_eq!(
         acknowledgements(&url).await,
-        [(first.task_id.clone(), FOLLOWED.into())]
+        [(first.run_id.clone(), FOLLOWED.into())]
     );
     // A lost claim response replays the same joined messages, also after a restart, and a
-    // redelivered message still names its joined Task without new work.
+    // redelivered message still names its joined Run without new work.
     store.close().await;
     let store = open(&url, &clock).await;
-    let replay = Run::claim(&store, &host, "claim-one").await;
-    assert_eq!(replay.assignment, run.assignment);
+    let replay = Claimed::claim(&store, &host, "claim-one").await;
+    assert_eq!(replay.assignment, claimed.assignment);
     assert_eq!(
         store
             .accept_slack_event(
@@ -187,18 +187,18 @@ async fn contract(url: String) {
             )
             .await
             .unwrap()
-            .task
+            .run
             .unwrap()
-            .task_id,
-        second.task_id
+            .run_id,
+        second.run_id
     );
-    run.start(&store, &host).await;
-    run.finish(&store, &host).await;
+    claimed.start(&store, &host).await;
+    claimed.finish(&store, &host).await;
     assert_eq!(
         replies(&url).await,
         [(
-            Some(first.task_id.clone()),
-            format!("Answer to {}", first.task_id)
+            Some(first.run_id.clone()),
+            format!("Answer to {}", first.run_id)
         )]
     );
 
@@ -206,23 +206,23 @@ async fn contract(url: String) {
     // acknowledgement of its own, and the run's acknowledgement shows the follow-up.
     let two = "1794470001.000001";
     let lead = send(&store, two, two, "review the release notes").await;
-    let run = Run::claim(&store, &host, "claim-two").await;
-    assert!(run.joined().is_empty());
-    run.start(&store, &host).await;
+    let claimed = Claimed::claim(&store, &host, "claim-two").await;
+    assert!(claimed.joined().is_empty());
+    claimed.start(&store, &host).await;
     let follow = send(&store, two, "1794470001.000002", "and the changelog").await;
-    assert_eq!(follow.state(), TaskState::Queued);
+    assert_eq!(follow.state(), RunState::Queued);
     let input = store
         .take_input(&supertag_control_plane::AttemptAccess::new(
             &host,
-            &run.attempt(),
+            &claimed.attempt(),
         ))
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(input.follower_task_id, follow.task_id);
+    assert_eq!(input.follower_run_id, follow.run_id);
     store
         .settle_input(
-            &supertag_control_plane::AttemptAccess::new(&host, &run.attempt()),
+            &supertag_control_plane::AttemptAccess::new(&host, &claimed.attempt()),
             &SettleInputRequest {
                 input_id: input.input_id,
                 receipt: LiveInputReceipt::Accepted.into(),
@@ -230,32 +230,32 @@ async fn contract(url: String) {
         )
         .await
         .unwrap();
-    assert_joined(&store, &follow, &lead.task_id).await;
+    assert_joined(&store, &follow, &lead.run_id).await;
     let acknowledged = acknowledgements(&url).await;
     assert_eq!(acknowledged.len(), 2);
-    assert_eq!(acknowledged[1], (lead.task_id.clone(), FOLLOWED.into()));
-    run.finish(&store, &host).await;
+    assert_eq!(acknowledged[1], (lead.run_id.clone(), FOLLOWED.into()));
+    claimed.finish(&store, &host).await;
     assert_eq!(replies(&url).await.len(), 2);
 
     // Fallback: a message the running harness never takes stays queued, and the next claim
     // answers it together with the message queued behind it.
     let three = "1794470002.000001";
     let lead = send(&store, three, three, "summarize the incident").await;
-    let run = Run::claim(&store, &host, "claim-three").await;
-    run.start(&store, &host).await;
+    let claimed = Claimed::claim(&store, &host, "claim-three").await;
+    claimed.start(&store, &host).await;
     let missed = send(&store, three, "1794470002.000002", "include the timeline").await;
-    run.finish(&store, &host).await;
+    claimed.finish(&store, &host).await;
     let later = send(&store, three, "1794470002.000003", "and the follow-ups").await;
-    let next = Run::claim(&store, &host, "claim-four").await;
-    assert_eq!(next.task_id(), missed.task_id);
+    let next = Claimed::claim(&store, &host, "claim-four").await;
+    assert_eq!(next.run_id(), missed.run_id);
     assert_eq!(next.joined(), ["and the follow-ups"]);
-    assert_joined(&store, &later, &missed.task_id).await;
+    assert_joined(&store, &later, &missed.run_id).await;
     let acknowledged = acknowledgements(&url).await;
     assert_eq!(
         acknowledged[2..],
         [
-            (lead.task_id.clone(), ACKNOWLEDGEMENT.into()),
-            (missed.task_id.clone(), FOLLOWED.into())
+            (lead.run_id.clone(), ACKNOWLEDGEMENT.into()),
+            (missed.run_id.clone(), FOLLOWED.into())
         ]
     );
     next.start(&store, &host).await;
@@ -266,11 +266,11 @@ async fn contract(url: String) {
     let four = "1794470003.000001";
     send(&store, four, four, "first").await;
     send(&store, four, "1794470003.000002", "second").await;
-    let reserved = Run::claim(&store, &host, "claim-five").await;
+    let reserved = Claimed::claim(&store, &host, "claim-five").await;
     assert_eq!(reserved.joined(), ["second"]);
     clock.fetch_add(10 * 60 * 1000, Ordering::SeqCst);
-    let reclaimed = Run::claim(&store, &host, "claim-six").await;
-    assert_eq!(reclaimed.task_id(), reserved.task_id());
+    let reclaimed = Claimed::claim(&store, &host, "claim-six").await;
+    assert_eq!(reclaimed.run_id(), reserved.run_id());
     assert_ne!(
         reclaimed.assignment.attempt_id,
         reserved.assignment.attempt_id
@@ -284,9 +284,9 @@ async fn contract(url: String) {
     let lead = send(&store, five, five, "one").await;
     let joined = send(&store, five, "1794470004.000002", "two").await;
     store
-        .submit_task(
+        .submit_run(
             OPERATOR,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 tag_id: "builder".into(),
                 session_id: lead.session_id.clone(),
                 operation_id: "internal".into(),
@@ -305,19 +305,19 @@ async fn contract(url: String) {
     let mut order = Vec::new();
     for index in 0.. {
         let Some(assignment) = store
-            .claim_task(&host, &format!("split-{index}"))
+            .claim_run(&host, &format!("split-{index}"))
             .await
             .unwrap()
         else {
             break;
         };
-        let run = Run { assignment };
+        let claimed = Claimed { assignment };
         order.push((
-            run.assignment.task.as_ref().unwrap().prompt.clone(),
-            run.joined().join("|"),
+            claimed.assignment.run.as_ref().unwrap().prompt.clone(),
+            claimed.joined().join("|"),
         ));
-        run.start(&store, &host).await;
-        run.finish(&store, &host).await;
+        claimed.start(&store, &host).await;
+        claimed.finish(&store, &host).await;
     }
     assert_eq!(
         order,
@@ -328,16 +328,16 @@ async fn contract(url: String) {
             ("four".into(), String::new()),
         ]
     );
-    assert_joined(&store, &joined, &lead.task_id).await;
+    assert_joined(&store, &joined, &lead.run_id).await;
     for alone in [&after_internal, &changed] {
         assert_eq!(
             store
-                .get_task(&alone.task_id)
+                .get_run(&alone.run_id)
                 .await
                 .unwrap()
                 .result
                 .as_deref(),
-            Some(format!("Answer to {}", alone.task_id).as_str())
+            Some(format!("Answer to {}", alone.run_id).as_str())
         );
     }
 
@@ -353,16 +353,19 @@ async fn contract(url: String) {
         )
         .await;
     }
-    let run = Run::claim(&store, &host, "cap-messages").await;
-    assert_eq!(run.task_id(), lead.task_id);
-    assert_eq!(run.joined().len(), 9);
-    run.start(&store, &host).await;
-    run.finish(&store, &host).await;
-    let run = Run::claim(&store, &host, "cap-messages-next").await;
-    assert_eq!(run.assignment.task.as_ref().unwrap().prompt, "message 10");
-    assert_eq!(run.joined(), ["message 11"]);
-    run.start(&store, &host).await;
-    run.finish(&store, &host).await;
+    let claimed = Claimed::claim(&store, &host, "cap-messages").await;
+    assert_eq!(claimed.run_id(), lead.run_id);
+    assert_eq!(claimed.joined().len(), 9);
+    claimed.start(&store, &host).await;
+    claimed.finish(&store, &host).await;
+    let claimed = Claimed::claim(&store, &host, "cap-messages-next").await;
+    assert_eq!(
+        claimed.assignment.run.as_ref().unwrap().prompt,
+        "message 10"
+    );
+    assert_eq!(claimed.joined(), ["message 11"]);
+    claimed.start(&store, &host).await;
+    claimed.finish(&store, &host).await;
     let seven = "1794470006.000001";
     let large = "x".repeat(6 * 1024);
     send(&store, seven, seven, "lead").await;
@@ -375,14 +378,14 @@ async fn contract(url: String) {
         )
         .await;
     }
-    let run = Run::claim(&store, &host, "cap-bytes").await;
-    assert_eq!(run.joined().len(), 2);
-    run.start(&store, &host).await;
-    run.finish(&store, &host).await;
-    let run = Run::claim(&store, &host, "cap-bytes-next").await;
-    assert!(run.joined().is_empty());
-    run.start(&store, &host).await;
-    run.finish(&store, &host).await;
+    let claimed = Claimed::claim(&store, &host, "cap-bytes").await;
+    assert_eq!(claimed.joined().len(), 2);
+    claimed.start(&store, &host).await;
+    claimed.finish(&store, &host).await;
+    let claimed = Claimed::claim(&store, &host, "cap-bytes-next").await;
+    assert!(claimed.joined().is_empty());
+    claimed.start(&store, &host).await;
+    claimed.finish(&store, &host).await;
 
     // Conversations batch the same way, and show each joined message as taken in.
     let conversation: Vec<ConversationMessage> = {
@@ -405,14 +408,14 @@ async fn contract(url: String) {
         }
         sent
     };
-    let run = Run::claim(&store, &host, "conversation").await;
+    let claimed = Claimed::claim(&store, &host, "conversation").await;
     assert_eq!(
-        run.task_id(),
-        conversation[0].task.as_ref().unwrap().task_id
+        claimed.run_id(),
+        conversation[0].run.as_ref().unwrap().run_id
     );
-    assert_eq!(run.joined(), ["second question", "third question"]);
-    run.start(&store, &host).await;
-    run.finish(&store, &host).await;
+    assert_eq!(claimed.joined(), ["second question", "third question"]);
+    claimed.start(&store, &host).await;
+    claimed.finish(&store, &host).await;
     let history = store
         .list_messages(
             OPERATOR,
@@ -427,13 +430,13 @@ async fn contract(url: String) {
         .messages
         .iter()
         .filter_map(|message| message.live_input.as_ref())
-        .map(|input| (input.task_id.as_str(), input.state()))
+        .map(|input| (input.run_id.as_str(), input.state()))
         .collect();
     assert_eq!(
         joined,
         [
-            (run.task_id(), LiveInputState::Accepted),
-            (run.task_id(), LiveInputState::Accepted)
+            (claimed.run_id(), LiveInputState::Accepted),
+            (claimed.run_id(), LiveInputState::Accepted)
         ]
     );
     // A Schedule firing into the conversation is the Tag's own turn: it splits the batch.
@@ -468,13 +471,13 @@ async fn contract(url: String) {
         .unwrap();
     let mut runs = Vec::new();
     for index in 0..3 {
-        let run = Run::claim(&store, &host, &format!("scheduled-{index}")).await;
+        let claimed = Claimed::claim(&store, &host, &format!("scheduled-{index}")).await;
         runs.push((
-            run.assignment.task.as_ref().unwrap().prompt.clone(),
-            run.joined().len(),
+            claimed.assignment.run.as_ref().unwrap().prompt.clone(),
+            claimed.joined().len(),
         ));
-        run.start(&store, &host).await;
-        run.finish(&store, &host).await;
+        claimed.start(&store, &host).await;
+        claimed.finish(&store, &host).await;
     }
     assert_eq!(runs[0], ("before the Schedule".into(), 0));
     assert!(runs[1].0.contains("Check the deploy"), "{runs:?}");
@@ -482,7 +485,7 @@ async fn contract(url: String) {
     assert_eq!(runs[2], ("after the Schedule".into(), 0));
     assert!(
         store
-            .claim_task(&host, "nothing-left")
+            .claim_run(&host, "nothing-left")
             .await
             .unwrap()
             .is_none()

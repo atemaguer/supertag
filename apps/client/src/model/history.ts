@@ -24,7 +24,7 @@ const FINISHED = new Set(["succeeded", "failed", "cancelled"]);
 
 /** A message the Gateway will still change: its turn has not finished. */
 export function unsettled(message: Message) {
-  return !FINISHED.has(message.task.state);
+  return !FINISHED.has(message.run.state);
 }
 
 /** A person's message on its way into, or taken in by, a running turn: that turn answers it. */
@@ -40,10 +40,10 @@ export function shownMessages(messages: readonly Message[]): Message[] {
   const answering = new Set(
     messages
       .filter(({ liveInput }) => liveInput && JOINING.has(liveInput.state))
-      .map(({ liveInput }) => liveInput?.taskId),
+      .map(({ liveInput }) => liveInput?.runId),
   );
   return messages.filter(
-    (message) => !(message.scheduleId && unsettled(message) && !answering.has(message.task.taskId)),
+    (message) => !(message.scheduleId && unsettled(message) && !answering.has(message.run.runId)),
   );
 }
 
@@ -55,15 +55,15 @@ export function refreshRequest(tagId: string, history: History): ReadMessages {
     tagId,
     after: latest.order,
     conversationId: history.conversationId,
-    refreshTaskIds: history.messages
+    refreshRunIds: history.messages
       .filter((message) => message.order > 0 && unsettled(message))
-      .map(({ task }) => task.taskId)
+      .map(({ run }) => run.runId)
       .slice(-128),
   };
 }
 
 /**
- * Applies a read to the history. Changes merge into it by Task; any other page is the newest
+ * Applies a read to the history. Changes merge into it by Run; any other page is the newest
  * and replaces it.
  */
 export function latestHistory(before: History, page: MessagePage): History {
@@ -99,7 +99,7 @@ export function earlierHistory(before: History, expected: History, page: Message
 
 /** Adds the Gateway's receipt for a message sent here, unless the history holds it. */
 export function receivedMessage(before: History, message: Message): History {
-  if (before.messages.some(({ task }) => task.taskId === message.task.taskId)) return before;
+  if (before.messages.some(({ run }) => run.runId === message.run.runId)) return before;
   return { ...before, messages: ordered(before.messages, [message]), loading: false };
 }
 
@@ -112,14 +112,14 @@ export function tail(history: History): History {
 }
 
 /**
- * Each Task once, the latest copy winning, ordered by the conversation. A turn that finished
+ * Each Run once, the latest copy winning, ordered by the conversation. A turn that finished
  * quietly leaves: the Gateway sends it only to a copy that held it running.
  */
 function ordered(earlier: readonly Message[], later: readonly Message[]): Message[] {
-  const byTask = new Map<string, Message>();
-  for (const message of [...earlier, ...later]) byTask.set(message.task.taskId, message);
-  return [...byTask.values()]
-    .filter((message) => !message.task.quiet)
+  const byRun = new Map<string, Message>();
+  for (const message of [...earlier, ...later]) byRun.set(message.run.runId, message);
+  return [...byRun.values()]
+    .filter((message) => !message.run.quiet)
     .sort((a, b) => a.order - b.order);
 }
 

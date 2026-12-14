@@ -11,7 +11,7 @@
 #   supertag auth-key create sam-laptop --role host --tag api
 #   supertag auth-key create review-server --role host --tag reviewer
 # Each host service in its own supertag.yaml serves the repository as the Workspace `app` and
-# lists the models its Tag uses; a Task that names a model runs only on a host that lists it:
+# lists the models its Tag uses; a Run that names a model runs only on a host that lists it:
 #   Alex:   harnesses: [claude-code]  models: { claude-code: [claude-sonnet-5-5] }
 #           allow-unsandboxed-commands: [claude-code]
 #           workspaces: { app: ~/code/app }

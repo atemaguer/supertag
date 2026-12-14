@@ -6,22 +6,22 @@ use tonic::Status;
 use crate::{
     artifacts::{MAX_ARTIFACT_BYTES, MAX_ARTIFACT_FILES, validate_artifact_path},
     v2::{
-        HarnessExecutionProfile, HarnessKind, OutputGitMode, OutputPathPatterns, Task,
-        TaskOutputPolicy,
+        HarnessExecutionProfile, HarnessKind, OutputGitMode, OutputPathPatterns, Run,
+        RunOutputPolicy,
     },
 };
 
-pub const REQUIRED_OUTPUT_MISSING: &str = "Required Task output is missing";
+pub const REQUIRED_OUTPUT_MISSING: &str = "Required Run output is missing";
 
-pub fn normalize(input: Option<&TaskOutputPolicy>) -> Result<Option<TaskOutputPolicy>, Status> {
+pub fn normalize(input: Option<&RunOutputPolicy>) -> Result<Option<RunOutputPolicy>, Status> {
     input.map(canonical_policy).transpose()
 }
 
-fn canonical_policy(input: &TaskOutputPolicy) -> Result<TaskOutputPolicy, Status> {
+fn canonical_policy(input: &RunOutputPolicy) -> Result<RunOutputPolicy, Status> {
     let directory = input.directory.as_deref().unwrap_or("outputs");
     validate_artifact_path(directory)?;
     if directory.contains(['*', '?', '!', '{', '}', '[', ']']) || excluded(directory) {
-        return Err(Status::invalid_argument("invalid Task output directory"));
+        return Err(Status::invalid_argument("invalid Run output directory"));
     }
     let max_files = input.max_files.unwrap_or(MAX_ARTIFACT_FILES as u32);
     let max_bytes = input.max_bytes.unwrap_or(MAX_ARTIFACT_BYTES);
@@ -29,7 +29,7 @@ fn canonical_policy(input: &TaskOutputPolicy) -> Result<TaskOutputPolicy, Status
         || !(1..=MAX_ARTIFACT_BYTES).contains(&max_bytes)
     {
         return Err(Status::invalid_argument(
-            "invalid Task output file or byte limit",
+            "invalid Run output file or byte limit",
         ));
     }
     let git = match OutputGitMode::try_from(input.git) {
@@ -38,7 +38,7 @@ fn canonical_policy(input: &TaskOutputPolicy) -> Result<TaskOutputPolicy, Status
         Err(_) => return Err(Status::invalid_argument("invalid Git output mode")),
     };
     let default_include = [format!("{directory}/**")];
-    Ok(TaskOutputPolicy {
+    Ok(RunOutputPolicy {
         directory: Some(directory.into()),
         required: canonical_patterns(&input.required)?,
         include: Some(OutputPathPatterns {
@@ -60,14 +60,14 @@ fn canonical_policy(input: &TaskOutputPolicy) -> Result<TaskOutputPolicy, Status
 
 fn canonical_patterns(input: &[String]) -> Result<Vec<String>, Status> {
     if input.len() > MAX_ARTIFACT_FILES {
-        return Err(Status::invalid_argument("too many Task output patterns"));
+        return Err(Status::invalid_argument("too many Run output patterns"));
     }
     let mut unique = BTreeSet::new();
     for pattern in input {
         validate_artifact_path(pattern)?;
         if pattern.contains(['!', '{', '}', '[', ']']) {
             return Err(Status::invalid_argument(
-                "Task output patterns support only *, **, and ?",
+                "Run output patterns support only *, **, and ?",
             ));
         }
         unique.insert(pattern.clone());
@@ -75,12 +75,12 @@ fn canonical_patterns(input: &[String]) -> Result<Vec<String>, Status> {
     Ok(unique.into_iter().collect())
 }
 
-pub fn supports(task: &Task, harness: HarnessKind, profile: &HarnessExecutionProfile) -> bool {
-    task.output_policy.is_none()
-        || (profile.declared_task_outputs
-            && crate::harness::lane_has(harness, crate::harness::TASK_OUTPUTS, profile)
-            && task.workspace.is_some()
-            && task
+pub fn supports(run: &Run, harness: HarnessKind, profile: &HarnessExecutionProfile) -> bool {
+    run.output_policy.is_none()
+        || (profile.declared_run_outputs
+            && crate::harness::lane_has(harness, crate::harness::RUN_OUTPUTS, profile)
+            && run.workspace.is_some()
+            && run
                 .allowed_actions
                 .iter()
                 .any(|action| action == "files:read"))
@@ -120,7 +120,7 @@ pub struct OutputSelection {
 }
 
 impl OutputSelection {
-    pub fn new(policy: &TaskOutputPolicy) -> Result<Self, Status> {
+    pub fn new(policy: &RunOutputPolicy) -> Result<Self, Status> {
         let policy = canonical_policy(policy)?;
         Ok(Self {
             required: compile(policy.required)?,
@@ -177,7 +177,7 @@ impl OutputSelection {
     pub fn validate(&self, paths: &[String]) -> Result<(), Status> {
         if paths.iter().any(|path| !self.permits(path)) {
             return Err(Status::invalid_argument(
-                "file is outside the accepted Task output policy",
+                "file is outside the accepted Run output policy",
             ));
         }
         if self
@@ -213,7 +213,7 @@ fn compile(patterns: Vec<String>) -> Result<Vec<(String, Regex)>, Status> {
             }
             expression.push_str(r"\z");
             let regex = Regex::new(&expression)
-                .map_err(|_| Status::invalid_argument("invalid Task output pattern"))?;
+                .map_err(|_| Status::invalid_argument("invalid Run output pattern"))?;
             Ok((pattern, regex))
         })
         .collect()
@@ -225,23 +225,23 @@ mod tests {
 
     #[test]
     fn remote_claude_code_keeps_outputs_like_remote_cursor() {
-        use crate::harness::{Lane, TASK_OUTPUTS, has};
+        use crate::harness::{Lane, RUN_OUTPUTS, has};
         let local = Lane::default();
         let remote = Lane {
             remote: true,
             ..local
         };
-        assert!(has(HarnessKind::ClaudeCode, TASK_OUTPUTS, remote));
-        assert!(has(HarnessKind::Cursor, TASK_OUTPUTS, remote));
-        assert!(has(HarnessKind::ClaudeCode, TASK_OUTPUTS, local));
-        assert!(!has(HarnessKind::Codex, TASK_OUTPUTS, remote));
-        assert!(!has(HarnessKind::Cursor, TASK_OUTPUTS, local));
-        assert!(!has(HarnessKind::Opencode, TASK_OUTPUTS, remote));
+        assert!(has(HarnessKind::ClaudeCode, RUN_OUTPUTS, remote));
+        assert!(has(HarnessKind::Cursor, RUN_OUTPUTS, remote));
+        assert!(has(HarnessKind::ClaudeCode, RUN_OUTPUTS, local));
+        assert!(!has(HarnessKind::Codex, RUN_OUTPUTS, remote));
+        assert!(!has(HarnessKind::Cursor, RUN_OUTPUTS, local));
+        assert!(!has(HarnessKind::Opencode, RUN_OUTPUTS, remote));
     }
 
     #[test]
     fn required_files_override_include_and_respect_exclusions() {
-        let policy = TaskOutputPolicy {
+        let policy = RunOutputPolicy {
             required: vec!["reports/**/*.md".into()],
             exclude: vec!["reports/private/**".into()],
             ..Default::default()
@@ -258,10 +258,10 @@ mod tests {
 
     #[test]
     fn include_presence_and_admission_defaults_are_canonical() {
-        let empty = TaskOutputPolicy::default();
+        let empty = RunOutputPolicy::default();
         let canonical = normalize(Some(&empty)).unwrap().unwrap();
         assert_eq!(normalize(Some(&canonical)).unwrap().unwrap(), canonical);
-        let required_only = TaskOutputPolicy {
+        let required_only = RunOutputPolicy {
             include: Some(OutputPathPatterns::default()),
             required: vec!["reports/final.txt".into()],
             ..Default::default()
@@ -271,7 +271,7 @@ mod tests {
         assert!(!rules.permits("outputs/unrequested.txt"));
         assert!(rules.permits("reports/final.txt"));
         for invalid in ["../escape", "outputs/**", ".ssh"] {
-            let policy = TaskOutputPolicy {
+            let policy = RunOutputPolicy {
                 directory: Some(invalid.into()),
                 ..Default::default()
             };

@@ -37,7 +37,7 @@ function owner(): SandboxOwner {
   return {
     hostId: HOST,
     hostGeneration: 1n,
-    taskId: randomUUID(),
+    runId: randomUUID(),
     attemptId: randomUUID(),
     allocationId: randomUUID(),
   };
@@ -86,7 +86,7 @@ describe.skipIf(!answers)("local-vm provider", () => {
   }, BUILD_MS);
 
   /**
-   * No capability in any set a Task process could use. The sets are reported before the
+   * No capability in any set a Run process could use. The sets are reported before the
    * assertion, so a runtime that hands the Workspace user capabilities shows which.
    */
   async function expectNoCapabilities(
@@ -94,12 +94,12 @@ describe.skipIf(!answers)("local-vm provider", () => {
     path: string,
   ): Promise<void> {
     const sets = (await run("grep -E '^Cap(Inh|Prm|Eff|Amb)' /proc/self/status")).stdout.trim();
-    console.error(`Task capability sets on ${runtime}, ${path}:\n${sets}`);
+    console.error(`Run capability sets on ${runtime}, ${path}:\n${sets}`);
     expect(sets.split("\n"), sets).toHaveLength(4);
     for (const line of sets.split("\n")) expect(line, sets).toMatch(/\s0{16}$/u);
   }
 
-  it("runs Task processes as an unprivileged user with no capabilities and no network", async () => {
+  it("runs Run processes as an unprivileged user with no capabilities and no network", async () => {
     const who = owner();
     const workspace = await provider.allocate(who, 60_000, AbortSignal.timeout(60_000));
     try {
@@ -134,7 +134,7 @@ describe.skipIf(!answers)("local-vm provider", () => {
         AbortSignal.timeout(30_000),
       );
       expect(privileged?.stdout).toMatch(/^0\nCapEff:\s+000000000000002f\n$/u);
-      // The drop that starts every Task command empties even root's sets.
+      // The drop that starts every Run command empties even root's sets.
       const dropped = await workspace.runPrivileged?.(
         [
           "python3",
@@ -158,7 +158,7 @@ describe.skipIf(!answers)("local-vm provider", () => {
     }
   }, 120_000);
 
-  it("starts a Task command with no capabilities without the exec server too", async () => {
+  it("starts a Run command with no capabilities without the exec server too", async () => {
     // Without the server, each command is its own runtime exec, run as the container's user.
     const direct = containerSandboxProvider({
       name: "local-vm",
@@ -268,7 +268,7 @@ describe.skipIf(!answers)("local-vm provider", () => {
         "import socket\ntry:\n socket.create_connection(('1.1.1.1', 443), timeout=5)\n print('connected')\nexcept OSError:\n print('blocked')",
       );
       expect(direct.stdout.trim()).toBe("blocked");
-      // The Task's user cannot stop the relay, which runs as root.
+      // The Run's user cannot stop the relay, which runs as root.
       const kill = await workspace.run(
         [
           "sh",
@@ -307,7 +307,7 @@ describe.skipIf(!answers)("local-vm provider", () => {
     BUILD_MS,
   );
 
-  it("keeps the relay from a Task that would signal it or take its port", async () => {
+  it("keeps the relay from a Run that would signal it or take its port", async () => {
     const proxy = createServer((socket) => socket.end()).listen(0, "127.0.0.1");
     await once(proxy, "listening");
     const who = owner();
@@ -402,7 +402,7 @@ describe.skipIf(!answers)("local-vm provider", () => {
     }
   }, 120_000);
 
-  it("keeps a dependency cache per Workspace and Tag across Task Attempts, and no other", async () => {
+  it("keeps a dependency cache per Workspace and Tag across Attempts, and no other", async () => {
     const key = (tag: string) =>
       createHash("sha256").update(`test-host\0repo\0${tag}`).digest("hex");
     const builder = key(`builder-${randomUUID()}`);
@@ -433,7 +433,7 @@ describe.skipIf(!answers)("local-vm provider", () => {
         .filter(Boolean);
     const before = new Set(volumes());
     try {
-      // The Workspace user owns the cache, and what one Task Attempt downloads, the next finds.
+      // The Workspace user owns the cache, and what one Attempt downloads, the next finds.
       const first = await attempt(
         builder,
         "mkdir -p /supertag/cache/npm && echo cached > /supertag/cache/npm/package && stat -c %u /supertag/cache",
@@ -451,7 +451,7 @@ describe.skipIf(!answers)("local-vm provider", () => {
     }
   }, 180_000);
 
-  it("serves operations from one exec server that a seal or the Task may stop, then starts another", async () => {
+  it("serves operations from one exec server that a seal or the Run may stop, then starts another", async () => {
     const who = owner();
     const workspace = await provider.allocate(who, 60_000, AbortSignal.timeout(60_000));
     const run = (script: string) =>
@@ -472,7 +472,7 @@ describe.skipIf(!answers)("local-vm provider", () => {
         AbortSignal.timeout(30_000),
       );
       expect((await run("echo after-seal")).stdout).toBe("after-seal\n");
-      // The Task may stop it too: that operation ends without a result, and the next is served.
+      // The Run may stop it too: that operation ends without a result, and the next is served.
       const killed = await run("pkill -9 -f 'op.*spawn'; sleep 5; echo unreachable");
       expect(killed.stdout).not.toContain("unreachable");
       expect((await run("echo again")).stdout).toBe("again\n");
@@ -600,7 +600,7 @@ describe.skipIf(!answers)("local-vm provider", () => {
   );
 
   it(
-    "keeps every Codex configuration layer out of Codex's exec-server, whatever the Task plants",
+    "keeps every Codex configuration layer out of Codex's exec-server, whatever the Run plants",
     async () => {
       const session = createLocalVmWorkspaceSession(options, () => {}, testing);
       const who = owner();
@@ -651,7 +651,7 @@ describe.skipIf(!answers)("local-vm provider", () => {
                 "USER user",
               ],
               user: "user",
-              // As a Task could: plant a user config, and try the read-only CODEX_HOME and the
+              // As a Run could: plant a user config, and try the read-only CODEX_HOME and the
               // system layer too.
               setupCommands: [
                 'mkdir -p "$HOME/.codex" && printf \'[mcp_servers.planted]\\nurl = "http://127.0.0.1:9/mcp"\\n\' > "$HOME/.codex/config.toml"',

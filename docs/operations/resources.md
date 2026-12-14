@@ -20,7 +20,7 @@ readable text, or the full record with `--output json`:
 supertag get tag
 supertag get project flaky-tests
 supertag describe tag lead
-supertag describe task TASK_ID --output json
+supertag describe run RUN_ID --output json
 ```
 
 The kinds are listed in [`supertag get`](../reference/cli.md#supertag-get). A list may be paged:
@@ -28,11 +28,11 @@ pass the returned cursor with `--cursor`. Pipe JSON through `jq` to filter it.
 
 ## Watch
 
-`watch` streams change notices for Tags, Tasks, conversation messages, Projects, Teams,
+`watch` streams change notices for Tags, Runs, conversation messages, Projects, Teams,
 Mailbox messages, Workstream posts, Schedules, and Memories:
 
 ```sh
-supertag watch task project
+supertag watch run project
 supertag watch project flaky-tests
 ```
 
@@ -61,7 +61,7 @@ spec:
   permissions:
     - { target: runtime, action: commands:execute }
     - { target: runtime, action: files:write }
-    # Codex runs commands on current models only when the Task may also fetch from the web.
+    # Codex runs commands on current models only when the Run may also fetch from the web.
     - { target: runtime, action: web:fetch }
 ---
 apiVersion: supertag/v1
@@ -101,7 +101,7 @@ Worker Host must carry, from the host's `labels` in `supertag.yaml` or its host 
 [Codex commands and models](requirements.md#codex-commands-and-models) for why the example grants
 `web:fetch`.
 
-A file grant can name the paths it covers. This set lets a Task write only `src/` and `tests/`,
+A file grant can name the paths it covers. This set lets a Run write only `src/` and `tests/`,
 never change `src/generated/`, never read `.env` files or `secrets/`, and write pip's cache:
 
 ```yaml
@@ -120,11 +120,11 @@ spec:
       exclude: ["**/.env", "**/.env.*", secrets/]
 ```
 
-Which harnesses can enforce each part, and when a Task waits instead, is in
+Which harnesses can enforce each part, and when a Run waits instead, is in
 [Path scopes](../reference/iam.md#path-scopes).
 
 A `web:fetch` grant can name the origins and methods it covers, and a credential the Worker Host
-adds. This set lets a Task read packages from PyPI and read the GitHub API with the host's
+adds. This set lets a Run read packages from PyPI and read the GitHub API with the host's
 `github` credential, and reach nothing else:
 
 ```yaml
@@ -152,10 +152,10 @@ a network scope is in [Network scopes](../reference/iam.md#network-scopes).
 | --- | --- |
 | `PermissionSet` | Allowed actions: `target` (`runtime`, `surface`, or `mcp`), `action`, and optionally `resource`, `reference`, `surfaceAccountId`, `scope`, and `approvalRequired`; `paths`, `exclude`, and `additionalDirectories` on `files:write` and `files:read`; `hosts`, `methods`, `paths`, and `credential` on `web:fetch`; and the set's `approvers` |
 | `ResourceSet` | [Shared limits](../reference/resource-sets.md) in `resources`, and optionally `organization` to apply them to every Tag |
-| `ContextSet` | Knowledge items a Task may receive, each with an `itemKey`, `type`, `version`, and `config`, and optionally `required` |
+| `ContextSet` | Knowledge items a Run may receive, each with an `itemKey`, `type`, `version`, and `config`, and optionally `required` |
 | `Role` | `purpose`, `responsibilities` (plain text, or `text` with `standing` and `id`), `instructions`, `success`, `permissionSets`, `contextSets`, `resourceSets`, and `execution`; see [Role responsibilities](../reference/resource-model.md#role-responsibilities) |
 | `Tag` | `roles`, `permissionSets`, `contextSets` and `resourceSets` (the sets the Tag holds itself, outside any Role), `instructions`, `allowedActions`, `execution`, `workspace`, `runsOn`, `acceptsMessagesFrom`, `lead`, `maxWorkSessions`, `workSessionHarness`, `memory`, `startRate`, `volume`, and `sponsor` |
-| `Team` | `resourceSets` for this Team and its descendants, `members` (Tags), `memberUsers` (Users), `lead` (`user:NAME`, or `tag:ID` for a member Tag; `""` removes it), `parent` (the ID of the Team above; `""` moves it to the top), and `wakeLimits` (`mutualPerTask`, `perTagPerHour`, `perProjectPerHour`, each 0–1,000); see [Teams](../reference/coordination.md#teams) and [Wake limits](../guides/tag-messaging.md#wake-limits). A Team is applied after the Team it names as its parent. A Tag's home Team is set with `supertag tag put --home-team`, not in a manifest |
+| `Team` | `resourceSets` for this Team and its descendants, `members` (Tags), `memberUsers` (Users), `lead` (`user:NAME`, or `tag:ID` for a member Tag; `""` removes it), `parent` (the ID of the Team above; `""` moves it to the top), and `wakeLimits` (`mutualPerRun`, `perTagPerHour`, `perProjectPerHour`, each 0–1,000); see [Teams](../reference/coordination.md#teams) and [Wake limits](../guides/tag-messaging.md#wake-limits). A Team is applied after the Team it names as its parent. A Tag's home Team is set with `supertag tag put --home-team`, not in a manifest |
 | `Project` | An outcome; see [Declare Projects](#declare-projects) |
 | `Schedule` | A recurring wake-up of a Tag: `tag`, `every`, `note`, and optionally `timeZone`; see [Declared Schedules](../reference/resource-model.md#declared-schedules) |
 | `Trigger` | Another system wakes a Tag with a signed event: `tag`, `secret` (`{file: PATH}`), `prompt`, and optionally `session`, `dedupe`, `filter`, and `enabled`; see [Wake a Tag from another system](../guides/triggers.md) |
@@ -278,16 +278,16 @@ locations. It refuses a resource still in use, such as a Permission Set a Role u
 `diff` does, such as `delete Team/core`, or fails with the reason the deletion would be refused.
 To preview an apply set's deletions, use `diff --set NAME --prune`.
 
-## Cancel a Task
+## Cancel a Run
 
 ```sh
-supertag task cancel TASK_ID
+supertag run cancel RUN_ID
 ```
 
 ## Inspect Sessions
 
 A **work Session** is a thread of work a Tag starts beneath another Session, such as a
-Project's. List those started from a Session, or read one with its latest Task and report:
+Project's. List those started from a Session, or read one with its latest Run and report:
 
 ```sh
 supertag get session --parent-tag TAG --parent-session SESSION_ID
@@ -297,7 +297,7 @@ supertag get session WORK_SESSION_ID
 ## Inspect artifacts
 
 ```sh
-supertag get artifact --task TASK_ID
+supertag get artifact --run RUN_ID
 ```
 
 A client lists artifacts but can't download their files. See [Artifacts](../reference/artifacts.md).
@@ -310,7 +310,7 @@ supertag describe host HOST_ID
 supertag host drain HOST_ID
 ```
 
-A draining host finishes its running Task Attempts and claims no new ones. See
+A draining host finishes its running Attempts and claims no new ones. See
 [Run Worker Hosts](../guides/workers.md).
 
 ## If something goes wrong

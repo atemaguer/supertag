@@ -69,12 +69,12 @@ async fn exercise(database: &str) {
     let created = created.unwrap();
     assert_eq!(replay.unwrap(), created);
     assert!(created.live_input.is_none());
-    let alice = created.task.unwrap();
+    let alice = created.run.unwrap();
     let bob = store
         .send_message(BOB, &send("Bob private", "same-operation"))
         .await
         .unwrap()
-        .task
+        .run
         .unwrap();
     assert_ne!(alice.session_id, bob.session_id);
     assert!(matches!(
@@ -84,7 +84,7 @@ async fn exercise(database: &str) {
         Err(StoreError::Conflict(_))
     ));
     assert!(matches!(
-        store.get_message(BOB, "engineer", &alice.task_id).await,
+        store.get_message(BOB, "engineer", &alice.run_id).await,
         Err(StoreError::NotFound(_))
     ));
     assert_eq!(
@@ -93,30 +93,30 @@ async fn exercise(database: &str) {
             .await
             .unwrap()
             .messages[0]
-            .task
+            .run
             .as_ref()
             .unwrap()
-            .task_id,
-        bob.task_id
+            .run_id,
+        bob.run_id
     );
 
     let host = support::register_host(&store, "conversation-host").await;
     let assignment = store
-        .claim_task(&host, "conversation-claim")
+        .claim_run(&host, "conversation-claim")
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(assignment.task.unwrap().task_id, alice.task_id);
+    assert_eq!(assignment.run.unwrap().run_id, alice.run_id);
     let attempt = InspectAttemptRequest {
-        task_id: alice.task_id.clone(),
+        run_id: alice.run_id.clone(),
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     };
     store
-        .start_task(
+        .start_run(
             &host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -127,12 +127,12 @@ async fn exercise(database: &str) {
     // A message carries what its turn shows: each message the Tag wrote and its latest activity
     // or plan, so a history page needs no further reads.
     let events = [
-        (TaskEventKind::Message, "Looking at the build."),
-        (TaskEventKind::Activity, "Ran cargo test"),
-        (TaskEventKind::Progress, "{\"type\":\"progress.updated\"}"),
-        (TaskEventKind::Message, "Found the failing test."),
-        (TaskEventKind::Activity, "Edited src/lib.rs"),
-        (TaskEventKind::Activity, "Ran cargo test again"),
+        (RunEventKind::Message, "Looking at the build."),
+        (RunEventKind::Activity, "Ran cargo test"),
+        (RunEventKind::Progress, "{\"type\":\"progress.updated\"}"),
+        (RunEventKind::Message, "Found the failing test."),
+        (RunEventKind::Activity, "Edited src/lib.rs"),
+        (RunEventKind::Activity, "Ran cargo test again"),
     ];
     for (index, (kind, text)) in events.iter().enumerate() {
         store
@@ -140,7 +140,7 @@ async fn exercise(database: &str) {
                 &supertag_control_plane::AttemptAccess::new(
                     &host,
                     &supertag_protocol::v2::InspectAttemptRequest {
-                        task_id: attempt.task_id.clone(),
+                        run_id: attempt.run_id.clone(),
                         attempt_id: attempt.attempt_id.clone(),
                         lease_token: attempt.lease_token.clone(),
                     },
@@ -173,7 +173,7 @@ async fn exercise(database: &str) {
     assert_eq!(shown(&listed.messages[0]), expected);
     assert!(!listed.messages[0].events_truncated);
     let read = store
-        .get_message(ALICE, "engineer", &alice.task_id)
+        .get_message(ALICE, "engineer", &alice.run_id)
         .await
         .unwrap();
     assert_eq!(shown(&read), expected);
@@ -185,7 +185,7 @@ async fn exercise(database: &str) {
                 &supertag_control_plane::AttemptAccess::new(
                     &host,
                     &supertag_protocol::v2::InspectAttemptRequest {
-                        task_id: attempt.task_id.clone(),
+                        run_id: attempt.run_id.clone(),
                         attempt_id: attempt.attempt_id.clone(),
                         lease_token: attempt.lease_token.clone(),
                     },
@@ -193,40 +193,40 @@ async fn exercise(database: &str) {
                 &AppendEventRequest {
                     sequence,
                     text: long.clone(),
-                    kind: TaskEventKind::Message as i32,
+                    kind: RunEventKind::Message as i32,
                 },
             )
             .await
             .unwrap();
     }
     let read = store
-        .get_message(ALICE, "engineer", &alice.task_id)
+        .get_message(ALICE, "engineer", &alice.run_id)
         .await
         .unwrap();
     assert!(read.events_truncated);
     assert_eq!(read.events.last().unwrap().sequence, 16);
     assert!(read.events.len() < 10);
     assert!(read.events.iter().all(|event| event.text == long));
-    // Events read by a principal that may not see the Task are not found.
+    // Events read by a principal that may not see the Run are not found.
     assert_eq!(
         store
-            .list_visible_events(ALICE, &alice.task_id, 0, 32)
+            .list_visible_events(ALICE, &alice.run_id, 0, 32)
             .await
             .unwrap()
             .len(),
         16
     );
     assert!(matches!(
-        store.list_visible_events(BOB, &alice.task_id, 0, 32).await,
+        store.list_visible_events(BOB, &alice.run_id, 0, 32).await,
         Err(StoreError::NotFound(_))
     ));
 
     let second = send("Alice follow-up", "follow-up");
     let response = store.send_message(ALICE, &second).await.unwrap();
-    let follower = response.task.unwrap();
+    let follower = response.run.unwrap();
     let input = response.live_input.unwrap();
-    assert_eq!(input.task_id, alice.task_id);
-    assert_eq!(input.follower_task_id, follower.task_id);
+    assert_eq!(input.run_id, alice.run_id);
+    assert_eq!(input.follower_run_id, follower.run_id);
     assert_eq!(input.state(), LiveInputState::Pending);
     let taken = store
         .take_input(&supertag_control_plane::AttemptAccess::new(&host, &attempt))
@@ -246,7 +246,7 @@ async fn exercise(database: &str) {
         .unwrap();
     assert_eq!(accepted.state(), LiveInputState::Accepted);
     let replay = store.send_message(ALICE, &second).await.unwrap();
-    assert_eq!(replay.task.unwrap().task_id, follower.task_id);
+    assert_eq!(replay.run.unwrap().run_id, follower.run_id);
     assert_eq!(replay.live_input.unwrap().state(), LiveInputState::Accepted);
     let long = store
         .send_message(ALICE, &send(&"x".repeat(17_000), "long-message"))
@@ -259,7 +259,7 @@ async fn exercise(database: &str) {
             .queue_input(
                 ALICE,
                 &QueueInputRequest {
-                    task_id: alice.task_id.clone(),
+                    run_id: alice.run_id.clone(),
                     operation_id: "outside-conversation".into(),
                     text: "Incorrect path".into(),
                 }
@@ -269,9 +269,9 @@ async fn exercise(database: &str) {
     ));
     assert!(matches!(
         store
-            .submit_task(
+            .submit_run(
                 ALICE,
-                &SubmitTaskRequest {
+                &SubmitRunRequest {
                     output_policy: None,
                     execution_limits: None,
                     tag_id: alice.tag_id.clone(),
@@ -290,24 +290,24 @@ async fn exercise(database: &str) {
         .await
         .unwrap();
     assert_eq!(
-        head.messages[0].task.as_ref().unwrap().task_id,
-        long.task.unwrap().task_id
+        head.messages[0].run.as_ref().unwrap().run_id,
+        long.run.unwrap().run_id
     );
     let middle = store
         .list_messages(ALICE, &history(head.next_cursor))
         .await
         .unwrap();
     assert_eq!(
-        middle.messages[0].task.as_ref().unwrap().task_id,
-        follower.task_id
+        middle.messages[0].run.as_ref().unwrap().run_id,
+        follower.run_id
     );
     let oldest = store
         .list_messages(ALICE, &history(middle.next_cursor))
         .await
         .unwrap();
     assert_eq!(
-        oldest.messages[0].task.as_ref().unwrap().task_id,
-        alice.task_id
+        oldest.messages[0].run.as_ref().unwrap().run_id,
+        alice.run_id
     );
     assert!(oldest.next_cursor.is_empty());
     assert!(matches!(
@@ -335,7 +335,7 @@ async fn exercise(database: &str) {
     assert!(
         all.messages
             .iter()
-            .all(|message| message.task.as_ref().unwrap().session_id == alice.session_id)
+            .all(|message| message.run.as_ref().unwrap().session_id == alice.session_id)
     );
     let orders: Vec<u64> = all.messages.iter().map(|message| message.order).collect();
     assert!(
@@ -351,17 +351,13 @@ async fn exercise(database: &str) {
         limit: 10,
         after,
         conversation_id: conversation_id.into(),
-        refresh_task_ids: refresh,
+        refresh_run_ids: refresh,
         ..Default::default()
     };
     let changes = store
         .list_messages(
             ALICE,
-            &since(
-                head_order,
-                &all.conversation_id,
-                vec![alice.task_id.clone()],
-            ),
+            &since(head_order, &all.conversation_id, vec![alice.run_id.clone()]),
         )
         .await
         .unwrap();
@@ -370,9 +366,9 @@ async fn exercise(database: &str) {
         changes
             .messages
             .iter()
-            .map(|message| message.task.as_ref().unwrap().task_id.as_str())
+            .map(|message| message.run.as_ref().unwrap().run_id.as_str())
             .collect::<Vec<_>>(),
-        [alice.task_id.as_str()]
+        [alice.run_id.as_str()]
     );
     let newest = store
         .send_message(ALICE, &send("Alice newest", "newest"))

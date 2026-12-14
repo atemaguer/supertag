@@ -1,5 +1,5 @@
 //! Resource Sets constrain claims on every harness. A receipt fixes the applicable pool and
-//! rule for one attempt. Its balance follows the same Task, claim and usage rows the runtime
+//! rule for one attempt. Its balance follows the same Run, claim and usage rows the runtime
 //! already commits, including when a replica expires or requeues a claim.
 use std::collections::HashMap;
 
@@ -187,22 +187,33 @@ impl Wait {
         )
     }
 
-    /// Record the first refusal per Task and rule revision, never one per host poll.
+    /// Record the first refusal per Run and rule revision, never one per host poll.
     pub(crate) async fn record_in(
         &self,
         tx: &mut Transaction<'_, Any>,
-        task: &Task,
+        run: &Run,
         order: i64,
         now: i64,
     ) -> Result<()> {
         let rule = self.balance.rule.as_ref().expect("checked limit");
-        sqlx::query("INSERT INTO supertag_v2_resource_entries
-            (entry_id,set_id,revision,resource,unit,rule,blocked_by,task_id,tag_id,recorded_at_ms)
+        sqlx::query(
+            "INSERT INTO supertag_v2_resource_entries
+            (entry_id,set_id,revision,resource,unit,rule,blocked_by,run_id,tag_id,recorded_at_ms)
             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
-            ON CONFLICT (set_id,revision,resource,unit,task_id) WHERE attempt_id IS NULL DO NOTHING")
-            .bind(format!("{order:020}-0-{}",task.task_id)).bind(&self.set_id).bind(self.revision as i64)
-            .bind(&rule.resource).bind(&rule.unit).bind(rule.encode_to_vec()).bind(self.balance.encode_to_vec())
-            .bind(&task.task_id).bind(&task.tag_id).bind(now).execute(&mut **tx).await?;
+            ON CONFLICT (set_id,revision,resource,unit,run_id) WHERE attempt_id IS NULL DO NOTHING",
+        )
+        .bind(format!("{order:020}-0-{}", run.run_id))
+        .bind(&self.set_id)
+        .bind(self.revision as i64)
+        .bind(&rule.resource)
+        .bind(&rule.unit)
+        .bind(rule.encode_to_vec())
+        .bind(self.balance.encode_to_vec())
+        .bind(&run.run_id)
+        .bind(&run.tag_id)
+        .bind(now)
+        .execute(&mut **tx)
+        .await?;
         Ok(())
     }
 }
@@ -257,7 +268,7 @@ impl ClaimCheck {
 pub(crate) async fn reserve_in(
     tx: &mut Transaction<'_, Any>,
     sets: &[ResourceSet],
-    task: &Task,
+    run: &Run,
     attempt: &str,
     order: i64,
     now: i64,
@@ -266,11 +277,11 @@ pub(crate) async fn reserve_in(
         for (index, rule) in set.resources.iter().enumerate() {
             let entry = format!("{order:020}-1-{index:02}");
             sqlx::query("INSERT INTO supertag_v2_resource_entries
-                (entry_id,set_id,revision,resource,unit,rule,attempt_id,task_id,tag_id,recorded_at_ms)
+                (entry_id,set_id,revision,resource,unit,rule,attempt_id,run_id,tag_id,recorded_at_ms)
                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)")
                 .bind(entry).bind(&set.set_id).bind(set.revision as i64)
                 .bind(&rule.resource).bind(&rule.unit).bind(rule.encode_to_vec())
-                .bind(attempt).bind(&task.task_id).bind(&task.tag_id).bind(now)
+                .bind(attempt).bind(&run.run_id).bind(&run.tag_id).bind(now)
                 .execute(&mut **tx).await?;
         }
     }
@@ -287,14 +298,14 @@ fn window(period: &str, now: i64) -> (i64, Option<i64>) {
     (start, Some(start.saturating_add(width)))
 }
 
-// Read the latest independent heads, not the sum of cumulative usage reports. A Task may
+// Read the latest independent heads, not the sum of cumulative usage reports. A Run may
 // have been claimed again. Only the matching attempt can still hold a slot.
 const ENTRIES: &str = "SELECT e.*, c.started_at_ms, c.reported_at_ms,
     t.attempt_id AS current_attempt, t.state, t.cleanup_pending, r.resolved_at_ms,
     u.amount_minor, u.currency, u.estimated, n.input_tokens, n.output_tokens, n.total_tokens
     FROM supertag_v2_resource_entries e
     LEFT JOIN supertag_v2_claims c ON c.attempt_id=e.attempt_id
-    JOIN supertag_v2_tasks t ON t.task_id=e.task_id
+    JOIN supertag_v2_runs t ON t.run_id=e.run_id
     LEFT JOIN supertag_v2_attempt_resolutions r ON r.attempt_id=e.attempt_id
     LEFT JOIN supertag_v2_attempt_usage u ON u.attempt_id=e.attempt_id
     LEFT JOIN supertag_v2_native_usage n ON n.attempt_id=e.attempt_id AND n.sequence=(
@@ -306,7 +317,7 @@ fn entry(row: &AnyRow) -> Result<ResourceEntry> {
         set_id: row.try_get("set_id")?,
         revision: row.try_get::<i64, _>("revision")? as u64,
         tag_id: row.try_get("tag_id")?,
-        task_id: row.try_get("task_id")?,
+        run_id: row.try_get("run_id")?,
         recorded_at_ms: row.try_get("recorded_at_ms")?,
         ..Default::default()
     };
@@ -321,16 +332,16 @@ fn entry(row: &AnyRow) -> Result<ResourceEntry> {
         .try_get::<Option<String>, _>("current_attempt")?
         .as_ref()
         == Some(&attempt_id);
-    let state = TaskState::try_from(row.try_get::<i64, _>("state")? as i32)
-        .map_err(|_| invalid("invalid Task state in resource ledger"))?;
+    let state = RunState::try_from(row.try_get::<i64, _>("state")? as i32)
+        .map_err(|_| invalid("invalid Run state in resource ledger"))?;
     let active = current
         && (matches!(
             state,
-            TaskState::Claimed | TaskState::Running | TaskState::Uncertain
+            RunState::Claimed | RunState::Running | RunState::Uncertain
         ) || row.try_get::<i64, _>("cleanup_pending")? != 0);
     let started = row.try_get::<Option<i64>, _>("started_at_ms")?.is_some();
     let finished = current
-        && matches!(state, TaskState::Succeeded | TaskState::Failed)
+        && matches!(state, RunState::Succeeded | RunState::Failed)
         && row.try_get::<Option<i64>, _>("reported_at_ms")?.is_some()
         && row.try_get::<Option<i64>, _>("resolved_at_ms")?.is_none();
     let count = |column: &str| -> Result<Option<u64>> {
@@ -403,10 +414,10 @@ async fn balance_in(
         Meter::Concurrent => {
             balance.held = sqlx::query_scalar::<_,i64>(
                 "SELECT COUNT(*) FROM supertag_v2_resource_entries e
-                 JOIN supertag_v2_tasks t ON t.task_id=e.task_id AND t.attempt_id=e.attempt_id
+                 JOIN supertag_v2_runs t ON t.run_id=e.run_id AND t.attempt_id=e.attempt_id
                  WHERE e.set_id=$1 AND e.resource=$2 AND (t.state IN ($3,$4,$5) OR t.cleanup_pending=1)")
-                .bind(id).bind(&rule.resource).bind(TaskState::Claimed as i64)
-                .bind(TaskState::Running as i64).bind(TaskState::Uncertain as i64)
+                .bind(id).bind(&rule.resource).bind(RunState::Claimed as i64)
+                .bind(RunState::Running as i64).bind(RunState::Uncertain as i64)
                 .fetch_one(&mut **tx).await? as u64;
         }
         Meter::Starts => {

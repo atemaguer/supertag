@@ -65,12 +65,12 @@ function gateway(turns: number) {
     budgetLimitMinor: 30_000n,
     budgetCurrency: "USD",
     reportedSpendMinor: BigInt(i * 100),
-    startingTaskId: `start-${i}`,
+    startingRunId: `start-${i}`,
   }));
   fake.inbox = Array.from({ length: 15 }, (_, i) => ({
     key: `question/${i}`,
     kind: i % 2 ? InboxItemKind.APPROVAL : InboxItemKind.QUESTION,
-    taskId: `task-q${i}`,
+    runId: `run-q${i}`,
     projectId: `project-${i}`,
     question: `Which branch should part ${i} use?`,
   }));
@@ -165,7 +165,7 @@ async function streaming(turns: number, width: number, height: number, pages = 4
     await quiet(() => new Promise((resolve) => setTimeout(resolve, 2)));
     await view.renderOnce();
   }
-  const taskId = fake.turnsOf("lead").at(-1)?.taskId as string;
+  const runId = fake.turnsOf("lead").at(-1)?.runId as string;
   const stalls: number[] = [];
   let text = "";
   for (let page = 0; page < pages; page++) {
@@ -173,7 +173,7 @@ async function streaming(turns: number, width: number, height: number, pages = 4
       await longestStall(async () => {
         for (let i = 0; i < 32; i++) {
           text += `page ${page} word ${i} `;
-          fake.writing("lead", taskId, text);
+          fake.writing("lead", runId, text);
         }
         for (let i = 0; i < 6; i++) {
           await new Promise((resolve) => setTimeout(resolve, 1));
@@ -186,7 +186,7 @@ async function streaming(turns: number, width: number, height: number, pages = 4
   // Keys typed between streamed pages arrive in order.
   const typed = "the quick brown fox";
   for (const [index, character] of [...typed].entries()) {
-    fake.writing("lead", taskId, `${text} interleaved ${index}`);
+    fake.writing("lead", runId, `${text} interleaved ${index}`);
     await quiet(() => view.mockInput.pressKey(character));
     await view.renderOnce();
   }

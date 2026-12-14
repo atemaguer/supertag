@@ -72,7 +72,7 @@ it("picks a Tag's approval requests out of the inbox, and words outcomes and chi
     key: approval?.approvalId ?? kind,
     kind,
     projectId: "",
-    taskId: "t",
+    runId: "t",
     reason: "",
     actionableSinceMs: 0,
     ...(approval ? { approval } : {}),
@@ -188,8 +188,8 @@ it("shows how a request decided somewhere else ended", async () => {
 
 const asked: Message = {
   order: 1,
-  task: {
-    taskId: "t1",
+  run: {
+    runId: "t1",
     tagId: "moss",
     sessionId: "s",
     prompt: "Triage the issues",
@@ -213,7 +213,7 @@ function Pane({ gateway, asking }: { gateway: Gateway; asking: boolean }) {
 it("answers a question from its card: Reply moves to the composer with a chip Esc dismisses", async () => {
   const send = vi.fn<Gateway["send"]>(async (_tagId, text) => ({
     order: 2,
-    task: { taskId: "t2", tagId: "moss", sessionId: "s", prompt: text, state: "queued" },
+    run: { runId: "t2", tagId: "moss", sessionId: "s", prompt: text, state: "queued" },
   }));
   const gateway: Gateway = {
     tags: async () => [tag],

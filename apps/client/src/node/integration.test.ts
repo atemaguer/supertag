@@ -173,8 +173,8 @@ describe.skipIf(CLI === undefined)(
         expect(tags[0]).toMatchObject({ tagId: "engineer", harnessKind: "codex", lead: true });
         const sent = await client.send(id, "engineer", "Explain the change", "desktop-operation");
         const replay = await client.send(id, "engineer", "Explain the change", "desktop-operation");
-        expect(replay.task.taskId).toBe(sent.task.taskId);
-        expect(sent.task.state).toBe("queued");
+        expect(replay.run.runId).toBe(sent.run.runId);
+        expect(sent.run.state).toBe("queued");
         await expect(
           client.send(id, "engineer", "Different content", "desktop-operation"),
         ).rejects.toBeTypeOf("string");
@@ -199,10 +199,10 @@ describe.skipIf(CLI === undefined)(
         expect(changes.incremental).toBe(true);
         expect(changes.messages).toEqual([]);
         expect((await client.markRead(id, "engineer", sent.order)).readOrder).toBe(sent.order);
-        expect((await client.message(id, "engineer", sent.task.taskId)).task.prompt).toBe(
+        expect((await client.message(id, "engineer", sent.run.runId)).run.prompt).toBe(
           "Explain the change",
         );
-        expect(await client.events(id, sent.task.taskId, 0)).toEqual([]);
+        expect(await client.events(id, sent.run.runId, 0)).toEqual([]);
 
         client.disconnect();
         await expect(client.tags(id)).rejects.toBeTypeOf("string");
@@ -479,7 +479,7 @@ describe.skipIf(CLI === undefined)(
         expect(await client.schedules(id, "engineer")).toEqual([]);
         expect((await client.tagActivity(id, "engineer")).windowDays).toBeTypeOf("number");
         const sent = await client.send(id, "engineer", "Where are your files?", "files-operation");
-        const place = await client.locateTaskFiles(id, sent.task.taskId);
+        const place = await client.locateRunFiles(id, sent.run.runId);
         expect(place.local).toBe(false);
         await expect(client.changeSchedule(id, "missing", "pause")).rejects.toBeTypeOf("string");
       } finally {
@@ -505,8 +505,8 @@ describe.skipIf(CLI === undefined)(
         const changed = await next(received, (update) => update.kind === "changed");
         if (changed.kind !== "changed") throw new Error("expected a change");
         expect(changed.messages?.incremental).toBe(false);
-        expect(changed.messages?.messages[0]?.task).toMatchObject({
-          taskId: sent.task.taskId,
+        expect(changed.messages?.messages[0]?.run).toMatchObject({
+          runId: sent.run.runId,
           state: "queued",
         });
 
@@ -521,7 +521,7 @@ describe.skipIf(CLI === undefined)(
           received,
           (update) =>
             update.kind === "changed" &&
-            (update.messages?.messages.some((m) => m.task.taskId === after.task.taskId) ?? false),
+            (update.messages?.messages.some((m) => m.run.runId === after.run.runId) ?? false),
         );
         expect(resumed.kind).toBe("changed");
         client.stopFollow(follow);
@@ -733,7 +733,7 @@ describe("the Watch against a scripted Gateway", () => {
           expect(request.kinds).toEqual([
             WatchKind.TAG,
             WatchKind.CONVERSATION_MESSAGE,
-            WatchKind.TASK,
+            WatchKind.RUN,
             WatchKind.SCHEDULE,
             WatchKind.PROJECT,
             WatchKind.TEAM,
@@ -744,25 +744,25 @@ describe("the Watch against a scripted Gateway", () => {
             yield frame("start", { case: "heartbeat", value: {} } as WatchEvent["update"]);
             yield frame("after-tag", change({ kind: WatchKind.TAG, id: "engineer" }));
             yield frame(
-              "after-public-task",
+              "after-public-run",
               change({
-                kind: WatchKind.TASK,
-                id: "public-task",
+                kind: WatchKind.RUN,
+                id: "public-run",
                 tagId: "engineer",
                 reason: WatchReason.CHANGED,
               }),
             );
             throw new ServerError("fixture stream stopped", ServerCode.Unavailable);
           }
-          if (request.resumeToken !== "after-public-task") {
+          if (request.resumeToken !== "after-public-run") {
             throw new ServerError("unexpected resume token", ServerCode.InvalidArgument);
           }
           yield frame("new-head", { case: "resync", value: {} } as WatchEvent["update"]);
           yield frame(
-            "task-created",
+            "run-created",
             change({
-              kind: WatchKind.TASK,
-              id: "created-task",
+              kind: WatchKind.RUN,
+              id: "created-run",
               tagId: "engineer",
               sessionId: "conversation/creation-notice",
               reason: WatchReason.CREATED,
@@ -778,9 +778,9 @@ describe("the Watch against a scripted Gateway", () => {
             }),
           );
           yield frame(
-            "thread-task",
+            "thread-run",
             change({
-              kind: WatchKind.TASK,
+              kind: WatchKind.RUN,
               id: "thread",
               tagId: "engineer",
               sessionId: "slack:T1/C1/1.0",
@@ -788,9 +788,9 @@ describe("the Watch against a scripted Gateway", () => {
             }),
           );
           yield frame(
-            "task-finished",
+            "run-finished",
             change({
-              kind: WatchKind.TASK,
+              kind: WatchKind.RUN,
               id: "message",
               tagId: "engineer",
               sessionId: "conversation/planning",
@@ -864,7 +864,7 @@ describe("the Watch against a scripted Gateway", () => {
         await new Promise((resolve) => setTimeout(resolve, 20));
       }
       expect(received).toEqual(expected);
-      expect(tokens).toEqual(["", "after-public-task"]);
+      expect(tokens).toEqual(["", "after-public-run"]);
       stop.abort();
       await run;
       for (let waited = 0; closed === 0 && waited < 200; waited++) {

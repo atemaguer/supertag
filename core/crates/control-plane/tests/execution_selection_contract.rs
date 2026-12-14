@@ -23,13 +23,13 @@ fn profile(models: &[&str], default: Option<&str>, commands: bool) -> HarnessExe
         remote_egress_relay: false,
         capabilities: vec![],
         workspace_mounts: vec![],
-        declared_task_outputs: false,
+        declared_run_outputs: false,
         model_ids: models.iter().map(|model| (*model).into()).collect(),
         default_model: default.map(str::to_owned),
         allow_unsandboxed_commands: commands,
         remote_file_workspace: false,
         mcp_servers: vec![],
-        task_artifact_inputs: false,
+        run_artifact_inputs: false,
     }
 }
 
@@ -57,11 +57,11 @@ fn role(
     }
 }
 
-async fn submit(store: &Store, tag: &str, turn: &str) -> Task {
+async fn submit(store: &Store, tag: &str, turn: &str) -> Run {
     store
-        .submit_task(
+        .submit_run(
             OPERATOR,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 tag_id: tag.into(),
                 session_id: turn.into(),
                 operation_id: format!("{tag}-{turn}"),
@@ -81,7 +81,7 @@ async fn claim(
     profile: Option<&HarnessExecutionProfile>,
 ) -> Result<Option<Assignment>, StoreError> {
     store
-        .claim_task_with_profile(host, operation, &[], harness, &[], profile)
+        .claim_run_with_profile(host, operation, &[], harness, &[], profile)
         .await
 }
 
@@ -90,17 +90,17 @@ fn assert_selection(selection: &ExecutionSelection, model: Option<&str>, effort:
     assert_eq!(selection.effort.as_deref(), effort);
 }
 
-fn assert_attempt(task: &Task, source: ModelSource, model: Option<&str>, effort: Option<&str>) {
-    let attempt = task
+fn assert_attempt(run: &Run, source: ModelSource, model: Option<&str>, effort: Option<&str>) {
+    let attempt = run
         .attempt_execution
         .as_ref()
         .expect("resolved Attempt execution missing");
-    assert_eq!(attempt.harness_kind(), task.harness_kind());
+    assert_eq!(attempt.harness_kind(), run.harness_kind());
     assert_eq!(attempt.model_source(), source);
     assert_eq!(
         attempt.effort_applied,
         effort.map(|_| matches!(
-            task.harness_kind(),
+            run.harness_kind(),
             HarnessKind::Codex | HarnessKind::ClaudeCode
         ))
     );
@@ -114,28 +114,28 @@ fn assert_attempt(task: &Task, source: ModelSource, model: Option<&str>, effort:
     );
 }
 
-async fn start(store: &Store, host: &HostAuthority, claim: &Assignment) -> Task {
+async fn start(store: &Store, host: &HostAuthority, claim: &Assignment) -> Run {
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: claim.task.as_ref().unwrap().task_id.clone(),
+            &StartRunRequest {
+                run_id: claim.run.as_ref().unwrap().run_id.clone(),
                 attempt_id: claim.attempt_id.clone(),
                 lease_token: claim.lease_token.clone(),
             },
         )
         .await
         .unwrap()
-        .task
+        .run
         .unwrap()
 }
 
 async fn finish(store: &Store, host: &HostAuthority, claim: Assignment) {
     let done = store
-        .finish_task(
+        .finish_run(
             host,
-            &FinishTaskRequest {
-                task_id: claim.task.unwrap().task_id,
+            &FinishRunRequest {
+                run_id: claim.run.unwrap().run_id,
                 attempt_id: claim.attempt_id,
                 lease_token: claim.lease_token,
                 succeeded: true,
@@ -145,7 +145,7 @@ async fn finish(store: &Store, host: &HostAuthority, claim: Assignment) {
         )
         .await
         .unwrap();
-    assert_eq!(done.state(), TaskState::Succeeded);
+    assert_eq!(done.state(), RunState::Succeeded);
 }
 
 async fn frozen_model_contract(url: &str, name: &str, harness: HarnessKind, models: [&str; 2]) {
@@ -196,7 +196,7 @@ async fn frozen_model_contract(url: &str, name: &str, harness: HarnessKind, mode
         .unwrap();
     assert_eq!(
         store
-            .get_task(&first.task_id)
+            .get_run(&first.run_id)
             .await
             .unwrap()
             .execution_selection,
@@ -212,12 +212,12 @@ async fn frozen_model_contract(url: &str, name: &str, harness: HarnessKind, mode
                 .unwrap()
                 .is_none()
         );
-        let queued = store.get_task(&first.task_id).await.unwrap();
-        assert_eq!(queued.state(), TaskState::Queued);
+        let queued = store.get_run(&first.run_id).await.unwrap();
+        assert_eq!(queued.state(), RunState::Queued);
         assert!(queued.attempt_id.is_none() && queued.attempt_execution.is_none());
     }
 
-    // The configured default differs from the Task model. The exact model is still served.
+    // The configured default differs from the Run model. The exact model is still served.
     let serving = profile(&[accepted, later], Some(later), false);
     assert!(
         claim(
@@ -240,9 +240,9 @@ async fn frozen_model_contract(url: &str, name: &str, harness: HarnessKind, mode
         (None, Some(reserved)) => (&host_b, reserved),
         other => panic!("expected a single Attempt reservation, got {other:?}"),
     };
-    let assigned = reserved.task.as_ref().unwrap();
-    assert_eq!(assigned.task_id, first.task_id);
-    assert_attempt(assigned, ModelSource::Task, Some(accepted), Some("high"));
+    let assigned = reserved.run.as_ref().unwrap();
+    assert_eq!(assigned.run_id, first.run_id);
+    assert_attempt(assigned, ModelSource::Run, Some(accepted), Some("high"));
     store.close().await;
 
     let store = open(url).await;
@@ -259,7 +259,7 @@ async fn frozen_model_contract(url: &str, name: &str, harness: HarnessKind, mode
         Err(StoreError::Conflict(_))
     ));
     let started = start(&store, winner, &reserved).await;
-    assert_attempt(&started, ModelSource::Task, Some(accepted), Some("high"));
+    assert_attempt(&started, ModelSource::Run, Some(accepted), Some("high"));
     finish(&store, winner, reserved).await;
 
     let next = submit(&store, name, "next").await;
@@ -278,10 +278,10 @@ async fn frozen_model_contract(url: &str, name: &str, harness: HarnessKind, mode
     .await
     .unwrap()
     .unwrap();
-    assert_eq!(assigned.task.as_ref().unwrap().task_id, next.task_id);
+    assert_eq!(assigned.run.as_ref().unwrap().run_id, next.run_id);
     assert_attempt(
-        assigned.task.as_ref().unwrap(),
-        ModelSource::Task,
+        assigned.run.as_ref().unwrap(),
+        ModelSource::Run,
         Some(later),
         Some("low"),
     );
@@ -326,9 +326,9 @@ async fn host_defaults_and_command_opt_in(url: &str) {
             &["files:read", "files:write", "commands:execute"],
         )
         .await;
-        let task = submit(&store, tag, "command").await;
+        let run = submit(&store, tag, "command").await;
         assert!(
-            task.execution_selection
+            run.execution_selection
                 .as_ref()
                 .and_then(|selection| selection.model.as_ref())
                 .is_none()
@@ -341,8 +341,8 @@ async fn host_defaults_and_command_opt_in(url: &str) {
                 .unwrap()
                 .is_none()
         );
-        let queued = store.get_task(&task.task_id).await.unwrap();
-        assert_eq!(queued.state(), TaskState::Queued);
+        let queued = store.get_run(&run.run_id).await.unwrap();
+        assert_eq!(queued.state(), RunState::Queued);
         assert!(queued.attempt_id.is_none() && queued.attempt_execution.is_none());
 
         let enabled = profile(&[model], Some(model), true);
@@ -350,23 +350,23 @@ async fn host_defaults_and_command_opt_in(url: &str) {
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(assigned.task.as_ref().unwrap().task_id, task.task_id);
+        assert_eq!(assigned.run.as_ref().unwrap().run_id, run.run_id);
         let started = start(&store, &host, &assigned).await;
         assert_attempt(&started, ModelSource::HostDefault, Some(model), Some("low"));
         finish(&store, &host, assigned).await;
     }
 
-    // A Task without a named requirement can still use a native harness default.
+    // A Run without a named requirement can still use a native harness default.
     let harness = HarnessKind::ClaudeCode;
     put_builtin_tag(&store, "harness-default", harness, &[]).await;
-    let task = submit(&store, "harness-default", "default").await;
+    let run = submit(&store, "harness-default", "default").await;
     let assigned = claim(&store, &host, "harness-default-claim", harness, None)
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(assigned.task.as_ref().unwrap().task_id, task.task_id);
+    assert_eq!(assigned.run.as_ref().unwrap().run_id, run.run_id);
     assert_attempt(
-        assigned.task.as_ref().unwrap(),
+        assigned.run.as_ref().unwrap(),
         ModelSource::HarnessDefault,
         None,
         Some("low"),

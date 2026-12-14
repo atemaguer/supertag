@@ -1,7 +1,7 @@
 # Set up operator notifications
 
 An operator notification alerts you when an item needs attention in the SuperTag inbox. For
-example, a **Task**, one assignment accepted for an AI agent, can wait for approval and alert
+example, a **Run**, one assignment accepted for an AI agent, can wait for approval and alert
 your Slack or a webhook. Use notifications when you do not want to keep checking
 `supertag get inbox-item`.
 
@@ -43,8 +43,8 @@ inbox item. Use `supertag get inbox-item` to inspect a notification's delivery s
 digest.
 
 SuperTag sends one alert per operator inbox item: approval requests, a Project's questions,
-budget warnings, deadline and budget limits, uncertain **Task Attempts** (single executions of a
-Task), MCP logins a Task waits on, wake limits that held back Tags' messages, and halted Teams.
+budget warnings, deadline and budget limits, uncertain **Attempts** (single executions of a
+Run), MCP logins a Run waits on, wake limits that held back Tags' messages, and halted Teams.
 A halted-Team alert names the Team and `supertag team resume TEAM_ID`. A wake-limit alert names
 the Tags, the limit, and how many messages wait. It goes out once when the limit trips,
 not once per held message, and points to `supertag get inbox-item --kind wake-limit`. It groups ordinary alerts for

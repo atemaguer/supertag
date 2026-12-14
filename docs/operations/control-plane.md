@@ -20,13 +20,13 @@ The Control Plane reads Schedule times that name no time zone in its own time zo
 machine's, or `SUPERTAG_TIME_ZONE` for a hosted Control Plane. Each is an IANA name such as
 `Europe/Berlin`. Without either, it uses the machine's time zone, or UTC when that is unknown.
 
-A running [Task Attempt](../reference/glossary.md#task-attempt) survives its Worker Host losing
+A running [Attempt](../reference/glossary.md#attempt) survives its Worker Host losing
 contact with the Control Plane for up to 5 minutes; see
 [Losing contact with the Control Plane](../reference/scheduling-and-recovery.md#losing-contact-with-the-control-plane).
 The `control-plane` service's `partition-grace-seconds` in `supertag.yaml`, or
 `SUPERTAG_PARTITION_GRACE_SECONDS` for a hosted Control Plane, changes that.
 
-A Gateway can carry the data calls of running [Task Attempts](../reference/glossary.md#task-attempt), such as their events and streamed
+A Gateway can carry the data calls of running [Attempts](../reference/glossary.md#attempt), such as their events and streamed
 text. Set `SUPERTAG_DATA_ENDPOINT` to that Gateway's URL (`https://`, or a loopback
 `http://`). The Control Plane refuses to start with any other form. It names the URL to
 each Worker Host when the host registers, and that host's Workers send every data call there and
@@ -80,7 +80,7 @@ An **Auth Key** enrolls Worker Hosts or Gateways, exactly one role, and never ch
 one-time key enrolls one principal and lasts at most an hour; `--reusable` keys last up to 90
 days. `--tag` limits a host to the Tags it may run; `--all-tags` removes the limit. Change an
 enrolled host's Tags with `supertag host bind HOST --tag TAG` and `supertag host unbind`, not a new
-key; see [Keep a Tag's Tasks on the right hosts](../guides/workers.md#keep-a-tags-tasks-on-the-right-hosts).
+key; see [Keep a Tag's Runs on the right hosts](../guides/workers.md#keep-a-tags-runs-on-the-right-hosts).
 On a host key, `--label` gives every host that joins a placement label that a Tag's `runsOn` can select. `--work-sessions-of TAG` lets a host run only that Tag's
 [Work Sessions](../reference/coordination.md#work-sessions), the parallel helpers a Tag's turn starts, and nothing else
 of the Tag: not its conversations, inbox, Projects, or reports. Use it for a machine that helps
@@ -196,9 +196,9 @@ The operator inbox lists what needs a person:
 | `question` | A Project asked you a question |
 | `budget` | A Project's budget is used up |
 | `limit` | A budget reached 80% or its limit, or a deadline is near or passed |
-| `task-attention` | A Task Attempt of any Task, a conversation turn included, is uncertain and needs `supertag task resolve-attempt`, or a Task needs you for another reason |
+| `run-attention` | An Attempt of any Run, a conversation turn included, is uncertain and needs `supertag run resolve-attempt`, or a Run needs you for another reason |
 | `approval` | An action that requires approval |
-| `mcp-login` | A Task is held until an MCP server is logged in on a Worker Host |
+| `mcp-login` | A Run is held until an MCP server is logged in on a Worker Host |
 | `team-halt` | A Team is halted; resume it with `supertag team resume TEAM_ID` |
 | `credential-expiry` | A reusable Auth Key or an Operator Token expires within 7 days; replace the key with `supertag auth-key create`, or run `supertag operator-token rotate NAME` |
 
@@ -227,30 +227,30 @@ supertag get host --gateway team
 `health` checks the gRPC health service through your TLS settings. On the tunnel listener,
 `GET /healthz` returns `200 ok` and only says the process is listening. Readiness means at least
 one Worker Host is connected and ready; `verify deployment --require-ready` fails until then.
-`supertag metrics` reports queued and running Tasks, Worker Host capacity, recovery decisions, and
-backlogs. For the last 500 started Task Attempts it shows the median and longest time from start
+`supertag metrics` reports queued and running Runs, Worker Host capacity, recovery decisions, and
+backlogs. For the last 500 started Attempts it shows the median and longest time from start
 until the Workspace was ready, the harness adapter attached, and the harness's first event, so you
 can see where the wait before a model's first token goes, and the time from the harness finishing
 to the Worklet reporting the result (`finalization`: Workspace capture, delivery, checkpoint,
 and outputs). The Control Plane stamps each point by its own clock; a Worklet reports when the
 Workspace was ready, when the adapter attached, and when the harness finished, best-effort, so a
-Task Attempt may lack them. It also reports how long the Control Plane process that answered took to admit each
+Attempt may lack them. It also reports how long the Control Plane process that answered took to admit each
 collaboration surface's events since it started: admitted and failed calls, average and longest
 time, and how many took over 2 seconds, the shortest acknowledgement deadline a Gateway has. Each
 replica counts only the events it served.
 
 ## Artifact storage
 
-An artifact is saved output from a Task, such as a report or a file. The Control Plane keeps its
-catalog in the database and never stores its files. The Worklet on the Worker Host whose Task captured them
-keeps them. A Task on the same host, or on a host sharing its artifact storage, reads them there; a Task
+An artifact is saved output from a Run, such as a report or a file. The Control Plane keeps its
+catalog in the database and never stores its files. The Worklet on the Worker Host whose Run captured them
+keeps them. A Run on the same host, or on a host sharing its artifact storage, reads them there; a Run
 on another host reads them directly from a host run with `--artifact-transfer-listen`. Clients
 can't download artifacts. For copies that outlive the host, give a
 Tag a `volume`: the capturing host's Worklet writes each copy there itself. The Control Plane maps no
 Volume; for an S3 Volume it only signs, with the credential `supertag volume credential set`
 stores in its credential vault on this machine. See
 [Keep every capture on a Volume](../reference/artifacts.md#keep-every-capture-on-a-volume).
-Workspace deliveries stay on the Worker Host that ran the Task: its Worklet writes or pushes each
+Workspace deliveries stay on the Worker Host that ran the Run: its Worklet writes or pushes each
 Session branch itself. See
 [Artifacts](../reference/artifacts.md).
 
@@ -297,7 +297,7 @@ supertag export ~/supertag-2026-12-03.jsonl
 SUPERTAG_DATABASE_URL=postgresql://... supertag export backup.jsonl
 ```
 
-The file holds Task prompts and results, and the hashes of Auth Keys and Operator Tokens, so
+The file holds Run prompts and results, and the hashes of Auth Keys and Operator Tokens, so
 keep it private. It does not hold the Gateway's credential vault, which you back up on its own.
 
 `supertag import FILE` loads an export into an empty database, SQLite or PostgreSQL, whichever
@@ -331,7 +331,7 @@ Copies of the database itself work too:
 ## Upgrade a deployment
 
 1. Back up the database and volumes.
-2. Drain Worker Hosts with `supertag host drain NAME` and wait for running Task Attempts.
+2. Drain Worker Hosts with `supertag host drain NAME` and wait for running Attempts.
 3. Stop every Control Plane replica when the release changes the schema.
 4. Deploy the new image, then the Gateway. The Control Plane migrates on start.
 5. Upgrade the CLI on operator machines and Worker Hosts, then `supertag host resume NAME`.

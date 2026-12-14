@@ -11,7 +11,7 @@ import { isAbsolute } from "node:path";
 import type { SplitExecutionBridge } from "../split-execution-bridge.js";
 
 /**
- * mascc's record of this Task Attempt's checkout: the Worklet attached the checkout to the
+ * mascc's record of this Attempt's checkout: the Worklet attached the checkout to the
  * operator's mascc (`mascc workspace attach`) and names it here. Present only then.
  */
 export interface Mascc {
@@ -784,7 +784,7 @@ export function workspaceToolCall(name: string, input: unknown): GenericCall {
 /**
  * SuperTag's workspace tools with mascc told of each call before and after it runs. What mascc
  * answers is added to the tool's result, which is how the model reads it mid-turn. A `pre`
- * answer never stops or changes the call: the Task's permissions already decided it.
+ * answer never stops or changes the call: the Run's permissions already decided it.
  */
 export function observedExecutor<Executor extends Pick<SplitExecutionBridge, "call">>(
   executor: Executor,

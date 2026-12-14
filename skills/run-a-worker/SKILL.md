@@ -6,7 +6,7 @@ description: Connect a machine as a Worker Host so Tags run on Codex, Claude Cod
 # Run a Worker Host
 
 A Worker Host is the machine; its Worklet, `supertag worklet`, connects outbound to the
-Control Plane and claims Tasks of the Tags the host may run. For each Task Attempt the Worklet
+Control Plane and claims Runs of the Tags the host may run. For each Attempt the Worklet
 starts a Worker, a harness adapter and its harness, in a pinned checkout of the Tag's Workspace.
 `supertag init` already connects the machine it runs on. The full guide is
 [Run Worker Hosts](../../docs/guides/workers.md).
@@ -29,7 +29,7 @@ services:
 
 ```sh
 supertag config        # every problem in the file, or the resolved file
-supertag up            # starts changed services; waits for running Task Attempts
+supertag up            # starts changed services; waits for running Attempts
 supertag ps
 supertag logs -f studio
 ```
@@ -37,16 +37,16 @@ supertag logs -f studio
 A host in the same file as its Control Plane joins on its own and may run every Tag. Keys:
 `harnesses` (up to five of `codex`, `claude-code`, `cursor`, `opencode`, `openai-agents`), or
 `adapter` and `adapter-args` for your own; `models` per harness, default first; `workspaces`, each
-a path or `{ path, land: local|patch|{merge: BRANCH, push: REMOTE}, setup: COMMAND }`; `concurrency` 1 to 16 Task Attempts at once across the host's harnesses, and `harness-limits` to cap one harness within it;
+a path or `{ path, land: local|patch|{merge: BRANCH, push: REMOTE}, setup: COMMAND }`; `concurrency` 1 to 16 Attempts at once across the host's harnesses, and `harness-limits` to cap one harness within it;
 `attempt-timeout-seconds`; `skills` (a catalog added to the user's and the repository's Skills,
 which every host offers); `labels`; `sandbox-commands` for `claude-code`;
 `allow-unsandboxed-commands` for `claude-code`, `cursor`, or `opencode`; `restart: unless-stopped`.
 `sandbox-commands: [claude-code]` runs Claude Code's commands in its own operating-system sandbox
 (Claude Code 2.1.323 or later; macOS, or Linux with bubblewrap and socat), and `supertag init` sets
 it where that sandbox can start. Cursor and OpenCode run commands without a sandbox, so their
-Tasks that may run commands (`commands:execute`) run only on a host with `environment: local-vm`
+Runs that may run commands (`commands:execute`) run only on a host with `environment: local-vm`
 or the harness in `allow-unsandboxed-commands`; so do Claude Code's without `sandbox-commands`. Cursor and Claude Code on a host with a
-Modal Workspace provider, or your own (`--workspace-provider`), run commands in the Task's sandbox instead and need no opt-in.
+Modal Workspace provider, or your own (`--workspace-provider`), run commands in the Run's sandbox instead and need no opt-in.
 
 ## Join a shared Control Plane
 
@@ -94,7 +94,7 @@ supertag worklet --control-plane https://supertag.example.com \
 | Harness | Needs | Sign-in |
 | --- | --- | --- |
 | `codex` | `codex` on `PATH` | `CODEX_API_KEY`, `OPENAI_API_KEY`, or a sign-in file from `codex -c 'cli_auth_credentials_store="file"' login` |
-| `claude-code` | Node.js; `claude` on `PATH` for `init` and `sign-in` (Tasks use the bundled Claude Code) | `ANTHROPIC_API_KEY` or the user's `claude` sign-in |
+| `claude-code` | Node.js; `claude` on `PATH` for `init` and `sign-in` (Runs use the bundled Claude Code) | `ANTHROPIC_API_KEY` or the user's `claude` sign-in |
 | `cursor` | Node.js | `CURSOR_API_KEY` |
 | `opencode` | `opencode` on `PATH`, Node.js, a `provider/model` model | The provider's API key, or `opencode-auth-file: ~/.local/share/opencode/auth.json` on the host after `opencode auth login`; one provider per host |
 | `openai-agents` | Python with the `supertag` package | `OPENAI_API_KEY` |
@@ -104,7 +104,7 @@ supertag sign-in codex
 ```
 
 A Codex Tag that should run commands also needs `web:fetch`: current Codex models run commands
-only in Codex code mode, which SuperTag starts only for a Task that has `web:fetch`. See
+only in Codex code mode, which SuperTag starts only for a Run that has `web:fetch`. See
 [Codex commands and models](../../docs/operations/requirements.md#codex-commands-and-models).
 
 Put provider keys in `~/.supertag/.env`, not the shell profile: a service unit does not inherit
@@ -114,24 +114,24 @@ the shell. Never handle the user's keys yourself.
 
 ```sh
 supertag placement runs-on builder gpu --gateway team
-supertag placement explain TASK_ID --gateway team
+supertag placement explain RUN_ID --gateway team
 ```
 
 A host carries labels from `--label`, its host service's `labels: [...]` in supertag.yaml, or its
 Auth Key's `--label`. A Tag with `runsOn` labels runs only on hosts that carry all of them, and a
 Tag bound to a Workspace runs only on hosts that map that Workspace. `supertag up` refuses invalid
-or reserved labels before starting any service. `placement explain` names why a queued Task
+or reserved labels before starting any service. `placement explain` names why a queued Run
 waits.
 
 ## Verify
 
 ```sh
 supertag get host
-supertag task submit --tag lead --session host-check "Reply with hello."
-supertag describe task TASK_ID
+supertag run submit --tag lead --session host-check "Reply with hello."
+supertag describe run RUN_ID
 ```
 
-The host shows connected and ready with its harnesses. The Task completes with a reply. This uses
+The host shows connected and ready with its harnesses. The Run completes with a reply. This uses
 the configured model and may incur charges.
 
 ## Operate

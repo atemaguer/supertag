@@ -1,5 +1,5 @@
 //! The Worklet: the per-host program of a Worker Host. It registers the host, reports its
-//! presence, claims Task Attempts and holds their leases, keeps the journal that recovery resumes
+//! presence, claims Attempts and holds their leases, keeps the journal that recovery resumes
 //! from, and owns the host's checkouts, Session checkpoints, held artifacts, landings, and
 //! cleanup. It runs each claimed Attempt in a Worker.
 
@@ -147,7 +147,7 @@ pub struct WorkletOptions {
     /// Attempt.
     pub workspace_mounts: WorkspaceMounts,
     /// The host's MCP and Skill catalogs. The Worklet runs the MCP catalog's servers, and a
-    /// change takes effect without a restart: for Task Attempts that start after it.
+    /// change takes effect without a restart: for Attempts that start after it.
     pub catalogs: tokio::sync::watch::Receiver<catalogs::HostCatalogs>,
     /// Where reports sample free disk space, normally the state directory's filesystem.
     pub disk_space: environment::DiskSpaceSource,
@@ -170,7 +170,7 @@ pub struct HarnessService {
     pub launch: WorkerLaunch,
     /// This harness's provider keys and tokens, read from the file its supervisor wrote.
     pub provider_credentials: BTreeMap<String, String>,
-    /// Credentials the egress proxy injects for Tasks whose network scope names them.
+    /// Credentials the egress proxy injects for Runs whose network scope names them.
     pub network_credentials: Vec<egress::HostCredential>,
     /// At most this many of this harness's Attempts run at once, within the pool; `None` lets it
     /// use the whole pool.

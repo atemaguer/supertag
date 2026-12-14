@@ -1,7 +1,7 @@
 use prost::Message;
 use supertag_protocol::v2::{
     AttemptExecutionSelection, ExecutionSelection, HarnessExecutionProfile, HarnessKind,
-    ModelSource, PolicyExecutionSettings, Task, TaskPolicySnapshot,
+    ModelSource, PolicyExecutionSettings, Run, RunPolicySnapshot,
 };
 
 use super::{Result, invalid};
@@ -74,7 +74,7 @@ pub(super) fn normalize_profile(
     Ok(profile)
 }
 
-pub(super) fn accepted(snapshot: Option<&TaskPolicySnapshot>) -> ExecutionSelection {
+pub(super) fn accepted(snapshot: Option<&RunPolicySnapshot>) -> ExecutionSelection {
     let execution = snapshot.and_then(|snapshot| snapshot.execution.as_ref());
     let model = execution
         .and_then(|execution| execution.models.first())
@@ -109,7 +109,7 @@ pub(super) fn normalize_request(
 }
 
 pub(super) fn select(
-    snapshot: &TaskPolicySnapshot,
+    snapshot: &RunPolicySnapshot,
     requested: Option<&ExecutionSelection>,
 ) -> Result<ExecutionSelection> {
     let mut selected = accepted(Some(snapshot));
@@ -137,14 +137,14 @@ pub(super) fn select(
 }
 
 pub(super) fn resolve_attempt(
-    task: &Task,
+    run: &Run,
     harness: HarnessKind,
     profile: &HarnessExecutionProfile,
 ) -> Option<AttemptExecutionSelection> {
-    if !supertag_protocol::mcp::supports(task, harness, profile)
-        || !supertag_protocol::output_policy::supports(task, harness, profile)
-        || !supertag_protocol::task_artifact_inputs::supports(task, harness, profile)
-        || !supertag_protocol::workspace_mounts::supports(task, harness, profile)
+    if !supertag_protocol::mcp::supports(run, harness, profile)
+        || !supertag_protocol::output_policy::supports(run, harness, profile)
+        || !supertag_protocol::run_artifact_inputs::supports(run, harness, profile)
+        || !supertag_protocol::workspace_mounts::supports(run, harness, profile)
     {
         return None;
     }
@@ -155,17 +155,17 @@ pub(super) fn resolve_attempt(
             harness,
             supertag_protocol::harness::REMOTE_WORKSPACE,
             profile,
-        ) || task.workspace.is_none())
+        ) || run.workspace.is_none())
     {
         return None;
     }
-    if lane_requirement(task, harness, profile).is_some() {
+    if lane_requirement(run, harness, profile).is_some() {
         return None;
     }
-    let mut selection = task.execution_selection.clone().unwrap_or_default();
+    let mut selection = run.execution_selection.clone().unwrap_or_default();
     let source = if let Some(required) = &selection.model {
         profile.model_ids.binary_search(required).ok()?;
-        ModelSource::Task
+        ModelSource::Run
     } else if let Some(default) = &profile.default_model {
         selection.model = Some(default.clone());
         ModelSource::HostDefault
@@ -189,29 +189,29 @@ pub(super) fn resolve_attempt(
         harness_kind: harness as i32,
         effort_applied,
         remote_file_workspace: profile.remote_file_workspace,
-        mcp_servers: supertag_protocol::mcp::selected_servers(task, profile),
-        task_artifact_inputs: !task.input_artifacts.is_empty(),
+        mcp_servers: supertag_protocol::mcp::selected_servers(run, profile),
+        run_artifact_inputs: !run.input_artifacts.is_empty(),
     })
 }
 
-/// What keeps a host lane for `harness` with `profile` from running the Task, as
+/// What keeps a host lane for `harness` with `profile` from running the Run, as
 /// `(requirement, summary)`: commands that would run unsandboxed without the host's opt-in, a
 /// path or network scope the lane cannot apply, or a model it does not list. These depend on the
-/// host, so `placement explain` reports them only when no bound host's lane can run the Task.
+/// host, so `placement explain` reports them only when no bound host's lane can run the Run.
 pub(crate) fn lane_requirement(
-    task: &Task,
+    run: &Run,
     harness: HarnessKind,
     profile: &HarnessExecutionProfile,
 ) -> Option<(String, String)> {
-    if let Some(reason) = supertag_protocol::file_scope::reason(task, harness, profile) {
+    if let Some(reason) = supertag_protocol::file_scope::reason(run, harness, profile) {
         return Some(("file-scope".into(), reason));
     }
-    if let Some(reason) = supertag_protocol::network_scope::reason(task, harness, profile) {
+    if let Some(reason) = supertag_protocol::network_scope::reason(run, harness, profile) {
         return Some(("network-scope".into(), reason));
     }
     // A remote sandbox has no network, and web tools would run on the Worker Host instead.
     if profile.remote_file_workspace
-        && let Some(action) = task
+        && let Some(action) = run
             .allowed_actions
             .iter()
             .find(|action| match action.as_str() {
@@ -219,8 +219,8 @@ pub(crate) fn lane_requirement(
                 // Only commands use it there, so a scoped web:fetch without them is refused too.
                 "web:fetch" => {
                     !(profile.remote_egress_relay
-                        && supertag_protocol::network_scope::of_task(task).is_some()
-                        && task
+                        && supertag_protocol::network_scope::of_run(run).is_some()
+                        && run
                             .allowed_actions
                             .iter()
                             .any(|action| action == "commands:execute"))
@@ -236,15 +236,15 @@ pub(crate) fn lane_requirement(
             ),
         ));
     }
-    // Codex in a remote sandbox has no sandbox of its own there to keep a Task without commands
-    // from running them, so it runs only Tasks that may.
+    // Codex in a remote sandbox has no sandbox of its own there to keep a Run without commands
+    // from running them, so it runs only Runs that may.
     if profile.remote_file_workspace
         && !supertag_protocol::harness::lane_has(
             harness,
             supertag_protocol::harness::REMOTE_WITHOUT_COMMANDS,
             profile,
         )
-        && !task
+        && !run
             .allowed_actions
             .iter()
             .any(|action| action == "commands:execute")
@@ -253,12 +253,12 @@ pub(crate) fn lane_requirement(
         return Some((
             "codex-remote-commands".into(),
             format!(
-                "{name} on a remote Workspace runs only Tasks with commands:execute; run the Tag on a local {name} Worker Host, or add commands:execute"
+                "{name} on a remote Workspace runs only Runs with commands:execute; run the Tag on a local {name} Worker Host, or add commands:execute"
             ),
         ));
     }
-    // A Task that names a model runs only on a lane that lists it.
-    if let Some(model) = task
+    // A Run that names a model runs only on a lane that lists it.
+    if let Some(model) = run
         .execution_selection
         .as_ref()
         .and_then(|selection| selection.model.as_ref())
@@ -288,7 +288,7 @@ pub(crate) fn lane_requirement(
     (!profile.allow_unsandboxed_commands
         && !lane_has(harness, COMMAND_SANDBOX, profile)
         && !profile.remote_file_workspace
-        && task
+        && run
             .allowed_actions
             .iter()
             .any(|action| action == "commands:execute"))
@@ -340,13 +340,13 @@ mod tests {
             network_sandbox: true,
             ..Default::default()
         };
-        let task = Task {
+        let run = Run {
             allowed_actions: vec!["files:write".into(), "commands:execute".into()],
             ..Default::default()
         };
-        assert!(lane_requirement(&task, HarnessKind::ClaudeCode, &sandboxed).is_none());
+        assert!(lane_requirement(&run, HarnessKind::ClaudeCode, &sandboxed).is_none());
         let (requirement, summary) =
-            lane_requirement(&task, HarnessKind::ClaudeCode, &Default::default()).unwrap();
+            lane_requirement(&run, HarnessKind::ClaudeCode, &Default::default()).unwrap();
         assert_eq!(requirement, "unsandboxed-commands");
         assert!(summary.contains("sandbox-commands"), "{summary}");
         assert!(normalize_profile(Some(&sandboxed)).is_ok());
@@ -375,30 +375,30 @@ mod tests {
             remote_file_workspace: true,
             ..Default::default()
         };
-        let mut task = Task {
+        let mut run = Run {
             allowed_actions: vec!["files:read".into(), "files:write".into()],
             ..Default::default()
         };
-        assert!(resolve_attempt(&task, HarnessKind::Cursor, &profile).is_none());
-        task.workspace = Some(WorkspaceSpec::default());
+        assert!(resolve_attempt(&run, HarnessKind::Cursor, &profile).is_none());
+        run.workspace = Some(WorkspaceSpec::default());
         // Codex runs there only with commands: nothing else keeps it in bounds in the sandbox.
-        assert!(resolve_attempt(&task, HarnessKind::Codex, &profile).is_none());
+        assert!(resolve_attempt(&run, HarnessKind::Codex, &profile).is_none());
         assert_eq!(
-            lane_requirement(&task, HarnessKind::Codex, &profile)
+            lane_requirement(&run, HarnessKind::Codex, &profile)
                 .unwrap()
                 .0,
             "codex-remote-commands"
         );
         assert!(
-            resolve_attempt(&task, HarnessKind::Cursor, &profile)
+            resolve_attempt(&run, HarnessKind::Cursor, &profile)
                 .unwrap()
                 .remote_file_workspace
         );
         // Commands run in the sandbox, so they need no allow-unsandboxed-commands opt-in.
-        task.allowed_actions.push("commands:execute".into());
-        assert!(lane_requirement(&task, HarnessKind::Cursor, &profile).is_none());
+        run.allowed_actions.push("commands:execute".into());
+        assert!(lane_requirement(&run, HarnessKind::Cursor, &profile).is_none());
         assert!(
-            resolve_attempt(&task, HarnessKind::Cursor, &profile)
+            resolve_attempt(&run, HarnessKind::Cursor, &profile)
                 .unwrap()
                 .remote_file_workspace
         );
@@ -410,15 +410,15 @@ mod tests {
             HarnessKind::Codex,
         ] {
             assert!(
-                resolve_attempt(&task, harness, &profile)
+                resolve_attempt(&run, harness, &profile)
                     .unwrap()
                     .remote_file_workspace
             );
         }
-        assert!(resolve_attempt(&task, HarnessKind::OpenaiAgents, &profile).is_none());
+        assert!(resolve_attempt(&run, HarnessKind::OpenaiAgents, &profile).is_none());
         // Web tools would run on the Worker Host, outside the sandbox: refused there.
         for action in ["web:fetch", "web:search"] {
-            let mut web = task.clone();
+            let mut web = run.clone();
             web.allowed_actions.push(action.into());
             assert_eq!(
                 lane_requirement(&web, HarnessKind::ClaudeCode, &profile)
@@ -434,10 +434,10 @@ mod tests {
             remote_egress_relay: true,
             ..profile.clone()
         };
-        let mut scoped = task.clone();
+        let mut scoped = run.clone();
         scoped.allowed_actions.push("web:fetch".into());
-        scoped.policy_snapshot = Some(supertag_protocol::v2::TaskPolicySnapshot {
-            runtime_authority: Some(supertag_protocol::v2::TaskRuntimeAuthority {
+        scoped.policy_snapshot = Some(supertag_protocol::v2::RunPolicySnapshot {
+            runtime_authority: Some(supertag_protocol::v2::RunRuntimeAuthority {
                 network: Some(
                     supertag_protocol::network_scope::compose(
                         [supertag_protocol::network_scope::Grant {
@@ -474,7 +474,7 @@ mod tests {
                 .0,
             "network-scope"
         );
-        let mut unscoped = task.clone();
+        let mut unscoped = run.clone();
         unscoped.allowed_actions.push("web:fetch".into());
         assert_eq!(
             lane_requirement(&unscoped, HarnessKind::Cursor, &relayed)
@@ -484,7 +484,7 @@ mod tests {
         );
         // A local lane still needs the opt-in.
         assert_eq!(
-            lane_requirement(&task, HarnessKind::Cursor, &Default::default())
+            lane_requirement(&run, HarnessKind::Cursor, &Default::default())
                 .unwrap()
                 .0,
             "unsandboxed-commands"
@@ -497,8 +497,8 @@ mod tests {
     }
 
     #[test]
-    fn a_task_naming_a_model_needs_a_lane_that_lists_it() {
-        let task = Task {
+    fn a_run_naming_a_model_needs_a_lane_that_lists_it() {
+        let run = Run {
             allowed_actions: vec!["files:read".into()],
             execution_selection: Some(ExecutionSelection {
                 model: Some("gpt-6-sol".into()),
@@ -507,21 +507,20 @@ mod tests {
             ..Default::default()
         };
         let unlisted = HarnessExecutionProfile::default();
-        let (requirement, summary) =
-            lane_requirement(&task, HarnessKind::Codex, &unlisted).unwrap();
+        let (requirement, summary) = lane_requirement(&run, HarnessKind::Codex, &unlisted).unwrap();
         assert_eq!(requirement, "model");
         assert!(summary.contains("gpt-6-sol") && summary.contains("Codex"));
-        assert!(resolve_attempt(&task, HarnessKind::Codex, &unlisted).is_none());
+        assert!(resolve_attempt(&run, HarnessKind::Codex, &unlisted).is_none());
         let listed = HarnessExecutionProfile {
             model_ids: vec!["gpt-6-sol".into()],
             ..Default::default()
         };
-        assert!(lane_requirement(&task, HarnessKind::Codex, &listed).is_none());
-        assert!(resolve_attempt(&task, HarnessKind::Codex, &listed).is_some());
-        // A Task that names no model runs on the lane's default.
-        let unnamed = Task {
+        assert!(lane_requirement(&run, HarnessKind::Codex, &listed).is_none());
+        assert!(resolve_attempt(&run, HarnessKind::Codex, &listed).is_some());
+        // A Run that names no model runs on the lane's default.
+        let unnamed = Run {
             execution_selection: None,
-            ..task
+            ..run
         };
         assert!(lane_requirement(&unnamed, HarnessKind::Codex, &unlisted).is_none());
     }

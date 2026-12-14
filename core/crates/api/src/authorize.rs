@@ -55,7 +55,7 @@ pub enum Role {
     Host,
     Gateway,
     Client,
-    /// An Attempt credential: one Task Attempt's data calls.
+    /// An Attempt credential: one Attempt's data calls.
     Attempt,
 }
 

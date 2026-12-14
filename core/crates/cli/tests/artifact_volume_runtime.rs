@@ -139,9 +139,9 @@ async fn capture(
             None,
         )?)
         .await?;
-    let task = operator
-        .submit_task(authenticated_request(
-            SubmitTaskRequest {
+    let run = operator
+        .submit_run(authenticated_request(
+            SubmitRunRequest {
                 tag_id: "writer".into(),
                 session_id: "source".into(),
                 operation_id: "submit".into(),
@@ -164,8 +164,8 @@ async fn capture(
         .await?
         .into_inner();
     let assignment = host
-        .claim_task(credentials.host(
-            ClaimTaskRequest {
+        .claim_run(credentials.host(
+            ClaimRunRequest {
                 operation_id: "claim".into(),
                 // A host that maps the Tag's file Volume says so; only it is placed.
                 execution_profile: host_volume.map(|path| HarnessExecutionProfile {
@@ -183,16 +183,16 @@ async fn capture(
         .into_inner()
         .assignment
         .context("no assignment")?;
-    assert_eq!(assignment.task.as_ref().unwrap().task_id, task.task_id);
+    assert_eq!(assignment.run.as_ref().unwrap().run_id, run.run_id);
     let attempt = InspectAttemptRequest {
-        task_id: task.task_id.clone(),
+        run_id: run.run_id.clone(),
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     };
     let credential = host
-        .start_task(credentials.host(
-            StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+        .start_run(credentials.host(
+            StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -242,9 +242,9 @@ async fn capture(
         "{:?}",
         artifact.volume_copies
     );
-    host.finish_task(credentials.host(
-        FinishTaskRequest {
-            task_id: attempt.task_id,
+    host.finish_run(credentials.host(
+        FinishRunRequest {
+            run_id: attempt.run_id,
             attempt_id: attempt.attempt_id,
             lease_token: attempt.lease_token,
             succeeded: true,
@@ -267,9 +267,9 @@ async fn turn(
 ) -> Result<(InspectAttemptRequest, String)> {
     let mut operator = operator_client::OperatorClient::new(channel.clone());
     let mut host = worker_host_client::WorkerHostClient::new(channel.clone());
-    let task = operator
-        .submit_task(authenticated_request(
-            SubmitTaskRequest {
+    let run = operator
+        .submit_run(authenticated_request(
+            SubmitRunRequest {
                 tag_id: "writer".into(),
                 session_id: "source".into(),
                 operation_id: operation.into(),
@@ -282,8 +282,8 @@ async fn turn(
         .await?
         .into_inner();
     let assignment = host
-        .claim_task(credentials.host(
-            ClaimTaskRequest {
+        .claim_run(credentials.host(
+            ClaimRunRequest {
                 operation_id: format!("{operation}-claim"),
                 execution_profile: profile,
                 ..Default::default()
@@ -294,16 +294,16 @@ async fn turn(
         .into_inner()
         .assignment
         .context("no assignment")?;
-    ensure!(assignment.task.as_ref().unwrap().task_id == task.task_id);
+    ensure!(assignment.run.as_ref().unwrap().run_id == run.run_id);
     let attempt = InspectAttemptRequest {
-        task_id: task.task_id,
+        run_id: run.run_id,
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     };
     let credential = host
-        .start_task(credentials.host(
-            StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+        .start_run(credentials.host(
+            StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -531,8 +531,8 @@ async fn after_the_producer(
         .await?;
     let finish = |attempt: &InspectAttemptRequest, checkpoint: Option<String>| {
         credentials.host(
-            FinishTaskRequest {
-                task_id: attempt.task_id.clone(),
+            FinishRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
                 succeeded: true,
@@ -543,7 +543,7 @@ async fn after_the_producer(
             generation,
         )
     };
-    host.finish_task(finish(&reader, Some(reference.sha256.clone())))
+    host.finish_run(finish(&reader, Some(reference.sha256.clone())))
         .await?;
     let (next, _) = turn(credentials, &channel, generation, "next", profile()).await?;
     let resumed = objects
@@ -565,7 +565,7 @@ async fn after_the_producer(
             .objects
             .is_empty()
     );
-    host.finish_task(finish(&next, None)).await?;
+    host.finish_run(finish(&next, None)).await?;
     let garbage = objects
         .list_garbage(credentials.host(listing.clone(), generation))
         .await?

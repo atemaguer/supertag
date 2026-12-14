@@ -8,11 +8,11 @@ pub(crate) struct Policy {
     pub(crate) commands: bool,
     pub(crate) search: bool,
     pub(crate) network: bool,
-    /// Read-write Workspace copies outside the checkout the Task may change.
+    /// Read-write Workspace copies outside the checkout the Run may change.
     pub(crate) writable_roots: Vec<PathBuf>,
-    /// The Task's path scope, applied by the `supertag` permission profile.
+    /// The Run's path scope, applied by the `supertag` permission profile.
     pub(crate) scope: Option<Scope>,
-    /// The Worker Host's egress proxy for the Task's network scope.
+    /// The Worker Host's egress proxy for the Run's network scope.
     pub(crate) egress: Option<Egress>,
     /// The Tag's Codex memory is staged in CODEX_HOME: Codex reads it and keeps notes.
     pub(crate) memory: bool,
@@ -22,13 +22,13 @@ pub(crate) struct Policy {
     /// The Workspace is a remote sandbox: every command and file operation runs there, through
     /// Codex's exec-server, and the sandbox is the boundary.
     pub(crate) remote: bool,
-    /// Paths on the Worker Host the Task's commands may not read: the user's credential folders,
-    /// SuperTag's saved Gateways, deployments and state in the home, and the Task's sign-in copy. Codex's `:workspace`
+    /// Paths on the Worker Host the Run's commands may not read: the user's credential folders,
+    /// SuperTag's saved Gateways, deployments and state in the home, and the Run's sign-in copy. Codex's `:workspace`
     /// profile reads the whole disk, so without these a command could read an operator token.
     pub(crate) denied: Vec<PathBuf>,
 }
 
-/// Credential locations in the Worker Host user's home that a Task's commands never read, the
+/// Credential locations in the Worker Host user's home that a Run's commands never read, the
 /// same list Claude Code's sandbox denies.
 pub(crate) const HOME_SECRETS: [&str; 19] = [
     ".ssh",
@@ -53,12 +53,12 @@ pub(crate) const HOME_SECRETS: [&str; 19] = [
     "Library/Keychains",
 ];
 
-/// What a Task's commands may not read: the paths of [`HOME_SECRETS`] under `home` and the
-/// `extra` paths, where they exist. A Task works inside some of them: its checkout and Codex home
+/// What a Run's commands may not read: the paths of [`HOME_SECRETS`] under `home` and the
+/// `extra` paths, where they exist. A Run works inside some of them: its checkout and Codex home
 /// sit in the Worker Host's state directory, under `~/.supertag` by default. Codex cannot reopen a
 /// path inside a denied one, so a denied path that holds a `kept` path is replaced by everything
 /// beside the way down to it: the host's credential, the local Control Plane's database, `.env`,
-/// and other Tasks' checkouts. Only existing paths are listed: a deny entry for a missing path
+/// and other Runs' checkouts. Only existing paths are listed: a deny entry for a missing path
 /// could stop Codex's Linux sandbox from starting.
 pub(crate) fn denied_paths(home: &Path, extra: &[&Path], kept: &[&Path]) -> Vec<PathBuf> {
     let resolve = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
@@ -187,7 +187,7 @@ impl Egress {
     }
 }
 
-/// A Task's path scope, resolved on this Worker Host.
+/// A Run's path scope, resolved on this Worker Host.
 #[derive(Clone, Default)]
 pub(crate) struct Scope {
     pub(crate) files: supertag_protocol::v2::FileScope,
@@ -205,17 +205,17 @@ impl Scope {
 }
 
 impl Policy {
-    /// [`Policy::from_actions`] for `task`'s admitted actions. A refusal that tells the operator
-    /// to grant an action says where: on the Tag, or on the Task's Project when its ceiling is
-    /// what keeps the action from the Task.
-    pub(crate) fn from_task(task: &supertag_protocol::v2::Task, disposable: bool) -> Result<Self> {
-        let has = |name: &str| task.allowed_actions.iter().any(|action| action == name);
+    /// [`Policy::from_actions`] for `run`'s admitted actions. A refusal that tells the operator
+    /// to grant an action says where: on the Tag, or on the Run's Project when its ceiling is
+    /// what keeps the action from the Run.
+    pub(crate) fn from_run(run: &supertag_protocol::v2::Run, disposable: bool) -> Result<Self> {
+        let has = |name: &str| run.allowed_actions.iter().any(|action| action == name);
         ensure!(
             !has("web:fetch") || has("files:write"),
             "Codex runs web:fetch only with files:write. {}, or take web:fetch away",
-            supertag_protocol::native_tools::grant_advice(task, &["files:write"])
+            supertag_protocol::native_tools::grant_advice(run, &["files:write"])
         );
-        Self::from_actions(&task.allowed_actions, disposable)
+        Self::from_actions(&run.allowed_actions, disposable)
     }
 
     pub(crate) fn from_actions(actions: &[String], disposable: bool) -> Result<Self> {
@@ -235,7 +235,7 @@ impl Policy {
         );
         let has = |name| actions.iter().any(|action| action == name);
         // Codex reads the Workspace in every sandbox mode, so it needs file access. Lanes leave
-        // such Tasks to other harnesses by the same rule.
+        // such Runs to other harnesses by the same rule.
         if let Some(reason) = supertag_protocol::native_tools::file_access_refusal(
             supertag_protocol::v2::HarnessKind::Codex,
             actions,
@@ -268,9 +268,9 @@ impl Policy {
     }
 }
 
-/// Whether Codex runs commands only to read files: a Task with neither commands:execute nor
+/// Whether Codex runs commands only to read files: a Run with neither commands:execute nor
 /// files:write. Codex has no file-reading tool of its own and reads with commands, as in its
-/// read-only sandbox mode. Such a Task's commands run under the `supertag` profile from
+/// read-only sandbox mode. Such a Run's commands run under the `supertag` profile from
 /// `:read-only`: they write nothing, reach no network (web:fetch requires files:write), and read
 /// none of the host's credentials.
 pub(crate) fn reads_with_commands(policy: &Policy) -> bool {
@@ -311,7 +311,7 @@ pub(crate) fn user_home() -> Result<PathBuf> {
 /// Whether Codex may start its code-mode host. Code-mode-only models, every current Codex model,
 /// run commands only through it. Native code-mode commands reached a non-loopback endpoint under
 /// the limited network profile in the Codex 0.163.0 macOS integration probe, so it runs only when
-/// the Task also admits web:fetch and the sandbox allows the network anyway.
+/// the Run also admits web:fetch and the sandbox allows the network anyway.
 ///
 /// A narrowed network scope keeps code mode: code-mode commands run under the same managed-proxy
 /// profile and reach only the scope's hosts through the egress proxy (live probe on Codex
@@ -319,7 +319,7 @@ pub(crate) fn user_home() -> Result<PathBuf> {
 /// origin got 403 from the managed proxy, a direct connection could not resolve, and code-mode
 /// JavaScript has no fetch).
 ///
-/// A Task that only reads keeps code mode too: its profile enables no network at all, so the
+/// A Run that only reads keeps code mode too: its profile enables no network at all, so the
 /// sandbox refuses every socket, code-mode commands included.
 pub(crate) fn code_mode_host(policy: &Policy) -> bool {
     // In a remote sandbox no Codex sandbox limits the network, so code mode always works there.
@@ -457,7 +457,7 @@ pub(crate) fn arguments(
         // out is SuperTag's egress relay, whose variables its commands already have.
         ensure!(
             policy.commands && policy.scope.is_none(),
-            "Codex on a remote Workspace runs only Tasks with commands:execute and no path scope"
+            "Codex on a remote Workspace runs only Runs with commands:execute and no path scope"
         );
         configuration.extend(
             [
@@ -471,9 +471,9 @@ pub(crate) fn arguments(
             !reads_with_commands(policy) || policy.writable_roots.is_empty(),
             "Codex read-write Workspace copies require files:write"
         );
-        // Every local Task uses SuperTag's own `supertag` permission profile, so its filesystem
+        // Every local Run uses SuperTag's own `supertag` permission profile, so its filesystem
         // table (protected entries, Workspace copies, the path scope, the host's credentials)
-        // applies whatever the network access. A Task that only reads gets no network grant.
+        // applies whatever the network access. A Run that only reads gets no network grant.
         // A path scope that narrows Workspace writes starts from `:read-only` and grants each
         // write path explicitly.
         configuration.push("default_permissions=\"supertag\"".into());
@@ -601,7 +601,7 @@ fn table_value(key: &str, policy: &Policy) -> Result<Option<serde_json::Value>> 
     )))
 }
 
-/// Reapply the current Task's policy when resuming a native thread. Native
+/// Reapply the current Run's policy when resuming a native thread. Native
 /// history cannot select the new Attempt's model, tools, or sandbox.
 pub(crate) fn thread_parameters(
     workspace: &Path,
@@ -701,7 +701,7 @@ fn filesystem(workspace: &Path, policy: &Policy) -> Result<Vec<(String, &'static
     Ok(unique)
 }
 
-/// Whether the profile lets the Task write anywhere in the Workspace: it extends `:workspace`.
+/// Whether the profile lets the Run write anywhere in the Workspace: it extends `:workspace`.
 fn workspace_writable(policy: &Policy) -> bool {
     policy.write && !policy.scope.as_ref().is_some_and(Scope::narrows_writes)
 }
@@ -742,7 +742,7 @@ fn without_absent_mount_points(
         .collect()
 }
 
-/// The profile entries for a Task's path scope. SuperTag's pattern semantics, translated:
+/// The profile entries for a Run's path scope. SuperTag's pattern semantics, translated:
 /// a write path is an exact path or subtree; a read-only entry stays readable; a hidden entry
 /// is denied with its whole subtree. A literal deny covers its subtree already; a glob also gets
 /// `<glob>/**`, because Codex matches a deny glob against the path itself only. Outside
@@ -858,7 +858,7 @@ mod tests {
         for entry in [".ssh", ".config/supertag"] {
             std::fs::create_dir_all(home.join(entry))?;
         }
-        // The default layout: the host's state, with this Task's checkout and Codex home inside it.
+        // The default layout: the host's state, with this Run's checkout and Codex home inside it.
         let state = home.join(".supertag");
         let slot = state.join("hosts/h/slots/0");
         let workspace = slot.join("workspaces/w/checkouts/c");
@@ -899,7 +899,7 @@ mod tests {
         ] {
             assert!(denied.contains(&path), "{} in {denied:?}", path.display());
         }
-        // Never the way down to the Task's own files, nor the files themselves.
+        // Never the way down to the Run's own files, nor the files themselves.
         for path in [&state, &slot, &workspace, &codex_home] {
             assert!(!denied.contains(path), "{}", path.display());
         }
@@ -925,7 +925,7 @@ mod tests {
     }
 
     /// Codex has no file-reading tool, and every current model runs tools only through code mode,
-    /// so a Task with files:read alone reads with commands in code mode: under the `supertag`
+    /// so a Run with files:read alone reads with commands in code mode: under the `supertag`
     /// profile from `:read-only`, with the host's credentials denied and no network grant.
     #[test]
     fn files_read_alone_reads_with_offline_read_only_commands() -> Result<()> {
@@ -958,7 +958,7 @@ mod tests {
                     .any(|access| access == "write")
             );
         }
-        // Commands or writes take a Task out of this mode; web:fetch is refused without writes.
+        // Commands or writes take a Run out of this mode; web:fetch is refused without writes.
         for granted in [
             &["files:read", "commands:execute"][..],
             &["files:read", "files:write"],
@@ -972,12 +972,12 @@ mod tests {
             .err()
             .unwrap();
         assert!(refused.to_string().contains("Grant the Tag files:write"));
-        // A Project's Task is told of its Project's ceiling, which is what keeps the action
+        // A Project's Run is told of its Project's ceiling, which is what keeps the action
         // from it.
-        let task = supertag_protocol::v2::Task {
+        let run = supertag_protocol::v2::Run {
             allowed_actions: actions(&["files:read", "web:fetch"]),
-            policy_snapshot: Some(supertag_protocol::v2::TaskPolicySnapshot {
-                runtime_authority: Some(supertag_protocol::v2::TaskRuntimeAuthority {
+            policy_snapshot: Some(supertag_protocol::v2::RunPolicySnapshot {
+                runtime_authority: Some(supertag_protocol::v2::RunRuntimeAuthority {
                     actions: actions(&["files:read", "web:fetch"]),
                     project_id: Some("launch".into()),
                     ..Default::default()
@@ -986,7 +986,7 @@ mod tests {
             }),
             ..Default::default()
         };
-        let refused = Policy::from_task(&task, true)
+        let refused = Policy::from_run(&run, true)
             .err()
             .expect("web:fetch without files:write is refused")
             .to_string();
@@ -1041,7 +1041,7 @@ mod tests {
     }
 
     /// A project Codex trusts loads its own `.codex/config.toml`, which can add MCP servers. On a
-    /// remote Workspace that file is the Task's to write, so no setting may ever trust a project.
+    /// remote Workspace that file is the Run's to write, so no setting may ever trust a project.
     #[test]
     fn no_configuration_marks_a_project_trusted() -> Result<()> {
         let workspace = tempfile::tempdir()?;
@@ -1128,7 +1128,7 @@ mod tests {
             params["config"]["permissions.supertag.filesystem"],
             object(expected, &[])
         );
-        // A read-only Task cannot be given a writable copy.
+        // A read-only Run cannot be given a writable copy.
         let mut read_only = Policy::from_actions(&actions(&["files:read"]), false)?;
         read_only.writable_roots = policy.writable_roots.clone();
         assert!(arguments(workspace.path(), None, None, &read_only).is_err());
@@ -1307,7 +1307,7 @@ mod tests {
         }));
         let table = grants(&ws, &policy)?;
         assert_eq!(table[at(".git")], "deny");
-        // A read-only Task with a scope uses the profile too, so hidden entries apply.
+        // A read-only Run with a scope uses the profile too, so hidden entries apply.
         let mut reader = Policy::from_actions(&actions(&["files:read"]), false)?;
         reader.scope = Some(scope(supertag_protocol::v2::FileScope {
             hidden: vec!["secrets/".into()],
@@ -1546,7 +1546,7 @@ mod tests {
             assert_eq!(policy.write, granted.contains(&"files:write"));
             assert_eq!(policy.commands, granted.contains(&"commands:execute"));
         }
-        // Codex cannot run without reading the Workspace, so it refuses a Task with no file access.
+        // Codex cannot run without reading the Workspace, so it refuses a Run with no file access.
         assert!(Policy::from_actions(&actions(&["web:search"]), true).is_err());
         Ok(())
     }

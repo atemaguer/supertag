@@ -43,10 +43,10 @@ use supertag_protocol::{
         PROTOCOL, negotiate, negotiate_versions,
     },
     v2::{
-        AcceptEventRequest, ClaimOperatorNotificationRequest, CreateAuthKeyRequest, GetTaskRequest,
+        AcceptEventRequest, ClaimOperatorNotificationRequest, CreateAuthKeyRequest, GetRunRequest,
         GetWorkSessionRequest, ListEventsRequest, ListHostsRequest, ListNativeUsageRequest,
-        ListWorkSessionsRequest, PrincipalRole, PutTagRequest, SendMessageRequest, ServiceRole,
-        SubmitTaskRequest, TaskState, WatchChange, WatchEvent, WatchKind, WatchRequest,
+        ListWorkSessionsRequest, PrincipalRole, PutTagRequest, RunState, SendMessageRequest,
+        ServiceRole, SubmitRunRequest, WatchChange, WatchEvent, WatchKind, WatchRequest,
         WhoAmIRequest, WorkSession, connector_client::ConnectorClient,
         conversations_client::ConversationsClient, enrollments_client::EnrollmentsClient,
         operator_client::OperatorClient, operator_events_client::OperatorEventsClient,
@@ -599,7 +599,7 @@ impl Host {
 }
 
 struct Submitted {
-    task_id: String,
+    run_id: String,
     tag: usize,
     instructions: String,
     prompt: String,
@@ -653,7 +653,7 @@ async fn start_host(
     .await
 }
 
-/// [`start_host`]; with `once`, the Worker Host exits after its first Task.
+/// [`start_host`]; with `once`, the Worker Host exits after its first Run.
 async fn start_host_with(
     operator: &mut OperatorClient<ProtocolChannel>,
     tokens: &Tokens,
@@ -767,19 +767,19 @@ async fn hosts_ready(
     }
 }
 
-async fn task_state(
+async fn run_state(
     operator: &mut OperatorClient<ProtocolChannel>,
     tokens: &Tokens,
     id: &str,
-) -> Result<supertag_protocol::v2::Task> {
+) -> Result<supertag_protocol::v2::Run> {
     let sent = Instant::now();
-    let task = operator
-        .get_task(tokens.request(GetTaskRequest { task_id: id.into() })?)
+    let run = operator
+        .get_run(tokens.request(GetRunRequest { run_id: id.into() })?)
         .await
-        .with_context(|| format!("read Task {id} after {:?}", sent.elapsed()))?
+        .with_context(|| format!("read Run {id} after {:?}", sent.elapsed()))?
         .into_inner();
     SLOWEST_READ_MS.fetch_max(sent.elapsed().as_millis() as u64, Ordering::SeqCst);
-    Ok(task)
+    Ok(run)
 }
 
 /// Appends `label elapsed_ms` to the file named by SUPERTAG_TEST_TIMINGS, when set.
@@ -799,55 +799,55 @@ fn timing(label: &str, elapsed: Duration) {
 /// The slowest operator read during a workload, reported with its invariants.
 static SLOWEST_READ_MS: AtomicU64 = AtomicU64::new(0);
 
-/// Polls until every Task reaches `expected`, recording each Task's queue latency
+/// Polls until every Run reaches `expected`, recording each Run's queue latency
 /// when it first leaves the queue.
 async fn wait_for_all(
     operator: &mut OperatorClient<ProtocolChannel>,
     tokens: &Tokens,
-    tasks: &mut [Submitted],
-    expected: TaskState,
+    runs: &mut [Submitted],
+    expected: RunState,
     bound: Duration,
     report: &mut Report,
 ) -> Result<()> {
     let deadline = Instant::now() + bound;
-    let mut pending: BTreeSet<usize> = (0..tasks.len()).collect();
+    let mut pending: BTreeSet<usize> = (0..runs.len()).collect();
     while !pending.is_empty() {
         for index in pending.clone() {
-            let task = &mut tasks[index];
-            let observed = task_state(operator, tokens, &task.task_id).await?;
+            let run = &mut runs[index];
+            let observed = run_state(operator, tokens, &run.run_id).await?;
             report
                 .observed_states
                 .insert(observed.state().as_str_name().to_owned());
             ensure!(
                 !matches!(
                     observed.state(),
-                    TaskState::Uncertain | TaskState::Failed | TaskState::Cancelled
+                    RunState::Uncertain | RunState::Failed | RunState::Cancelled
                 ),
-                "Task {} ({}) entered {:?} under transport faults: {:?}",
-                task.task_id,
-                task.prompt,
+                "Run {} ({}) entered {:?} under transport faults: {:?}",
+                run.run_id,
+                run.prompt,
                 observed.state(),
                 observed.result
             );
-            if observed.state() != TaskState::Queued && task.attempt_id.is_none() {
-                timing("queue-observed", task.queued_from.elapsed());
+            if observed.state() != RunState::Queued && run.attempt_id.is_none() {
+                timing("queue-observed", run.queued_from.elapsed());
                 report
                     .queue_latencies
-                    .push(task.queued_from.elapsed().as_millis());
+                    .push(run.queued_from.elapsed().as_millis());
                 ensure!(
-                    task.queued_from.elapsed() <= bound,
-                    "Task {} ({}) waited {:?} in the queue",
-                    task.task_id,
-                    task.prompt,
-                    task.queued_from.elapsed()
+                    run.queued_from.elapsed() <= bound,
+                    "Run {} ({}) waited {:?} in the queue",
+                    run.run_id,
+                    run.prompt,
+                    run.queued_from.elapsed()
                 );
-                task.attempt_id = Some(observed.attempt_id.clone().context("Attempt missing")?);
+                run.attempt_id = Some(observed.attempt_id.clone().context("Attempt missing")?);
             }
-            if let Some(attempt) = &task.attempt_id {
+            if let Some(attempt) = &run.attempt_id {
                 ensure!(
                     observed.attempt_id.as_deref() == Some(attempt.as_str()),
-                    "Task {} moved from Attempt {attempt} to {:?}",
-                    task.task_id,
+                    "Run {} moved from Attempt {attempt} to {:?}",
+                    run.run_id,
                     observed.attempt_id
                 );
             }
@@ -860,7 +860,7 @@ async fn wait_for_all(
         }
         ensure!(
             Instant::now() < deadline,
-            "{} Tasks did not reach {expected:?} within {bound:?}",
+            "{} Runs did not reach {expected:?} within {bound:?}",
             pending.len()
         );
         sleep(Duration::from_millis(25)).await;
@@ -947,7 +947,7 @@ async fn submit_one(
     let tag = index % workload.tags;
     let prompt = format!("wave {wave} item {index}");
     let accepted = operator
-        .submit_task(tokens.request(SubmitTaskRequest {
+        .submit_run(tokens.request(SubmitRunRequest {
             output_policy: None,
             execution_limits: None,
             tag_id: format!("scale-tag-{tag}"),
@@ -959,7 +959,7 @@ async fn submit_one(
         .await?
         .into_inner();
     Ok(Submitted {
-        task_id: accepted.task_id,
+        run_id: accepted.run_id,
         tag,
         instructions: format!("Finish scale item for tag {tag}"),
         prompt,
@@ -968,10 +968,10 @@ async fn submit_one(
     })
 }
 
-/// Submits a wave to serving hosts and measures each Task's queue latency from its own
-/// acceptance. A watcher polls each Task from the moment it is accepted, so a slow later
+/// Submits a wave to serving hosts and measures each Run's queue latency from its own
+/// acceptance. A watcher polls each Run from the moment it is accepted, so a slow later
 /// submission (one SQLite writer, sixteen of them in a row) does not count as queue time for the
-/// Tasks before it.
+/// Runs before it.
 async fn submit_watched(
     operator: &OperatorClient<ProtocolChannel>,
     tokens: &Tokens,
@@ -991,7 +991,7 @@ async fn submit_watched(
         while open || !pending.is_empty() {
             loop {
                 match incoming.try_recv() {
-                    Ok(task) => pending.push(task),
+                    Ok(run) => pending.push(run),
                     Err(tokio::sync::mpsc::error::TryRecvError::Empty) => break,
                     Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => {
                         open = false;
@@ -1001,11 +1001,11 @@ async fn submit_watched(
             }
             let mut still = Vec::new();
             for (index, id, queued_from) in pending.drain(..) {
-                let observed = task_state(&mut reader, &watch_tokens, &id).await?;
-                if observed.state() == TaskState::Queued {
+                let observed = run_state(&mut reader, &watch_tokens, &id).await?;
+                if observed.state() == RunState::Queued {
                     ensure!(
                         queued_from.elapsed() <= bound,
-                        "Task {id} (wave {wave} item {index}) waited {:?} in the queue",
+                        "Run {id} (wave {wave} item {index}) waited {:?} in the queue",
                         queued_from.elapsed()
                     );
                     still.push((index, id, queued_from));
@@ -1021,24 +1021,24 @@ async fn submit_watched(
         anyhow::Ok(placed)
     });
     let mut operator = operator.clone();
-    let mut tasks = Vec::new();
+    let mut runs = Vec::new();
     for index in 0..workload.hosts {
-        let task = submit_one(&mut operator, tokens, workload, wave, index).await?;
+        let run = submit_one(&mut operator, tokens, workload, wave, index).await?;
         if accepted
-            .send((index, task.task_id.clone(), task.queued_from))
+            .send((index, run.run_id.clone(), run.queued_from))
             .is_err()
         {
             // The watcher stopped on an error; it says which.
             break;
         }
-        tasks.push(task);
+        runs.push(run);
     }
     drop(accepted);
     for (index, attempt, latency) in watcher.await?? {
         report.queue_latencies.push(latency);
-        tasks[index].attempt_id = Some(attempt);
+        runs[index].attempt_id = Some(attempt);
     }
-    Ok(tasks)
+    Ok(runs)
 }
 
 async fn submit_wave(
@@ -1120,21 +1120,21 @@ async fn exercise_workload(workload: Workload, database: String, label: &str) ->
     hosts_ready(&mut operator, &tokens, &ids, HOSTS_READY).await?;
 
     let mut report = Report::default();
-    let mut all_tasks = Vec::new();
+    let mut all_runs = Vec::new();
     for wave in 0..workload.waves {
         for host in &hosts {
             let _ = std::fs::remove_file(&host.release);
         }
         let everyone: Vec<usize> = (0..hosts.len()).collect();
-        let mut tasks;
+        let mut runs;
         if wave % 2 == 0 {
             // Execution partition: every Attempt is running when its host loses the Control Plane.
-            tasks = submit_watched(&operator, &tokens, &workload, wave, &mut report).await?;
+            runs = submit_watched(&operator, &tokens, &workload, wave, &mut report).await?;
             wait_for_all(
                 &mut operator,
                 &tokens,
-                &mut tasks,
-                TaskState::Running,
+                &mut runs,
+                RunState::Running,
                 workload.queue_latency,
                 &mut report,
             )
@@ -1178,17 +1178,17 @@ async fn exercise_workload(workload: Workload, database: String, label: &str) ->
                 host.proxy.partition();
             }
             report.partitions += hosts.len();
-            tasks = submit_wave(&mut operator, &tokens, &workload, wave).await?;
+            runs = submit_wave(&mut operator, &tokens, &workload, wave).await?;
             report
                 .faults
                 .push(json!({"wave": wave, "kind": "queued-all"}));
             sleep(workload.partition).await;
-            for task in &tasks {
-                let observed = task_state(&mut operator, &tokens, &task.task_id).await?;
+            for run in &runs {
+                let observed = run_state(&mut operator, &tokens, &run.run_id).await?;
                 ensure!(
-                    observed.state() == TaskState::Queued,
+                    observed.state() == RunState::Queued,
                     "a partitioned Worker Host claimed {}",
-                    task.task_id
+                    run.run_id
                 );
             }
             let accepted: Vec<_> = hosts.iter().map(|host| host.proxy.accepted()).collect();
@@ -1196,14 +1196,14 @@ async fn exercise_workload(workload: Workload, database: String, label: &str) ->
             for host in &hosts {
                 host.proxy.restore();
             }
-            for task in &mut tasks {
-                task.queued_from = restored;
+            for run in &mut runs {
+                run.queued_from = restored;
             }
             wait_for_all(
                 &mut operator,
                 &tokens,
-                &mut tasks,
-                TaskState::Running,
+                &mut runs,
+                RunState::Running,
                 workload.queue_latency,
                 &mut report,
             )
@@ -1222,8 +1222,8 @@ async fn exercise_workload(workload: Workload, database: String, label: &str) ->
         wait_for_all(
             &mut operator,
             &tokens,
-            &mut tasks,
-            TaskState::Succeeded,
+            &mut runs,
+            RunState::Succeeded,
             Duration::from_secs(30),
             &mut report,
         )
@@ -1237,26 +1237,26 @@ async fn exercise_workload(workload: Workload, database: String, label: &str) ->
                 wave + 1
             );
         }
-        all_tasks.extend(tasks);
+        all_runs.extend(runs);
     }
 
-    // Audit every accepted Task: one Attempt, one execution, one result, no lost events.
+    // Audit every accepted Run: one Attempt, one execution, one result, no lost events.
     let mut attempts = BTreeSet::new();
-    for task in &all_tasks {
-        let observed = task_state(&mut operator, &tokens, &task.task_id).await?;
-        let attempt = task.attempt_id.clone().context("Task never ran")?;
+    for run in &all_runs {
+        let observed = run_state(&mut operator, &tokens, &run.run_id).await?;
+        let attempt = run.attempt_id.clone().context("Run never ran")?;
         ensure!(observed.attempt_id.as_deref() == Some(attempt.as_str()));
-        let expected = format!("{}: {} []", task.instructions, task.prompt);
+        let expected = format!("{}: {} []", run.instructions, run.prompt);
         ensure!(
             observed.result.as_deref() == Some(expected.as_str()),
-            "Task {} lost its result: {:?}",
-            task.task_id,
+            "Run {} lost its result: {:?}",
+            run.run_id,
             observed.result
         );
-        ensure!(observed.tag_id == format!("scale-tag-{}", task.tag));
+        ensure!(observed.tag_id == format!("scale-tag-{}", run.tag));
         let events = operator
             .list_events(tokens.request(ListEventsRequest {
-                task_id: task.task_id.clone(),
+                run_id: run.run_id.clone(),
                 after_sequence: 0,
                 limit: 100,
             })?)
@@ -1269,10 +1269,10 @@ async fn exercise_workload(workload: Workload, database: String, label: &str) ->
             .collect();
         ensure!(
             history == [(1, format!("{attempt} started").as_str()), (2, &expected)],
-            "Task {} history was {history:?}",
-            task.task_id
+            "Run {} history was {history:?}",
+            run.run_id
         );
-        ensure!(attempts.insert(attempt), "Attempt shared between Tasks");
+        ensure!(attempts.insert(attempt), "Attempt shared between Runs");
     }
     let launches: usize = hosts
         .iter()
@@ -1281,14 +1281,14 @@ async fn exercise_workload(workload: Workload, database: String, label: &str) ->
         .into_iter()
         .sum();
     ensure!(
-        launches == all_tasks.len(),
-        "{launches} adapter launches for {} Tasks",
-        all_tasks.len()
+        launches == all_runs.len(),
+        "{launches} adapter launches for {} Runs",
+        all_runs.len()
     );
 
-    // The stalled watcher resumes from its stream and still sees every Task.
-    let watched = drain_task_changes(&mut stalled_watch, &all_tasks).await?;
-    ensure!(watched == all_tasks.len());
+    // The stalled watcher resumes from its stream and still sees every Run.
+    let watched = drain_run_changes(&mut stalled_watch, &all_runs).await?;
+    ensure!(watched == all_runs.len());
     for host in &mut hosts {
         ensure!(
             host.process.running()?,
@@ -1309,11 +1309,11 @@ async fn exercise_workload(workload: Workload, database: String, label: &str) ->
         "seed": seed,
         "worker_hosts": hosts.len(),
         "tags": workload.tags,
-        "tasks": all_tasks.len(),
+        "runs": all_runs.len(),
         "attempts": attempts.len(),
-        "attempt_retries": attempts.len() - all_tasks.len(),
+        "attempt_retries": attempts.len() - all_runs.len(),
         "adapter_launches": launches,
-        "duplicate_executions": launches - all_tasks.len(),
+        "duplicate_executions": launches - all_runs.len(),
         "lost_results": 0,
         "host_partitions": report.partitions,
         "refused_reconnect_attempts": retries,
@@ -1322,7 +1322,7 @@ async fn exercise_workload(workload: Workload, database: String, label: &str) ->
         "slowest_operator_read_ms": SLOWEST_READ_MS.load(Ordering::SeqCst),
         "queue_latency_ms": {"p50": percentile(50), "p95": percentile(95), "max": percentile(100)},
         "queue_latency_bound_ms": workload.queue_latency.as_millis(),
-        "observed_task_states": report.observed_states,
+        "observed_run_states": report.observed_states,
         "faults": report.faults,
         "elapsed_ms": started.elapsed().as_millis(),
     });
@@ -1349,7 +1349,7 @@ async fn stalled_watch_client(
     let request = authenticated_request(
         WatchRequest {
             resume_token: String::new(),
-            kinds: vec![WatchKind::Task as i32],
+            kinds: vec![WatchKind::Run as i32],
         },
         &tokens.operator,
         None,
@@ -1360,11 +1360,11 @@ async fn stalled_watch_client(
         .into_inner())
 }
 
-async fn drain_task_changes(
+async fn drain_run_changes(
     watch: &mut tonic::Streaming<WatchEvent>,
-    tasks: &[Submitted],
+    runs: &[Submitted],
 ) -> Result<usize> {
-    let wanted: BTreeSet<&str> = tasks.iter().map(|task| task.task_id.as_str()).collect();
+    let wanted: BTreeSet<&str> = runs.iter().map(|run| run.run_id.as_str()).collect();
     let mut seen = BTreeSet::new();
     let deadline = Instant::now() + Duration::from_secs(20);
     while seen.len() < wanted.len() {
@@ -1385,10 +1385,10 @@ async fn drain_task_changes(
 }
 
 fn check_summary(summary: &Value, workload: &Workload) {
-    let tasks = workload.hosts * workload.waves;
+    let runs = workload.hosts * workload.waves;
     assert_eq!(summary["worker_hosts"], workload.hosts);
-    assert_eq!(summary["tasks"], tasks);
-    assert_eq!(summary["attempts"], tasks);
+    assert_eq!(summary["runs"], runs);
+    assert_eq!(summary["attempts"], runs);
     assert_eq!(summary["duplicate_executions"], 0);
     assert!(summary["refused_reconnect_attempts"].as_u64().unwrap() >= workload.hosts as u64);
 }
@@ -1458,7 +1458,7 @@ fn soak_seconds() -> Result<u64> {
     Ok(seconds)
 }
 
-async fn submit_soak_task(
+async fn submit_soak_run(
     operator: &mut OperatorClient<ProtocolChannel>,
     tokens: &Tokens,
     tag: usize,
@@ -1466,7 +1466,7 @@ async fn submit_soak_task(
 ) -> Result<Submitted> {
     let prompt = format!("soak {name}");
     let accepted = operator
-        .submit_task(tokens.request(SubmitTaskRequest {
+        .submit_run(tokens.request(SubmitRunRequest {
             output_policy: None,
             execution_limits: None,
             tag_id: format!("soak-tag-{tag}"),
@@ -1478,7 +1478,7 @@ async fn submit_soak_task(
         .await?
         .into_inner();
     Ok(Submitted {
-        task_id: accepted.task_id,
+        run_id: accepted.run_id,
         tag,
         instructions: format!("Finish soak item for tag {tag}"),
         prompt,
@@ -1506,17 +1506,17 @@ async fn reconnected(host: &Host, accepted: u64, bound: Duration) -> Result<Dura
 /// checks its report) to the shipped Rust processes: two Worker Hosts, each the only
 /// host of its Tag and enrolled with its own Auth Key, behind TCP relays to the Control
 /// Plane. Four faults come first: a Worker Host's connection
-/// is severed while its Task runs and the Task finishes during the partition; a Worker
+/// is severed while its Run is running and the Run finishes during the partition; a Worker
 /// Host's connections go silent (nothing forwarded, nothing closed, as `docker network
-/// disconnect` or a proxy that lost its state does) while its Task runs, so only HTTP/2
+/// disconnect` or a proxy that lost its state does) while its Run is running, so only HTTP/2
 /// keepalive can notice; the Control Plane is killed and restarted while work runs; a
 /// Worker Host is restarted and then runs new work. A steady workload of two concurrent
-/// Tasks then runs for the soak duration.
+/// Runs then runs for the soak duration.
 ///
-/// The report is measured, not assumed: per Task, the Attempt the Control Plane recorded,
-/// the side effect the adapter wrote (`duplicate_task_ids`, `missing_effect_task_ids`),
+/// The report is measured, not assumed: per Run, the Attempt the Control Plane recorded,
+/// the side effect the adapter wrote (`duplicate_run_ids`, `missing_effect_run_ids`),
 /// and the durable event journal (sequences 1 and 2: the Attempt start and the result);
-/// whether the two hosts hold distinct credentials; and whether each fault's Task
+/// whether the two hosts hold distinct credentials; and whether each fault's Run
 /// `recovered` with one Attempt and one effect. `gates.passed` is their conjunction and
 /// fails the test. `SUPERTAG_TRANSPORT_REPORT` writes the report to a file.
 ///
@@ -1571,17 +1571,17 @@ async fn exercise_soak(database: String) -> Result<Value> {
     // A silent drop is noticed only by an unanswered keepalive ping.
     let silent_bound = KEEPALIVE_INTERVAL + KEEPALIVE_TIMEOUT + bound;
     let mut report = Report::default();
-    let mut tasks = Vec::new();
-    // Each fault and the Task that ran through it.
+    let mut runs = Vec::new();
+    // Each fault and the Run that ran through it.
     let mut faults: Vec<(Value, String)> = Vec::new();
 
-    // A partition while a Task runs; the Task finishes while partitioned.
-    let mut partitioned = vec![submit_soak_task(&mut operator, &tokens, 0, "partition").await?];
+    // A partition while a Run is running; the Run finishes while partitioned.
+    let mut partitioned = vec![submit_soak_run(&mut operator, &tokens, 0, "partition").await?];
     wait_for_all(
         &mut operator,
         &tokens,
         &mut partitioned,
-        TaskState::Running,
+        RunState::Running,
         bound,
         &mut report,
     )
@@ -1603,7 +1603,7 @@ async fn exercise_soak(database: String) -> Result<Value> {
         &mut operator,
         &tokens,
         &mut partitioned,
-        TaskState::Succeeded,
+        RunState::Succeeded,
         bound,
         &mut report,
     )
@@ -1615,19 +1615,19 @@ async fn exercise_soak(database: String) -> Result<Value> {
             "reconnect_latency_ms": reconnect.as_millis(),
             "recovery_latency_ms": restored.elapsed().as_millis(),
         }),
-        partitioned[0].task_id.clone(),
+        partitioned[0].run_id.clone(),
     ));
-    tasks.append(&mut partitioned);
+    runs.append(&mut partitioned);
 
-    // A silent drop while a Task runs: every open connection stops forwarding without a
+    // A silent drop while a Run is running: every open connection stops forwarding without a
     // close, and connections opened meanwhile hang, until the drop ends. Only keepalive
     // can tell the Worker Host and the Control Plane that the connections they hold are gone.
-    let mut silenced = vec![submit_soak_task(&mut operator, &tokens, 1, "silent").await?];
+    let mut silenced = vec![submit_soak_run(&mut operator, &tokens, 1, "silent").await?];
     wait_for_all(
         &mut operator,
         &tokens,
         &mut silenced,
-        TaskState::Running,
+        RunState::Running,
         bound,
         &mut report,
     )
@@ -1644,7 +1644,7 @@ async fn exercise_soak(database: String) -> Result<Value> {
         &mut operator,
         &tokens,
         &mut silenced,
-        TaskState::Succeeded,
+        RunState::Succeeded,
         silent_bound,
         &mut report,
     )
@@ -1656,18 +1656,18 @@ async fn exercise_soak(database: String) -> Result<Value> {
             "reconnect_latency_ms": reconnect.as_millis(),
             "recovery_latency_ms": restored.elapsed().as_millis(),
         }),
-        silenced[0].task_id.clone(),
+        silenced[0].run_id.clone(),
     ));
-    tasks.append(&mut silenced);
+    runs.append(&mut silenced);
 
-    // A Control Plane restart while a Task runs.
+    // A Control Plane restart while a Run is running.
     let _ = std::fs::remove_file(&hosts[1].release);
-    let mut restarting = vec![submit_soak_task(&mut operator, &tokens, 1, "restart").await?];
+    let mut restarting = vec![submit_soak_run(&mut operator, &tokens, 1, "restart").await?];
     wait_for_all(
         &mut operator,
         &tokens,
         &mut restarting,
-        TaskState::Running,
+        RunState::Running,
         bound,
         &mut report,
     )
@@ -1682,7 +1682,7 @@ async fn exercise_soak(database: String) -> Result<Value> {
         &mut operator,
         &tokens,
         &mut restarting,
-        TaskState::Succeeded,
+        RunState::Succeeded,
         bound,
         &mut report,
     )
@@ -1693,21 +1693,21 @@ async fn exercise_soak(database: String) -> Result<Value> {
             "downtime_ms": downtime.as_millis(),
             "recovery_latency_ms": back.elapsed().as_millis(),
         }),
-        restarting[0].task_id.clone(),
+        restarting[0].run_id.clone(),
     ));
-    tasks.append(&mut restarting);
+    runs.append(&mut restarting);
 
     // A Worker Host restart, then new work on it.
     let accepted = hosts[0].proxy.accepted();
     let stopped = Instant::now();
     hosts[0].restart().await?;
     let reconnect = reconnected(&hosts[0], accepted, bound).await?;
-    let mut after = vec![submit_soak_task(&mut operator, &tokens, 0, "postrestart").await?];
+    let mut after = vec![submit_soak_run(&mut operator, &tokens, 0, "postrestart").await?];
     wait_for_all(
         &mut operator,
         &tokens,
         &mut after,
-        TaskState::Succeeded,
+        RunState::Succeeded,
         bound,
         &mut report,
     )
@@ -1718,11 +1718,11 @@ async fn exercise_soak(database: String) -> Result<Value> {
             "reconnect_latency_ms": reconnect.as_millis(),
             "recovery_latency_ms": stopped.elapsed().as_millis(),
         }),
-        after[0].task_id.clone(),
+        after[0].run_id.clone(),
     ));
-    tasks.append(&mut after);
+    runs.append(&mut after);
 
-    // Steady work: one Task per host at a time until the duration runs out.
+    // Steady work: one Run per host at a time until the duration runs out.
     let started = Instant::now();
     let mut completion = Vec::new();
     let mut sequence = 0;
@@ -1730,8 +1730,7 @@ async fn exercise_soak(database: String) -> Result<Value> {
         let mut batch = Vec::new();
         for tag in 0..2 {
             batch.push(
-                submit_soak_task(&mut operator, &tokens, tag, &format!("steady-{sequence}"))
-                    .await?,
+                submit_soak_run(&mut operator, &tokens, tag, &format!("steady-{sequence}")).await?,
             );
             sequence += 1;
         }
@@ -1740,16 +1739,16 @@ async fn exercise_soak(database: String) -> Result<Value> {
             &mut operator,
             &tokens,
             &mut batch,
-            TaskState::Succeeded,
+            RunState::Succeeded,
             bound,
             &mut report,
         )
         .await?;
         completion.push(submitted.elapsed().as_millis());
-        tasks.append(&mut batch);
+        runs.append(&mut batch);
     }
 
-    // Audit every Task against what the Control Plane recorded and what the adapter did.
+    // Audit every Run against what the Control Plane recorded and what the adapter did.
     let mut effect_counts: BTreeMap<String, usize> = BTreeMap::new();
     for line in std::fs::read_to_string(&effects)?.lines() {
         *effect_counts.entry(line.to_owned()).or_default() += 1;
@@ -1757,20 +1756,20 @@ async fn exercise_soak(database: String) -> Result<Value> {
     let mut attempts = BTreeSet::new();
     let mut attempt_failures = Vec::new();
     let mut journal_failures = Vec::new();
-    for task in &tasks {
-        let observed = task_state(&mut operator, &tokens, &task.task_id).await?;
-        let expected = format!("{}: {} []", task.instructions, task.prompt);
+    for run in &runs {
+        let observed = run_state(&mut operator, &tokens, &run.run_id).await?;
+        let expected = format!("{}: {} []", run.instructions, run.prompt);
         let attempt = observed.attempt_id.clone().unwrap_or_default();
-        if observed.state() != TaskState::Succeeded
-            || task.attempt_id.as_deref() != Some(attempt.as_str())
+        if observed.state() != RunState::Succeeded
+            || run.attempt_id.as_deref() != Some(attempt.as_str())
             || observed.result.as_deref() != Some(expected.as_str())
             || !attempts.insert(attempt.clone())
         {
-            attempt_failures.push(task.task_id.clone());
+            attempt_failures.push(run.run_id.clone());
         }
         let events = operator
             .list_events(tokens.request(ListEventsRequest {
-                task_id: task.task_id.clone(),
+                run_id: run.run_id.clone(),
                 after_sequence: 0,
                 limit: 100,
             })?)
@@ -1782,22 +1781,22 @@ async fn exercise_soak(database: String) -> Result<Value> {
             .map(|event| (event.sequence, event.text.as_str()))
             .collect();
         if history != [(1, format!("{attempt} started").as_str()), (2, &expected)] {
-            journal_failures.push(task.task_id.clone());
+            journal_failures.push(run.run_id.clone());
         }
     }
-    let duplicate_task_ids: Vec<_> = effect_counts
+    let duplicate_run_ids: Vec<_> = effect_counts
         .iter()
         .filter(|(_, count)| **count > 1)
-        .map(|(task, _)| task.clone())
+        .map(|(run, _)| run.clone())
         .collect();
-    let missing_effect_task_ids: Vec<_> = tasks
+    let missing_effect_run_ids: Vec<_> = runs
         .iter()
-        .filter(|task| !effect_counts.contains_key(&task.task_id))
-        .map(|task| task.task_id.clone())
+        .filter(|run| !effect_counts.contains_key(&run.run_id))
+        .map(|run| run.run_id.clone())
         .collect();
     let unknown_effects = effect_counts
         .keys()
-        .filter(|id| !tasks.iter().any(|task| &task.task_id == *id))
+        .filter(|id| !runs.iter().any(|run| &run.run_id == *id))
         .count();
     let credentials = hosts
         .iter()
@@ -1817,12 +1816,12 @@ async fn exercise_soak(database: String) -> Result<Value> {
     let credentials_distinct = credentials.len() == hosts.len();
     let faults: Vec<Value> = faults
         .into_iter()
-        .map(|(mut fault, task)| {
-            fault["task_id"] = json!(task);
+        .map(|(mut fault, run)| {
+            fault["run_id"] = json!(run);
             fault["recovered"] = json!(
-                !attempt_failures.contains(&task)
-                    && !journal_failures.contains(&task)
-                    && effect_counts.get(&task) == Some(&1)
+                !attempt_failures.contains(&run)
+                    && !journal_failures.contains(&run)
+                    && effect_counts.get(&run) == Some(&1)
             );
             fault
         })
@@ -1830,10 +1829,10 @@ async fn exercise_soak(database: String) -> Result<Value> {
     let launches: usize = hosts.iter().map(Host::launches).sum::<Result<_>>()?;
     let passed = attempt_failures.is_empty()
         && journal_failures.is_empty()
-        && duplicate_task_ids.is_empty()
-        && missing_effect_task_ids.is_empty()
+        && duplicate_run_ids.is_empty()
+        && missing_effect_run_ids.is_empty()
         && unknown_effects == 0
-        && launches == tasks.len()
+        && launches == runs.len()
         && credentials_distinct
         && faults.iter().all(|fault| fault["recovered"] == true);
     completion.sort_unstable();
@@ -1846,14 +1845,14 @@ async fn exercise_soak(database: String) -> Result<Value> {
     let summary = json!({
         "database": if database.starts_with("postgres") { "postgresql" } else { "sqlite" },
         "duration_seconds": seconds,
-        "tasks": tasks.len(),
+        "runs": runs.len(),
         "attempts": attempts.len(),
-        "attempt_failure_task_ids": attempt_failures,
+        "attempt_failure_run_ids": attempt_failures,
         "adapter_launches": launches,
-        "duplicate_task_ids": duplicate_task_ids,
-        "missing_effect_task_ids": missing_effect_task_ids,
+        "duplicate_run_ids": duplicate_run_ids,
+        "missing_effect_run_ids": missing_effect_run_ids,
         "unknown_effects": unknown_effects,
-        "durable_journal_failure_task_ids": journal_failures,
+        "durable_journal_failure_run_ids": journal_failures,
         "independent_worker_credentials": credentials_distinct,
         "batch_completion_ms": {"p50": percentile(&completion, 50), "p95": percentile(&completion, 95)},
         "faults": faults,
@@ -1965,9 +1964,9 @@ async fn exercise_adapter_calls_through_partition(database: String) -> Result<()
         ],
     )
     .await?;
-    let task_id = project["starting_task_id"]
+    let run_id = project["starting_run_id"]
         .as_str()
-        .context("Project starting Task")?
+        .context("Project starting Run")?
         .to_owned();
     let steps = root.join("partition-steps");
     let steps_argument = format!("--partition-steps={}", steps.display());
@@ -1992,9 +1991,9 @@ async fn exercise_adapter_calls_through_partition(database: String) -> Result<()
                 &services,
                 &tokens,
                 &[
-                    "task",
+                    "run",
                     "input",
-                    &task_id,
+                    &run_id,
                     "Check the partition",
                     "--operation-id",
                     "partition-input",
@@ -2024,9 +2023,9 @@ async fn exercise_adapter_calls_through_partition(database: String) -> Result<()
                 "{step} finished while its Worker Host was partitioned"
             );
         }
-        let current = task_state(&mut operator, &tokens, &task_id).await?;
+        let current = run_state(&mut operator, &tokens, &run_id).await?;
         ensure!(
-            current.state() == TaskState::Running,
+            current.state() == RunState::Running,
             "the Attempt did not ride out the {step} partition: {:?} {:?}\n{}\nadapter: {}",
             current.state(),
             current.result,
@@ -2053,16 +2052,16 @@ async fn exercise_adapter_calls_through_partition(database: String) -> Result<()
     }
     let deadline = Instant::now() + Duration::from_secs(60);
     let finished = loop {
-        let current = task_state(&mut operator, &tokens, &task_id).await?;
-        if !matches!(current.state(), TaskState::Queued | TaskState::Running) {
+        let current = run_state(&mut operator, &tokens, &run_id).await?;
+        if !matches!(current.state(), RunState::Queued | RunState::Running) {
             break current;
         }
-        ensure!(Instant::now() < deadline, "Task never finished");
+        ensure!(Instant::now() < deadline, "Run never finished");
         sleep(Duration::from_millis(50)).await;
     };
     ensure!(
-        finished.state() == TaskState::Succeeded,
-        "Task ended {:?}: {:?}\n{}",
+        finished.state() == RunState::Succeeded,
+        "Run ended {:?}: {:?}\n{}",
         finished.state(),
         finished.result,
         host.process.logs()
@@ -2080,7 +2079,7 @@ async fn exercise_adapter_calls_through_partition(database: String) -> Result<()
     );
     let usage = operator
         .list_native_usage(tokens.request(ListNativeUsageRequest {
-            task_id: task_id.clone(),
+            run_id: run_id.clone(),
             attempt_id: finished.attempt_id.clone().unwrap_or_default(),
             after_sequence: 0,
             limit: 10,
@@ -2096,9 +2095,9 @@ async fn exercise_adapter_calls_through_partition(database: String) -> Result<()
         "usage was not recorded exactly once: {:?}",
         usage.reports
     );
-    // The live input's follower Task is newer in the same Session, so the
+    // The live input's follower Run is newer in the same Session, so the
     // question is not listed as actionable; it is still published once.
-    let question = operator_cli(&services, &tokens, &["get", "question", &task_id]).await?;
+    let question = operator_cli(&services, &tokens, &["get", "question", &run_id]).await?;
     ensure!(
         question["text"] == "Which route survives the partition?",
         "the question was not published: {question}"
@@ -2157,7 +2156,7 @@ async fn work_session(
     Ok(work
         .get(tokens.request(GetWorkSessionRequest {
             work_session_id: id.into(),
-            report_task_id: None,
+            report_run_id: None,
         })?)
         .await?
         .into_inner())
@@ -2187,7 +2186,7 @@ async fn wait_for_work_session(
 }
 
 /// Holds `host` partitioned from its Control Plane while the fixture makes one gated Work
-/// Session call, checks the call is still outstanding and its Task still running when
+/// Session call, checks the call is still outstanding and its Run still running when
 /// the partition heals, and waits for the host to reconnect.
 async fn partition_work_call(
     operator: &mut OperatorClient<ProtocolChannel>,
@@ -2195,7 +2194,7 @@ async fn partition_work_call(
     host: &Host,
     base: &Path,
     step: &str,
-    task_id: &str,
+    run_id: &str,
 ) -> Result<()> {
     wait_for_marker(&step_marker(base, step, "ready"), host).await?;
     let refused = host.proxy.refused();
@@ -2206,10 +2205,10 @@ async fn partition_work_call(
         !step_marker(base, step, "done").exists(),
         "{step} finished while its Worker Host was partitioned"
     );
-    let current = task_state(operator, tokens, task_id).await?;
+    let current = run_state(operator, tokens, run_id).await?;
     ensure!(
-        current.state() == TaskState::Running,
-        "the {step} Task did not ride out the partition: {:?} {:?}",
+        current.state() == RunState::Running,
+        "the {step} Run did not ride out the partition: {:?} {:?}",
         current.state(),
         current.result
     );
@@ -2221,11 +2220,11 @@ async fn partition_work_call(
     wait_for_marker(&step_marker(base, step, "done"), host).await
 }
 
-/// A child Task's question to its starter (`HarnessWorkSessions.Ask`) and a later parent
-/// Task's answer (`HarnessWorkSessions.Continue`) each start while their Worker Host
+/// A child Run's question to its starter (`HarnessWorkSessions.Ask`) and a later parent
+/// Run's answer (`HarnessWorkSessions.Continue`) each start while their Worker Host
 /// cannot reach the Control Plane. Both ride out the partition: the question is published
 /// once and answered by the continuation, the Work Session continues once with one new
-/// child turn, and every Task's adapter runs once.
+/// child turn, and every Run's adapter runs once.
 async fn exercise_work_session_calls_through_partition(database: String) -> Result<()> {
     let directory = tempfile::tempdir()?;
     let root = directory.path();
@@ -2275,8 +2274,8 @@ async fn exercise_work_session_calls_through_partition(database: String) -> Resu
         .send_message(tokens.request(send("Investigate the release region", "first"))?)
         .await?
         .into_inner()
-        .task
-        .context("first parent Task")?;
+        .run
+        .context("first parent Run")?;
 
     // The child asks its starter while partitioned.
     wait_for_marker(&step_marker(&gates, "ask", "ready"), &host).await?;
@@ -2285,52 +2284,52 @@ async fn exercise_work_session_calls_through_partition(database: String) -> Resu
         .as_str()
         .context("Work Session ID")?
         .to_owned();
-    let child = marker["child_task_id"]
+    let child = marker["child_run_id"]
         .as_str()
-        .context("child Task ID")?
+        .context("child Run ID")?
         .to_owned();
     partition_work_call(&mut operator, &tokens, &host, &gates, "ask", &child).await?;
     let asked = wait_for_work_session(&mut work, &tokens, &id, &host, |current| {
-        current.report_task_state() == TaskState::Succeeded
+        current.report_run_state() == RunState::Succeeded
     })
     .await?;
     let question = asked.question.clone().context("published question")?;
     ensure!(
-        question.task_id == child && question.published_at_ms.is_some(),
+        question.run_id == child && question.published_at_ms.is_some(),
         "the question was not published for the child: {question:?}"
     );
-    let first_report = asked.report_task_id.clone().context("first report")?;
+    let first_report = asked.report_run_id.clone().context("first report")?;
 
-    // A later parent Task answers by continuing the Work Session while partitioned.
+    // A later parent Run answers by continuing the Work Session while partitioned.
     let next_parent = conversations
         .send_message(tokens.request(send("Use us-east-1", "answer"))?)
         .await?
         .into_inner()
-        .task
-        .context("answer parent Task")?;
+        .run
+        .context("answer parent Run")?;
     partition_work_call(
         &mut operator,
         &tokens,
         &host,
         &gates,
         "continue",
-        &next_parent.task_id,
+        &next_parent.run_id,
     )
     .await?;
     let finished = wait_for_work_session(&mut work, &tokens, &id, &host, |current| {
-        current.latest_task_id != child
+        current.latest_run_id != child
             && current
-                .report_task_id
+                .report_run_id
                 .as_deref()
                 .is_some_and(|report| report != first_report)
-            && current.report_task_state() == TaskState::Succeeded
+            && current.report_run_state() == RunState::Succeeded
     })
     .await?;
     let page = work
         .list(tokens.request(ListWorkSessionsRequest {
             parent_tag_id: first_parent.tag_id.clone(),
             parent_session_id: first_parent.session_id.clone(),
-            starter_task_id: None,
+            starter_run_id: None,
             limit: 4,
             cursor: String::new(),
             unlanded: false,
@@ -2342,13 +2341,13 @@ async fn exercise_work_session_calls_through_partition(database: String) -> Resu
         "the continuation started another Work Session: {page:?}"
     );
     ensure!(
-        finished.starter_task_id == next_parent.task_id,
-        "the continuation was not recorded for the answering Task: {finished:?}"
+        finished.starter_run_id == next_parent.run_id,
+        "the continuation was not recorded for the answering Run: {finished:?}"
     );
     let history = work
         .get(tokens.request(GetWorkSessionRequest {
             work_session_id: id.clone(),
-            report_task_id: Some(first_report),
+            report_run_id: Some(first_report),
         })?)
         .await?
         .into_inner();
@@ -2356,33 +2355,33 @@ async fn exercise_work_session_calls_through_partition(database: String) -> Resu
         history
             .question
             .as_ref()
-            .and_then(|question| question.answer_task_id.as_deref())
-            == Some(finished.latest_task_id.as_str()),
+            .and_then(|question| question.answer_run_id.as_deref())
+            == Some(finished.latest_run_id.as_str()),
         "the question was not answered by the continued turn: {history:?}"
     );
     // Two parents, two child turns, two reports: one adapter launch each.
-    let tasks = [
-        first_parent.task_id.as_str(),
+    let runs = [
+        first_parent.run_id.as_str(),
         child.as_str(),
-        asked.report_task_id.as_deref().unwrap_or_default(),
-        next_parent.task_id.as_str(),
-        finished.latest_task_id.as_str(),
-        finished.report_task_id.as_deref().unwrap_or_default(),
+        asked.report_run_id.as_deref().unwrap_or_default(),
+        next_parent.run_id.as_str(),
+        finished.latest_run_id.as_str(),
+        finished.report_run_id.as_deref().unwrap_or_default(),
     ];
-    for task in tasks {
-        let current = task_state(&mut operator, &tokens, task).await?;
+    for run in runs {
+        let current = run_state(&mut operator, &tokens, run).await?;
         ensure!(
-            current.state() == TaskState::Succeeded,
-            "Task {task} ended {:?}: {:?}",
+            current.state() == RunState::Succeeded,
+            "Run {run} ended {:?}: {:?}",
             current.state(),
             current.result
         );
     }
     ensure!(
-        host.launches()? == tasks.len(),
-        "an adapter ran more than once: {} launches for {} Tasks",
+        host.launches()? == runs.len(),
+        "an adapter ran more than once: {} launches for {} Runs",
         host.launches()?,
-        tasks.len()
+        runs.len()
     );
     Ok(())
 }
@@ -2670,7 +2669,7 @@ async fn exercise_mutual_tls(database: String) -> Result<()> {
 
     let submitted = run_json(operator(
         &[
-            "task",
+            "run",
             "submit",
             "--tag",
             "secure",
@@ -2681,7 +2680,7 @@ async fn exercise_mutual_tls(database: String) -> Result<()> {
         Some(&operator_leaf),
     ))
     .await?;
-    let task_id = submitted["task_id"].as_str().context("task_id")?.to_owned();
+    let run_id = submitted["run_id"].as_str().context("run_id")?.to_owned();
     let mut host = binary(&[
         "worklet",
         "--control-plane",
@@ -2698,9 +2697,9 @@ async fn exercise_mutual_tls(database: String) -> Result<()> {
         "TLS Worker Host failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let task = run_json(operator(&["get", "task", &task_id], Some(&operator_leaf))).await?;
-    assert_eq!(task["state"], "TASK_STATE_SUCCEEDED");
-    assert_eq!(task["result"], "Answer over TLS: Check the chain []");
+    let run = run_json(operator(&["get", "run", &run_id], Some(&operator_leaf))).await?;
+    assert_eq!(run["state"], "RUN_STATE_SUCCEEDED");
+    assert_eq!(run["result"], "Answer over TLS: Check the chain []");
 
     // A test client with only the CA cannot reach the Control Plane.
     let anonymous = Endpoint::from_shared(public.clone())?
@@ -3109,8 +3108,8 @@ async fn exercise_protocol_fence(database: String) -> Result<()> {
     // A caller that skipped negotiation is refused before any handler runs.
     let raw = services.raw_channel().await?;
     let refused = OperatorClient::new(raw.clone())
-        .get_task(tokens.request(GetTaskRequest {
-            task_id: "absent".into(),
+        .get_run(tokens.request(GetRunRequest {
+            run_id: "absent".into(),
         })?)
         .await
         .unwrap_err();
@@ -3128,8 +3127,8 @@ async fn exercise_protocol_fence(database: String) -> Result<()> {
     ensure!(skipped(refused.clone(), "Control Plane"), "{refused:?}");
     // A version from another epoch is refused as incompatible.
     let refused = OperatorClient::new(supertag_protocol::negotiation::bind(raw.clone(), 2))
-        .get_task(tokens.request(GetTaskRequest {
-            task_id: "absent".into(),
+        .get_run(tokens.request(GetRunRequest {
+            run_id: "absent".into(),
         })?)
         .await
         .unwrap_err();
@@ -3152,8 +3151,8 @@ async fn exercise_protocol_fence(database: String) -> Result<()> {
     );
     // A negotiated caller reaches the handler.
     let missing = OperatorClient::new(services.channel().await?)
-        .get_task(tokens.request(GetTaskRequest {
-            task_id: "absent".into(),
+        .get_run(tokens.request(GetRunRequest {
+            run_id: "absent".into(),
         })?)
         .await
         .unwrap_err();
@@ -3312,7 +3311,7 @@ async fn relay_until_idle(downstream: TcpStream, upstream: TcpStream, idle: Dura
 /// Ports `tests/worklet-grpc-proxy-operational.test.ts`: a Worker Host reaches a
 /// TLS Control Plane through a TCP proxy that closes links idle for 400 ms. The host
 /// stays ready through idle time, reconnects after a partition severs every
-/// link, and then runs a Task exactly once.
+/// link, and then runs a Run exactly once.
 async fn exercise_tls_proxy_traversal(database: String) -> Result<()> {
     let directory = tempfile::tempdir()?;
     let root = directory.path();
@@ -3429,7 +3428,7 @@ async fn exercise_tls_proxy_traversal(database: String) -> Result<()> {
     proxy.restore();
 
     let submitted = run_json(operator(&[
-        "task",
+        "run",
         "submit",
         "--tag",
         "proxied",
@@ -3438,26 +3437,26 @@ async fn exercise_tls_proxy_traversal(database: String) -> Result<()> {
         "Verify proxy recovery",
     ]))
     .await?;
-    let task_id = submitted["task_id"].as_str().context("task_id")?.to_owned();
+    let run_id = submitted["run_id"].as_str().context("run_id")?.to_owned();
     let deadline = Instant::now() + Duration::from_secs(30);
-    let task = loop {
-        let task = run_json(operator(&["get", "task", &task_id])).await?;
+    let run = loop {
+        let run = run_json(operator(&["get", "run", &run_id])).await?;
         if matches!(
-            task["state"].as_str(),
-            Some("TASK_STATE_SUCCEEDED" | "TASK_STATE_FAILED" | "TASK_STATE_CANCELLED")
+            run["state"].as_str(),
+            Some("RUN_STATE_SUCCEEDED" | "RUN_STATE_FAILED" | "RUN_STATE_CANCELLED")
         ) {
-            break task;
+            break run;
         }
         ensure!(
             Instant::now() < deadline,
-            "Task never finished: {task}\n{}",
+            "Run never finished: {run}\n{}",
             host.logs()
         );
         sleep(Duration::from_millis(100)).await;
     };
-    assert_eq!(task["state"], "TASK_STATE_SUCCEEDED", "{task}");
+    assert_eq!(run["state"], "RUN_STATE_SUCCEEDED", "{run}");
     assert_eq!(
-        task["result"],
+        run["result"],
         "Answer through the proxy: Verify proxy recovery []"
     );
     let launched = std::fs::read_to_string(&launches)?.lines().count();

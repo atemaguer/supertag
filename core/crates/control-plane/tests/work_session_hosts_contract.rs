@@ -27,7 +27,7 @@ fn key_request(name: &str, tags: &[&str], work: &[&str]) -> CreateAuthKeyRequest
     }
 }
 
-/// Enrolls and registers `host` with a new key, and reports it ready for one Codex Task.
+/// Enrolls and registers `host` with a new key, and reports it ready for one Codex Run.
 async fn host(store: &Store, name: &str, tags: &[&str], work: &[&str]) -> HostAuthority {
     let key = store
         .create_auth_key(OPERATOR, &key_request(&format!("{name}-key"), tags, work))
@@ -74,19 +74,19 @@ async fn host(store: &Store, name: &str, tags: &[&str], work: &[&str]) -> HostAu
 
 async fn claim(store: &Store, host: &HostAuthority) -> Option<InspectAttemptRequest> {
     let assignment = store
-        .claim_task(host, &Uuid::new_v4().to_string())
+        .claim_run(host, &Uuid::new_v4().to_string())
         .await
         .unwrap()?;
     let attempt = InspectAttemptRequest {
-        task_id: assignment.task.unwrap().task_id,
+        run_id: assignment.run.unwrap().run_id,
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     };
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -140,9 +140,9 @@ async fn contract(url: &str) {
 
     // The lead's conversation is not the helper's to run.
     let chat = store
-        .submit_task(
+        .submit_run(
             OPERATOR,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 tag_id: "lead".into(),
                 session_id: "chat".into(),
                 operation_id: Uuid::new_v4().to_string(),
@@ -154,10 +154,10 @@ async fn contract(url: &str) {
         .unwrap();
     assert!(claim(&store, &helper).await.is_none());
     let turn = claim(&store, &lead).await.expect("the lead's host runs it");
-    assert_eq!(turn.task_id, chat.task_id);
+    assert_eq!(turn.run_id, chat.run_id);
     assert!(
         !store
-            .minted_credentials_only(&lead, &turn.task_id)
+            .minted_credentials_only(&lead, &turn.run_id)
             .await
             .unwrap()
     );
@@ -176,24 +176,24 @@ async fn contract(url: &str) {
         .await
         .unwrap();
     let helping = claim(&store, &helper).await.expect("the helper runs it");
-    assert_eq!(helping.task_id, work.latest_task_id);
+    assert_eq!(helping.run_id, work.latest_run_id);
     assert!(
         store
-            .minted_credentials_only(&helper, &helping.task_id)
+            .minted_credentials_only(&helper, &helping.run_id)
             .await
             .unwrap()
     );
     assert!(
         !store
-            .minted_credentials_only(&lead, &helping.task_id)
+            .minted_credentials_only(&lead, &helping.run_id)
             .await
             .unwrap()
     );
     store
-        .finish_task(
+        .finish_run(
             &helper,
-            &FinishTaskRequest {
-                task_id: helping.task_id.clone(),
+            &FinishRunRequest {
+                run_id: helping.run_id.clone(),
                 attempt_id: helping.attempt_id.clone(),
                 lease_token: helping.lease_token.clone(),
                 succeeded: true,
@@ -204,10 +204,10 @@ async fn contract(url: &str) {
         .await
         .unwrap();
     store
-        .finish_task(
+        .finish_run(
             &lead,
-            &FinishTaskRequest {
-                task_id: turn.task_id.clone(),
+            &FinishRunRequest {
+                run_id: turn.run_id.clone(),
                 attempt_id: turn.attempt_id.clone(),
                 lease_token: turn.lease_token.clone(),
                 succeeded: true,

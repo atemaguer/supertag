@@ -10,8 +10,8 @@ import { ConversationEntry } from "./conversation-entry";
 
 const uncertain: Message = {
   order: 1,
-  task: {
-    taskId: "t1",
+  run: {
+    runId: "t1",
     tagId: "lead",
     sessionId: "conversation/1",
     prompt: "Check CI",
@@ -45,7 +45,7 @@ function render(message: Message, resolveAttempt?: Gateway["resolveAttempt"]) {
 }
 
 it("offers Retry and Mark failed on an uncertain turn, and records the one chosen", async () => {
-  const resolve = vi.fn(async (_task: string, _attempt: string, decision: AttemptDecisionName) => ({
+  const resolve = vi.fn(async (_run: string, _attempt: string, decision: AttemptDecisionName) => ({
     state: decision === "retry" ? "queued" : "failed",
   }));
   const view = render(uncertain, resolve);
@@ -57,7 +57,7 @@ it("offers Retry and Mark failed on an uncertain turn, and records the one chose
   expect(resolve).toHaveBeenLastCalledWith("t1", "a1", "failed");
 
   // Once the follow pushes the decided turn, the actions go.
-  view.show({ ...uncertain, task: { ...uncertain.task, state: "failed" } });
+  view.show({ ...uncertain, run: { ...uncertain.run, state: "failed" } });
   expect(view.button("Retry")).toBeUndefined();
   expect(view.button("Mark failed")).toBeUndefined();
   view.close();
@@ -84,7 +84,7 @@ it("says why a decision was refused, and enables the actions again", async () =>
 });
 
 it("offers nothing on other turns, or without a way to decide", () => {
-  const failed = render({ ...uncertain, task: { ...uncertain.task, state: "failed" } }, vi.fn());
+  const failed = render({ ...uncertain, run: { ...uncertain.run, state: "failed" } }, vi.fn());
   expect(failed.button("Retry")).toBeUndefined();
   failed.close();
   const readOnly = render(uncertain);

@@ -68,7 +68,7 @@ pub enum TeamCommand {
         #[arg(long)]
         operation_id: Option<String>,
     },
-    /// Halt a Team: its Tags start no Task Attempt, their running Attempts stop and run again after resume, and their open Projects pause.
+    /// Halt a Team: its Tags start no Attempt, their running Attempts stop and run again after resume, and their open Projects pause.
     Halt {
         /// The Team, by ID or name.
         team: String,
@@ -381,10 +381,10 @@ pub(crate) fn team_json(team: Team) -> Value {
         "resource_set_ids": team.resource_set_ids,
         "lead": (!team.lead.is_empty()).then_some(&team.lead),
         "parent": (!team.parent.is_empty()).then_some(&team.parent),
-        // Each absent limit is the default: 3 mutual wakes per Task, 20 per Tag and 60 per
+        // Each absent limit is the default: 3 mutual wakes per Run, 20 per Tag and 60 per
         // Project per hour.
         "wake_limits": team.wake_limits.map(|limits| json!({
-            "mutual_per_task": limits.mutual_per_task,
+            "mutual_per_run": limits.mutual_per_run,
             "per_tag_per_hour": limits.per_tag_per_hour,
             "per_project_per_hour": limits.per_project_per_hour,
         })),
@@ -402,7 +402,7 @@ fn post_json(post: WorkstreamPost) -> Value {
         "author_tag_id": post.author_tag_id,
         "to_tag_ids": post.to_tag_ids,
         "body": post.body,
-        "source_task_id": post.source_task_id,
+        "source_run_id": post.source_run_id,
         "sequence": post.sequence,
         "created_at_ms": post.created_at_ms,
     })

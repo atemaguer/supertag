@@ -30,8 +30,8 @@ use serde_json::{Value, json};
 use supertag_protocol::{
     authenticated_request,
     v2::{
-        AdapterBootstrap, HarnessPublishRequest, HarnessRun, HarnessStartWorkSessionRequest, Task,
-        TaskEventKind, harness_client::HarnessClient,
+        AdapterBootstrap, HarnessAttempt, HarnessPublishRequest, HarnessStartWorkSessionRequest,
+        Run, RunEventKind, harness_client::HarnessClient,
         harness_work_sessions_client::HarnessWorkSessionsClient,
     },
 };
@@ -163,7 +163,7 @@ fn consolidate(folder: &Path) -> Result<()> {
     }
     fs::write(folder.join("memory_summary.md"), summary)?;
     if !folder.join("MEMORY.md").exists() {
-        fs::write(folder.join("MEMORY.md"), "# Task Group: memory eval\n")?;
+        fs::write(folder.join("MEMORY.md"), "# Run Group: memory eval\n")?;
     }
     Ok(())
 }
@@ -188,7 +188,7 @@ fn proposals(prompt: &str) -> Vec<(String, String)> {
     let mut found: Vec<(String, String)> = vec![];
     for line in section.lines() {
         if let Some(entry) = line.strip_prefix("- hmem_") {
-            // `- ID from Session S (Task T), KIND: TITLE`
+            // `- ID from Session S (Run T), KIND: TITLE`
             let title = entry
                 .split_once(": ")
                 .map(|(_, title)| title.trim().to_owned())
@@ -215,7 +215,7 @@ async fn activity(
             HarnessPublishRequest {
                 sequence: *sequence,
                 text,
-                kind: TaskEventKind::Activity as i32,
+                kind: RunEventKind::Activity as i32,
             },
             token,
             None,
@@ -228,21 +228,21 @@ async fn activity(
 /// Runs the turn's script; `None` when this fixture is off or the Tag is not an eval Tag.
 pub async fn exercise(
     bootstrap: &AdapterBootstrap,
-    run: &HarnessRun,
-    task: &Task,
+    harness_attempt: &HarnessAttempt,
+    run: &Run,
     (client, sequence): (&mut HarnessClient<Channel>, &mut u64),
 ) -> Result<Option<String>> {
     let Some(reports) = report_directory() else {
         return Ok(None);
     };
-    let Some(harness) = task
+    let Some(harness) = run
         .tag_id
         .strip_prefix("memeval-")
         .and_then(|name| HARNESSES.iter().copied().find(|known| *known == name))
     else {
         return Ok(None);
     };
-    let review = task
+    let review = run
         .session_id
         .strip_prefix(supertag_protocol::MEMORY_REVIEW_SESSION_PREFIX)
         .map(|rest| match rest.rsplit_once(':') {
@@ -259,7 +259,7 @@ pub async fn exercise(
         }
         format!("{harness}-{kind}-{index}")
     };
-    let scripted = task
+    let scripted = run
         .prompt
         .lines()
         .find_map(|line| line.trim().strip_prefix("memory-eval "))
@@ -270,11 +270,11 @@ pub async fn exercise(
     let (label, lines): (String, Vec<&str>) = if let Some(scope) = &review {
         (next(&format!("review-{scope}")), vec![])
     } else if let Some(label) = scripted {
-        (label, task.prompt.lines().map(str::trim).collect())
+        (label, run.prompt.lines().map(str::trim).collect())
     } else {
         return Ok(Some(format!(
             "memory eval: nothing to do in {}",
-            task.session_id
+            run.session_id
         )));
     };
     let report = reports.join(format!("{label}.json"));
@@ -282,17 +282,17 @@ pub async fn exercise(
     let token = bootstrap.token.as_str();
     let mut seen = json!({
         "label": label,
-        "tag_id": task.tag_id,
-        "session_id": task.session_id,
+        "tag_id": run.tag_id,
+        "session_id": run.session_id,
         "harness": harness,
         "granted": folder.is_some(),
         "loaded": folder.as_deref().map(|folder| loaded(harness, folder)),
         "memories": folder.as_deref().map(|folder| memories(harness, folder)),
-        "proposals": proposals(&task.prompt)
+        "proposals": proposals(&run.prompt)
             .iter()
             .map(|(title, text)| json!({"title": title, "text": text}))
             .collect::<Vec<_>>(),
-        "listed": if review.is_some() { listed_sessions(&task.prompt) } else { vec![] },
+        "listed": if review.is_some() { listed_sessions(&run.prompt) } else { vec![] },
     });
     let mut did: Vec<Value> = vec![];
     if let Some(folder) = &folder {
@@ -338,7 +338,7 @@ pub async fn exercise(
         // A review merges what its request proposes, unless unverified, in the harness's own
         // words.
         let proposed = if review.is_some() {
-            proposals(&task.prompt)
+            proposals(&run.prompt)
         } else {
             vec![]
         };
@@ -371,7 +371,7 @@ pub async fn exercise(
             continue;
         };
         let (child, script) = rest.split_once("::").context("work LABEL :: DIRECTIVES")?;
-        let may_start = run
+        let may_start = harness_attempt
             .coordination
             .as_ref()
             .is_some_and(|scope| scope.may_start_work_session);

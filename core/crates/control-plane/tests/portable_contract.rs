@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 const ALICE: &str = "operator:alice";
 
-/// A Tag, a Worker Host, a conversation with a queued Task, a Schedule, and an indexed step of
+/// A Tag, a Worker Host, a conversation with a queued Run, a Schedule, and an indexed step of
 /// a trace: rows that triggers derive feeds from, and one a full-text index is built from.
 async fn populate(url: &str) {
     let store = Store::open(url).await.unwrap();
@@ -56,8 +56,8 @@ async fn populate(url: &str) {
     sqlx::any::install_default_drivers();
     let pool = sqlx::AnyPool::connect(url).await.unwrap();
     sqlx::query(
-        "INSERT INTO supertag_v2_trace_steps (id,attempt_id,trajectory_id,step,task_id,tag_id,session_id,harness,source,indexed_at_ms,text)
-         VALUES (4096,'attempt-1','',2,'task-1','lead','session-1','codex','agent',1,'Checked the lease sweep')",
+        "INSERT INTO supertag_v2_trace_steps (id,attempt_id,trajectory_id,step,run_id,tag_id,session_id,harness,source,indexed_at_ms,text)
+         VALUES (4096,'attempt-1','',2,'run-1','lead','session-1','codex','agent',1,'Checked the lease sweep')",
     )
     .execute(&pool)
     .await
@@ -122,14 +122,14 @@ async fn round_trip(from: &str, to: &str) {
             > 10,
         "the populated store spans many tables"
     );
-    // The imported database runs: it reads the Tag, its queued Task, and the Schedule's next time.
+    // The imported database runs: it reads the Tag, its queued Run, and the Schedule's next time.
     let store = Store::open(to).await.unwrap();
     assert_eq!(store.get_tag("lead").await.unwrap().tag_id, "lead");
     let metrics = store.metrics().await.unwrap();
     assert_eq!(
-        metrics.tasks.unwrap().queued,
+        metrics.runs.unwrap().queued,
         1,
-        "the conversation's Task is queued"
+        "the conversation's Run is queued"
     );
     let schedules = store
         .list_schedules(ALICE, &ListSchedulesRequest::default())

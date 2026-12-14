@@ -118,9 +118,9 @@ fn large_source(root: &Path, files: usize, size: usize) -> (PathBuf, String) {
     (source, base)
 }
 
-fn request(task: &str, attempt: &str, head: Option<String>) -> PrepareRequest {
+fn request(run: &str, attempt: &str, head: Option<String>) -> PrepareRequest {
     PrepareRequest {
-        task_id: task.into(),
+        run_id: run.into(),
         attempt_id: attempt.into(),
         session_id: "session".into(),
         expected_head: head,
@@ -131,7 +131,7 @@ fn request(task: &str, attempt: &str, head: Option<String>) -> PrepareRequest {
     }
 }
 
-/// A first Task fails on a repository this size when any step buffers the base's history or tree:
+/// A first Run fails on a repository this size when any step buffers the base's history or tree:
 /// the import from the source, and the checkout's own objects, are each larger than 256 MiB.
 #[tokio::test]
 async fn a_workspace_larger_than_any_git_buffer_prepares_and_delivers() {
@@ -145,7 +145,7 @@ async fn a_workspace_larger_than_any_git_buffer_prepares_and_delivers() {
     .unwrap();
     let cancel = CancellationToken::new();
     let checkout = workspace
-        .prepare(request("task-1", "attempt-1", None), &cancel)
+        .prepare(request("run-1", "attempt-1", None), &cancel)
         .await
         .unwrap();
     assert_eq!(
@@ -168,11 +168,11 @@ async fn a_workspace_larger_than_any_git_buffer_prepares_and_delivers() {
         .await
         .unwrap();
     assert!(delivery.committed);
-    // The next Task of the Session continues from the delivery, on this lane and on another lane
+    // The next Run of the Session continues from the delivery, on this lane and on another lane
     // of the same host, whose repository imports the delivery from this one.
     let next = workspace
         .prepare(
-            request("task-2", "attempt-2", Some(delivery.head_commit.clone())),
+            request("run-2", "attempt-2", Some(delivery.head_commit.clone())),
             &cancel,
         )
         .await
@@ -193,7 +193,7 @@ async fn a_workspace_larger_than_any_git_buffer_prepares_and_delivers() {
         .unwrap();
     let continued = other
         .prepare(
-            request("task-3", "attempt-3", Some(delivery.head_commit.clone())),
+            request("run-3", "attempt-3", Some(delivery.head_commit.clone())),
             &cancel,
         )
         .await
@@ -331,8 +331,8 @@ fn wide_source(root: &Path, directories: usize) -> (PathBuf, String) {
 }
 
 /// A monorepo tracks more files than any fixed count: 120,000 here, under long paths, so the
-/// checkout's index alone is larger than 32 MiB. A Task prepares, reports and delivers its
-/// change, and its Session's next Task reuses the checkout after the first left 30,000 files of
+/// checkout's index alone is larger than 32 MiB. A Run prepares, reports and delivers its
+/// change, and its Session's next Run reuses the checkout after the first left 30,000 files of
 /// build output and dependencies in it.
 #[tokio::test]
 #[ignore = "requires SUPERTAG_RUST_TEST_LARGE_REPOSITORIES=1: writes 120,000 files and hashes them several times, minutes in a debug build"]
@@ -353,7 +353,7 @@ async fn a_workspace_tracking_more_files_than_any_fixed_count_prepares_and_deliv
     let cancel = CancellationToken::new();
     let started = std::time::Instant::now();
     let checkout = workspace
-        .prepare(request("task-1", "attempt-1", None), &cancel)
+        .prepare(request("run-1", "attempt-1", None), &cancel)
         .await
         .unwrap();
     eprintln!("prepared 120,001 files in {:?}", started.elapsed());
@@ -422,12 +422,12 @@ async fn a_workspace_tracking_more_files_than_any_fixed_count_prepares_and_deliv
     eprintln!("delivered in {:?}", started.elapsed());
     assert!(delivery.committed);
     assert_eq!(delivery.changed_files, 1);
-    // The next Task takes over the checkout: what the first left behind is gone.
+    // The next Run takes over the checkout: what the first left behind is gone.
     workspace.park_checkout(&checkout).unwrap();
     let started = std::time::Instant::now();
     let next = workspace
         .prepare(
-            request("task-2", "attempt-2", Some(delivery.head_commit.clone())),
+            request("run-2", "attempt-2", Some(delivery.head_commit.clone())),
             &cancel,
         )
         .await

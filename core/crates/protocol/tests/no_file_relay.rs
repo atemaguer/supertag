@@ -12,7 +12,7 @@ use prost::Message as _;
 use prost_types::{DescriptorProto, FileDescriptorSet, field_descriptor_proto::Type};
 use supertag_protocol::authorization::{PEER_LOCAL, access};
 
-/// Every message type by its fully qualified name, such as `.supertag.runtime.v2.Task`.
+/// Every message type by its fully qualified name, such as `.supertag.runtime.v2.Run`.
 fn messages(set: &FileDescriptorSet) -> BTreeMap<String, &DescriptorProto> {
     fn add<'a>(
         prefix: &str,

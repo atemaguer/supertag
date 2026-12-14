@@ -344,7 +344,7 @@ fn format_status(view: &StatusView, now_ms: i64) -> String {
     }
     for host in &view.worker_hosts {
         lines.push(format!(
-            "  {}  {}{}  {}/{} Task Attempts running ({})",
+            "  {}  {}{}  {}/{} Attempts running ({})",
             host.id,
             host.phase,
             if host.draining && host.phase != "draining" {
@@ -620,11 +620,11 @@ mod tests {
         };
         let text = format_status(&view, 0);
         assert!(
-            text.contains("  laptop  ready  1/2 Task Attempts running (codex)\n"),
+            text.contains("  laptop  ready  1/2 Attempts running (codex)\n"),
             "{text}"
         );
         assert!(
-            text.contains("  desk  offline  0/1 Task Attempts running (codex)\n    this machine's Worklet for it stopped: Worker Host registration generation 2 is no longer current. "),
+            text.contains("  desk  offline  0/1 Attempts running (codex)\n    this machine's Worklet for it stopped: Worker Host registration generation 2 is no longer current. "),
             "{text}"
         );
         assert!(

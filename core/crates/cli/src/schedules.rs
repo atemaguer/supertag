@@ -166,7 +166,7 @@ pub async fn run(connection: Connection, command: ScheduleCommand) -> Result<()>
                 .schedule
                 .as_ref()
                 .map_or_else(|| json!({}), schedule_json);
-            value["backfilled_task_ids"] = json!(replayed.task_ids);
+            value["backfilled_run_ids"] = json!(replayed.run_ids);
             value["skipped"] = json!(replayed.skipped);
             crate::terminal::print_json(&value)?;
             return Ok(());
@@ -248,7 +248,7 @@ fn schedule_json(schedule: &Schedule) -> Value {
         "project_id": schedule.project_id,
         "fire_count": schedule.fire_count,
         "missed_count": schedule.missed_count,
-        "last_task_id": schedule.last_task_id,
+        "last_run_id": schedule.last_run_id,
         "last_fired_at": at(schedule.last_fired_at_ms),
     })
 }

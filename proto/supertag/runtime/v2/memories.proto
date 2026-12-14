@@ -9,7 +9,7 @@ import "supertag/runtime/v2/runtime.proto";
 // them, and people read and delete them on the Worker Host's machine.
 service Memories {
   // Operators only. Drops a Tag's harness-native memory (NativeMemoryStore): every Worker Host
-  // deletes its copies before it next runs one of the Tag's Tasks, and the records go now.
+  // deletes its copies before it next runs one of the Tag's Runs, and the records go now.
   rpc ResetNative(ResetNativeMemoryRequest) returns (ResetNativeMemoryResponse);
 }
 

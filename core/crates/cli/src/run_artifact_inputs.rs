@@ -1,7 +1,7 @@
 use anyhow::{Result, ensure};
-use supertag_protocol::{artifacts::validate_artifact_path, v2::TaskArtifactInputSelection};
+use supertag_protocol::{artifacts::validate_artifact_path, v2::RunArtifactInputSelection};
 
-pub(crate) fn parse(arguments: Vec<String>) -> Result<Vec<TaskArtifactInputSelection>> {
+pub(crate) fn parse(arguments: Vec<String>) -> Result<Vec<RunArtifactInputSelection>> {
     let mut selections = std::collections::BTreeMap::<String, Vec<String>>::new();
     for argument in arguments {
         let (id, path) = argument
@@ -16,7 +16,7 @@ pub(crate) fn parse(arguments: Vec<String>) -> Result<Vec<TaskArtifactInputSelec
     }
     Ok(selections
         .into_iter()
-        .map(|(artifact_id, paths)| TaskArtifactInputSelection {
+        .map(|(artifact_id, paths)| RunArtifactInputSelection {
             artifact_id,
             paths,
             require_accepted: false,

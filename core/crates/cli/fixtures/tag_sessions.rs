@@ -6,8 +6,8 @@ use serde_json::{Value, json};
 use supertag_protocol::{
     authenticated_request,
     v2::{
-        AdapterBootstrap, HarnessRun, ListTagProjectsRequest, ListTagSessionsRequest,
-        ReadTagProjectRequest, ReadTagSessionRequest, SearchTagSessionsRequest, Task,
+        AdapterBootstrap, HarnessAttempt, ListTagProjectsRequest, ListTagSessionsRequest,
+        ReadTagProjectRequest, ReadTagSessionRequest, Run, SearchTagSessionsRequest,
         harness_tag_sessions_client::HarnessTagSessionsClient,
     },
 };
@@ -41,16 +41,16 @@ async fn read_project(
 
 pub async fn exercise(
     bootstrap: &AdapterBootstrap,
-    run: &HarnessRun,
-    task: &Task,
+    harness_attempt: &HarnessAttempt,
+    run: &Run,
 ) -> Result<Option<String>> {
     if !std::env::args().any(|arg| arg == "--tag-session-tools") {
         return Ok(None);
     }
     let token = bootstrap.token.as_str();
-    let capabilities = run.coordination.clone().unwrap_or_default();
+    let capabilities = harness_attempt.coordination.clone().unwrap_or_default();
     let mut client = HarnessTagSessionsClient::connect(bootstrap.endpoint.clone()).await?;
-    if task.prompt == "recall release" {
+    if run.prompt == "recall release" {
         let sessions = client
             .list_sessions(authenticated_request(
                 ListTagSessionsRequest::default(),
@@ -110,7 +110,7 @@ pub async fn exercise(
             .to_string(),
         ));
     }
-    if task.prompt.starts_with("The Project just started") {
+    if run.prompt.starts_with("The Project just started") {
         // The Project's conversation lists its own Work Sessions unless it asks for all.
         let mut listed = Vec::new();
         for all in [false, true] {
@@ -145,7 +145,7 @@ pub async fn exercise(
             .to_string(),
         ));
     }
-    if task.prompt == "Draft release notes" {
+    if run.prompt == "Draft release notes" {
         return Ok(Some("Release notes drafted: v2 adds search".into()));
     }
     Ok(None)

@@ -2,7 +2,7 @@
 # requires-python = ">=3.13"
 # dependencies = ["PyYAML==6.0.3"]
 # ///
-"""Install into a disposable HOME and use its normal command link for real Tasks."""
+"""Install into a disposable HOME and use its normal command link for real Runs."""
 import argparse
 import json
 import os
@@ -43,8 +43,8 @@ def smoke_install(archive, fixture, node, opencode_fixture=None):
         require(digest(old_data) == before and set(state.iterdir()) == {old_data}, "installation changed old state")
         return {"archive_sha256": digest(archive), "version": first["version"], "platform": first["platform"],
                 "normal_install_paths": True, "fresh_home": True, "idempotent_reinstall": True,
-                "old_state_preserved": True, "installed_opencode_task": True,
-                "installed_cli_task": round_trip["real_cli_task_round_trip"],
+                "old_state_preserved": True, "installed_opencode_run": True,
+                "installed_cli_run": round_trip["real_cli_run_round_trip"],
                 "installed_terminal_ui": round_trip["terminal_ui"],
                 "clean_service_shutdown": round_trip["clean_service_shutdown"],
                 "fixture_adapter_sha256": digest(fixture), "synthetic_native_fixture_sha256": digest(opencode_fixture),

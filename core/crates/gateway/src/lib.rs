@@ -8,7 +8,7 @@
 //!
 //! A Gateway is also the endpoint clients connect to: the desktop app, the CLI
 //! and the SDKs. It forwards their calls to the Control Plane, which authorizes each one as its
-//! caller ([`client_api`]). It forwards a running Task Attempt's data calls the same way, under
+//! caller ([`client_api`]). It forwards a running Attempt's data calls the same way, under
 //! the Attempt credential they carry. Its own gRPC service is the operator's test notification. It
 //! serves no Worker Host registration, claim, or lease call: Worklets connect to the Control Plane.
 

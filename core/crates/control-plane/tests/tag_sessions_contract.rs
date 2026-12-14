@@ -15,21 +15,21 @@ const BOB: &str = "operator:bob";
 
 async fn claim(store: &Store, host: &HostAuthority, id: &str) -> InspectAttemptRequest {
     let assignment = store
-        .claim_task(host, &Uuid::new_v4().to_string())
+        .claim_run(host, &Uuid::new_v4().to_string())
         .await
         .unwrap()
-        .expect("expected Task");
-    assert_eq!(assignment.task.unwrap().task_id, id);
+        .expect("expected Run");
+    assert_eq!(assignment.run.unwrap().run_id, id);
     let attempt = InspectAttemptRequest {
-        task_id: id.into(),
+        run_id: id.into(),
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     };
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -46,10 +46,10 @@ async fn finish(
     result: &str,
 ) {
     store
-        .finish_task(
+        .finish_run(
             host,
-            &FinishTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &FinishRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
                 succeeded: true,
@@ -76,8 +76,8 @@ async fn pause(store: &Store, id: &str) {
         .unwrap();
 }
 
-async fn run(store: &Store, host: &HostAuthority, task: &Task, result: &str) {
-    let attempt = claim(store, host, &task.task_id).await;
+async fn start_attempt(store: &Store, host: &HostAuthority, run: &Run, result: &str) {
+    let attempt = claim(store, host, &run.run_id).await;
     finish(store, host, &attempt, result).await;
 }
 
@@ -148,15 +148,15 @@ async fn store_trace(store: &Store, host: &HostAuthority, attempt: &InspectAttem
         .unwrap();
 }
 
-/// Runs the Task, writing `events` (kind, text) during its turn, and storing its trace.
+/// Runs the Run, writing `events` (kind, text) during its turn, and storing its trace.
 async fn run_with(
     store: &Store,
     host: &HostAuthority,
-    task: &Task,
-    events: &[(TaskEventKind, &str)],
+    run: &Run,
+    events: &[(RunEventKind, &str)],
     result: &str,
 ) -> InspectAttemptRequest {
-    let attempt = claim(store, host, &task.task_id).await;
+    let attempt = claim(store, host, &run.run_id).await;
     store_trace(store, host, &attempt).await;
     for (index, (kind, text)) in events.iter().enumerate() {
         store
@@ -164,7 +164,7 @@ async fn run_with(
                 &supertag_control_plane::AttemptAccess::new(
                     host,
                     &supertag_protocol::v2::InspectAttemptRequest {
-                        task_id: attempt.task_id.clone(),
+                        run_id: attempt.run_id.clone(),
                         attempt_id: attempt.attempt_id.clone(),
                         lease_token: attempt.lease_token.clone(),
                     },
@@ -186,7 +186,7 @@ async fn find_trace(
     store: &Store,
     host: &HostAuthority,
     attempt: &InspectAttemptRequest,
-    task: &str,
+    run: &str,
     named: &str,
     part: u32,
 ) -> Result<FindTagTraceResponse, StoreError> {
@@ -194,7 +194,7 @@ async fn find_trace(
         .find_tag_trace(
             &supertag_control_plane::AttemptAccess::new(host, attempt),
             &FindTagTraceRequest {
-                task_id: task.into(),
+                run_id: run.into(),
                 attempt_id: named.into(),
                 part,
             },
@@ -220,7 +220,7 @@ async fn search_traces(
         .await
 }
 
-/// The Tasks whose traces `search_traces` finds for the turn, newest first.
+/// The Runs whose traces `search_traces` finds for the turn, newest first.
 async fn found_traces(
     store: &Store,
     host: &HostAuthority,
@@ -231,7 +231,7 @@ async fn found_traces(
         .unwrap()
         .hits
         .into_iter()
-        .map(|hit| hit.task_id)
+        .map(|hit| hit.run_id)
         .collect()
 }
 
@@ -239,7 +239,7 @@ async fn turn(
     store: &Store,
     host: &HostAuthority,
     attempt: &InspectAttemptRequest,
-    task: &str,
+    run: &str,
     limit: u32,
     after: Option<u64>,
 ) -> Result<ReadTagTurnResponse, StoreError> {
@@ -247,7 +247,7 @@ async fn turn(
         .read_tag_turn(
             &supertag_control_plane::AttemptAccess::new(host, attempt),
             &ReadTagTurnRequest {
-                task_id: task.into(),
+                run_id: run.into(),
                 limit,
                 after,
             },
@@ -255,7 +255,7 @@ async fn turn(
         .await
 }
 
-async fn say(store: &Store, principal: &str, text: &str) -> Task {
+async fn say(store: &Store, principal: &str, text: &str) -> Run {
     store
         .send_message(
             principal,
@@ -268,15 +268,15 @@ async fn say(store: &Store, principal: &str, text: &str) -> Task {
         )
         .await
         .unwrap()
-        .task
+        .run
         .unwrap()
 }
 
-async fn submit(store: &Store, tag: &str, session: &str, prompt: &str) -> Task {
+async fn submit(store: &Store, tag: &str, session: &str, prompt: &str) -> Run {
     store
-        .submit_task(
+        .submit_run(
             ALICE,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 tag_id: tag.into(),
                 session_id: session.into(),
                 operation_id: Uuid::new_v4().to_string(),
@@ -399,7 +399,7 @@ async fn contract(url: &str) {
     // Alice's and Bob's operator conversations are private to each; Alice's ad hoc Session is
     // private to Alice, who admitted it; an operator's Project is shared.
     let a1 = say(&store, ALICE, "Draft release notes for v2").await;
-    run(
+    start_attempt(
         &store,
         &host,
         &a1,
@@ -412,7 +412,7 @@ async fn contract(url: &str) {
         &store,
         &host,
         &b1,
-        &[(TaskEventKind::Message, "Bob's private draft")],
+        &[(RunEventKind::Message, "Bob's private draft")],
         "Hiring plan: two engineers",
     )
     .await;
@@ -424,15 +424,15 @@ async fn contract(url: &str) {
         &host,
         &s1,
         &[
-            (TaskEventKind::Message, "Checking the index now."),
-            (TaskEventKind::Activity, "Ran `index status` (exit 0)"),
-            (TaskEventKind::Message, &long),
+            (RunEventKind::Message, "Checking the index now."),
+            (RunEventKind::Activity, "Ran `index status` (exit 0)"),
+            (RunEventKind::Message, &long),
         ],
         "Search index healthy",
     )
     .await;
     let s2 = submit(&store, "owner", "alice-adhoc", "Rebuild the index").await;
-    run(&store, &host, &s2, "Rebuilt").await;
+    start_attempt(&store, &host, &s2, "Rebuilt").await;
     let docs = store
         .create_project(
             "operator:carol",
@@ -446,7 +446,7 @@ async fn contract(url: &str) {
         )
         .await
         .unwrap();
-    let docs_start = docs.starting_task_id.clone();
+    let docs_start = docs.starting_run_id.clone();
     let attempt = claim(&store, &host, &docs_start).await;
     store_trace(&store, &host, &attempt).await;
     finish(
@@ -462,7 +462,7 @@ async fn contract(url: &str) {
         &store,
         &host,
         &other,
-        &[(TaskEventKind::Message, "The other Tag's work")],
+        &[(RunEventKind::Message, "The other Tag's work")],
         "Other search result",
     )
     .await;
@@ -470,7 +470,7 @@ async fn contract(url: &str) {
     // Alice's next turn.
     let a2 = say(&store, ALICE, "What did we decide earlier?").await;
     let a2_session = a2.session_id.clone();
-    let a2 = claim(&store, &host, &a2.task_id).await;
+    let a2 = claim(&store, &host, &a2.run_id).await;
     let caps = store
         .attempt_capabilities(&supertag_control_plane::AttemptAccess::new(&host, &a2))
         .await
@@ -493,9 +493,9 @@ async fn contract(url: &str) {
     assert_eq!(
         found
             .iter()
-            .map(|hit| hit.task_id.as_str())
+            .map(|hit| hit.run_id.as_str())
             .collect::<Vec<_>>(),
-        [docs_start.as_str(), s1.task_id.as_str()],
+        [docs_start.as_str(), s1.run_id.as_str()],
         "own Session, Bob's conversation, and the other Tag are never searched"
     );
     assert_eq!(found[1].result_excerpt, "Search index healthy");
@@ -518,7 +518,7 @@ async fn contract(url: &str) {
     let newest = read(&store, &host, &a2, "alice-adhoc", 1, None)
         .await
         .unwrap();
-    assert_eq!(newest.entries[0].task_id, s2.task_id);
+    assert_eq!(newest.entries[0].run_id, s2.run_id);
     assert_eq!(
         newest.session.as_ref().unwrap().first_request,
         "Check the search index"
@@ -530,18 +530,16 @@ async fn contract(url: &str) {
     let older = read(&store, &host, &a2, "alice-adhoc", 1, newest.next_before)
         .await
         .unwrap();
-    assert_eq!(older.entries[0].task_id, s1.task_id);
+    assert_eq!(older.entries[0].run_id, s1.run_id);
     let oldest = read(&store, &host, &a2, "alice-adhoc", 1, older.next_before)
         .await
         .unwrap();
     assert!(oldest.entries.is_empty() && oldest.next_before.is_none());
 
     // read_turn pages a visible turn's events, with read_session's visibility.
-    let events = turn(&store, &host, &a2, &s1.task_id, 2, None)
-        .await
-        .unwrap();
+    let events = turn(&store, &host, &a2, &s1.run_id, 2, None).await.unwrap();
     assert_eq!(events.session_id, "alice-adhoc");
-    assert_eq!(events.state(), TaskState::Succeeded);
+    assert_eq!(events.state(), RunState::Succeeded);
     assert_eq!(
         events
             .events
@@ -549,8 +547,8 @@ async fn contract(url: &str) {
             .map(|event| (event.kind(), event.text.as_str()))
             .collect::<Vec<_>>(),
         [
-            (TaskEventKind::Message, "Checking the index now."),
-            (TaskEventKind::Activity, "Ran `index status` (exit 0)"),
+            (RunEventKind::Message, "Checking the index now."),
+            (RunEventKind::Activity, "Ran `index status` (exit 0)"),
         ]
     );
     assert_eq!(events.next_after, Some(2));
@@ -563,7 +561,7 @@ async fn contract(url: &str) {
             step_count: 2,
         })
     );
-    let rest = turn(&store, &host, &a2, &s1.task_id, 0, events.next_after)
+    let rest = turn(&store, &host, &a2, &s1.run_id, 0, events.next_after)
         .await
         .unwrap();
     assert_eq!(rest.events.len(), 1);
@@ -573,32 +571,30 @@ async fn contract(url: &str) {
     );
     assert!(rest.next_after.is_none());
     assert!(matches!(
-        turn(&store, &host, &a2, &b1.task_id, 0, None).await,
+        turn(&store, &host, &a2, &b1.run_id, 0, None).await,
         Err(StoreError::NotFound(_))
     ));
     assert!(matches!(
-        turn(&store, &host, &a2, &other.task_id, 0, None).await,
+        turn(&store, &host, &a2, &other.run_id, 0, None).await,
         Err(StoreError::NotFound(_))
     ));
     assert!(
         matches!(
-            turn(&store, &host, &a2, &a2.task_id, 0, None).await,
+            turn(&store, &host, &a2, &a2.run_id, 0, None).await,
             Err(StoreError::NotFound(_))
         ),
         "a running turn is not finished"
     );
     assert!(matches!(
-        turn(&store, &host, &a2, &s1.task_id, 101, None).await,
+        turn(&store, &host, &a2, &s1.run_id, 101, None).await,
         Err(StoreError::InvalidArgument(_))
     ));
-    let own_turn = turn(&store, &host, &a2, &a1.task_id, 0, None)
-        .await
-        .unwrap();
+    let own_turn = turn(&store, &host, &a2, &a1.run_id, 0, None).await.unwrap();
     assert!(own_turn.events.is_empty() && own_turn.next_after.is_none());
 
     // read_trace finds a turn's trace under read_turn's rule and no other: the normalized form
     // of a visible finished turn, and never the harness's own records.
-    let found = find_trace(&store, &host, &a2, &s1.task_id, "", 0)
+    let found = find_trace(&store, &host, &a2, &s1.run_id, "", 0)
         .await
         .unwrap();
     assert_eq!(found.session_id, "alice-adhoc");
@@ -625,7 +621,7 @@ async fn contract(url: &str) {
     // The Attempt may be named; one that is not this turn's, or a part past the last, is not
     // found.
     assert_eq!(
-        find_trace(&store, &host, &a2, &s1.task_id, &s1_attempt.attempt_id, 0)
+        find_trace(&store, &host, &a2, &s1.run_id, &s1_attempt.attempt_id, 0)
             .await
             .unwrap()
             .normalized
@@ -635,13 +631,13 @@ async fn contract(url: &str) {
     );
     for (named, part) in [("another-attempt", 0), ("", 1)] {
         assert!(matches!(
-            find_trace(&store, &host, &a2, &s1.task_id, named, part).await,
+            find_trace(&store, &host, &a2, &s1.run_id, named, part).await,
             Err(StoreError::NotFound(_))
         ));
     }
     // Another requester's private turn, another Tag's turn, and a running turn are as hidden
     // as they are from read_turn, though each stored a trace or may store one.
-    for hidden in [&b1.task_id, &other.task_id, &a2.task_id] {
+    for hidden in [&b1.run_id, &other.run_id, &a2.run_id] {
         assert!(matches!(
             find_trace(&store, &host, &a2, hidden, "", 0).await,
             Err(StoreError::NotFound(_))
@@ -650,7 +646,7 @@ async fn contract(url: &str) {
     // A visible turn that stored no trace has none to find, and read_turn says none.
     assert!(own_turn.trace.is_none());
     assert!(matches!(
-        find_trace(&store, &host, &a2, &a1.task_id, "", 0).await,
+        find_trace(&store, &host, &a2, &a1.run_id, "", 0).await,
         Err(StoreError::NotFound(reason)) if reason == "This turn stored no trace"
     ));
     // Only the host that holds the reading Attempt's lease finds anything.
@@ -659,7 +655,7 @@ async fn contract(url: &str) {
         ..a2.clone()
     };
     assert!(
-        find_trace(&store, &host, &stale, &s1.task_id, "", 0)
+        find_trace(&store, &host, &stale, &s1.run_id, "", 0)
             .await
             .is_err()
     );
@@ -674,11 +670,11 @@ async fn contract(url: &str) {
     assert_eq!(
         page.hits
             .iter()
-            .map(|hit| (hit.task_id.as_str(), hit.session_id.as_str()))
+            .map(|hit| (hit.run_id.as_str(), hit.session_id.as_str()))
             .collect::<Vec<_>>(),
         [
             (docs_start.as_str(), docs.session_id.as_str()),
-            (s1.task_id.as_str(), "alice-adhoc"),
+            (s1.run_id.as_str(), "alice-adhoc"),
         ],
         "a running turn's own trace is not found, as read_trace does not read it"
     );
@@ -704,7 +700,7 @@ async fn contract(url: &str) {
     );
     // The step a hit names is one read_trace finds.
     assert!(
-        find_trace(&store, &host, &a2, &hit.task_id, &hit.attempt_id, 0)
+        find_trace(&store, &host, &a2, &hit.run_id, &hit.attempt_id, 0)
             .await
             .is_ok()
     );
@@ -722,7 +718,7 @@ async fn contract(url: &str) {
     .await
     .unwrap();
     assert_eq!(first.hits.len(), 1);
-    assert_eq!(first.hits[0].task_id, docs_start);
+    assert_eq!(first.hits[0].run_id, docs_start);
     let second = search_traces(
         &store,
         &host,
@@ -737,7 +733,7 @@ async fn contract(url: &str) {
     .unwrap();
     assert!(first.next_before.is_some());
     assert_eq!(second.hits.len(), 1);
-    assert_eq!(second.hits[0].task_id, s1.task_id);
+    assert_eq!(second.hits[0].run_id, s1.run_id);
     assert!(second.next_before.is_none());
     // Naming a hidden Session finds nothing, as naming one that does not exist; another Tag is
     // refused.
@@ -803,14 +799,14 @@ async fn contract(url: &str) {
     assert_eq!(
         all.hits
             .iter()
-            .map(|hit| hit.task_id.as_str())
+            .map(|hit| hit.run_id.as_str())
             .collect::<Vec<_>>(),
         [
-            a2.task_id.as_str(),
-            other.task_id.as_str(),
+            a2.run_id.as_str(),
+            other.run_id.as_str(),
             docs_start.as_str(),
-            s1.task_id.as_str(),
-            b1.task_id.as_str(),
+            s1.run_id.as_str(),
+            b1.run_id.as_str(),
         ]
     );
     assert!(matches!(
@@ -852,7 +848,7 @@ async fn contract(url: &str) {
         .await
         .unwrap();
     finish(&store, &host, &a2, "Started a comparison").await;
-    let child = claim(&store, &host, &work.latest_task_id).await;
+    let child = claim(&store, &host, &work.latest_run_id).await;
     let caps = store
         .attempt_capabilities(&supertag_control_plane::AttemptAccess::new(&host, &child))
         .await
@@ -882,7 +878,7 @@ async fn contract(url: &str) {
         Err(StoreError::FailedPrecondition(_))
     ));
     assert!(matches!(
-        turn(&store, &host, &child, &s1.task_id, 0, None).await,
+        turn(&store, &host, &child, &s1.run_id, 0, None).await,
         Err(StoreError::NotFound(_))
     ));
     for refused in [
@@ -914,13 +910,13 @@ async fn contract(url: &str) {
     // It searches its own Session's traces, which hold no finished turn yet.
     store_trace(&store, &host, &child).await;
     assert!(found_traces(&store, &host, &child).await.is_empty());
-    let first_child = child.task_id.clone();
+    let first_child = child.run_id.clone();
     finish(&store, &host, &child, "Notes compared").await;
     let report = store
         .get_work_session(ALICE, &work.work_session_id)
         .await
         .unwrap()
-        .report_task_id
+        .report_run_id
         .unwrap();
     let report = claim(&store, &host, &report).await;
     assert!(
@@ -940,16 +936,16 @@ async fn contract(url: &str) {
         found_traces(&store, &host, &report).await,
         [
             first_child.as_str(),
-            a2.task_id.as_str(),
+            a2.run_id.as_str(),
             docs_start.as_str(),
-            s1.task_id.as_str(),
+            s1.run_id.as_str(),
         ]
     );
     finish(&store, &host, &report, "Reported").await;
 
     // Continued, the Work Session rereads its earlier turn, and still nothing else.
     let again = say(&store, ALICE, "Compare them once more").await;
-    let again = claim(&store, &host, &again.task_id).await;
+    let again = claim(&store, &host, &again.run_id).await;
     let continued = store
         .continue_work_session(
             &supertag_control_plane::AttemptAccess::new(&host, &again),
@@ -962,7 +958,7 @@ async fn contract(url: &str) {
         .await
         .unwrap();
     finish(&store, &host, &again, "Asked for another comparison").await;
-    let next = claim(&store, &host, &continued.latest_task_id).await;
+    let next = claim(&store, &host, &continued.latest_run_id).await;
     assert!(
         store
             .attempt_capabilities(&supertag_control_plane::AttemptAccess::new(&host, &next))
@@ -977,7 +973,7 @@ async fn contract(url: &str) {
         earlier
             .entries
             .iter()
-            .map(|entry| entry.task_id.as_str())
+            .map(|entry| entry.run_id.as_str())
             .collect::<Vec<_>>(),
         [first_child.as_str()]
     );
@@ -990,7 +986,7 @@ async fn contract(url: &str) {
         work.work_session_id
     );
     assert!(matches!(
-        turn(&store, &host, &next, &again.task_id, 0, None).await,
+        turn(&store, &host, &next, &again.run_id, 0, None).await,
         Err(StoreError::NotFound(_))
     ));
     // Its search finds its own earlier turn, and nothing of the conversation that started it.
@@ -1015,14 +1011,14 @@ async fn contract(url: &str) {
         .get_work_session(ALICE, &work.work_session_id)
         .await
         .unwrap()
-        .report_task_id
+        .report_run_id
         .unwrap();
     let report = claim(&store, &host, &report).await;
     finish(&store, &host, &report, "Reported again").await;
 
     // Bob sees the shared Project, never Alice's Sessions or her Work Session.
     let b2 = say(&store, BOB, "Anything on search?").await;
-    let b2 = claim(&store, &host, &b2.task_id).await;
+    let b2 = claim(&store, &host, &b2.run_id).await;
     assert_eq!(
         sessions(&store, &host, &b2).await,
         BTreeSet::from([docs.session_id.clone()])
@@ -1031,7 +1027,7 @@ async fn contract(url: &str) {
         search(&store, &host, &b2, "search")
             .await
             .iter()
-            .map(|hit| hit.task_id.as_str())
+            .map(|hit| hit.run_id.as_str())
             .collect::<Vec<_>>(),
         [docs_start.as_str()]
     );
@@ -1042,7 +1038,7 @@ async fn contract(url: &str) {
     // His search finds the Project's trace and his own conversation's, and none of Alice's.
     assert_eq!(
         found_traces(&store, &host, &b2).await,
-        [docs_start.as_str(), b1.task_id.as_str()]
+        [docs_start.as_str(), b1.run_id.as_str()]
     );
     finish(&store, &host, &b2, "Only the docs audit").await;
 
@@ -1054,8 +1050,8 @@ async fn contract(url: &str) {
         ..Default::default()
     };
     let a3 = store.send_message(ALICE, &goal).await.unwrap();
-    let a3 = a3.task.unwrap();
-    assert_eq!(a3.state(), TaskState::Succeeded);
+    let a3 = a3.run.unwrap();
+    assert_eq!(a3.state(), RunState::Succeeded);
     assert_eq!(a3.session_id, alice_session);
     let answer = a3.result.clone().unwrap();
     let id = answer
@@ -1069,7 +1065,7 @@ async fn contract(url: &str) {
     assert_eq!(project.outcome, "Publish the v2 release notes by Friday");
     // A retried message replays its answer and creates nothing more.
     let again = store.send_message(ALICE, &goal).await.unwrap();
-    assert_eq!(again.task.unwrap().task_id, a3.task_id);
+    assert_eq!(again.run.unwrap().run_id, a3.run_id);
     let mut changed = goal.clone();
     changed.text = "/goal Something else".into();
     assert!(matches!(
@@ -1078,7 +1074,7 @@ async fn contract(url: &str) {
     ));
     // `/goal` without an outcome creates nothing.
     let empty = say(&store, ALICE, "/goal").await;
-    assert_eq!(empty.state(), TaskState::Succeeded);
+    assert_eq!(empty.state(), RunState::Succeeded);
     assert!(
         empty
             .result
@@ -1088,7 +1084,7 @@ async fn contract(url: &str) {
     let created = project.clone();
 
     // The new Project's own turn reads only its own Project.
-    let turn = claim(&store, &host, &created.starting_task_id).await;
+    let turn = claim(&store, &host, &created.starting_run_id).await;
     assert!(
         store
             .attempt_capabilities(&supertag_control_plane::AttemptAccess::new(&host, &turn))
@@ -1120,7 +1116,7 @@ async fn contract(url: &str) {
 
     // Bob does not see Alice's Project; Alice does.
     let b3 = say(&store, BOB, "Which Projects are open?").await;
-    let b3 = claim(&store, &host, &b3.task_id).await;
+    let b3 = claim(&store, &host, &b3.run_id).await;
     assert_eq!(projects(&store, &host, &b3).await, ["docs"]);
     assert!(matches!(
         read_project(&store, &host, &b3, Some(&project.project_id)).await,
@@ -1128,7 +1124,7 @@ async fn contract(url: &str) {
     ));
     finish(&store, &host, &b3, "One").await;
     let a4 = say(&store, ALICE, "Which Projects are open?").await;
-    let a4 = claim(&store, &host, &a4.task_id).await;
+    let a4 = claim(&store, &host, &a4.run_id).await;
     let mut open = projects(&store, &host, &a4).await;
     open.sort();
     let mut expected = vec!["docs".to_owned(), project.project_id.clone()];
@@ -1146,12 +1142,12 @@ async fn contract(url: &str) {
     finish(&store, &host, &a4, "Two").await;
 
     // The home a `/goal` Project inherits is recorded by the Control Plane alone: an
-    // operation ID naming a conversation Task, or naming the Project a Task made, plants none.
+    // operation ID naming a conversation Run, or naming the Project a Run made, plants none.
     let a5 = say(&store, ALICE, "Anything new?").await;
-    let a5 = claim(&store, &host, &a5.task_id).await;
+    let a5 = claim(&store, &host, &a5.run_id).await;
     for operation in [
-        format!("tag-create-project:{}", a5.task_id),
-        a5.task_id.clone(),
+        format!("tag-create-project:{}", a5.run_id),
+        a5.run_id.clone(),
         project.project_id.clone(),
     ] {
         let planted = store
@@ -1167,7 +1163,7 @@ async fn contract(url: &str) {
             )
             .await
             .unwrap();
-        let start = claim(&store, &host, &planted.starting_task_id).await;
+        let start = claim(&store, &host, &planted.starting_run_id).await;
         finish(&store, &host, &start, "Planned").await;
         pause(&store, &planted.project_id).await;
     }
@@ -1178,12 +1174,12 @@ async fn contract(url: &str) {
     finish(&store, &host, &a5, "Nothing").await;
 
     // Visibility never drops older matches behind a batch of newer hidden ones: Bob's ad hoc
-    // Session is private to him, and more of its Tasks match than one read batch holds.
+    // Session is private to him, and more of its Runs match than one read batch holds.
     for index in 0..1001 {
-        let task = store
-            .submit_task(
+        let run = store
+            .submit_run(
                 BOB,
-                &SubmitTaskRequest {
+                &SubmitRunRequest {
                     tag_id: "owner".into(),
                     session_id: "bob-adhoc".into(),
                     operation_id: Uuid::new_v4().to_string(),
@@ -1193,17 +1189,17 @@ async fn contract(url: &str) {
             )
             .await
             .unwrap();
-        run(&store, &host, &task, "Searched").await;
+        start_attempt(&store, &host, &run, "Searched").await;
     }
     let a6 = say(&store, ALICE, "Search again").await;
-    let a6 = claim(&store, &host, &a6.task_id).await;
+    let a6 = claim(&store, &host, &a6.run_id).await;
     let found = search(&store, &host, &a6, "search").await;
     let found = found
         .iter()
-        .map(|hit| hit.task_id.as_str())
+        .map(|hit| hit.run_id.as_str())
         .collect::<Vec<_>>();
     assert!(
-        found.contains(&s1.task_id.as_str()) && found.contains(&docs_start.as_str()),
+        found.contains(&s1.run_id.as_str()) && found.contains(&docs_start.as_str()),
         "{found:?}"
     );
     assert!(!sessions(&store, &host, &a6).await.contains("bob-adhoc"));

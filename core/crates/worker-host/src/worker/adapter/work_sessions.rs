@@ -82,7 +82,7 @@ impl HarnessWorkSessions for Bridge {
         self.authenticate(&request)?;
         self.require_attached()?;
         // Keep completion ordered after this effect. The native adapter supplies
-        // intent only; its Task and Attempt identity come from the bound bridge.
+        // intent only; its Run and Attempt identity come from the bound bridge.
         let state = self.state.lock().await;
         if state.outcome.is_some() {
             return Err(Status::failed_precondition("execution is complete"));

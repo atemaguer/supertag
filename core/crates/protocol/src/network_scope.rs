@@ -1,9 +1,9 @@
-//! Network scopes on a Task's `web:fetch` access.
+//! Network scopes on a Run's `web:fetch` access.
 //!
 //! A Permission Set's runtime `web:fetch` permission may name `hosts` (HTTPS origins), `methods`,
 //! and a `credential` the Worker Host injects. The Control Plane validates them here and composes
-//! the accepted grants into one [`NetworkScope`] when it accepts a Task. The Worker Host's egress
-//! proxy enforces that scope with [`Rules`], and placement uses [`reason`] to keep a Task off a
+//! the accepted grants into one [`NetworkScope`] when it accepts a Run. The Worker Host's egress
+//! proxy enforces that scope with [`Rules`], and placement uses [`reason`] to keep a Run off a
 //! harness or host that cannot force its traffic through the proxy.
 //!
 //! Grants union: a request is allowed when any grant allows its origin and method, and a grant
@@ -12,7 +12,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::v2::{HarnessExecutionProfile, HarnessKind, NetworkRule, NetworkScope, Task};
+use crate::v2::{HarnessExecutionProfile, HarnessKind, NetworkRule, NetworkScope, Run};
 
 pub const WEB_FETCH: &str = "web:fetch";
 /// Methods a permission may name.
@@ -281,7 +281,7 @@ pub struct Grant<'a> {
     pub admitted: bool,
 }
 
-/// Compose the accepted grants into a Task's network scope. `any_origin` is true when a grant with
+/// Compose the accepted grants into a Run's network scope. `any_origin` is true when a grant with
 /// no fields, such as a Tag's direct `web:fetch`, already allows every request. Returns `None` when
 /// nothing narrows or binds a credential, which keeps today's unrestricted behaviour.
 pub fn compose<'a>(
@@ -326,16 +326,12 @@ pub fn compose<'a>(
     })
 }
 
-/// The accepted Task's network scope, or `None` when it has none or no longer admits `web:fetch`.
-pub fn of_task(task: &Task) -> Option<&NetworkScope> {
-    if !task
-        .allowed_actions
-        .iter()
-        .any(|action| action == WEB_FETCH)
-    {
+/// The accepted Run's network scope, or `None` when it has none or no longer admits `web:fetch`.
+pub fn of_run(run: &Run) -> Option<&NetworkScope> {
+    if !run.allowed_actions.iter().any(|action| action == WEB_FETCH) {
         return None;
     }
-    task.policy_snapshot
+    run.policy_snapshot
         .as_ref()
         .and_then(|snapshot| snapshot.runtime_authority.as_ref())
         .and_then(|authority| authority.network.as_ref())
@@ -472,10 +468,10 @@ impl Rules {
     }
 }
 
-/// Why `harness` cannot apply this Task's network scope on a lane without the egress relay, or
+/// Why `harness` cannot apply this Run's network scope on a lane without the egress relay, or
 /// `None`.
-pub fn harness_reason(task: &Task, harness: HarnessKind) -> Option<String> {
-    harness_gap(task, harness).map(|(_, reason)| reason)
+pub fn harness_reason(run: &Run, harness: HarnessKind) -> Option<String> {
+    harness_gap(run, harness).map(|(_, reason)| reason)
 }
 
 /// [`harness_reason`], with the capability `harness` lacks.
@@ -483,9 +479,9 @@ pub fn harness_reason(task: &Task, harness: HarnessKind) -> Option<String> {
 /// Codex's sandbox forces every command connection through SuperTag's egress proxy, and so does
 /// Claude Code's sandbox where the host can run it (see [`reason`]); Claude Code cannot carry
 /// credentials. The other harnesses run commands unsandboxed or fetch from the harness process.
-pub fn harness_gap(task: &Task, harness: HarnessKind) -> Option<(&'static str, String)> {
+pub fn harness_gap(run: &Run, harness: HarnessKind) -> Option<(&'static str, String)> {
     use crate::harness::{NETWORK_SCOPE, NETWORK_SCOPE_CREDENTIALS, has_locally};
-    let scope = of_task(task)?;
+    let scope = of_run(run)?;
     let name = crate::harness::display_name(harness);
     if has_locally(harness, NETWORK_SCOPE) {
         // Claude Code's sandbox reaches the egress proxy without its password, so it can apply
@@ -505,7 +501,7 @@ pub fn harness_gap(task: &Task, harness: HarnessKind) -> Option<(&'static str, S
         (
             NETWORK_SCOPE,
             format!(
-                "{name} cannot force web requests through SuperTag's egress proxy, so it cannot keep the Task to the origins its Permission Sets name ({}); run the Tag on Codex, or remove hosts and methods from its web:fetch grants",
+                "{name} cannot force web requests through SuperTag's egress proxy, so it cannot keep the Run to the origins its Permission Sets name ({}); run the Tag on Codex, or remove hosts and methods from its web:fetch grants",
                 listed(
                     &scope
                         .rules
@@ -541,9 +537,9 @@ fn listed(values: &BTreeSet<String>) -> String {
     }
 }
 
-/// Why a host lane with `profile` cannot apply this Task's network scope, or `None` when it can.
+/// Why a host lane with `profile` cannot apply this Run's network scope, or `None` when it can.
 pub fn reason(
-    task: &Task,
+    run: &Run,
     harness: HarnessKind,
     profile: &HarnessExecutionProfile,
 ) -> Option<String> {
@@ -553,21 +549,21 @@ pub fn reason(
     let relayed = profile.remote_file_workspace
         && profile.remote_egress_relay
         && crate::harness::lane_has(harness, crate::harness::NETWORK_SCOPE, profile);
-    if !relayed && let Some(reason) = harness_reason(task, harness) {
+    if !relayed && let Some(reason) = harness_reason(run, harness) {
         return Some(reason);
     }
-    let scope = of_task(task)?;
+    let scope = of_run(run)?;
     // Claude Code checks WebFetch in its tool hook; local commands need its sandbox.
     if !relayed
         && !profile.remote_file_workspace
-        && task
+        && run
             .allowed_actions
             .iter()
             .any(|action| action == "commands:execute")
         && !crate::harness::lane_has(harness, crate::harness::NETWORK_SCOPE_COMMANDS, profile)
     {
         return Some(
-            "this Worker Host cannot run Claude Code's sandbox, which keeps commands to the Task's network scope; on Linux install bubblewrap and socat, or run the Tag on Codex".to_owned(),
+            "this Worker Host cannot run Claude Code's sandbox, which keeps commands to the Run's network scope; on Linux install bubblewrap and socat, or run the Tag on Codex".to_owned(),
         );
     }
     if profile.unverified_workspace_provider {
@@ -597,9 +593,9 @@ pub fn reason(
     })
 }
 
-/// Whether a host lane with `profile` can apply this Task's network scope.
-pub fn supports(task: &Task, harness: HarnessKind, profile: &HarnessExecutionProfile) -> bool {
-    reason(task, harness, profile).is_none()
+/// Whether a host lane with `profile` can apply this Run's network scope.
+pub fn supports(run: &Run, harness: HarnessKind, profile: &HarnessExecutionProfile) -> bool {
+    reason(run, harness, profile).is_none()
 }
 
 /// A short summary for `describe`: `Reaches https://pypi.org (GET, HEAD) · …`.
@@ -640,10 +636,10 @@ mod tests {
 
     #[test]
     fn an_unverified_sandbox_provider_never_gets_a_network_scope() {
-        let task = Task {
+        let run = Run {
             allowed_actions: strings(&["files:read", WEB_FETCH]),
-            policy_snapshot: Some(crate::v2::TaskPolicySnapshot {
-                runtime_authority: Some(crate::v2::TaskRuntimeAuthority {
+            policy_snapshot: Some(crate::v2::RunPolicySnapshot {
+                runtime_authority: Some(crate::v2::RunRuntimeAuthority {
                     network: Some(NetworkScope {
                         any_origin: false,
                         rules: vec![NetworkRule {
@@ -662,9 +658,9 @@ mod tests {
             unverified_workspace_provider: true,
             ..Default::default()
         };
-        let reason = reason(&task, HarnessKind::ClaudeCode, &profile).unwrap();
+        let reason = reason(&run, HarnessKind::ClaudeCode, &profile).unwrap();
         assert!(reason.contains("not verified"), "{reason}");
-        assert!(!supports(&task, HarnessKind::ClaudeCode, &profile));
+        assert!(!supports(&run, HarnessKind::ClaudeCode, &profile));
     }
 
     fn strings(values: &[&str]) -> Vec<String> {
@@ -892,10 +888,10 @@ mod tests {
         let github = strings(&["https://api.github.com"]);
         let get = strings(&["GET"]);
         let scope = compose([grant(&github, &get, "github")], false).unwrap();
-        let mut task = Task {
+        let mut run = Run {
             allowed_actions: strings(&["files:write", "commands:execute", WEB_FETCH]),
-            policy_snapshot: Some(crate::v2::TaskPolicySnapshot {
-                runtime_authority: Some(crate::v2::TaskRuntimeAuthority {
+            policy_snapshot: Some(crate::v2::RunPolicySnapshot {
+                runtime_authority: Some(crate::v2::RunRuntimeAuthority {
                     network: Some(scope),
                     ..Default::default()
                 }),
@@ -904,39 +900,39 @@ mod tests {
             ..Default::default()
         };
         let mut profile = HarnessExecutionProfile::default();
-        assert!(harness_reason(&task, HarnessKind::Codex).is_none());
+        assert!(harness_reason(&run, HarnessKind::Codex).is_none());
         assert!(
-            harness_reason(&task, HarnessKind::Opencode)
+            harness_reason(&run, HarnessKind::Opencode)
                 .unwrap()
                 .contains("OpenCode cannot force web requests")
         );
         assert!(
-            reason(&task, HarnessKind::Codex, &profile)
+            reason(&run, HarnessKind::Codex, &profile)
                 .unwrap()
                 .contains("no network credential github")
         );
         profile.network_credentials = strings(&["github"]);
-        assert!(supports(&task, HarnessKind::Codex, &profile));
+        assert!(supports(&run, HarnessKind::Codex, &profile));
         profile.remote_file_workspace = true;
-        assert!(!supports(&task, HarnessKind::Codex, &profile));
+        assert!(!supports(&run, HarnessKind::Codex, &profile));
         // A remote sandbox whose provider relays its traffic to the egress proxy applies the
         // scope, credentials included, for the split harnesses only.
-        assert!(!supports(&task, HarnessKind::Cursor, &profile));
+        assert!(!supports(&run, HarnessKind::Cursor, &profile));
         profile.remote_egress_relay = true;
-        assert!(supports(&task, HarnessKind::Cursor, &profile));
-        assert!(supports(&task, HarnessKind::ClaudeCode, &profile));
-        assert!(!supports(&task, HarnessKind::Opencode, &profile));
+        assert!(supports(&run, HarnessKind::Cursor, &profile));
+        assert!(supports(&run, HarnessKind::ClaudeCode, &profile));
+        assert!(!supports(&run, HarnessKind::Opencode, &profile));
         profile.network_credentials.clear();
         assert!(
-            reason(&task, HarnessKind::Cursor, &profile)
+            reason(&run, HarnessKind::Cursor, &profile)
                 .unwrap()
                 .contains("no network credential github")
         );
         profile.network_credentials = strings(&["github"]);
         // Without web:fetch the scope no longer applies.
-        task.allowed_actions = strings(&["files:read"]);
-        assert!(of_task(&task).is_none());
-        assert!(supports(&task, HarnessKind::ClaudeCode, &profile));
+        run.allowed_actions = strings(&["files:read"]);
+        assert!(of_run(&run).is_none());
+        assert!(supports(&run, HarnessKind::ClaudeCode, &profile));
     }
 
     #[test]
@@ -1019,10 +1015,10 @@ mod tests {
         let pypi = strings(&["https://pypi.org"]);
         let github = strings(&["https://api.github.com"]);
         let get = strings(&["GET"]);
-        let task = |scope: NetworkScope, actions: &[&str]| Task {
+        let run = |scope: NetworkScope, actions: &[&str]| Run {
             allowed_actions: strings(actions),
-            policy_snapshot: Some(crate::v2::TaskPolicySnapshot {
-                runtime_authority: Some(crate::v2::TaskRuntimeAuthority {
+            policy_snapshot: Some(crate::v2::RunPolicySnapshot {
+                runtime_authority: Some(crate::v2::RunRuntimeAuthority {
                     network: Some(scope),
                     ..Default::default()
                 }),
@@ -1031,7 +1027,7 @@ mod tests {
             ..Default::default()
         };
         let plain = compose([grant(&pypi, &get, "")], false).unwrap();
-        let commands = task(plain.clone(), &["commands:execute", WEB_FETCH]);
+        let commands = run(plain.clone(), &["commands:execute", WEB_FETCH]);
         let mut profile = HarnessExecutionProfile::default();
         assert!(harness_reason(&commands, HarnessKind::ClaudeCode).is_none());
         assert!(
@@ -1041,13 +1037,13 @@ mod tests {
         );
         // WebFetch alone is checked by the tool hook.
         assert!(supports(
-            &task(plain, &[WEB_FETCH]),
+            &run(plain, &[WEB_FETCH]),
             HarnessKind::ClaudeCode,
             &profile
         ));
         profile.network_sandbox = true;
         assert!(supports(&commands, HarnessKind::ClaudeCode, &profile));
-        let bound = task(
+        let bound = run(
             compose([grant(&github, &get, "github")], false).unwrap(),
             &[WEB_FETCH],
         );

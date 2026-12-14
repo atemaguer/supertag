@@ -1,6 +1,6 @@
 //! Portable native transcripts, never a copy of CODEX_HOME or its credentials.
 //!
-//! Compatibility is bound to the Tag, Session, and adapter format. A Task's
+//! Compatibility is bound to the Tag, Session, and adapter format. A Run's
 //! checkout location may change; only native cwd metadata is rebased, while
 //! conversation/tool text remains literal. This does not restore workspace files.
 use std::{
@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use supertag_protocol::{
-    v2::{SessionCheckpoint, Task},
+    v2::{Run, SessionCheckpoint},
     validate_checkpoint_reference,
 };
 
@@ -309,7 +309,7 @@ impl std::error::Error for TooBig {}
 
 pub(crate) fn restore(
     checkpoint: &SessionCheckpoint,
-    task: &Task,
+    run: &Run,
     tool_manifest: &str,
     home: &Path,
     workspace: &Path,
@@ -329,8 +329,8 @@ pub(crate) fn restore(
     let archive: Archive =
         serde_json::from_slice(&checkpoint.payload).context("invalid Codex checkpoint archive")?;
     ensure!(
-        archive.tag_id == task.tag_id
-            && archive.session_id == task.session_id
+        archive.tag_id == run.tag_id
+            && archive.session_id == run.session_id
             && identity(&archive.tag_id)
             && identity(&archive.session_id),
         "Codex checkpoint belongs to a different Tag or Session"
@@ -468,7 +468,7 @@ fn scan(
 }
 
 pub(crate) fn capture(
-    task: &Task,
+    run: &Run,
     tool_manifest: &str,
     home: &Path,
     workspace: &Path,
@@ -476,7 +476,7 @@ pub(crate) fn capture(
     secrets: &[String],
 ) -> Result<SessionCheckpoint> {
     ensure!(
-        identity(&task.tag_id) && identity(&task.session_id),
+        identity(&run.tag_id) && identity(&run.session_id),
         "invalid Codex Tag or Session identity"
     );
     let path = home.join("sessions");
@@ -493,8 +493,8 @@ pub(crate) fn capture(
         version: 2,
         tool_manifest: tool_manifest.into(),
         context_manifest: String::new(),
-        tag_id: task.tag_id.clone(),
-        session_id: task.session_id.clone(),
+        tag_id: run.tag_id.clone(),
+        session_id: run.session_id.clone(),
         thread_id,
         workspace,
         transcripts: Vec::new(),
@@ -541,8 +541,8 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn task() -> Task {
-        Task {
+    fn run() -> Run {
+        Run {
             harness_kind: 0,
             workspace: None,
             workspace_delivery: None,
@@ -587,7 +587,7 @@ mod tests {
         std::fs::write(home.path().join("auth.json"), "must never archive auth")?;
         std::fs::write(home.path().join("config.toml"), "must never archive config")?;
         let checkpoint = capture(
-            &task(),
+            &run(),
             crate::questions::NONE,
             home.path(),
             Path::new("/old/checkout"),
@@ -612,7 +612,7 @@ mod tests {
         assert_eq!(
             restore(
                 &checkpoint,
-                &task(),
+                &run(),
                 crate::questions::NONE,
                 restored_home.path(),
                 Path::new("/new/checkout"),
@@ -669,7 +669,7 @@ mod tests {
             }
             assert!(
                 capture(
-                    &task(),
+                    &run(),
                     crate::questions::NONE,
                     home.path(),
                     Path::new("/old/checkout"),
@@ -746,7 +746,7 @@ mod tests {
             assert!(
                 restore(
                     &checkpoint,
-                    &task(),
+                    &run(),
                     crate::questions::NONE,
                     home.path(),
                     Path::new("/new/checkout"),
@@ -770,7 +770,7 @@ mod tests {
         assert!(
             restore(
                 &checkpoint,
-                &task(),
+                &run(),
                 crate::questions::NONE,
                 home.path(),
                 Path::new("/new/checkout"),

@@ -16,15 +16,15 @@ import {
   type HarnessCompleteRequest,
   HarnessQuestions,
   ResolvedSkillSchema,
-  TaskSchema,
-  TaskState,
+  RunSchema,
+  RunState,
 } from "@supertag/worker-sdk/internal/rust-harness";
 import { expect, it } from "vitest";
 import { nativeRequest, runAdapter } from "./src/rust-adapter/adapter.js";
 
 const native = process.env["SUPERTAG_TEST_OPENCODE_BINARY"];
 const shellQuote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
-const taskId = "native-probe-task";
+const runId = "native-probe-run";
 const attemptId = "native-probe-attempt";
 const finalText = "The native OpenCode turn finished.";
 const childPrompt = "Inspect the native child tool boundary.";
@@ -48,7 +48,7 @@ it.runIf(Boolean(native))(
         `import { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(marker)}, 'loaded');\nexport const Marker = async () => ({});\n`,
       );
       const request = await nativeRequest(
-        create(TaskSchema, { taskId }),
+        create(RunSchema, { runId }),
         "fixture/fixture",
         {
           executable: native,
@@ -109,7 +109,7 @@ it.runIf(Boolean(native))(
         pin: { setId: "set", itemId: "item", itemKey: "item", reference: "review", digest },
       });
       const request = await nativeRequest(
-        create(TaskSchema, { taskId }),
+        create(RunSchema, { runId }),
         "fixture/fixture",
         {
           executable: native,
@@ -163,12 +163,12 @@ it.runIf(Boolean(native))(
         routes(router) {
           router.service(Harness, {
             attach: async () => ({
-              task: {
-                taskId,
+              run: {
+                runId,
                 attemptId,
                 tagId: "owner",
                 sessionId: "session",
-                state: TaskState.RUNNING,
+                state: RunState.RUNNING,
                 prompt: "Ask the operator, then finish.",
               },
               attemptId,
@@ -186,7 +186,7 @@ it.runIf(Boolean(native))(
           router.service(HarnessQuestions, {
             askQuestion: async ({ text }) => {
               question = text;
-              return { taskId, attemptId, projectId: "project", text };
+              return { runId, attemptId, projectId: "project", text };
             },
           });
         },
@@ -254,7 +254,7 @@ it.runIf(Boolean(native))(
                 id: callChild ? "probe-child" : "probe-question",
                 type: "function",
                 function: {
-                  name: callChild ? "task" : "supertag_ask",
+                  name: callChild ? "run" : "supertag_ask",
                   arguments: JSON.stringify(
                     callChild
                       ? {
@@ -268,8 +268,7 @@ it.runIf(Boolean(native))(
               },
             ],
           });
-        } else
-          send({ content: child ? childResult : manager ? finalText : "Synthetic task title" });
+        } else send({ content: child ? childResult : manager ? finalText : "Synthetic run title" });
         await delay();
         send({}, callChild || callQuestion ? "tool_calls" : "stop");
         res.write(
@@ -334,7 +333,7 @@ it.runIf(Boolean(native))(
       expect(managerCalls).toBe(3);
       expect(childTools).toBeDefined();
       expect(childTools).not.toContain("supertag_ask");
-      expect(childTools).not.toContain("task");
+      expect(childTools).not.toContain("run");
       expect(question).toBe("Which synthetic choice?");
       expect(output).toEqual([finalText]);
       expect(completed).toMatchObject({
@@ -379,12 +378,12 @@ it.runIf(Boolean(native))(
         routes(router) {
           router.service(Harness, {
             attach: async () => ({
-              task: {
-                taskId,
+              run: {
+                runId,
                 attemptId,
                 tagId: "owner",
                 sessionId: "session",
-                state: TaskState.RUNNING,
+                state: RunState.RUNNING,
                 prompt: "Use the copies, then finish.",
                 allowedActions: ["files:read", "files:write"],
                 workspace: {
@@ -450,7 +449,7 @@ it.runIf(Boolean(native))(
           });
           send({}, "tool_calls");
         } else {
-          send({ content: titled ? "Synthetic task title" : "copies probed" });
+          send({ content: titled ? "Synthetic run title" : "copies probed" });
           send({}, "stop");
         }
         res.end("data: [DONE]\n\n");
@@ -577,12 +576,12 @@ it.runIf(Boolean(native))(
         routes(router) {
           router.service(Harness, {
             attach: async () => ({
-              task: {
-                taskId,
+              run: {
+                runId,
                 attemptId,
                 tagId: "owner",
                 sessionId: "memory:owner",
-                state: TaskState.RUNNING,
+                state: RunState.RUNNING,
                 prompt: "Keep your memory, then finish.",
                 // The daily review's actions when its Tag may not read files: none.
                 allowedActions: [],
@@ -644,7 +643,7 @@ it.runIf(Boolean(native))(
           });
           send({}, "tool_calls");
         } else {
-          send({ content: titled ? "Synthetic task title" : "memory kept" });
+          send({ content: titled ? "Synthetic run title" : "memory kept" });
           send({}, "stop");
         }
         res.end("data: [DONE]\n\n");

@@ -148,12 +148,10 @@ impl Snapshots {
         let manifest: CommitArtifactCaptureRequest =
             read_record(&mut file).map_err(journal_error)?;
         if manifest.operation_id != operation
-            || manifest.declared_task_output != declared
-            || manifest.managed_task_output == declared
+            || manifest.declared_run_output != declared
+            || manifest.managed_run_output == declared
         {
-            return Err(Status::data_loss(
-                "stored Task output has invalid authority",
-            ));
+            return Err(Status::data_loss("stored Run output has invalid authority"));
         }
         if validate_capture_manifest(&manifest, None)? > max_bytes {
             return Err(Status::data_loss(
@@ -190,7 +188,7 @@ impl Snapshots {
         mut request: HarnessCaptureArtifactRequest,
         mode: SnapshotMode,
     ) -> Result<Capture, Status> {
-        let (managed_task_output, declared_task_output, max_bytes) = match mode {
+        let (managed_run_output, declared_run_output, max_bytes) = match mode {
             SnapshotMode::Explicit => (false, false, MAX_ARTIFACT_BYTES),
             SnapshotMode::Output {
                 declared,
@@ -206,8 +204,7 @@ impl Snapshots {
                 .summary
                 .as_ref()
                 .ok_or_else(|| Status::data_loss("stored artifact summary is missing"))?;
-            if summary.declared_task_output != declared_task_output
-                || summary.byte_length > max_bytes
+            if summary.declared_run_output != declared_run_output || summary.byte_length > max_bytes
             {
                 return Err(Status::data_loss(
                     "stored artifact differs from its accepted output policy",
@@ -217,7 +214,7 @@ impl Snapshots {
                 .producer
                 .as_ref()
                 .ok_or_else(|| Status::data_loss("stored artifact producer is missing"))?;
-            if producer.task_id != attempt.task_id || producer.attempt_id != attempt.attempt_id {
+            if producer.run_id != attempt.run_id || producer.attempt_id != attempt.attempt_id {
                 return Err(Status::data_loss(
                     "stored artifact belongs to another Attempt",
                 ));
@@ -238,8 +235,8 @@ impl Snapshots {
             let mut manifest: CommitArtifactCaptureRequest =
                 read_record(&mut file).map_err(journal_error)?;
             if manifest.operation_id != request.operation_id
-                || manifest.managed_task_output != managed_task_output
-                || manifest.declared_task_output != declared_task_output
+                || manifest.managed_run_output != managed_run_output
+                || manifest.declared_run_output != declared_run_output
             {
                 return Err(Status::data_loss(
                     "stored artifact request has invalid authority",
@@ -290,15 +287,15 @@ impl Snapshots {
         }
 
         if matches!(&source, SnapshotSource::Replay) {
-            return Err(Status::data_loss("frozen Task output snapshot is missing"));
+            return Err(Status::data_loss("frozen Run output snapshot is missing"));
         }
         let mut manifest = CommitArtifactCaptureRequest {
             operation_id: request.operation_id,
             description: request.description,
             files: Vec::with_capacity(request.paths.len()),
             native_session_id: request.native_session_id,
-            managed_task_output,
-            declared_task_output,
+            managed_run_output,
+            declared_run_output,
             source_storage_id: None,
         };
         let pending = self.pending_bytes().map_err(journal_error)?;
@@ -336,7 +333,7 @@ impl Snapshots {
             };
             if content.len() > limit {
                 return Err(Status::resource_exhausted(
-                    "Task output exceeds its byte limit",
+                    "Run output exceeds its byte limit",
                 ));
             }
             let byte_length = content.len() as u64;
@@ -535,7 +532,7 @@ mod tests {
 
     fn attempt() -> InspectAttemptRequest {
         InspectAttemptRequest {
-            task_id: "task".into(),
+            run_id: "run".into(),
             attempt_id: "attempt".into(),
             lease_token: "private-lease-token".into(),
         }
@@ -603,7 +600,7 @@ mod tests {
                 artifact_id: "immutable-artifact".into(),
                 description: replay.description,
                 producer: Some(ArtifactProducer {
-                    task_id: "task".into(),
+                    run_id: "run".into(),
                     attempt_id: "attempt".into(),
                     native_session_id: replay.native_session_id,
                     ..Default::default()
@@ -624,7 +621,7 @@ mod tests {
                 trace_search_index: false,
                 attempt_credential: String::new(),
                 native_memory: None,
-                task_id: "task".into(),
+                run_id: "run".into(),
                 attempt_id: "attempt".into(),
                 lease_token: "private-lease-token".into(),
                 execution_selection: None,

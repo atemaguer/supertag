@@ -1,5 +1,5 @@
 //! An external connector, in its own process, admits a surface event through the Control
-//! Plane's public Connector contract and delivers the Task's reply exactly once. The connector
+//! Plane's public Connector contract and delivers the Run's reply exactly once. The connector
 //! is `fixtures/example_connector.rs`; it depends only on the protocol, not on any SuperTag
 //! service code.
 #[path = "support/children.rs"]
@@ -103,7 +103,7 @@ async fn an_external_connector_admits_an_event_and_delivers_its_reply_once(
     ]))
     .await?;
 
-    // The connector admits one surface event; a replay of the same event is the same Task.
+    // The connector admits one surface event; a replay of the same event is the same Run.
     let accept = || {
         command(
             CONNECTOR,
@@ -121,8 +121,8 @@ async fn an_external_connector_admits_an_event_and_delivers_its_reply_once(
         )
     };
     let accepted = json(accept()).await?;
-    let task_id = accepted["task_id"].as_str().context("task_id")?.to_owned();
-    assert_eq!(json(accept()).await?["task_id"], task_id.as_str());
+    let run_id = accepted["run_id"].as_str().context("run_id")?.to_owned();
+    assert_eq!(json(accept()).await?["run_id"], run_id.as_str());
 
     // A connector without an enrolled Gateway credential is refused.
     let mut forged = command(
@@ -240,7 +240,7 @@ async fn an_external_connector_admits_an_event_and_delivers_its_reply_once(
     ensure!(status.success(), "Worker Host failed with {status}");
 
     let delivered = json(command(CONNECTOR, &["deliver", &url, ACCOUNT], &tokens)).await?;
-    assert_eq!(delivered["task_id"], task_id.as_str());
+    assert_eq!(delivered["run_id"], run_id.as_str());
     assert_eq!(delivered["conversation_id"], "room-1");
     assert_eq!(delivered["state"], "REPLY_STATE_DELIVERED");
     assert_eq!(delivered["text"], "Help: Summarize the thread []");

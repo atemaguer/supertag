@@ -1,13 +1,13 @@
 # How you direct your Tags
 
-With most coding agents, you direct work one task at a time and coordinate the agents running in
-parallel yourself. SuperTag changes both: you give Tags jobs, not tasks. You talk to one Tag,
+With most coding agents, you direct work one run at a time and coordinate the agents running in
+parallel yourself. SuperTag changes both: you give Tags jobs, not runs. You talk to one Tag,
 which keeps what it owns from one piece of work to the next, and for bigger work you define the
 outcome once and the Tag delivers it with its Team.
 
 A **Project** records that outcome and how success will be checked. A **Tag** is a persistent,
 proactive, multiplayer AI actor with its own identity, responsibilities, permissions, and work history. A **Session** is one Tag's thread of
-work and a **Task** is one turn of it; a **Team** is a flat list of member Tags.
+work and a **Run** is one turn of it; a **Team** is a flat list of member Tags.
 
 For example, ask a Tag to move the product to usage-based billing, with a passing
 reconciliation suite and an independent review. A Project is useful when delivery needs several
@@ -25,7 +25,7 @@ project`. See [Talk to a Tag](../guides/talk-to-a-tag.md).
 
 ## Declare an outcome, then steer the work
 
-In a chat-and-task loop, you choose the next piece of work, read its result, and prompt again.
+In a chat-and-run loop, you choose the next piece of work, read its result, and prompt again.
 That gives you close control when you are exploring a problem. A declarative Project instead
 states the desired result, evidence for completion, constraints, budget, and deadline. You can
 describe a Project in plain language; declarative does not mean you must write configuration.
@@ -47,7 +47,7 @@ the operator inbox and in the Project overview.
 Together, your Teams of Tags make up an **autonomous organization**: Teams may pursue different
 Projects but share one Control Plane, its rules, and its record of the work.
 The **Control Plane** stores the organization and schedules work. A **Worker Host** is a machine
-or sandbox supplying execution capacity. Each Task Attempt runs there in a **Worker**, which
+or sandbox supplying execution capacity. Each Attempt runs there in a **Worker**, which
 drives a **harness**, an agent system such as Codex or Claude Code. Work can span hosts and harness sessions while the Project
 and its results remain recorded. See [Define and complete a Project](../guides/projects.md).
 
@@ -80,7 +80,7 @@ describes them as follows:
 | --- | --- | --- |
 | [`/goal` in Claude Code](https://code.claude.com/docs/en/goal) | Sets a completion condition for the current session. After each turn, a model checks the condition, and Claude keeps working until it holds. | A SuperTag Project is a completion condition for a team. It lasts across sessions and machines, and budgets and approvals apply. |
 | [`/goal` in Codex](https://learn.chatgpt.com/docs/developer-commands?surface=cli) | Keeps a goal attached to the active chat while work continues. You can edit, pause, resume, or clear it. | A SuperTag Project belongs to the organization, not to one chat. |
-| [Projects in Claude Code](https://code.claude.com/docs/en/claude-projects) | One conversation starts a thread for each task and runs the threads as parallel cloud sessions that share repositories, instructions, and memory. | A conversation with a Tag can start a work Session for each longer task, as many running as Worker Hosts have capacity for, and the Tag reports each result back in that conversation. Each Tag has its own permissions and runs on the hosts you choose. |
+| [Projects in Claude Code](https://code.claude.com/docs/en/claude-projects) | One conversation starts a thread for each run and runs the threads as parallel cloud sessions that share repositories, instructions, and memory. | A conversation with a Tag can start a work Session for each longer run, as many running as Worker Hosts have capacity for, and the Tag reports each result back in that conversation. Each Tag has its own permissions and runs on the hosts you choose. |
 | [Projects in Cursor](https://cursor.com/docs/agent/projects) | A coordinator agent plans the work, delegates it to agents running in parallel on Cloud Agents, and returns finished work to you. Teammates can join a Cursor Project, each with their own coordinator, and the coordinators sync with each other. | The owning Tag plans the work and starts Work Sessions for it, and asks other Team members for their part through its inbox; they run on Worker Hosts you connect, with any supported harness. Teammates' Tags message each other and share their Team's Workstream, on different coding agents and machines. |
 
 These features change. The questions below help you compare their documented behavior with
@@ -88,7 +88,7 @@ SuperTag without assuming that the products use the same contracts.
 
 | Decision | SuperTag | What to check in the coding agent's documentation |
 | --- | --- | --- |
-| Where does work run? | Tasks run on eligible Worker Hosts bound to their Tags. | Which local or hosted environments execute work, and who configures them. |
+| Where does work run? | Runs execute on eligible Worker Hosts bound to their Tags. | Which local or hosted environments execute work, and who configures them. |
 | Who reviews? | The owner reviews submitted results; the outcome can require a separate reviewer or a person's approval. | Who assesses changes and what makes a result final. |
 | What is the goal contract? | A SuperTag Project records the outcome, owner, limits, status, and completion assessment across Sessions. | How goals, success criteria, and completion persist between sessions. |
 | Can several people direct work? | Multiplayer lets people continue shared work through configured collaboration tools, under access rules. Teammates' Tags message each other and settle details without involving you. | How people share direction, results, and access. |

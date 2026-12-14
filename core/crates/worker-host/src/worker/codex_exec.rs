@@ -43,7 +43,7 @@ const MAX_CONNECTIONS: usize = 4;
 const SOCKET: &str = "exec.sock";
 
 /// Why a Codex Attempt fails when its sandbox was lost mid-turn.
-pub(crate) const SANDBOX_LOST: &str = "The Task's sandbox stopped during the turn, and Codex cannot continue in a replacement sandbox, so the turn's changes are gone. Send the request again to run it in a new sandbox.";
+pub(crate) const SANDBOX_LOST: &str = "The Run's sandbox stopped during the turn, and Codex cannot continue in a replacement sandbox, so the turn's changes are gone. Send the request again to run it in a new sandbox.";
 
 /// One Attempt's executor socket.
 pub(crate) struct CodexExecBridge {

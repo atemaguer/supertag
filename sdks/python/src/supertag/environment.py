@@ -14,10 +14,10 @@ from typing import Any, AsyncIterator, Mapping, Protocol
 from urllib.parse import unquote, urlparse
 
 from .models import (
+    AttemptSpec,
     CancellationToken,
     Capability,
     EnvironmentPlan,
-    TaskAttemptSpec,
     WorkerProfile,
 )
 
@@ -127,7 +127,7 @@ class HarnessRuntimeProvider(Protocol):
 
     async def provision_runtime(
         self,
-        task: TaskAttemptSpec,
+        run: AttemptSpec,
         profile: WorkerProfile,
         plan: EnvironmentPlan,
         cancellation: CancellationToken,
@@ -140,7 +140,7 @@ class ExecutionEnvironmentProvider(Protocol):
 
     async def provision(
         self,
-        task: TaskAttemptSpec,
+        run: AttemptSpec,
         profile: WorkerProfile,
         plan: EnvironmentPlan,
         cancellation: CancellationToken,
@@ -169,13 +169,13 @@ class LocalExecutionEnvironmentProvider:
 
     async def provision(
         self,
-        task: TaskAttemptSpec | Mapping[str, Any] | None = None,
+        run: AttemptSpec | Mapping[str, Any] | None = None,
         profile: WorkerProfile | None = None,
         plan: EnvironmentPlan | None = None,
         cancellation: CancellationToken | None = None,
     ) -> LocalProcessEnvironment:
         return await self._provision(
-            task,
+            run,
             plan,
             cancellation,
             profile.execution.lifetime.scope if profile is not None else None,
@@ -183,7 +183,7 @@ class LocalExecutionEnvironmentProvider:
 
     async def _provision(
         self,
-        task: TaskAttemptSpec | Mapping[str, Any] | None,
+        run: AttemptSpec | Mapping[str, Any] | None,
         plan: EnvironmentPlan | None,
         cancellation: CancellationToken | None,
         scope: str | None,
@@ -191,9 +191,9 @@ class LocalExecutionEnvironmentProvider:
         del plan
         if cancellation is not None:
             cancellation.raise_if_cancelled()
-        if scope is None and isinstance(task, Mapping):
+        if scope is None and isinstance(run, Mapping):
             scope = (
-                ((task.get("profile") or {}).get("execution") or {}).get("lifetime") or {}
+                ((run.get("profile") or {}).get("execution") or {}).get("lifetime") or {}
             ).get("scope", "attempt")
         elif scope is None:
             scope = "attempt"
@@ -218,7 +218,7 @@ class LocalHarnessRuntimeProvider(LocalExecutionEnvironmentProvider):
 
     async def provision_runtime(
         self,
-        task: TaskAttemptSpec,
+        run: AttemptSpec,
         profile: WorkerProfile,
         plan: EnvironmentPlan,
         cancellation: CancellationToken,
@@ -226,7 +226,7 @@ class LocalHarnessRuntimeProvider(LocalExecutionEnvironmentProvider):
         if profile.runtime is None:
             raise ValueError("A separate Harness runtime requires profile.runtime")
         return await self._provision(
-            task,
+            run,
             plan,
             cancellation,
             profile.runtime.lifetime.scope,

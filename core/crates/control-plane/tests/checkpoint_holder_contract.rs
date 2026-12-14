@@ -1,5 +1,5 @@
 //! A Session's checkpoint stays on the Worker Host that wrote it, so placement leaves the
-//! Session's next Task to that host for up to ten minutes while it is ready, explains the wait,
+//! Session's next Run to that host for up to ten minutes while it is ready, explains the wait,
 //! and lets any other host start it fresh once the holder is not ready or the wait is over.
 mod support;
 
@@ -43,9 +43,9 @@ async fn report(store: &Store, host: &HostAuthority, sequence: u64, readiness: H
 
 async fn submit(store: &Store, session: &str) -> String {
     store
-        .submit_task(
+        .submit_run(
             OPERATOR,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 tag_id: "coder".into(),
                 session_id: session.into(),
                 operation_id: Uuid::new_v4().to_string(),
@@ -55,12 +55,12 @@ async fn submit(store: &Store, session: &str) -> String {
         )
         .await
         .unwrap()
-        .task_id
+        .run_id
 }
 
 async fn claim(store: &Store, host: &HostAuthority) -> Option<InspectAttemptRequest> {
     let assignment = store
-        .claim_task_with_sources(
+        .claim_run_with_sources(
             host,
             &Uuid::new_v4().to_string(),
             (&[], &[]),
@@ -71,15 +71,15 @@ async fn claim(store: &Store, host: &HostAuthority) -> Option<InspectAttemptRequ
         .await
         .unwrap()?;
     let attempt = InspectAttemptRequest {
-        task_id: assignment.task.unwrap().task_id,
+        run_id: assignment.run.unwrap().run_id,
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     };
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -111,10 +111,10 @@ async fn finish(
         store.commit_checkpoint(host, &request).await.unwrap();
     }
     store
-        .finish_task(
+        .finish_run(
             host,
-            &FinishTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &FinishRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
                 result: "Done".into(),
@@ -152,13 +152,13 @@ async fn exercise(url: &str) {
     // The laptop runs the first turn and keeps its checkpoint.
     let first = submit(&store, "feature").await;
     let attempt = claim(&store, &laptop).await.unwrap();
-    assert_eq!(attempt.task_id, first);
+    assert_eq!(attempt.run_id, first);
     finish(&store, &laptop, &attempt, Some("laptop transcript")).await;
 
     // The next turn waits for the laptop: the server leaves it, and placement says why.
     let second = submit(&store, "feature").await;
     assert!(claim(&store, &server).await.is_none());
-    let waiting = store.diagnose_task_placement(&second).await.unwrap();
+    let waiting = store.diagnose_run_placement(&second).await.unwrap();
     assert_eq!(waiting.requirement, "checkpoint-holder", "{waiting:?}");
     assert!(
         waiting.summary.contains("Worker Host laptop")
@@ -168,7 +168,7 @@ async fn exercise(url: &str) {
     );
     // The holder takes it, and finds its own checkpoint.
     let attempt = claim(&store, &laptop).await.unwrap();
-    assert_eq!(attempt.task_id, second);
+    assert_eq!(attempt.run_id, second);
     let resumed = store.get_checkpoint(&laptop, &attempt).await.unwrap();
     assert_eq!(resumed.holder_host_id, "laptop");
     finish(&store, &laptop, &attempt, Some("laptop transcript, longer")).await;
@@ -180,7 +180,7 @@ async fn exercise(url: &str) {
     report(&store, &laptop, 2, HostReadiness::Ready).await;
     report(&store, &server, 2, HostReadiness::Ready).await;
     let attempt = claim(&store, &server).await.unwrap();
-    assert_eq!(attempt.task_id, third);
+    assert_eq!(attempt.run_id, third);
     // The server sees the laptop's checkpoint, which it cannot resume, and starts fresh.
     let elsewhere = store.get_checkpoint(&server, &attempt).await.unwrap();
     assert_eq!(elsewhere.holder_host_id, "laptop");
@@ -189,17 +189,17 @@ async fn exercise(url: &str) {
     // A holder that is not ready releases the Session's next turn at once.
     let fourth = submit(&store, "feature").await;
     report(&store, &server, 3, HostReadiness::Suppressed).await;
-    let waiting = store.diagnose_task_placement(&fourth).await.unwrap();
+    let waiting = store.diagnose_run_placement(&fourth).await.unwrap();
     assert_ne!(waiting.requirement, "checkpoint-holder", "{waiting:?}");
     let attempt = claim(&store, &laptop).await.unwrap();
-    assert_eq!(attempt.task_id, fourth);
+    assert_eq!(attempt.run_id, fourth);
     finish(&store, &laptop, &attempt, None).await;
 
     // Without a checkpoint, nothing waits.
     let fifth = submit(&store, "feature").await;
     report(&store, &server, 4, HostReadiness::Ready).await;
     let attempt = claim(&store, &server).await.unwrap();
-    assert_eq!(attempt.task_id, fifth);
+    assert_eq!(attempt.run_id, fifth);
     finish(&store, &server, &attempt, None).await;
     store.close().await;
 }

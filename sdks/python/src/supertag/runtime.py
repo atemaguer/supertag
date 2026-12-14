@@ -18,6 +18,7 @@ from .harness import Harness, HarnessEnvironmentAccesses, HarnessExecution
 from .models import (
     CANCELLATION_CAPABILITY,
     EVENT_STREAM_CAPABILITY,
+    AttemptSpec,
     CancellationToken,
     Capability,
     ContextTypeSupport,
@@ -33,6 +34,7 @@ from .models import (
     ResolvedRuntimeInput,
     ResourceInput,
     ResourceRef,
+    RunProgress,
     RuntimeInput,
     RuntimeInputManifest,
     RuntimeInputProviderResult,
@@ -41,23 +43,21 @@ from .models import (
     SessionStateRef,
     SessionStateStore,
     SkillInput,
-    TaskAttemptSpec,
-    TaskProgress,
     Worker,
     WorkerDescriptor,
     WorkerProfile,
     WorkerProfileCapabilities,
     WorkspaceInput,
     _supports_required_context,
-    default_task_result,
-    task_event,
+    default_run_result,
+    run_event,
     wire,
 )
 from .tools import ToolInput, tool_input_from_execution
 
 
 class RuntimeInputProvider(Protocol):
-    """Primitive extension point for every Task-scoped execution input."""
+    """Primitive extension point for every Run-scoped execution input."""
 
     id: str
     scope: Literal["context", "workspace", "authorization", "custom"]
@@ -98,7 +98,7 @@ class RuntimeInputPipeline:
 class SessionStatePromotionHook(Protocol):
     """Called only for a session_state produced after a successful harness run."""
 
-    async def promote(self, task: TaskAttemptSpec, session_state: SessionStateRef) -> None: ...
+    async def promote(self, run: AttemptSpec, session_state: SessionStateRef) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -183,10 +183,10 @@ class _ConfiguredWorker:
     ) -> AsyncIterator[dict[str, Any]]:
         if self._cleanup_failure is not None:
             raise self._cleanup_failure
-        spec = TaskAttemptSpec.from_wire(attempt)
+        spec = AttemptSpec.from_wire(attempt)
         if not _supports_required_context(await self.describe(), attempt):
-            raise ValueError("Worker does not satisfy Task execution requirements")
-        yield task_event(attempt, "execution.started", workerId=self.id)
+            raise ValueError("Worker does not satisfy Run execution requirements")
+        yield run_event(attempt, "execution.started", workerId=self.id)
         runtime_environment: HarnessRuntime | None = None
         execution_environment: ExecutionEnvironment | None = None
         execution: HarnessExecution | None = None
@@ -295,7 +295,7 @@ class _ConfiguredWorker:
                     else None
                 ),
             )
-            yield task_event(attempt, "runtime-inputs.resolved", manifest=wire(manifest))
+            yield run_event(attempt, "runtime-inputs.resolved", manifest=wire(manifest))
 
             final_output: str | None = None
             result_seen = False
@@ -311,13 +311,13 @@ class _ConfiguredWorker:
                     result_seen = True
                 yield _normalize_harness_event(attempt, safe_event)
             if not result_seen and final_output is not None:
-                yield task_event(attempt, "result", result=default_task_result(final_output))
+                yield run_event(attempt, "result", result=default_run_result(final_output))
 
             session_state = await execution.session_state()
             if session_state is not None:
                 for hook in self._options.session_state_promotion_hooks:
                     await hook.promote(spec, session_state)
-                yield task_event(attempt, "session.updated", sessionState=wire(session_state))
+                yield run_event(attempt, "session.updated", sessionState=wire(session_state))
             cancellation.raise_if_cancelled()
             reason = "completed"
             await execution.close()
@@ -329,7 +329,7 @@ class _ConfiguredWorker:
             if runtime_environment is not None:
                 await runtime_environment.dispose(reason)
                 runtime_environment = None
-            yield task_event(attempt, "execution.completed")
+            yield run_event(attempt, "execution.completed")
         except Exception as error:
             reason = "cancelled" if cancellation.cancelled else "failed"
             cleanup_errors: list[str] = []
@@ -358,7 +358,7 @@ class _ConfiguredWorker:
                     "; ".join(cleanup_errors) or str(error)
                 )
                 raise self._cleanup_failure from error
-            yield task_event(
+            yield run_event(
                 attempt,
                 "execution.failed",
                 error={
@@ -395,7 +395,7 @@ class _ConfiguredWorker:
                 except Exception:
                     pass
 
-    def _profile(self, spec: TaskAttemptSpec) -> WorkerProfile:
+    def _profile(self, spec: AttemptSpec) -> WorkerProfile:
         for profile in self._options.profiles:
             if profile.ref == spec.worker_profile:
                 return profile
@@ -424,12 +424,12 @@ class _ConfiguredWorker:
 
 
 def create_worker(options: WorkerOptions) -> Worker:
-    """Create a Worker from Harnesses, environments, and Task input providers."""
+    """Create a Worker from Harnesses, environments, and Run input providers."""
 
     return _ConfiguredWorker(options)
 
 
-def _role_instruction_inputs(spec: TaskAttemptSpec) -> tuple[InstructionInput, ...]:
+def _role_instruction_inputs(spec: AttemptSpec) -> tuple[InstructionInput, ...]:
     roles = spec.authorization.get("roles", [])
     if not isinstance(roles, list):
         raise ValueError("authorization.roles must be an array")
@@ -489,7 +489,7 @@ def _role_instruction_inputs(spec: TaskAttemptSpec) -> tuple[InstructionInput, .
             InstructionInput(
                 id=f"role:{role_id}:{revision}",
                 content="\n".join(details),
-                scope="task",
+                scope="run",
                 priority=50,
                 required=True,
             )
@@ -497,7 +497,7 @@ def _role_instruction_inputs(spec: TaskAttemptSpec) -> tuple[InstructionInput, .
     return tuple(inputs)
 
 
-def _continuity(spec: TaskAttemptSpec, replay: RuntimeInput | None) -> HarnessContinuity | None:
+def _continuity(spec: AttemptSpec, replay: RuntimeInput | None) -> HarnessContinuity | None:
     if spec.session is None:
         return None
     session_state_value = spec.session.get("sessionState")
@@ -513,7 +513,7 @@ def _continuity(spec: TaskAttemptSpec, replay: RuntimeInput | None) -> HarnessCo
     )
 
 
-def _session_replay(spec: TaskAttemptSpec) -> RuntimeInput | None:
+def _session_replay(spec: AttemptSpec) -> RuntimeInput | None:
     if spec.session is None:
         return None
     history = spec.session.get("history")
@@ -527,7 +527,7 @@ def _session_replay(spec: TaskAttemptSpec) -> RuntimeInput | None:
         content=json.dumps(records, separators=(",", ":")),
         source=ResourceRef(
             uri=f"supertag://sessions/{session_id}/continuity",
-            media_type="application/vnd.supertag.task-history+json;version=1",
+            media_type="application/vnd.supertag.run-history+json;version=1",
             provenance={"sessionId": session_id, "automatic": True},
         ),
     )
@@ -618,7 +618,7 @@ def _runtime_input(value: Any) -> Any:
         return InstructionInput(
             **common,
             content=str(value.get("content", "")),
-            scope=value.get("scope", "task"),
+            scope=value.get("scope", "run"),
             priority=int(value.get("priority", 0)),
         )
     source = _resource_ref(value.get("source"))
@@ -674,8 +674,8 @@ def _normalize_harness_event(attempt: dict[str, Any], event: Mapping[str, Any]) 
         progress = event.get("progress")
         if not isinstance(progress, Mapping):
             raise ValueError("progress.updated requires a progress object")
-        fields = {"progress": TaskProgress.from_wire(progress).to_wire()}
-    return task_event(attempt, event_type, **fields)
+        fields = {"progress": RunProgress.from_wire(progress).to_wire()}
+    return run_event(attempt, event_type, **fields)
 
 
 _SENSITIVE_HEADER_NAME = re.compile(
@@ -688,7 +688,7 @@ _BEARER_VALUE = re.compile(r"^Bearer\s+(.+)$", re.IGNORECASE)
 _REDACTED_VALUE = "[REDACTED]"
 
 
-def _session_sensitive_values(spec: TaskAttemptSpec) -> tuple[str, ...]:
+def _session_sensitive_values(spec: AttemptSpec) -> tuple[str, ...]:
     persistence = spec.session.get("persistence") if spec.session is not None else None
     token = persistence.get("token") if isinstance(persistence, Mapping) else None
     return (token,) if isinstance(token, str) and token else ()
@@ -744,7 +744,7 @@ def _redact_json_value(value: Any, sensitive_values: tuple[str, ...]) -> Any:
     return value
 
 
-def _resolve_without_context_provider(spec: TaskAttemptSpec) -> RuntimeInputProviderResult:
+def _resolve_without_context_provider(spec: AttemptSpec) -> RuntimeInputProviderResult:
     sets = spec.context_plan.get("sets", [])
     if not isinstance(sets, list):
         raise ValueError("contextPlan.sets must be an array")

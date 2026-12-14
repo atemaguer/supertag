@@ -12,12 +12,12 @@ use supertag_protocol::{
 
 use crate::{Connection, connect_operator, request};
 
-// Options for `supertag get artifacts`: the artifacts captured by a Task.
+// Options for `supertag get artifacts`: the artifacts captured by a Run.
 #[derive(Args)]
 pub struct ListArgs {
-    /// Task whose artifacts to list.
+    /// Run whose artifacts to list.
     #[arg(long, required_unless_present = "id", conflicts_with = "id")]
-    task: Option<String>,
+    run: Option<String>,
     /// Most entries to return on one page.
     #[arg(long, default_value_t = 50, value_parser = clap::value_parser!(u32).range(1..=100), conflicts_with = "id")]
     limit: u32,
@@ -37,7 +37,7 @@ pub(crate) async fn list(connection: Connection, args: ListArgs) -> Result<Value
     let page = catalog(channel)
         .list(request(
             ListCapturedArtifactsRequest {
-                task_id: args.task.unwrap_or_default(),
+                run_id: args.run.unwrap_or_default(),
                 limit: args.limit,
                 before_order: args.before_order,
             },
@@ -84,7 +84,7 @@ fn capture_summary(summary: &ArtifactSummary) -> Value {
             "summary": value.summary,
         })),
         "producer": summary.producer.as_ref().map(|value| json!({
-            "task_id": value.task_id,
+            "run_id": value.run_id,
             "attempt_id": value.attempt_id,
             "tag_id": value.tag_id,
             "session_id": value.session_id,

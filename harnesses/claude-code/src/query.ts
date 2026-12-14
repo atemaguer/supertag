@@ -155,7 +155,7 @@ export async function* claudeQuery(
   // fall back to the digest. `isClaudeFinalResult` marks the final result.
   //
   // After the final result the query only waits for Claude Code to exit, since anything it does
-  // then, such as a turn a Stop hook continues or a SessionEnd hook, could edit the Task worktree
+  // then, such as a turn a Stop hook continues or a SessionEnd hook, could edit the Run worktree
   // that SuperTag commits once the Attempt ends. Its PreToolUse hooks deny every tool, root or
   // subagent. Any message other than passive session state kills the process and is not passed
   // on; only a mirror failure is, since it decides whether the session can resume. A process that
@@ -379,7 +379,7 @@ export async function* claudeQuery(
   let ending: Promise<void> | undefined;
   // A group disappearing proves nothing about detached shells or double forks. Stop the
   // leader through its live ChildProcess handle; signal descendants only by checked identity.
-  // Never signal a negative PID: an exited leader's PGID may already belong to another Task.
+  // Never signal a negative PID: an exited leader's PGID may already belong to another Run.
   const endProcess = (graceMs: number) =>
     (ending ??= (async () => {
       const running = child;
@@ -750,7 +750,7 @@ function checkInPrompt(tasks: string[], waitedMs: number): string {
     "",
     "Read each task's output. Keep waiting for any that are making progress, and fix or stop any " +
       "that are stuck. If background work still holds this session after repeated check-ins, the " +
-      "Attempt ends and stops it. Work that must outlive this Attempt belongs in SuperTag Tasks.",
+      "Attempt ends and stops it. Work that must outlive this Attempt belongs in SuperTag Runs.",
   ].join("\n");
 }
 

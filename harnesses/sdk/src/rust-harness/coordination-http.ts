@@ -8,7 +8,7 @@ import {
   type CoordinationScope,
   registerCoordinationTools,
 } from "./coordination.js";
-import type { HarnessRun } from "./gen/supertag/runtime/v2/runtime_pb.js";
+import type { HarnessAttempt } from "./gen/supertag/runtime/v2/runtime_pb.js";
 
 const HOST = "127.0.0.1";
 const MCP_PATH = "/mcp";
@@ -36,7 +36,7 @@ async function requestBody(request: IncomingMessage): Promise<unknown> {
 /** A native harness reaches this Attempt's tools over authenticated loopback MCP. */
 export async function startCoordinationHttp(
   bridge: ReturnType<typeof harnessClient>,
-  run: HarnessRun,
+  harnessAttempt: HarnessAttempt,
   scope: CoordinationScope,
   questionOperationPrefix: string,
   /**
@@ -61,7 +61,7 @@ export async function startCoordinationHttp(
   } = registerCoordinationTools(
     protocol,
     bridge,
-    run,
+    harnessAttempt,
     {
       ...scope,
       signal,

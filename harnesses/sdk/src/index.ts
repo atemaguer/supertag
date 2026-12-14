@@ -11,9 +11,9 @@ export { ExecutionCleanupError } from "./process-supervision.js";
 import { createHash } from "node:crypto";
 import { lstat, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { TaskResult as CoreTaskResult, JsonRecord } from "./domain/index.js";
+import type { RunResult as CoreRunResult, JsonRecord } from "./domain/index.js";
 
-export type TaskResult = CoreTaskResult;
+export type RunResult = CoreRunResult;
 
 export interface ResourceRef {
   readonly uri: string;
@@ -104,7 +104,7 @@ export interface ToolResourceArgumentPolicy {
   readonly when?: { readonly argument: string; readonly equals: string };
 }
 
-/** The Task-scoped external capability a Harness may expose. */
+/** The Run-scoped external capability a Harness may expose. */
 export interface ToolCapability {
   readonly id: string;
   readonly provider: string;
@@ -308,7 +308,7 @@ export type HarnessEvent =
       /**
        * This is the Attempt's final response: nothing the harness reports after it, and no
        * cancellation or time limit that fires after it, changes the Attempt's outcome.
-       * Claim a response at receipt with HarnessRunOptions.claimFinalResponse when delivery
+       * Claim a response at receipt with HarnessAttemptOptions.claimFinalResponse when delivery
        * may be delayed. Without a claim, the Worker must receive this event before cancellation.
        */
       readonly final?: boolean;
@@ -322,8 +322,8 @@ export type HarnessEvent =
       readonly type: "input.withdrawn";
       readonly commandId: string;
     }
-  | { readonly type: "progress.updated"; readonly progress: TaskProgress }
-  | { readonly type: "result"; readonly result: TaskResult }
+  | { readonly type: "progress.updated"; readonly progress: RunProgress }
+  | { readonly type: "result"; readonly result: RunResult }
   | { readonly type: "artifact.created"; readonly artifact: ArtifactRef }
   | { readonly type: "session.updated"; readonly sessionState: SessionStateRef }
   | { readonly type: "tool.call.started"; readonly call: ToolCall }
@@ -346,15 +346,15 @@ export type HarnessEvent =
       };
     };
 
-export type TaskProgressItemStatus = "active" | "blocked" | "completed" | "pending";
+export type RunProgressItemStatus = "active" | "blocked" | "completed" | "pending";
 
 /** A bounded, user-facing snapshot of the work currently underway. */
-export interface TaskProgress {
+export interface RunProgress {
   readonly summary: string;
   readonly items?: readonly {
     readonly id: string;
     readonly text: string;
-    readonly status: TaskProgressItemStatus;
+    readonly status: RunProgressItemStatus;
   }[];
 }
 

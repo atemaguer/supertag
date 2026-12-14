@@ -10,7 +10,7 @@ import {
 } from "@supertag/worker-sdk/internal/rust-harness";
 
 /**
- * The trace of one OpenCode turn, left in the Task Attempt's trace directory for the Worker to
+ * The trace of one OpenCode turn, left in the Attempt's trace directory for the Worker to
  * ship.
  *
  * - `raw/events.jsonl`: each event of `opencode run --format json`, written as it arrives, so a
@@ -188,7 +188,7 @@ function shown(value: unknown): string {
  *   `step-finish` part's tokens and cost its metrics.
  *
  * Every other part (snapshots, patches, compaction and retry marks, subtask and agent marks) is
- * left out. A subagent OpenCode started with its `task` tool ran in a Session of its own, which
+ * left out. A subagent OpenCode started with its `run` tool ran in a Session of its own, which
  * this trace does not hold: only the tool's input and output are here.
  */
 function steps(messages: readonly OpenCodeMessage[], model: string | undefined): TraceStep[] {

@@ -9,7 +9,7 @@ Use this page to choose a harness for a Tag, or to read the gaps `supertag descr
 
 ## Where capabilities show
 
-Each **Worker Host**, a machine that runs Tasks, reports the capabilities of each harness it runs
+Each **Worker Host**, a machine that runs Runs, reports the capabilities of each harness it runs
 (`HarnessExecutionProfile.capabilities`). A host fact can narrow the table: Codex keeps no path
 scope in a remote Workspace sandbox, and Claude Code runs commands in its own sandbox only on a
 host that turns on `sandbox-commands`.
@@ -34,17 +34,17 @@ configured Tag reviewer
   reviewer claude-code: queued live-input.steer: Claude Code reads a new message to a running turn at its next tool call
 ```
 
-A gap's `effect` is `refused` (the Tag's Tasks, or the actions the setting grants, do not run),
-`ignored` (Tasks run without the setting), or `queued` (it takes effect later than asked).
+A gap's `effect` is `refused` (the Tag's Runs, or the actions the setting grants, do not run),
+`ignored` (Runs go without the setting), or `queued` (it takes effect later than asked).
 
 ## Classes
 
 | Class | A missing capability | Checked |
 | --- | --- | --- |
-| `security` | Refuses the Tag's Tasks: no lane runs them with weaker policy | At placement, and when a Tag write adds the setting |
-| `limit` | Refuses a Task that asks for the limit. A Project budget runs without a per-turn cap | At submission |
-| `function` | Leaves only a Task that needs it waiting | At placement |
-| `convenience` | Runs the Task without it | Never refused |
+| `security` | Refuses the Tag's Runs: no lane runs them with weaker policy | At placement, and when a Tag write adds the setting |
+| `limit` | Refuses a Run that asks for the limit. A Project budget runs without a per-turn cap | At submission |
+| `function` | Leaves only a Run that needs it waiting | At placement |
+| `convenience` | Runs the Run without it | Never refused |
 
 A Tag write (`supertag tag put`, `supertag apply`) that would add a security gap no host of the
 harness can close is refused, with the same reason placement gives. Gaps that depend on a host,
@@ -73,7 +73,7 @@ proxy (Modal, local-vm).
 | `network-scope.credentials`: carries network credentials | Local, relayed | Relayed | Relayed | No |
 | `command-sandbox`: commands run in an operating-system sandbox | Local | With `sandbox-commands` | No | No |
 | `per-call-approval`: checks each native tool call, so a native action may require approval | No | Yes | No | No |
-| `without-file-access`: runs a Task that may not read files | No | Yes | Yes | Yes |
+| `without-file-access`: runs a Run that may not read files | No | Yes | Yes | Yes |
 | `any-action`: runs any allowed action, not a fixed set of scoped tools | Yes | Yes | No | Yes |
 
 **Limit**
@@ -88,13 +88,13 @@ proxy (Modal, local-vm).
 
 | Capability | Codex | Claude Code | Cursor | OpenCode |
 | --- | --- | --- | --- | --- |
-| `mcp.task`: serves the MCP tools the Tag's Permission Sets grant | No | Local | Remote, Workspace servers only | No |
+| `mcp.run`: serves the MCP tools the Tag's Permission Sets grant | No | Local | Remote, Workspace servers only | No |
 | `skills`: loads Skills | Yes | Yes | No | Local |
-| `skills.required`: runs a Task that requires a Skill | Yes | Yes | No | No |
-| `task-outputs`: keeps the output files a Task declares | Local | Yes | Remote | No |
-| `artifact-inputs`: gives a Task the files it was handed | Local | Local | Yes | Local |
+| `skills.required`: runs a Run that requires a Skill | Yes | Yes | No | No |
+| `run-outputs`: keeps the output files a Run declares | Local | Yes | Remote | No |
+| `artifact-inputs`: gives a Run the files it was handed | Local | Local | Yes | Local |
 | `remote-workspace`: runs its tools in a remote Workspace sandbox | Remote | Remote | Remote | Remote |
-| `remote-workspace.without-commands`: runs a Task without `commands:execute` there | No | Remote | Remote | Remote |
+| `remote-workspace.without-commands`: runs a Run without `commands:execute` there | No | Remote | Remote | Remote |
 | `workspace-mounts`: mounts a Workspace's mounts | Yes | Yes | Yes | Yes |
 | `web.search`: searches the web | Local | Local | Local | Local |
 
@@ -103,7 +103,7 @@ proxy (Modal, local-vm).
 | Capability | Codex | Claude Code | Cursor | OpenCode |
 | --- | --- | --- | --- | --- |
 | `cost.reported`: reports or prices what each turn cost | Yes | Yes | Yes | No |
-| `effort`: applies a Task's reasoning effort | Yes | Yes | No | No |
+| `effort`: applies a Run's reasoning effort | Yes | Yes | No | No |
 | `live-input`: takes a new message into a running turn | Yes | At its next tool call | No | No |
 | `live-input.steer`: takes it at once | Yes | No | No | No |
 | `native-memory`: keeps the Tag's memory in the harness's own format | Yes | Yes | No | No |
@@ -119,8 +119,8 @@ A **harness adapter** is an executable that speaks SuperTag's harness protocol
 ([Write a harness adapter](../guides/harness-adapters.md)). The table gives a custom adapter no
 capabilities. Its operator declares the function and convenience ones it supports with
 `adapter-capabilities` in `supertag.yaml`, or `--adapter-capability` on `supertag worklet`;
-SuperTag shows them and routes Tasks by them. A custom adapter's security settings and limits are
-confirmed when each Task runs, never declared: SuperTag refuses a security or limit name there.
+SuperTag shows them and routes Runs by them. A custom adapter's security settings and limits are
+confirmed when each Run starts, never declared: SuperTag refuses a security or limit name there.
 
 ```yaml
 services:

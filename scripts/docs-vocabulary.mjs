@@ -40,13 +40,24 @@ export function vocabularyProse(text) {
 export function checkVocabulary(name, text) {
   const prose = vocabularyProse(text);
   const problems = [];
-  for (const match of prose.matchAll(/\bAttempts?\b|\bSurfaces?\b/gu)) {
+  for (const match of prose.matchAll(/\b(?:Run|Task)\s+Attempts?\b|\bTasks?\b|\bSurfaces?\b/gu)) {
     const before = prose.slice(0, match.index);
     const after = prose.slice(match.index + match[0].length);
-    if (match[0].startsWith("Attempt") && /\bTask\s+$/u.test(before)) continue;
-    if (match[0] === "Surface" && /^\s+Accounts?\b/u.test(after)) continue;
-    const replacement = match[0].startsWith("Attempt") ? "Task Attempt" : "collaboration surface";
-    problems.push(`${name}:${before.split("\n").length}: use ${replacement}, not ${match[0]}`);
+    if (match[0].startsWith("Surface") && /^\s+Accounts?\b/u.test(after)) continue;
+    const replacement = match[0].endsWith("s")
+      ? match[0].includes("Attempt")
+        ? "Attempts"
+        : match[0].startsWith("Task")
+          ? "Runs"
+          : "collaboration surfaces"
+      : match[0].includes("Attempt")
+        ? "Attempt"
+        : match[0].startsWith("Task")
+          ? "Run"
+          : "collaboration surface";
+    problems.push(
+      `${name}:${before.split("\n").length}: use ${replacement}, not ${match[0].replace(/\s+/gu, " ")}`,
+    );
   }
   return problems;
 }

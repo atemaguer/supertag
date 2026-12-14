@@ -22,14 +22,14 @@ EFFECT_RECEIPT_STATE_FAILED: EffectReceiptState
 EFFECT_RECEIPT_STATE_IN_FLIGHT: EffectReceiptState
 
 class EffectReceipt(_message.Message):
-    __slots__ = ("idempotency_key", "fingerprint", "state", "operation", "result_json", "error", "task_id", "attempt_id", "started_at_ms", "settled_at_ms", "replayed")
+    __slots__ = ("idempotency_key", "fingerprint", "state", "operation", "result_json", "error", "run_id", "attempt_id", "started_at_ms", "settled_at_ms", "replayed")
     IDEMPOTENCY_KEY_FIELD_NUMBER: _ClassVar[int]
     FINGERPRINT_FIELD_NUMBER: _ClassVar[int]
     STATE_FIELD_NUMBER: _ClassVar[int]
     OPERATION_FIELD_NUMBER: _ClassVar[int]
     RESULT_JSON_FIELD_NUMBER: _ClassVar[int]
     ERROR_FIELD_NUMBER: _ClassVar[int]
-    TASK_ID_FIELD_NUMBER: _ClassVar[int]
+    RUN_ID_FIELD_NUMBER: _ClassVar[int]
     ATTEMPT_ID_FIELD_NUMBER: _ClassVar[int]
     STARTED_AT_MS_FIELD_NUMBER: _ClassVar[int]
     SETTLED_AT_MS_FIELD_NUMBER: _ClassVar[int]
@@ -40,12 +40,12 @@ class EffectReceipt(_message.Message):
     operation: str
     result_json: str
     error: str
-    task_id: str
+    run_id: str
     attempt_id: str
     started_at_ms: int
     settled_at_ms: int
     replayed: bool
-    def __init__(self, idempotency_key: _Optional[str] = ..., fingerprint: _Optional[str] = ..., state: _Optional[_Union[EffectReceiptState, str]] = ..., operation: _Optional[str] = ..., result_json: _Optional[str] = ..., error: _Optional[str] = ..., task_id: _Optional[str] = ..., attempt_id: _Optional[str] = ..., started_at_ms: _Optional[int] = ..., settled_at_ms: _Optional[int] = ..., replayed: _Optional[bool] = ...) -> None: ...
+    def __init__(self, idempotency_key: _Optional[str] = ..., fingerprint: _Optional[str] = ..., state: _Optional[_Union[EffectReceiptState, str]] = ..., operation: _Optional[str] = ..., result_json: _Optional[str] = ..., error: _Optional[str] = ..., run_id: _Optional[str] = ..., attempt_id: _Optional[str] = ..., started_at_ms: _Optional[int] = ..., settled_at_ms: _Optional[int] = ..., replayed: _Optional[bool] = ...) -> None: ...
 
 class HarnessBeginEffectRequest(_message.Message):
     __slots__ = ("idempotency_key", "operation", "arguments_json")

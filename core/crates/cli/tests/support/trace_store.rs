@@ -1,5 +1,5 @@
 //! The trace store's contract, against every backend: the Control Plane's database (SQLite or
-//! PostgreSQL), host storage, a file Volume, and an S3 Volume. One Task Attempt's segments are
+//! PostgreSQL), host storage, a file Volume, and an S3 Volume. One Attempt's segments are
 //! put, put again, listed, read back, and deleted through the same interface each time, with a
 //! real Control Plane behind it; only where the bytes end up differs. A later turn of the same
 //! Tag then reads the normalized trace back through that interface, as `read_trace` does.
@@ -32,10 +32,10 @@ impl Fixture {
         authenticated_request(value, &self.operator, None).unwrap()
     }
 
-    async fn traces(&self) -> Result<Vec<TaskTrace>, tonic::Status> {
+    async fn traces(&self) -> Result<Vec<RunTrace>, tonic::Status> {
         Ok(operator_client::OperatorClient::new(self.channel.clone())
-            .get_task(self.as_operator(GetTaskRequest {
-                task_id: self.attempt.task_id.clone(),
+            .get_run(self.as_operator(GetRunRequest {
+                run_id: self.attempt.run_id.clone(),
             }))
             .await?
             .into_inner()
@@ -123,7 +123,7 @@ impl Catalog for Fixture {
 struct Reader {
     channel: supertag_protocol::negotiation::ProtocolChannel,
     credential: String,
-    task_id: String,
+    run_id: String,
 }
 
 impl Reader {
@@ -134,7 +134,7 @@ impl Reader {
                 .find_trace(
                     authenticated_request(
                         FindTagTraceRequest {
-                            task_id: self.task_id.clone(),
+                            run_id: self.run_id.clone(),
                             attempt_id: String::new(),
                             part,
                         },
@@ -240,7 +240,7 @@ async fn contract(
     }
     // A segment that was never stored is absent, not an error.
     assert_eq!(store.get(&object("raw/main.jsonl", 9, bytes)).await?, None);
-    let record = fixture.traces().await?.pop().context("the Task's trace")?;
+    let record = fixture.traces().await?.pop().context("the Run's trace")?;
     assert_eq!(record.backend(), backend);
     assert_eq!(record.attempt_id, fixture.attempt.attempt_id);
     assert!(!record.normalized && record.closed_at_ms.is_none());
@@ -255,9 +255,9 @@ async fn contract(
         step_count: 4,
     }))
     .await?;
-    host.finish_task(credentials.host(
-        FinishTaskRequest {
-            task_id: fixture.attempt.task_id.clone(),
+    host.finish_run(credentials.host(
+        FinishRunRequest {
+            run_id: fixture.attempt.run_id.clone(),
             attempt_id: fixture.attempt.attempt_id.clone(),
             lease_token: fixture.attempt.lease_token.clone(),
             succeeded: true,
@@ -275,7 +275,7 @@ async fn contract(
             .is_err(),
         "a finished Attempt's Worker writes nothing more"
     );
-    let record = fixture.traces().await?.pop().context("the Task's trace")?;
+    let record = fixture.traces().await?.pop().context("the Run's trace")?;
     assert!(record.normalized && record.closed_at_ms.is_some());
     assert_eq!((record.step_count, record.objects.len()), (4, 4));
     assert_eq!(store.get(&listed[0]).await?.as_deref(), Some(files[0].2));
@@ -295,7 +295,7 @@ async fn contract(
     let reader = || Reader {
         channel: fixture.channel.clone(),
         credential: credential.clone(),
-        task_id: fixture.attempt.task_id.clone(),
+        run_id: fixture.attempt.run_id.clone(),
     };
     let found = reader().found(0).await?;
     assert_eq!(found.session_id, "source");
@@ -314,9 +314,9 @@ async fn contract(
     assert_eq!(as_tag.list().await?, [listed[3].clone()]);
     assert!(as_tag.put(&listed[3], normalized.as_bytes()).await.is_err());
     assert!(as_tag.delete().await.is_err());
-    host.finish_task(credentials.host(
-        FinishTaskRequest {
-            task_id: reading.task_id.clone(),
+    host.finish_run(credentials.host(
+        FinishRunRequest {
+            run_id: reading.run_id.clone(),
             attempt_id: reading.attempt_id.clone(),
             lease_token: reading.lease_token.clone(),
             succeeded: true,

@@ -52,7 +52,7 @@ directs the others by message, and you direct the lead.
   `~/code/website` on branch `main`. Add a `BRAND.md` with your voice and rules, and a
   `COMPETITORS.md` listing the competitors to watch.
 
-Add the repository as a **Workspace**, a named repository that a Tag's Tasks work in:
+Add the repository as a **Workspace**, a named repository that a Tag's Runs work in:
 
 ```sh
 supertag workspace add ~/code/website
@@ -69,7 +69,7 @@ The example needs one host service that runs Claude Code with `claude-opus-5-5` 
 
 ## 1. Write the Roles and the voice
 
-A **Role** describes a job a Tag holds: its purpose, responsibilities, how it works, and what it may do. Its instructions apply to every **Task**,
+A **Role** describes a job a Tag holds: its purpose, responsibilities, how it works, and what it may do. Its instructions apply to every **Run**,
 one turn of a Tag's work. The example has one Role per function, and one shared Role every Tag
 holds:
 
@@ -190,7 +190,7 @@ supertag message marketing-lead "Read BRAND.md and tell me in three lines how yo
 ## 4. Get content as branches
 
 Content lives in the repository and arrives as branches for review. When a Tag writes a page, it
-starts a work Session. After each Task, the **Worker Host**, the machine that runs the work,
+starts a work Session. After each Run, the **Worker Host**, the machine that runs the work,
 commits the edits and verifies them. It writes them into your repository as the branch
 `supertag/session/HASH`, one branch per Session. The Tag's report names the branch.
 
@@ -275,11 +275,11 @@ supertag get project launch-copy
 Note `session_id`. Send each event there, with an operation ID built from the event's own ID:
 
 ```sh
-supertag task submit --tag product-marketing --session SESSION_ID --operation-id release-42 \
+supertag run submit --tag product-marketing --session SESSION_ID --operation-id release-42 \
   "Release 42 shipped. Notes: https://github.com/acme/app/releases/tag/release-42. Merged: usage-based billing (#812), CSV export (#815)."
 ```
 
-A retry with the same `--operation-id` returns the first Task and sends nothing new, so a relay
+A retry with the same `--operation-id` returns the first Run and sends nothing new, so a relay
 can retry safely. Send analytics to `track-experiments` the same way, with an ID such as
 `analytics-2026-w47` for each weekly export.
 
@@ -292,7 +292,7 @@ application can call the [Control Plane API](../reference/control-plane-api.md) 
 [Deliver evidence to the Project](ongoing-responsibilities.md#2-deliver-evidence-to-the-project).
 
 **Check:** `supertag describe project launch-copy` lists the release under
-**Project conversation**. Submitting the same command again prints the same `task_id`.
+**Project conversation**. Submitting the same command again prints the same `run_id`.
 `supertag watch project launch-copy` shows the turn start when a Worker Host is free.
 
 ## 7. Work with engineering's Tags
@@ -331,7 +331,7 @@ release, `supertag get message --mailbox product-marketing` shows the announceme
 | --- | --- | --- |
 | Anything reaching the site | A branch, or a draft pull request | Merge it, or ask for changes |
 | Publishing a social post | An approval request, once you [add publishing](#publish-with-approval) | `supertag get approval`, then `supertag approval approve ID` or `supertag approval deny ID --reason TEXT` |
-| Launch dates, positioning, budget, unsourced claims | A question from a Project | `supertag get inbox-item`, then `supertag question answer TASK_ID TEXT` |
+| Launch dates, positioning, budget, unsourced claims | A question from a Project | `supertag get inbox-item`, then `supertag question answer RUN_ID TEXT` |
 | An experiment that spends money or changes prices | A proposal in a report | You run it yourself; no Tag holds a tool for it |
 | More budget for a Project | A `limited` Project | `supertag project set-limits NAME --budget-minor AMOUNT` |
 
@@ -346,7 +346,7 @@ To let `social` publish, provide the tool and gate it:
    Workspace. See [MCP tools](../surfaces/worker-tools.md) and
    [Run a host without supertag.yaml](workers.md#run-a-host-without-supertagyaml).
 3. Add `social-publishing` to the `social-drafter` Role's `permissionSets`, and apply. Add it
-   only after that host runs. A Task whose grants name a server no bound host provides waits.
+   only after that host runs. A Run whose grants name a server no bound host provides waits.
 
 Each publish then waits in your inbox with its exact arguments. A `once` approval lets that one
 call run.
@@ -355,16 +355,16 @@ call run.
 
 ## What SuperTag does for you
 
-- **It keeps running.** Each message, Schedule, and event becomes a queued Task. A Worker Host
-  claims it when free, and an interrupted Task runs again.
+- **It keeps running.** Each message, Schedule, and event becomes a queued Run. A Worker Host
+  claims it when free, and an interrupted Run executes again.
 - **It remembers.** Each Tag keeps Memory across its Sessions, so `research` remembers last
   month's pricing change, and a daily review corrects it. See
   [Memory](../reference/coordination.md#memory).
-- **It enforces limits.** Every Task runs with the Permission Sets in force when it was accepted.
+- **It enforces limits.** Every Run executes with the Permission Sets in force when it was accepted.
   Gated calls wait for a recorded decision, and budgets cap spend.
 - **It coordinates.** Tags message each other and post to the Workstream, under
   [wake limits](tag-messaging.md#wake-limits) that stop loops.
-- **It records everything.** `supertag describe task ID` shows what a turn did, and
+- **It records everything.** `supertag describe run ID` shows what a turn did, and
   `supertag audit` shows who changed the configuration.
 
 ## What you build yourself
@@ -373,7 +373,7 @@ call run.
 | --- | --- |
 | Releases and analytics as events | Your relay calls the API. SuperTag ships no release, analytics, or webhook connector for them |
 | Customer conversations for `research` | Add `research` to a Slack channel, or relay excerpts as events. Remove names first; SuperTag doesn't redact them |
-| Publishing to social networks | Your own MCP server, on a host started with `--mcp-catalog`, for Claude Code Tasks only |
+| Publishing to social networks | Your own MCP server, on a host started with `--mcp-catalog`, for Claude Code Runs only |
 | Publishing the site | Your site's own deploy from `main`, after you merge |
 | A weekly chart of the numbers | `growth` reports in text. SuperTag has no dashboard for your metrics |
 
@@ -413,9 +413,9 @@ Each uses the same machinery with other Roles, tools, and events.
   A grant names an existing Tag. Apply the engineering organization first, or leave the line out.
 - **`diff` refuses a Role with `gets execution.harness from Roles ... with different values`.**
   Two of a Tag's Roles set the harness differently. Leave `execution` off `brand-voice`.
-- **A Tag never answers.** Run `supertag placement explain TASK_ID`. `No Worker Host is bound`
+- **A Tag never answers.** Run `supertag placement explain RUN_ID`. `No Worker Host is bound`
   means no running host maps the `website` Workspace or serves the Role's model.
-- **A Task waits for an MCP server.** `describe task` says
+- **A Run waits for an MCP server.** `describe run` says
   `No bound Worker Host provides MCP server social`. Remove `social-publishing` from the Role, or
   start the host that serves it.
 - **`release-manager`'s message is refused as not permitted.** The grant is missing. Run

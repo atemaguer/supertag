@@ -22,7 +22,7 @@ const PERMISSION_SET: &str = "local-tools";
 const ROLE: &str = "lead";
 /// The Context Set init gives the lead's Role: every Skill the Worker Host has.
 const CONTEXT_SET: &str = "skills";
-/// Task Attempts the local Worker Host runs at once across its harnesses, so one stuck Task does
+/// Attempts the local Worker Host runs at once across its harnesses, so one stuck Run does
 /// not hold every Tag.
 const CONCURRENCY: u32 = 3;
 
@@ -146,7 +146,7 @@ fn claude_sandbox_problem() -> Option<String> {
 /// installed beside this CLI.
 fn container_runtime() -> Option<&'static str> {
     crate::harness::local_vm_bridge().ok()?;
-    // local-vm refuses Podman until it gives a Task the same isolation as Docker.
+    // local-vm refuses Podman until it gives a Run the same isolation as Docker.
     ["docker"].into_iter().find(|runtime| {
         Command::new(runtime)
             .arg("info")
@@ -403,7 +403,7 @@ impl std::fmt::Display for RepositoryProblem {
             ),
             Self::NoCommits(root) => write!(
                 f,
-                "{} has no commits yet, so supertag init sets up no Workspace; Tasks start from a commit, so make one and run supertag init again to add it",
+                "{} has no commits yet, so supertag init sets up no Workspace; Runs start from a commit, so make one and run supertag init again to add it",
                 root.display()
             ),
         }
@@ -699,7 +699,7 @@ async fn apply(args: InitArgs) -> Result<(PathBuf, Option<PathBuf>)> {
     }
     ensure!(
         !installed.is_empty(),
-        "SuperTag runs Tasks with an installed coding agent, and none was found. Install Claude Code or Codex:
+        "SuperTag runs Runs with an installed coding agent, and none was found. Install Claude Code or Codex:
   Claude Code: {}
   Codex: npm install -g @openai/codex
 Sign in to it, then run supertag init again. (OpenCode, with opencode on PATH, and Cursor, with CURSOR_API_KEY set, also work.)",
@@ -2069,12 +2069,9 @@ fn answers(
         (Some(runtime), Some(prompter)) => {
             let name = harness.harness();
             outln!(
-                "{name} has no sandbox of its own. SuperTag can run its commands and file tools in a container on {runtime} (local-vm), with no network and none of your files but the Workspace. The first Task builds the container image, which takes a few minutes."
+                "{name} has no sandbox of its own. SuperTag can run its commands and file tools in a container on {runtime} (local-vm), with no network and none of your files but the Workspace. The first Run builds the container image, which takes a few minutes."
             );
-            if prompter.confirm(
-                &format!("Run {name}'s Tasks in local-vm containers?"),
-                false,
-            )? {
+            if prompter.confirm(&format!("Run {name}'s Runs in local-vm containers?"), false)? {
                 Commands::LocalVm
             } else {
                 unsandboxed(harness, model.as_deref(), Some(prompter), state)?
@@ -2469,8 +2466,8 @@ fn unsandboxed(
 }
 
 /// Whether init gives the lead `web:fetch`: every lead but a Cursor one, which has no web fetch
-/// tool and runs no Task that may use one, and one in local-vm containers, which have no network
-/// and run no Task that may fetch from the web without a network scope.
+/// tool and runs no Run that may use one, and one in local-vm containers, which have no network
+/// and run no Run that may fetch from the web without a network scope.
 fn web_access(harness: Found, commands: Commands) -> bool {
     harness != Found::Cursor && commands != Commands::LocalVm
 }
@@ -2481,7 +2478,7 @@ fn web_access_line(harness: Found, commands: Commands) -> String {
         return "The lead has no web:fetch: Cursor has no tool for reading web pages.".to_owned();
     }
     if !web_access(harness, commands) {
-        return "The lead has no web:fetch: local-vm containers have no network, and run no Task that may fetch from any site. To let its commands reach named sites, grant web:fetch with a network scope: https://github.com/atemaguer/supertag/blob/main/docs/reference/iam.md#network-scopes".to_owned();
+        return "The lead has no web:fetch: local-vm containers have no network, and run no Run that may fetch from any site. To let its commands reach named sites, grant web:fetch with a network scope: https://github.com/atemaguer/supertag/blob/main/docs/reference/iam.md#network-scopes".to_owned();
     }
     let codex = if harness == Found::Codex {
         " Current Codex models need it to run commands; without it, select a Codex model that isn't code-mode-only."
@@ -2493,7 +2490,7 @@ fn web_access_line(harness: Found, commands: Commands) -> String {
     )
 }
 
-/// A Context Set that loads every Skill the Task's Worker Host has: the user's, the
+/// A Context Set that loads every Skill the Run's Worker Host has: the user's, the
 /// repository's, and any catalog the host names.
 fn skills_context_set() -> Value {
     json!({
@@ -2639,7 +2636,7 @@ fn document(answers: &Answers, repository: Option<&Repository>) -> Value {
         Commands::Unset => {}
     }
     // A harness without a sandbox, on a host that may not run its commands, gets no
-    // commands:execute: every Task with it would wait for a host that can run commands.
+    // commands:execute: every Run with it would wait for a host that can run commands.
     let commands = answers.harness == Found::Codex || answers.commands != Commands::Unset;
     // files:write does not imply files:read: Claude Code's Read, Glob and Grep need it.
     let mut permissions = vec![
@@ -2654,7 +2651,7 @@ fn document(answers: &Answers, repository: Option<&Repository>) -> Value {
         );
     }
     // Every lead may read web pages, and its commands reach the network. Current Codex models
-    // also need it: they run commands only in code mode, which SuperTag starts only for a Task
+    // also need it: they run commands only in code mode, which SuperTag starts only for a Run
     // that may fetch from the web.
     if web_access(answers.harness, answers.commands) {
         permissions.push(json!({ "target": "runtime", "action": "web:fetch" }));
@@ -3000,7 +2997,7 @@ mod tests {
                 document["services"][machine_name()]["harnesses"],
                 json!(["codex", "claude-code"])
             );
-            // The local host runs three Task Attempts at once across its harnesses.
+            // The local host runs three Attempts at once across its harnesses.
             assert_eq!(document["services"][machine_name()]["concurrency"], 3);
             let sources = provision
                 .into_iter()
@@ -3346,7 +3343,7 @@ mod tests {
         );
         assert!(!line.contains("Codex"), "{line}");
         assert!(web_access_line(Found::Codex, Commands::Unset).contains("need it to run commands"));
-        // A local-vm container has no network, and runs no Task with an unscoped web:fetch.
+        // A local-vm container has no network, and runs no Run with an unscoped web:fetch.
         let answers = Answers {
             commands: Commands::LocalVm,
             ..answers
@@ -3356,7 +3353,7 @@ mod tests {
             .to_string();
         assert!(!permissions.contains("web:fetch"), "{permissions}");
         assert!(web_access_line(Found::ClaudeCode, Commands::LocalVm).contains("no web:fetch"));
-        // Cursor has no web fetch tool, and runs no Task that may use one.
+        // Cursor has no web fetch tool, and runs no Run that may use one.
         let answers = Answers {
             harness: Found::Cursor,
             commands: Commands::Unsandboxed,
@@ -3392,7 +3389,7 @@ mod tests {
                 ["permissions"]
                 .to_string()
         };
-        // Its Tasks would otherwise wait for a host that may run commands, the first reply too.
+        // Its Runs would otherwise wait for a host that may run commands, the first reply too.
         assert!(!permissions(Found::ClaudeCode, Commands::Unset).contains("commands:execute"));
         // Without commands, Claude Code reads the repository only with files:read.
         assert!(permissions(Found::ClaudeCode, Commands::Unset).contains("files:read"));
@@ -3639,7 +3636,7 @@ mod tests {
             )
             .unwrap(),
             OpencodeKey::File(auth.path.clone()),
-            "the file's entry comes first, as a Task Attempt reads it"
+            "the file's entry comes first, as an Attempt reads it"
         );
         // A key variable, with no API key in the file: no file.
         assert_eq!(

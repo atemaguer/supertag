@@ -67,7 +67,7 @@ If several tenants are enrolled, add `--account NAME`, the Surface Account name 
 ## Check that it worked
 
 Mention `@SuperTag` in that channel. The Tag replies in the originating thread. The Gateway checks
-the Microsoft activity token, and the Control Plane stores the accepted **Task**, one request for
+the Microsoft activity token, and the Control Plane stores the accepted **Run**, one request for
 the Tag, before the Gateway replies.
 
 ## Rules
@@ -78,13 +78,13 @@ the Tag, before the Gateway replies.
   [credential storage](../reference/credential-storage.md).
 - Several quick mentions in a thread get one answer. A message sent while the Tag works goes into
   its current turn when the harness supports that; otherwise the next turn reads every message
-  waiting in the thread. See [messages while work is running](../concepts/tasks.md#messages-while-work-is-running).
+  waiting in the thread. See [messages while work is running](../concepts/runs.md#messages-while-work-is-running).
 - A message the thread's Project refuses, for example because it is paused, gets one short
   answer in the thread that says why. A redelivered activity gets no second answer. A redelivered
   activity with different content is acknowledged and never admitted.
 - A Teams account answers for one Tag, the one its first admitted message reached. When the
   Gateway later sends that channel's messages for another Tag, each gets one answer in its thread
-  naming the Tag the channel is connected to, and starts no Task. Messages from another app,
+  naming the Tag the channel is connected to, and starts no Run. Messages from another app,
   tenant, or channel are refused without an answer.
 
 ## If something goes wrong

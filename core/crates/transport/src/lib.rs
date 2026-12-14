@@ -70,7 +70,7 @@ pub const PING_INTERVAL: Duration = Duration::from_secs(20);
 /// for the connections they accept. With [`KEEPALIVE_TIMEOUT`], a connection dropped
 /// without a close fails within 20 seconds: inside the Control Plane's 30-second
 /// execution lease, so a Worker Host reconnects and renews its running Attempt before
-/// the lease lapses and the Task becomes Uncertain.
+/// the lease lapses and the Run becomes Uncertain.
 pub const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(10);
 /// How long a ping may go unanswered before the connection is treated as gone.
 pub const KEEPALIVE_TIMEOUT: Duration = Duration::from_secs(10);

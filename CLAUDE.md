@@ -7,7 +7,7 @@ Two audiences, two directories. Pick by what you are doing:
 | Using, developing against, or deploying SuperTag | [`skills/SKILLS.md`](skills/SKILLS.md) |
 | Changing this codebase | [`AGENTS.md`](AGENTS.md) |
 
-Read the task-specific files under `skills/` directly when helping someone use or extend
+Read the run-specific files under `skills/` directly when helping someone use or extend
 SuperTag:
 
 - [`skills/install-and-first-reply/SKILL.md`](skills/install-and-first-reply/SKILL.md)

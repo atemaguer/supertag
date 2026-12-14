@@ -31,21 +31,21 @@ async fn contract(url: &str) {
             .await
             .unwrap();
         let claim = store
-            .claim_task(&host, &format!("claim-{id}"))
+            .claim_run(&host, &format!("claim-{id}"))
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(claim.task.unwrap().task_id, project.starting_task_id);
+        assert_eq!(claim.run.unwrap().run_id, project.starting_run_id);
         let attempt = InspectAttemptRequest {
-            task_id: project.starting_task_id.clone(),
+            run_id: project.starting_run_id.clone(),
             attempt_id: claim.attempt_id,
             lease_token: claim.lease_token,
         };
         store
-            .start_task(
+            .start_run(
                 &host,
-                &StartTaskRequest {
-                    task_id: attempt.task_id.clone(),
+                &StartRunRequest {
+                    run_id: attempt.run_id.clone(),
                     attempt_id: attempt.attempt_id.clone(),
                     lease_token: attempt.lease_token.clone(),
                 },
@@ -75,10 +75,10 @@ async fn contract(url: &str) {
             .await
             .unwrap();
         store
-            .finish_task(
+            .finish_run(
                 &host,
-                &FinishTaskRequest {
-                    task_id: attempt.task_id.clone(),
+                &FinishRunRequest {
+                    run_id: attempt.run_id.clone(),
                     attempt_id: attempt.attempt_id.clone(),
                     lease_token: attempt.lease_token.clone(),
                     succeeded: true,
@@ -89,7 +89,7 @@ async fn contract(url: &str) {
             .await
             .unwrap();
         let mut connection = sqlx::AnyConnection::connect(url).await.unwrap();
-        let notices:i64=sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_project_tasks n JOIN supertag_v2_tasks notice ON notice.task_id=n.task_id JOIN supertag_v2_tasks owner ON owner.task_id=$1 WHERE n.project_id=$2 AND n.kind='notice' AND notice.accepted_order>owner.accepted_order").bind(&attempt.task_id).bind(id).fetch_one(&mut connection).await.unwrap();
+        let notices:i64=sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_project_runs n JOIN supertag_v2_runs notice ON notice.run_id=n.run_id JOIN supertag_v2_runs owner ON owner.run_id=$1 WHERE n.project_id=$2 AND n.kind='notice' AND notice.accepted_order>owner.accepted_order").bind(&attempt.run_id).bind(id).fetch_one(&mut connection).await.unwrap();
         assert_eq!(notices, 1);
         connection.close().await.unwrap();
         store.close().await;
@@ -101,12 +101,12 @@ async fn contract(url: &str) {
         };
         let items = store.list_inbox_items(OP, &request).await.unwrap().items;
         assert_eq!(items.len(), 1);
-        assert_eq!(items[0].task_id, attempt.task_id);
+        assert_eq!(items[0].run_id, attempt.run_id);
         if stale {
             store
-                .submit_task(
+                .submit_run(
                     OP,
-                    &SubmitTaskRequest {
+                    &SubmitRunRequest {
                         tag_id: "owner".into(),
                         session_id: project.session_id,
                         operation_id: "new-real-turn".into(),
@@ -128,7 +128,7 @@ async fn contract(url: &str) {
             );
         }
         let answer = AnswerQuestionRequest {
-            task_id: attempt.task_id,
+            run_id: attempt.run_id,
             operation_id: format!("answer-{id}"),
             text: "Inspect the fixture release".into(),
         };

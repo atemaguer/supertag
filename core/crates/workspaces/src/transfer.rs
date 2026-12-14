@@ -53,7 +53,7 @@ struct RestoreRecord {
 }
 
 /// What a refusal names as unable to take a shallow clone or a submodule.
-const REMOTE_EXECUTION: &str = "a Task that runs in a remote sandbox";
+const REMOTE_EXECUTION: &str = "a Run that runs in a remote sandbox";
 
 impl Workspace {
     /// Export exactly the prepared starting commit, including runtime-only parent
@@ -85,7 +85,7 @@ impl Workspace {
         repository
             .bundle(
                 &checkout.start_commit,
-                &identity(&checkout.task_id, &checkout.attempt_id),
+                &identity(&checkout.run_id, &checkout.attempt_id),
                 &bundle,
                 cancel,
             )
@@ -109,7 +109,7 @@ impl Workspace {
     }
 
     /// Export the trusted commit alone, the Workspace's base, for a preparation sandbox where
-    /// no Task runs. Never includes the Task's own history.
+    /// no Run executes. Never includes the Run's own history.
     pub async fn export_trusted(
         &self,
         checkout: &Checkout,
@@ -131,7 +131,7 @@ impl Workspace {
                 &checkout.base_commit,
                 &format!(
                     "{}-trusted",
-                    identity(&checkout.task_id, &checkout.attempt_id)
+                    identity(&checkout.run_id, &checkout.attempt_id)
                 ),
                 &bundle,
                 cancel,
@@ -245,7 +245,7 @@ impl Workspace {
     }
 
     fn transfer_record(&self, checkout: &Checkout) -> Result<PathBuf> {
-        let id = identity(&checkout.task_id, &checkout.attempt_id);
+        let id = identity(&checkout.run_id, &checkout.attempt_id);
         ensure!(
             checkout.path == self.inner.root.join("checkouts").join(&id)
                 && checkout.base_commit == self.inner.config.base_commit,
@@ -298,7 +298,7 @@ fn verify_export(exported: &PreparedExport) -> Result<()> {
         &exported.checkout.start_commit,
         &format!(
             "refs/heads/supertag-deliveries/{}",
-            identity(&exported.checkout.task_id, &exported.checkout.attempt_id)
+            identity(&exported.checkout.run_id, &exported.checkout.attempt_id)
         ),
     )
 }
@@ -402,7 +402,7 @@ pub fn materialize_returned_files(
 }
 
 /// Refuse a provider return containing the private input directory before
-/// publishing Task outputs or restoring the Workspace.
+/// publishing Run outputs or restoring the Workspace.
 pub fn verify_return_excludes(
     archive: &TransferArtifact,
     directory: &str,
@@ -416,7 +416,7 @@ pub fn verify_return_excludes(
         check_cancelled(cancel)?;
         ensure!(
             entry.path != directory && !entry.path.starts_with(&prefix),
-            "remote Workspace return contains private Task inputs"
+            "remote Workspace return contains private Run inputs"
         );
     }
     Ok(())

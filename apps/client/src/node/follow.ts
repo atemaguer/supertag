@@ -6,7 +6,7 @@
 import {
   type FollowConversationResponse,
   type ListMessagesResponse,
-  TaskState,
+  RunState,
 } from "../../../../harnesses/sdk/src/rust-harness/gen/supertag/runtime/v2/runtime_pb";
 import type { FollowUpdate, MessagePage, ReadMessages, TurnText, TurnWait } from "../model/gateway";
 import { messages as convertMessages } from "./convert";
@@ -22,7 +22,7 @@ import {
   type Updates,
 } from "./streams";
 
-const FINISHED = new Set([TaskState.SUCCEEDED, TaskState.FAILED, TaskState.CANCELLED]);
+const FINISHED = new Set([RunState.SUCCEEDED, RunState.FAILED, RunState.CANCELLED]);
 
 /** Where a reopened stream resumes: the conversation, its latest order, its unfinished turns. */
 export class Cursor {
@@ -35,7 +35,7 @@ export class Cursor {
     this.tagId = read.tagId;
     this.conversationId = read.conversationId ?? "";
     this.after = read.after ?? 0;
-    this.unfinished = new Set(read.refreshTaskIds ?? []);
+    this.unfinished = new Set(read.refreshRunIds ?? []);
   }
 
   request() {
@@ -43,7 +43,7 @@ export class Cursor {
       tagId: this.tagId,
       conversationId: this.conversationId,
       after: BigInt(this.conversationId === "" ? 0 : this.after),
-      refreshTaskIds: [...this.unfinished].sort().slice(0, 128),
+      refreshRunIds: [...this.unfinished].sort().slice(0, 128),
     };
   }
 
@@ -54,11 +54,11 @@ export class Cursor {
       this.unfinished.clear();
     }
     for (const message of page.messages) {
-      const task = message.task;
-      if (task === undefined) continue;
+      const run = message.run;
+      if (run === undefined) continue;
       this.after = Math.max(this.after, Number(message.order));
-      if (FINISHED.has(task.state)) this.unfinished.delete(task.taskId);
-      else this.unfinished.add(task.taskId);
+      if (FINISHED.has(run.state)) this.unfinished.delete(run.runId);
+      else this.unfinished.add(run.runId);
     }
   }
 }
@@ -68,7 +68,7 @@ function changed(cursor: Cursor, response: FollowConversationResponse): FollowUp
   const page = response.messages;
   if (page !== undefined) {
     cursor.advance(page);
-    if (page.messages.some((message) => message.task?.tagId !== cursor.tagId)) {
+    if (page.messages.some((message) => message.run?.tagId !== cursor.tagId)) {
       throw new ConnectError("Gateway returned a message of another conversation", Code.DataLoss);
     }
     try {
@@ -78,11 +78,11 @@ function changed(cursor: Cursor, response: FollowConversationResponse): FollowUp
     }
   }
   const waits: TurnWait[] = response.waits.map((wait) => ({
-    taskId: wait.taskId,
+    runId: wait.runId,
     reason: wait.reason,
   }));
   const texts: TurnText[] = response.texts.map((text) => ({
-    taskId: text.taskId,
+    runId: text.runId,
     text: text.text,
   }));
   if (messages === undefined && waits.length === 0 && texts.length === 0) return undefined;

@@ -56,7 +56,7 @@ it("gives a read-only Cursor turn its memory folder, and only that, to write", a
   expect(await write(join(root, "outside.md"))).toBe(false);
   await expect(stat(join(workspace, "README.md"))).rejects.toMatchObject({ code: "ENOENT" });
 
-  // Without a grant the tools are the Task's own: a read-only turn writes nothing.
+  // Without a grant the tools are the Run's own: a read-only turn writes nothing.
   const fresh = join(root, "fresh-state");
   await mkdir(fresh, { mode: 0o700 });
   vi.stubEnv("SUPERTAG_ADAPTER_STATE_DIRECTORY", fresh);

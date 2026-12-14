@@ -1,5 +1,5 @@
 //! Network scopes: `web:fetch` grants narrowed to origins and methods, with credentials bound to
-//! them, are validated when a Permission Set is put, composed when a Task is accepted, keep a Task
+//! them, are validated when a Permission Set is put, composed when a Run is accepted, keep a Run
 //! off a harness or host that cannot enforce them, and the owning host records the Attempt's
 //! network log.
 
@@ -74,11 +74,11 @@ async fn report(
         .unwrap();
 }
 
-async fn task(store: &Store, tag: &str, harness: HarnessKind) -> String {
-    task_with(store, tag, harness, "fetcher").await
+async fn run(store: &Store, tag: &str, harness: HarnessKind) -> String {
+    run_with(store, tag, harness, "fetcher").await
 }
 
-async fn task_with(store: &Store, tag: &str, harness: HarnessKind, role: &str) -> String {
+async fn run_with(store: &Store, tag: &str, harness: HarnessKind, role: &str) -> String {
     store
         .put_tag_spec(PutTagRequest {
             tag_id: tag.into(),
@@ -101,9 +101,9 @@ async fn task_with(store: &Store, tag: &str, harness: HarnessKind, role: &str) -
         .await
         .unwrap();
     store
-        .submit_task(
+        .submit_run(
             OP,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 tag_id: tag.into(),
                 session_id: tag.into(),
                 operation_id: tag.into(),
@@ -113,7 +113,7 @@ async fn task_with(store: &Store, tag: &str, harness: HarnessKind, role: &str) -
         )
         .await
         .unwrap()
-        .task_id
+        .run_id
 }
 
 async fn claim(
@@ -123,7 +123,7 @@ async fn claim(
     profile: &HarnessExecutionProfile,
 ) -> Option<Assignment> {
     store
-        .claim_task_with_profile(
+        .claim_run_with_profile(
             host,
             &Uuid::new_v4().to_string(),
             &[],
@@ -228,13 +228,13 @@ async fn contract(url: &str) {
         unsandboxed.clone(),
     )
     .await;
-    let waiting = task(&store, "claude-tag", HarnessKind::ClaudeCode).await;
+    let waiting = run(&store, "claude-tag", HarnessKind::ClaudeCode).await;
     assert!(
         claim(&store, &claude, HarnessKind::ClaudeCode, &unsandboxed)
             .await
             .is_none()
     );
-    let diagnosis = store.diagnose_task_placement(&waiting).await.unwrap();
+    let diagnosis = store.diagnose_run_placement(&waiting).await.unwrap();
     assert_eq!(diagnosis.requirement, "network-scope");
     assert!(
         diagnosis
@@ -244,12 +244,12 @@ async fn contract(url: &str) {
         diagnosis.summary
     );
 
-    // A Codex host without the credential waits; one with it claims the Task.
+    // A Codex host without the credential waits; one with it claims the Run.
     let bare = support::register_host(&store, "codex-bare").await;
     let without = HarnessExecutionProfile::default();
     report(&store, &bare, HarnessKind::Codex, without.clone()).await;
-    let scoped = task(&store, "codex-tag", HarnessKind::Codex).await;
-    let accepted = store.get_task(&scoped).await.unwrap();
+    let scoped = run(&store, "codex-tag", HarnessKind::Codex).await;
+    let accepted = store.get_run(&scoped).await.unwrap();
     assert!(accepted.allowed_actions.contains(&"web:fetch".to_owned()));
     let network = accepted
         .policy_snapshot
@@ -264,7 +264,7 @@ async fn contract(url: &str) {
             .await
             .is_none()
     );
-    let diagnosis = store.diagnose_task_placement(&scoped).await.unwrap();
+    let diagnosis = store.diagnose_run_placement(&scoped).await.unwrap();
     assert_eq!(diagnosis.requirement, "network-scope");
     assert!(
         diagnosis.summary.contains("no network credential github"),
@@ -280,7 +280,7 @@ async fn contract(url: &str) {
     let assignment = claim(&store, &codex, HarnessKind::Codex, &with)
         .await
         .unwrap();
-    assert_eq!(assignment.task.as_ref().unwrap().task_id, scoped);
+    assert_eq!(assignment.run.as_ref().unwrap().run_id, scoped);
 
     // Only the owning host records the Attempt's network log; a later report replaces it.
     let request = |allowed: u64| ReportNetworkLogRequest {
@@ -305,7 +305,7 @@ async fn contract(url: &str) {
                 &supertag_control_plane::AttemptAccess::new(
                     &bare,
                     &InspectAttemptRequest {
-                        task_id: scoped.clone(),
+                        run_id: scoped.clone(),
                         attempt_id: assignment.attempt_id.clone(),
                         lease_token: assignment.lease_token.clone(),
                     }
@@ -322,7 +322,7 @@ async fn contract(url: &str) {
                 &supertag_control_plane::AttemptAccess::new(
                     &codex,
                     &InspectAttemptRequest {
-                        task_id: scoped.clone(),
+                        run_id: scoped.clone(),
                         attempt_id: assignment.attempt_id.clone(),
                         lease_token: assignment.lease_token.clone(),
                     }
@@ -340,7 +340,7 @@ async fn contract(url: &str) {
                 &supertag_control_plane::AttemptAccess::new(
                     &codex,
                     &InspectAttemptRequest {
-                        task_id: scoped.clone(),
+                        run_id: scoped.clone(),
                         attempt_id: assignment.attempt_id.clone(),
                         lease_token: assignment.lease_token.clone(),
                     }
@@ -355,7 +355,7 @@ async fn contract(url: &str) {
             &supertag_control_plane::AttemptAccess::new(
                 &codex,
                 &InspectAttemptRequest {
-                    task_id: scoped.clone(),
+                    run_id: scoped.clone(),
                     attempt_id: assignment.attempt_id.clone(),
                     lease_token: assignment.lease_token.clone(),
                 },
@@ -369,7 +369,7 @@ async fn contract(url: &str) {
             &supertag_control_plane::AttemptAccess::new(
                 &codex,
                 &InspectAttemptRequest {
-                    task_id: scoped.clone(),
+                    run_id: scoped.clone(),
                     attempt_id: assignment.attempt_id.clone(),
                     lease_token: assignment.lease_token.clone(),
                 },
@@ -378,13 +378,13 @@ async fn contract(url: &str) {
         )
         .await
         .unwrap();
-    let logs = store.get_task(&scoped).await.unwrap().network_logs;
+    let logs = store.get_run(&scoped).await.unwrap().network_logs;
     assert_eq!(logs.len(), 1);
     assert_eq!(logs[0].attempt_id, assignment.attempt_id);
     let log = logs[0].log.as_ref().unwrap();
     assert_eq!((log.allowed, log.requests.len()), (7, 1));
     assert_eq!(log.requests[0].credential, "github");
-    // The Tag details view lists the Tag's logs, newest Task Attempt first; other Tags have none.
+    // The Tag details view lists the Tag's logs, newest Attempt first; other Tags have none.
     let listed = store
         .list_network_logs(&ListNetworkLogsRequest {
             tag_id: "codex-tag".into(),
@@ -393,7 +393,7 @@ async fn contract(url: &str) {
         .await
         .unwrap();
     assert_eq!(listed.logs.len(), 1);
-    assert_eq!(listed.logs[0].task_id, scoped);
+    assert_eq!(listed.logs[0].run_id, scoped);
     assert_eq!(listed.logs[0].log.as_ref().unwrap().allowed, 7);
     let other = store
         .list_network_logs(&ListNetworkLogsRequest {
@@ -432,9 +432,9 @@ async fn contract(url: &str) {
         .await
         .unwrap();
     let open = store
-        .submit_task(
+        .submit_run(
             OP,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 tag_id: "codex-open".into(),
                 session_id: "open".into(),
                 operation_id: "open".into(),
@@ -483,13 +483,13 @@ async fn contract(url: &str) {
         )
         .await
         .unwrap();
-    let packages = task_with(&store, "claude-pypi", HarnessKind::ClaudeCode, "pypi").await;
+    let packages = run_with(&store, "claude-pypi", HarnessKind::ClaudeCode, "pypi").await;
     assert!(
         claim(&store, &claude, HarnessKind::ClaudeCode, &unsandboxed)
             .await
             .is_none()
     );
-    let diagnosis = store.diagnose_task_placement(&packages).await.unwrap();
+    let diagnosis = store.diagnose_run_placement(&packages).await.unwrap();
     assert_eq!(diagnosis.requirement, "network-scope");
     assert!(
         diagnosis
@@ -524,7 +524,7 @@ async fn contract(url: &str) {
     )
     .await
     .unwrap();
-    assert_eq!(claimed.task.unwrap().task_id, packages);
+    assert_eq!(claimed.run.unwrap().run_id, packages);
 
     // A Tag write that adds a scope its harness can never enforce is refused when it is written,
     // and a Tag reports what its harness cannot honor.
@@ -561,7 +561,7 @@ async fn contract(url: &str) {
         "{support:?}"
     );
     // Through a Role assigned later, the gap shows on read, and an unrelated write still works.
-    task_with(&store, "creds-opencode", HarnessKind::Opencode, "fetcher").await;
+    run_with(&store, "creds-opencode", HarnessKind::Opencode, "fetcher").await;
     let tag = store.get_tag("creds-opencode").await.unwrap();
     let support = store.harness_support(&tag).await.unwrap().unwrap();
     let gap = support

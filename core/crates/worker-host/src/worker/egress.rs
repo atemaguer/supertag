@@ -1,6 +1,6 @@
-//! The egress proxy that enforces a Task's network scope.
+//! The egress proxy that enforces a Run's network scope.
 //!
-//! One proxy runs for each Attempt whose Task has a network scope, on a loopback port, and only
+//! One proxy runs for each Attempt whose Run has a network scope, on a loopback port, and only
 //! for that Attempt. It accepts `CONNECT host:port` from a client that presents the Attempt's
 //! proxy password, refuses an origin the scope does not allow before any TLS, and intercepts an
 //! allowed one: it terminates TLS with a certificate from a CA generated for this Attempt, checks
@@ -436,7 +436,7 @@ async fn connection(state: Arc<State>, mut stream: TcpStream) {
         _ => return,
     };
     if state.require_password && !authorized(&head, &state.password) {
-        // Not this Attempt's client: nothing to log against the Task.
+        // Not this Attempt's client: nothing to log against the Run.
         let response = "HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"supertag\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
         let _ = stream.write_all(response.as_bytes()).await;
         return;
@@ -452,7 +452,7 @@ async fn connection(state: Arc<State>, mut stream: TcpStream) {
         reply(
             &mut stream,
             StatusCode::FORBIDDEN,
-            "SuperTag's egress proxy allows only https:// origins in the Task's network scope\n",
+            "SuperTag's egress proxy allows only https:// origins in the Run's network scope\n",
         )
         .await;
         return;
@@ -472,12 +472,12 @@ async fn connection(state: Arc<State>, mut stream: TcpStream) {
             "CONNECT",
             &origin,
             "",
-            Err("origin is not in the Task's network scope"),
+            Err("origin is not in the Run's network scope"),
         );
         reply(
             &mut stream,
             StatusCode::FORBIDDEN,
-            &format!("{origin} is not in the Task's network scope\n"),
+            &format!("{origin} is not in the Run's network scope\n"),
         )
         .await;
         return;
@@ -1033,7 +1033,7 @@ pub(crate) struct AttemptEgress {
     pub(crate) environment: Vec<(String, std::ffi::OsString)>,
 }
 
-/// Start the proxy for an Attempt whose Task has `scope`, with the host credentials the scope
+/// Start the proxy for an Attempt whose Run has `scope`, with the host credentials the scope
 /// binds. A credential the scope names but this host lacks fails the Attempt before launch.
 pub(crate) async fn start_for_attempt(
     scope: &NetworkScope,
@@ -1059,7 +1059,7 @@ pub(crate) async fn start_for_attempt(
         "Claude Code's sandbox cannot authenticate to the egress proxy, so it carries no network credentials"
     );
     let proxy = EgressProxy::start(config).await?;
-    // Outside the host's state directory: the Task's commands read the CA from here, and the
+    // Outside the host's state directory: the Run's commands read the CA from here, and the
     // harness sandboxes deny them the state directory, which holds the host's credentials. The
     // files hold only public certificates.
     let directory = tempfile::Builder::new()
@@ -1100,7 +1100,7 @@ impl AttemptEgress {
     }
 
     /// Stop the proxy, remove its files, and report its log while the host still owns the
-    /// Attempt. Best effort: a lost report leaves the Task without its network log.
+    /// Attempt. Best effort: a lost report leaves the Run without its network log.
     pub(crate) async fn finish(
         self,
         host: &mut crate::worklet::authority::AttemptClient,
@@ -1116,8 +1116,8 @@ impl AttemptEgress {
         request.set_timeout(Duration::from_secs(10));
         if host.report_network_log(request).await.is_err() {
             supertag_protocol::terminal_text::warn(&format!(
-                "Task {} Attempt {}: the Control Plane did not record its network log",
-                attempt.task_id, attempt.attempt_id
+                "Run {} Attempt {}: the Control Plane did not record its network log",
+                attempt.run_id, attempt.attempt_id
             ));
         }
     }
@@ -1305,7 +1305,7 @@ pub mod fixture {
 /// sandbox runtime's seccomp helper writes its own `setgroups`. Ubuntu's AppArmor policy for
 /// bubblewrap (`bwrap-userns-restrict`, as on GitHub's hosted runners) strips capabilities there,
 /// and the sandbox cannot start. A Claude Code lane reports the answer so placement sends it
-/// Tasks whose commands must stay inside a network scope only when it holds; the adapter still
+/// Runs whose commands must stay inside a network scope only when it holds; the adapter still
 /// fails closed if the sandbox does not start. Checked once per process.
 pub fn claude_sandbox_available() -> bool {
     static AVAILABLE: OnceLock<bool> = OnceLock::new();

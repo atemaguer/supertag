@@ -1,5 +1,5 @@
 /**
- * One granted action that a Permission Set marks `approval: required`, frozen into a Task's
+ * One granted action that a Permission Set marks `approval: required`, frozen into a Run's
  * authorization snapshot. `permissionSets` names every requiring set; `approvers` is the union
  * of their approvers.
  */

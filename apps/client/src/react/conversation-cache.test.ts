@@ -24,11 +24,11 @@ import {
 } from "./conversation-cache";
 import { watchFeed } from "./watch";
 
-function message(taskId: string, order: number, state = "succeeded"): Message {
+function message(runId: string, order: number, state = "succeeded"): Message {
   return {
     order,
-    task: { taskId, tagId: "lead", sessionId: "conversation/one", prompt: taskId, state },
-    events: [{ sequence: 1, kind: "message", text: `Working on ${taskId}` }],
+    run: { runId, tagId: "lead", sessionId: "conversation/one", prompt: runId, state },
+    events: [{ sequence: 1, kind: "message", text: `Working on ${runId}` }],
   };
 }
 
@@ -78,7 +78,7 @@ it("shows a cached conversation only to the Gateway and principal that read it",
   const bob = gateway(JSON.stringify(["https://one.example.com", "client:bob"]));
   const elsewhere = gateway(JSON.stringify(["https://two.example.com", "operator:alice"]));
   const read = await warmConversation(alice.plane, "lead");
-  expect(read?.messages.map(({ task }) => task.taskId)).toEqual(["t1", "t2"]);
+  expect(read?.messages.map(({ run }) => run.runId)).toEqual(["t1", "t2"]);
   const cached = cachedHistory(alice.plane, "lead");
   expect(cached).toMatchObject({ loading: false, read: true, conversationId: "c1" });
   expect(cached?.messages[0]?.events?.[0]?.text).toBe("Working on t1");
@@ -118,7 +118,7 @@ it("discards a disk entry of another schema or another Tag", async () => {
     schemaVersion: SCHEMA_VERSION,
     value: {
       conversationId: "c1",
-      messages: [{ ...message("t1", 1), task: { ...message("t1", 1).task, tagId: "other" } }],
+      messages: [{ ...message("t1", 1), run: { ...message("t1", 1).run, tagId: "other" } }],
     },
   });
   expect(await storedHistory(plane, "lead")).toBeUndefined();
@@ -145,12 +145,9 @@ it("revalidates only what changed and leaves an open conversation to its view", 
     tagId: "lead",
     after: 1,
     conversationId: "c1",
-    refreshTaskIds: ["t1"],
+    refreshRunIds: ["t1"],
   });
-  expect(cachedHistory(plane, "lead")?.messages.map(({ task }) => task.taskId)).toEqual([
-    "t1",
-    "t2",
-  ]);
+  expect(cachedHistory(plane, "lead")?.messages.map(({ run }) => run.runId)).toEqual(["t1", "t2"]);
 });
 
 it("rereads cached conversations the watch reports", async () => {

@@ -1,12 +1,12 @@
-//! An ended Task keeps only its latest progress update; a running one keeps them all.
+//! An ended Run keeps only its latest progress update; a running one keeps them all.
 
 use sqlx::{Connection, Executor};
-use supertag_protocol::v2::{SubmitTaskRequest, TaskEventKind, TaskState};
+use supertag_protocol::v2::{RunEventKind, RunState, SubmitRunRequest};
 
 use super::Store;
 
 #[tokio::test]
-async fn sqlite_ended_task_keeps_latest_progress() {
+async fn sqlite_ended_run_keeps_latest_progress() {
     let directory = tempfile::tempdir().unwrap();
     contract(&format!(
         "sqlite://{}?mode=rwc",
@@ -17,7 +17,7 @@ async fn sqlite_ended_task_keeps_latest_progress() {
 
 #[tokio::test]
 #[ignore = "requires SUPERTAG_RUST_TEST_POSTGRES_URL_FILE for a dedicated PostgreSQL test server"]
-async fn postgres_ended_task_keeps_latest_progress() {
+async fn postgres_ended_run_keeps_latest_progress() {
     let path = std::env::var_os("SUPERTAG_RUST_TEST_POSTGRES_URL_FILE")
         .expect("dedicated PostgreSQL URL file is required");
     let admin_url = std::fs::read_to_string(path).unwrap();
@@ -46,12 +46,12 @@ async fn postgres_ended_task_keeps_latest_progress() {
 async fn contract(url: &str) {
     let store = Store::open(url).await.unwrap();
     store.put_tag("alpha", "Coordinate", vec![]).await.unwrap();
-    let mut tasks = Vec::new();
+    let mut runs = Vec::new();
     for session in ["ended", "running"] {
-        let task = store
-            .submit_task(
+        let run = store
+            .submit_run(
                 "operator:alice",
-                &SubmitTaskRequest {
+                &SubmitRunRequest {
                     tag_id: "alpha".into(),
                     session_id: session.into(),
                     operation_id: session.into(),
@@ -61,14 +61,14 @@ async fn contract(url: &str) {
             )
             .await
             .unwrap();
-        tasks.push(task.task_id);
+        runs.push(run.run_id);
     }
-    let progress = TaskEventKind::Progress as i64;
-    let message = TaskEventKind::Message as i64;
-    for task in &tasks {
+    let progress = RunEventKind::Progress as i64;
+    let message = RunEventKind::Message as i64;
+    for run in &runs {
         for (sequence, kind) in [(1, progress), (2, message), (3, progress), (4, progress)] {
-            sqlx::query("INSERT INTO supertag_v2_task_events (task_id,sequence,text,kind) VALUES ($1,$2,$3,$4)")
-                .bind(task)
+            sqlx::query("INSERT INTO supertag_v2_run_events (run_id,sequence,text,kind) VALUES ($1,$2,$3,$4)")
+                .bind(run)
                 .bind(sequence as i64)
                 .bind(format!("event {sequence}"))
                 .bind(kind)
@@ -77,26 +77,26 @@ async fn contract(url: &str) {
                 .unwrap();
         }
     }
-    sqlx::query("UPDATE supertag_v2_tasks SET state=$1 WHERE task_id=$2")
-        .bind(TaskState::Succeeded as i64)
-        .bind(&tasks[0])
+    sqlx::query("UPDATE supertag_v2_runs SET state=$1 WHERE run_id=$2")
+        .bind(RunState::Succeeded as i64)
+        .bind(&runs[0])
         .execute(&store.pool)
         .await
         .unwrap();
-    assert_eq!(store.sweep_task_progress().await.unwrap(), 2);
-    assert_eq!(store.sweep_task_progress().await.unwrap(), 0);
-    let left = |task: String| {
+    assert_eq!(store.sweep_run_progress().await.unwrap(), 2);
+    assert_eq!(store.sweep_run_progress().await.unwrap(), 0);
+    let left = |run: String| {
         let pool = store.pool.clone();
         async move {
             sqlx::query_scalar::<_, i64>(
-                "SELECT sequence FROM supertag_v2_task_events WHERE task_id=$1 ORDER BY sequence",
+                "SELECT sequence FROM supertag_v2_run_events WHERE run_id=$1 ORDER BY sequence",
             )
-            .bind(task)
+            .bind(run)
             .fetch_all(&pool)
             .await
             .unwrap()
         }
     };
-    assert_eq!(left(tasks[0].clone()).await, vec![2, 4]);
-    assert_eq!(left(tasks[1].clone()).await, vec![1, 2, 3, 4]);
+    assert_eq!(left(runs[0].clone()).await, vec![2, 4]);
+    assert_eq!(left(runs[1].clone()).await, vec![1, 2, 3, 4]);
 }

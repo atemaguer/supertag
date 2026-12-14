@@ -183,8 +183,7 @@ export function ConversationPane({
   const dividers = useMemo(() => timeDividers(messages), [messages]);
   const joined = useMemo(() => joinedReplies(messages), [messages]);
   const sessionIds = useMemo(
-    () =>
-      [...new Set(messages.map((message) => message.task.sessionId).filter(Boolean))].join("\n"),
+    () => [...new Set(messages.map((message) => message.run.sessionId).filter(Boolean))].join("\n"),
     [messages],
   );
   const reportSessions = useRef(onSessions);
@@ -252,28 +251,28 @@ export function ConversationPane({
   // The first uncertain turn holds every later one: Ctrl-R runs it again, Ctrl-X records it as
   // failed, once no undelivered message has those keys.
   const uncertain = messages.find(
-    (message) => message.task.state === "uncertain" && message.task.attemptId,
+    (message) => message.run.state === "uncertain" && message.run.attemptId,
   );
   const [deciding, setDeciding] = useState<
-    { taskId: string; text: string; busy: boolean } | undefined
+    { runId: string; text: string; busy: boolean } | undefined
   >();
   function decide(decision: "retry" | "failed") {
-    const task = uncertain?.task;
-    if (!task?.attemptId || !gateway.resolveAttempt || deciding?.busy) return;
-    const taskId = task.taskId;
+    const run = uncertain?.run;
+    if (!run?.attemptId || !gateway.resolveAttempt || deciding?.busy) return;
+    const runId = run.runId;
     setDeciding({
-      taskId,
+      runId,
       text: decision === "retry" ? "Retrying…" : "Marking it failed…",
       busy: true,
     });
-    gateway.resolveAttempt(taskId, task.attemptId, decision).then(
+    gateway.resolveAttempt(runId, run.attemptId, decision).then(
       () => {
         if (!active.current) return;
         setDeciding(undefined);
         requestHistory();
       },
       (problem: unknown) => {
-        if (active.current) setDeciding({ taskId, text: describe(problem), busy: false });
+        if (active.current) setDeciding({ runId, text: describe(problem), busy: false });
       },
     );
   }
@@ -375,24 +374,24 @@ export function ConversationPane({
           </text>
         ) : null}
         {mounted.map((message) => {
-          const answers = joined.answeredBy.get(message.task.taskId);
-          const turnId = (answers ?? message).task.taskId;
-          const created = createdProjectId((answers ?? message).task.result ?? "");
+          const answers = joined.answeredBy.get(message.run.runId);
+          const turnId = (answers ?? message).run.runId;
+          const created = createdProjectId((answers ?? message).run.result ?? "");
           return (
             <Entry
-              key={message.task.taskId}
+              key={message.run.runId}
               message={message}
               answers={answers}
-              replyLater={joined.replyLater.has(message.task.taskId)}
+              replyLater={joined.replyLater.has(message.run.runId)}
               readEvents={gateway.events}
               wait={follow.waits.get(turnId)}
               writing={follow.texts.get(turnId)}
-              delivery={message.task.taskId === lastSent ? deliveryStatus(message) : undefined}
-              divider={dividers.get(message.task.taskId)}
+              delivery={message.run.runId === lastSent ? deliveryStatus(message) : undefined}
+              divider={dividers.get(message.run.runId)}
               home={created ? homeLine?.(created) : undefined}
               decide={
                 message === uncertain && gateway.resolveAttempt
-                  ? deciding?.taskId === message.task.taskId
+                  ? deciding?.runId === message.run.runId
                     ? deciding.text
                     : "Later messages wait for a decision · Ctrl-R retry · Ctrl-X mark failed"
                   : undefined

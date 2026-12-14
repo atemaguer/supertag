@@ -1,9 +1,9 @@
-//! Holds a Worker Host's claim that finds no Task until one can be claimed.
+//! Holds a Worker Host's claim that finds no Run until one can be claimed.
 //!
 //! An idle host used to claim four times a second, each claim a write transaction. Now a claim
-//! that finds nothing waits: it tries again when a committed write that can queue a Task wakes
+//! that finds nothing waits: it tries again when a committed write that can queue a Run wakes
 //! it, or when the operator watch feed moves, and at least once a second for the maintenance a
-//! claim also does. It answers as soon as it claims a Task, when its wait ends, or when the
+//! claim also does. It answers as soon as it claims a Run, when its wait ends, or when the
 //! Control Plane drains.
 use std::{collections::HashMap, sync::Mutex, time::Duration};
 
@@ -57,7 +57,7 @@ impl Drop for Held<'_> {
 }
 
 impl HeldClaims {
-    /// Counts a held claim of `principal`: a Worker Host's Task claim or a connector account's
+    /// Counts a held claim of `principal`: a Worker Host's Run claim or a connector account's
     /// reply claim. None when `principal` already holds as many as it may.
     pub(crate) fn hold(&self, principal: &str) -> Option<Held<'_>> {
         let mut held = self.held.lock().unwrap();
@@ -75,10 +75,10 @@ impl HeldClaims {
 }
 
 /// What the waiting claims of every replica can run, unlapsed. First, by Worker Host ID, those of
-/// hosts other than `principal`: a warm Session's Task is left for its host while one of these
+/// hosts other than `principal`: a warm Session's Run is left for its host while one of these
 /// admits it. Second, those of lanes that run commands in a sandbox: away from their Worker
 /// Host, such as a local-vm lane, or in Claude Code's own sandbox on it. A lane that runs them
-/// unsandboxed leaves them those Tasks.
+/// unsandboxed leaves them those Runs.
 pub(crate) async fn waiting_in(
     transaction: &mut Transaction<'_, Any>,
     principal: &str,
@@ -131,13 +131,13 @@ fn scope_from_row(row: &AnyRow) -> Result<ClaimScope> {
             .map_err(|_| corrupt())?,
         profile: HarnessExecutionProfile::decode(profile.as_slice()).map_err(|_| corrupt())?,
         contracts: decoded,
-        // Not recorded: a waiting claim is not counted on for a Task with references.
+        // Not recorded: a waiting claim is not counted on for a Run with references.
         workspace_references: false,
     })
 }
 
 impl Store {
-    /// The operator watch feed's head; it moves with every Task created or changed.
+    /// The operator watch feed's head; it moves with every Run created or changed.
     pub(crate) async fn feed_head(&self) -> Result<i64> {
         Ok(
             sqlx::query_scalar("SELECT head FROM supertag_v2_watch_state WHERE singleton = 1")
@@ -214,12 +214,12 @@ impl Store {
         Ok(())
     }
 
-    /// Claims a Task as `claim_task_with_sources` does, holding a claim that finds none for up
+    /// Claims a Run as `claim_run_with_sources` does, holding a claim that finds none for up
     /// to `wait`.
-    pub async fn claim_task_waiting(
+    pub async fn claim_run_waiting(
         &self,
         host: &HostAuthority,
-        input: &ClaimTaskRequest,
+        input: &ClaimRunRequest,
         wait: Duration,
     ) -> Result<Option<Assignment>> {
         let harness = HarnessKind::try_from(input.harness_kind)

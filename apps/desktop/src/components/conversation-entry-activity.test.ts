@@ -8,10 +8,10 @@ import { ConversationEntry } from "./conversation-entry";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-it("opens the Task activity from the typing bubble while the turn runs", () => {
+it("opens the Run activity from the typing bubble while the turn runs", () => {
   const message: Message = {
     order: 1,
-    task: { taskId: "t1", tagId: "engineer", sessionId: "s", prompt: "Go", state: "running" },
+    run: { runId: "t1", tagId: "engineer", sessionId: "s", prompt: "Go", state: "running" },
   };
   const onActivity = vi.fn();
   const host = document.createElement("div");

@@ -161,7 +161,7 @@ async fn contract(url: String) {
     let messages = rows(
         &pool,
         "SELECT c.kind,m.seq,m.message_id,m.sender_id,m.kind,m.text,m.hops,
-                COALESCE(m.project_id,'-'),COALESCE(m.origin_task_id,'-'),COALESCE(m.effect_digest,'-')
+                COALESCE(m.project_id,'-'),COALESCE(m.origin_run_id,'-'),COALESCE(m.effect_digest,'-')
          FROM supertag_v2_messages m JOIN supertag_v2_conversations c ON c.conversation_id=m.conversation_id
          ORDER BY c.kind,COALESCE(c.team_id,''),m.seq",
     )
@@ -262,8 +262,8 @@ async fn contract(url: String) {
     let wakes = rows(
         &pool,
         "SELECT w.tag_id,c.kind,COALESCE(c.name,'-'),w.reasons,w.priority,w.first_seq,w.last_seq,
-                COALESCE(CAST(w.through_seq AS TEXT),'-'),w.hops,COALESCE(w.task_id,'-'),
-                COALESCE(w.origin_task_id,'-'),w.not_before_ms
+                COALESCE(CAST(w.through_seq AS TEXT),'-'),w.hops,COALESCE(w.run_id,'-'),
+                COALESCE(w.origin_run_id,'-'),w.not_before_ms
          FROM supertag_v2_session_inputs w JOIN supertag_v2_conversations c ON c.conversation_id=w.conversation_id
          ORDER BY w.tag_id,c.kind,COALESCE(c.name,''),w.first_seq",
     )

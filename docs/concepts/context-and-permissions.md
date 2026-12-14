@@ -1,17 +1,17 @@
 # Context Sets and Permission Sets
 
-SuperTag keeps knowledge and authority separate for every **Task**, one assignment accepted for a
+SuperTag keeps knowledge and authority separate for every **Run**, one assignment accepted for a
 **Tag**, a persistent, proactive, multiplayer AI actor with its own identity, responsibilities, permissions, and work history.
 This is a basic security and governance rule:
 
-> **Context Sets control which reusable knowledge may be added to a Task. Permission Sets control
-> what the Task can do.**
+> **Context Sets control which reusable knowledge may be added to a Run. Permission Sets control
+> what the Run can do.**
 
-Before a Task runs, SuperTag decides which reusable knowledge may be added and which actions are
+Before a Run starts, SuperTag decides which reusable knowledge may be added and which actions are
 allowed. Other terms on this page (see the [glossary](../reference/glossary.md)): a **Session**
-groups Tasks from the same thread of work; a **Project** is an outcome a Tag owns; a **Team**
+groups Runs from the same thread of work; a **Project** is an outcome a Tag owns; a **Team**
 is a group of member Tags and people; a **Skill** is a reusable package of instructions and supporting files; a
-**Worker Host** is the machine where a Task runs, and a **harness** is the agent system the Task
+**Worker Host** is the machine where a Run executes, and a **harness** is the agent system the Run
 runs on; the **Control Plane** stores the **autonomous organization**, all your Teams of Tags with
 their shared rules and record of the work, and applies its policy; a **collaboration surface**
 links SuperTag to an external work tool.
@@ -63,23 +63,23 @@ supertag context-set activate shared-engineering --tag engineering \
   --provider github --repo acme/api
 ```
 
-A Skill item can name one Skill, as above, or every Skill with `reference: "*"`. A Task then loads
+A Skill item can name one Skill, as above, or every Skill with `reference: "*"`. A Run then loads
 whatever Skills its Worker Host has: those in the user's `~/.claude/skills` and `~/.agents/skills`,
 those in the repository's `.claude/skills` and `.agents/skills`, and any catalog the operator
 configured. A `*` item is always optional. `supertag init` gives the Tag it creates a Context Set
-named `skills` with one such item, so your own Skills work from the first Task. Without a Skill
-item, a Task loads no Skill, not even the harness's own.
+named `skills` with one such item, so your own Skills work from the first Run. Without a Skill
+item, a Run loads no Skill, not even the harness's own.
 
 A Skill adds instructions, never authority. A Skill may ask for tools or a model in its own
-settings; a Task ignores that, and its Permission Sets still decide what it may do.
+settings; a Run ignores that, and its Permission Sets still decide what it may do.
 
 Artifact selectors use exact collaboration-surface sources and same-Tag work. They are not
-available on a Project's own Tasks through Roles; those Tasks use the catalog's Project
+available on a Project's own Runs through Roles; those Runs use the catalog's Project
 visibility rules instead.
 
 A **Context Item** is one entry in a Context Set. Two types exist: `supertag/skill`, Skills that the
 **Worklet**, the program on each Worker Host, resolves from its host's Skill sources, and `supertag/artifacts`, artifact selections the Control
-Plane resolves. A Task with a required Item runs only on a Worker Host that can resolve it. See
+Plane resolves. A Run with a required Item runs only on a Worker Host that can resolve it. See
 the [context resolution reference](../reference/context-resolution.md).
 
 Activating a set makes it apply at a particular location. Activation is one-way: this example makes
@@ -101,9 +101,9 @@ Permission Sets also control powerful tools supplied by a harness or execution e
 - `commands:execute` allows command or shell tools;
 - `web:fetch` and `web:search` allow their respective web tools;
 - `browser:use` allows browser or computer-use tools. No built-in harness supports it yet, so a
-  Task that needs it cannot run on one.
+  Run that needs it cannot run on one.
 
-A Task never runs with an action its harness cannot enforce: it waits for a host that can run it,
+A Run never runs with an action its harness cannot enforce: it waits for a host that can run it,
 or fails. Current Codex models run commands only in Codex's code mode, which can reach
 the network. A Codex Tag therefore needs `web:fetch`, and the `files:write` that Codex requires
 with it, as well as `commands:execute` to run commands. A Codex Tag with only `files:read` reads
@@ -140,7 +140,7 @@ so Permission Sets do not contain names such as Claude Code `Bash` or Codex feat
 
 An MCP server gives a Tag tools, such as Sentry's issue tools. A Worker Host's MCP catalog lists
 the servers its machine provides; see [MCP tools](../surfaces/worker-tools.md).
-A Task can use a server's tool only when a Permission Set grants it as `server/tool`:
+A Run can use a server's tool only when a Permission Set grants it as `server/tool`:
 
 ```yaml
 apiVersion: supertag/v1
@@ -155,7 +155,7 @@ spec:
 ```
 
 `notion/*` grants every tool of the `notion` server. The Tag never sees a tool that no grant
-names, and SuperTag refuses a call to one. A Task with these grants runs only on a host that
+names, and SuperTag refuses a call to one. A Run with these grants runs only on a host that
 provides `sentry` and `notion`. See [MCP server tools](../reference/iam.md#mcp-server-tools) for
 the exact rules.
 
@@ -187,7 +187,7 @@ spec:
 A gated collaboration surface, MCP, or harness tool call does not run. It returns "approval
 pending" with a request ID, and the AI actor's turn ends waiting for the decision, which continues
 its work. Claude Code checks each shell command, file read or write, and web call this way.
-Codex, OpenCode, and Cursor don't check each call yet, so a Task whose runtime action requires
+Codex, OpenCode, and Cursor don't check each call yet, so a Run whose runtime action requires
 approval waits for a Claude Code host. The decider approves once, or for every matching action in
 the Project, so repeated work does not ask again. See
 [IAM approval](../reference/iam.md#approval) for precedence and scope.
@@ -222,6 +222,6 @@ An artifact may mention a repository, but it cannot authorize repository access.
 
 This separation lets an operator share relevant organizational knowledge without silently granting
 the ability to act on its source. The Control Plane resolves both dimensions at admission and
-captures them independently for the Task.
+captures them independently for the Run.
 
 For context resolution, immutable plans, Skills, and target selection, see the [context resolution reference](../reference/context-resolution.md).

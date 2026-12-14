@@ -2,7 +2,7 @@
  * The palette's panels about the selected Tag: **Memory** (what its harness keeps between turns
  * on this machine's Worker Hosts, with the changes Work Sessions proposed to it; `x` deletes
  * one), **Schedules** (its wake-ups that will still fire; `p` pauses or resumes one, `x` deletes
- * it), **Network** (what its Task Attempts' egress proxy allowed and refused; operators only) and
+ * it), **Network** (what its Attempts' egress proxy allowed and refused; operators only) and
  * **Activity** (how its unprompted messages landed). The Watch keeps Memory and Schedules
  * current. ↑ ↓ move, Esc closes.
  */
@@ -278,16 +278,16 @@ export function NetworkPanel(props: PanelProps) {
       width={props.width}
       height={props.height}
       problem={problem}
-      hint="↑ ↓ Task Attempt · Esc close"
+      hint="↑ ↓ Attempt · Esc close"
     >
       {value === undefined && !problem ? <text fg={color.muted}>Loading network logs…</text> : null}
       {value?.length === 0 ? (
-        <text fg={color.muted}>No Task Attempt of {safe(props.tagName)} has a network log.</text>
+        <text fg={color.muted}>No Attempt of {safe(props.tagName)} has a network log.</text>
       ) : null}
       {log ? (
         <>
           <text fg={color.strong}>
-            Task {safe(log.taskId)} · {at + 1} of {logs.length}
+            Run {safe(log.runId)} · {at + 1} of {logs.length}
           </text>
           <text fg={color.muted}>
             {log.allowed} allowed · {log.denied} refused

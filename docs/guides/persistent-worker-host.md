@@ -1,6 +1,6 @@
 # Run a Worker Host on a persistent machine
 
-A **Worker Host** is a machine that runs Tasks for Tags, the persistent AI actors with their own
+A **Worker Host** is a machine that runs Runs for Tags, the persistent AI actors with their own
 identities, responsibilities, permissions, and work histories. This guide turns a Linux server you
 already have into one that stays on: an EC2, GCE, Azure, or Hetzner VM, or bare metal. It connects
 to a shared **Control Plane**, the service that stores your organization and schedules its work,
@@ -8,7 +8,7 @@ such as one you deployed with [Self-host SuperTag](self-hosting.md).
 
 The harness and its keys stay on the machine. Commands run in a sandbox on the same machine, as on
 your laptop. The disk keeps checkouts, dependency caches, and each harness's memory between
-Tasks, so a Tag doesn't start cold every time.
+Runs, so a Tag doesn't start cold every time.
 
 ## What the machine needs
 
@@ -81,7 +81,7 @@ secrets:
 `control-plane-ca` names the certificate authority that issued the Control Plane's certificate,
 for the host and for landing its Sessions; leave it out when a public CA issued it, as for a
 Control Plane on Modal or Cloudflare. `workspaces` maps each Workspace name to a Git repository on this machine. Add
-`environment: local-vm` to run Cursor and OpenCode Tasks in containers. See
+`environment: local-vm` to run Cursor and OpenCode Runs in containers. See
 [Run Worker Hosts](workers.md) for every option.
 
 The same file can also hold a local Control Plane and its own hosts, such as the ones
@@ -112,11 +112,11 @@ without you logging in.
 
 ## Several Tags on one machine
 
-One machine can run many Tags' Tasks. Codex's and Claude Code's sandboxes keep a Task's commands
+One machine can run many Tags' Runs. Codex's and Claude Code's sandboxes keep a Run's commands
 away from the harness's keys, the host's credential, the CLI's saved Gateways, and the other files
-in the host's state directory, such as other Tasks' checkouts. That is a deny list, not a wall:
+in the host's state directory, such as other Runs' checkouts. That is a deny list, not a wall:
 
-- Cursor and OpenCode Tasks get it only with `environment: local-vm`.
+- Cursor and OpenCode Runs get it only with `environment: local-vm`.
 - The harness itself, as opposed to the commands it runs, reads anything this user can.
 
 So share a machine only between Tags you trust alike, such as one team's Tags. Give each trust
@@ -126,7 +126,7 @@ group its own machine, enrolled with an Auth Key that names only that group's Ta
 supertag auth-key create reviewers --role host --reusable --tag reviewer --tag security-reviewer --gateway team
 ```
 
-A host enrolled with that key runs only those Tags' Tasks. Separate Unix users on one machine work
+A host enrolled with that key runs only those Tags' Runs. Separate Unix users on one machine work
 too: each runs its own host service from its own state directory, under its own key.
 
 ## If something goes wrong
@@ -135,7 +135,7 @@ too: each runs its own host service from its own state directory, under its own 
   certificate error in `logs/hosts/NAME.log`, and `supertag up` repeats it. Set the host's
   `control-plane-ca` to the issuing CA and run `supertag up` again.
 - **The host is gone after a reboot.** Run `loginctl enable-linger $USER`.
-- **Tasks wait.** Run `supertag placement explain TASK_ID --gateway team` on your own machine.
+- **Runs wait.** Run `supertag placement explain RUN_ID --gateway team` on your own machine.
 
 ## Next
 

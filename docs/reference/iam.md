@@ -7,7 +7,7 @@ routing, policy admission, collaboration surface actions, or harness adapters.
 
 This page uses these SuperTag terms, each defined in the glossary: [Role](glossary.md#role),
 [Project](glossary.md#project), [Team](glossary.md#team), [Workstream](glossary.md#workstream),
-[Mailbox](glossary.md#mailbox), [Task](glossary.md#task), [Task Attempt](glossary.md#task-attempt),
+[Mailbox](glossary.md#mailbox), [Run](glossary.md#run), [Attempt](glossary.md#attempt),
 [Skill](glossary.md#skill), [Context Set](glossary.md#context-set),
 [Permission Set](glossary.md#permission-set), [Control Plane](glossary.md#control-plane),
 [Gateway](glossary.md#gateway), [Surface Account](glossary.md#surface-account),
@@ -20,7 +20,7 @@ that identity and is resolved before its work reaches execution.
 
 ## Identity and routing
 
-A Tag is the persistent non-human workload principal. Collaboration surface bots/apps are provider-facing invocation identities; Surface Accounts are credential boundaries; Worker Hosts provide the capacity that executes Tasks. None is the Tag itself.
+A Tag is the persistent non-human workload principal. Collaboration surface bots/apps are provider-facing invocation identities; Surface Accounts are credential boundaries; Worker Hosts provide the capacity that executes Runs. None is the Tag itself.
 
 An authenticated event resolves in this order:
 
@@ -28,9 +28,9 @@ An authenticated event resolves in this order:
 2. resolve the single enabled Tag route at that scope;
 3. load the Tag and origin-specific activations;
 4. capture immutable Context and authorization snapshots;
-5. admit the Task.
+5. admit the Run.
 
-A missing, disabled, or account-mismatched route fails before Task admission. Routes are internal
+A missing, disabled, or account-mismatched route fails before Run admission. Routes are internal
 records behind the locations reported on a Tag; they are not public resources or identities.
 
 ### What a User reaches
@@ -38,13 +38,13 @@ records behind the locations reported on a Tag; they are not public resources or
 A [User](resource-model.md#users) is a person, and each of their devices acts for them as
 `user:NAME`. A User talks to their own personal Tags, the Tags they sponsor, and the shared Tags
 an operator gives them: a list, or every shared Tag with `all_tags`. Another User's personal Tag
-is never theirs. A Task a User's device starts belongs to the User. It runs only in a Session
+is never theirs. A Run a User's device starts belongs to the User. It runs only in a Session
 named for the User, `user/NAME/ID`, that is new or that the User started, and no other User sees
 it. Operators may use any Session ID.
 
 ## Authorization snapshot
 
-The Task freezes:
+The Run freezes:
 
 - Tag ID and name;
 - origin route, Surface Account, provider, and scope;
@@ -56,7 +56,7 @@ The Task freezes:
 - capture time.
 
 The Worklet receives this same snapshot. Later policy changes do not rewrite accepted work, and
-never widen it; a change that removes an action stops a running Task's calls of it, as
+never widen it; a change that removes an action stops a running Run's calls of it, as
 [Native tool calls](#native-tool-calls) describes.
 
 ## Effective authorization
@@ -74,7 +74,7 @@ Everything outside the intersection is denied. Prompt wording, channel membershi
 
 `supertag describe tag TAG` lists each permission the Tag holds under `permissions`, with what
 grants it in `granted_by`: the Tag itself, or `Role/ROLE via PermissionSet/SET`. Several may
-grant one permission. A location's Sets apply only to Tasks from that location, so the list
+grant one permission. A location's Sets apply only to Runs from that location, so the list
 leaves them out. A change that adds a permission says so: `supertag diff` and `supertag apply`
 print a line such as
 `Tag/builder gains files:write (Role/reviewer via PermissionSet/write-access)` for each existing
@@ -146,8 +146,8 @@ Who sees a request follows who may be asked to decide it:
 | Tag | Who sees its requests |
 | --- | --- |
 | A personal Tag | Its owner and the operators. Other Users do not |
-| A Tag with a Sponsor, named on it or found through its Teams | The Sponsor, the operators, and whoever sees the Task that asked |
-| A Tag with no Sponsor | The operators, and whoever sees the Task that asked |
+| A Tag with a Sponsor, named on it or found through its Teams | The Sponsor, the operators, and whoever sees the Run that asked |
+| A Tag with no Sponsor | The operators, and whoever sees the Run that asked |
 
 A request from a person's private conversation is refused when its `approvers` omit that person
 and the Tag has no Sponsor. A gate must name at least one operator: a gated MCP tool call
@@ -160,53 +160,53 @@ approvers, and a gated runtime action whose approvers name none is not admitted.
 | --- | --- |
 | MCP server tool (`target: mcp`), including collaboration surface tools | The Worker's policy proxy asks the Control Plane before forwarding each call; see [MCP server tools](#mcp-server-tools) |
 | Posting to a Workstream or sending a Mailbox message (`workstream:post`, `mailbox:send`) | The harness's coordination tool asks the Control Plane before each post or message |
-| A harness's own tools (`commands:execute`, `files:read`, `files:write`, `web:fetch`, `web:search`) | Claude Code asks its Worker before every call; see [Native tool calls](#native-tool-calls). An action that requires approval is left out of the Task, unless the Control Plane runs with `SUPERTAG_NATIVE_TOOL_APPROVALS=on`: then each call asks it, and a Task with such an action waits for a Claude Code host, since Codex, OpenCode, and Cursor don't check each call yet; see `per-call-approval` in [Harness capabilities](harnesses.md) |
-| Other runtime actions, such as `schedule:create` | Only through Task admission. One that requires approval is left out of the Task |
+| A harness's own tools (`commands:execute`, `files:read`, `files:write`, `web:fetch`, `web:search`) | Claude Code asks its Worker before every call; see [Native tool calls](#native-tool-calls). An action that requires approval is left out of the Run, unless the Control Plane runs with `SUPERTAG_NATIVE_TOOL_APPROVALS=on`: then each call asks it, and a Run with such an action waits for a Claude Code host, since Codex, OpenCode, and Cursor don't check each call yet; see `per-call-approval` in [Harness capabilities](harnesses.md) |
+| Other runtime actions, such as `schedule:create` | Only through Run admission. One that requires approval is left out of the Run |
 
 The Worklet fails closed. A gated call without a reachable Control Plane is not forwarded. The
 call returns "approval pending" with the request ID. Every turn except a conversation's own ends
-waiting on that request, and the decision continues the Session as its next Task, unless the
+waiting on that request, and the decision continues the Session as its next Run, unless the
 Tag's permissions changed while it waited. A conversation's turn keeps going and tells the person.
 
-A pending request expires when its Task finishes without waiting on it. A waiting Session's
-request stays pending: its Task completed listing the request, and no later Task of that Session
+A pending request expires when its Run finishes without waiting on it. A waiting Session's
+request stays pending: its Run completed listing the request, and no later Run of that Session
 started. See [a turn waiting on approval](coordination.md#a-turn-waiting-on-approval).
 
 A decision chooses its scope:
 
 | Scope | Effect |
 | --- | --- |
-| `once` | Allows one call with the same Task, action, and arguments digest. For a work Session, any Task of that work Session matches, so the retry in its next Task runs |
+| `once` | Allows one call with the same Run, action, and arguments digest. For a work Session, any Run of that work Session matches, so the retry in its next Run executes |
 | `project` | Allows the same Tag's later requests for the same action and resource in the Project, optionally until a time |
 
-A Project-scope approval also covers later Tasks in that Project. See [Approval requests](coordination.md#approval-requests) for the
+A Project-scope approval also covers later Runs in that Project. See [Approval requests](coordination.md#approval-requests) for the
 lifecycle.
 
 ### Native tool calls
 
 A harness's own tools are the ones it ships, such as Claude Code's `Bash`, `Read`, and `Write`,
 as opposed to MCP server tools. Before Claude Code runs one, for its main agent or a subagent, its
-adapter asks the Worker, the process that runs the Task on the Worker Host. The Worker decides
-from the Task's [authorization snapshot](#authorization-snapshot) and whether its Task Attempt
+adapter asks the Worker, the process that executes the Run on the Worker Host. The Worker decides
+from the Run's [authorization snapshot](#authorization-snapshot) and whether its Attempt
 is still running, without a network round trip:
 
 | Call | Decision |
 | --- | --- |
-| It reads or writes the Tag's own memory directory | Allowed, whatever the Task's permissions: the memory is the Tag's, not the Workspace's |
+| It reads or writes the Tag's own memory directory | Allowed, whatever the Run's permissions: the memory is the Tag's, not the Workspace's |
 | Its action is not in the snapshot | Refused |
-| After a Tag or Team halt, a revocation, or a lost lease ends the Task Attempt | Refused, whatever its action |
-| A Permission Set change since the Task was accepted removed its action | Refused: `Permission Set changed; ACTION is no longer granted` |
+| After a Tag or Team halt, a revocation, or a lost lease ends the Attempt | Refused, whatever its action |
+| A Permission Set change since the Run was accepted removed its action | Refused: `Permission Set changed; ACTION is no longer granted` |
 | Its action requires approval (only with `SUPERTAG_NATIVE_TOOL_APPROVALS=on`) | Asks the Control Plane, as an MCP tool call does. Refused when the Control Plane can't be reached |
 | Otherwise | Allowed |
 
-A Permission Set change that removes an action reaches a running Task within about 5 seconds,
-with the Task Attempt's next lease renewal; its calls of that action are then refused for the rest of
-the Task Attempt, without re-admission. A change that adds an action applies only to Tasks accepted
-after it. A Worker Host older than protocol 8.7 keeps the Task's snapshot until the Task ends.
+A Permission Set change that removes an action reaches a running Run within about 5 seconds,
+with the Attempt's next lease renewal; its calls of that action are then refused for the rest of
+the Attempt, without re-admission. A change that adds an action applies only to Runs accepted
+after it. A Worker Host older than protocol 8.7 keeps the Run's snapshot until the Run ends.
 
 Per-call approval of a harness's own tools is off unless the Control Plane runs with
 `SUPERTAG_NATIVE_TOOL_APPROVALS=on`, because a Worker Host older than protocol 8.6 runs such a
-Task without asking. Turn it on once every Worker Host speaks protocol 8.6 or later.
+Run without asking. Turn it on once every Worker Host speaks protocol 8.6 or later.
 
 A refused call reaches the model as the tool's error, `denied by SuperTag policy: REASON`, and
 the turn goes on. A call that needs approval is refused with `approval pending` and the request
@@ -214,14 +214,14 @@ ID, and the turn ends waiting on that request, as above. A `once` decision cover
 same tool with the same arguments; a `project` decision covers the Tag's later calls of that
 tool for that action in the Project.
 
-Each decision is recorded as one of the Task's events, of kind `tool_decision`: JSON with the
+Each decision is recorded as one of the Run's events, of kind `tool_decision`: JSON with the
 `decision` (`allow`, `deny`, or `pending`), the `tool`, its `action`, the `reason`, the
 `subject` (the command line, path, or URL, with known secrets masked), and any `approval_id`.
-`supertag task events TASK` lists them; conversations don't show them.
+`supertag run events RUN` lists them; conversations don't show them.
 
 ## Current action vocabulary
 
-A remote Workspace needs no Permission Set: binding a Tag to it lets the Tag's Tasks read it, and
+A remote Workspace needs no Permission Set: binding a Tag to it lets the Tag's Runs read it, and
 the Workspace's `land` setting, which an operator declares, decides where changes go. See
 [Landing](resource-model.md#landing).
 
@@ -232,8 +232,8 @@ Runtime permissions use the same Permission Set but have a different target:
 
 | Runtime action | Meaning |
 | --- | --- |
-| `files:read` | Read files in the Task workspace |
-| `files:write` | Edit files in a writable Task workspace |
+| `files:read` | Read files in the Run workspace |
+| `files:write` | Edit files in a writable Run workspace |
 | `commands:execute` | Use command or shell tools |
 | `web:fetch` | Fetch a known web resource |
 | `web:search` | Search the web |
@@ -248,25 +248,25 @@ Tag without it cannot schedule. It offers only SuperTag's own tools, never a har
 `supertag init` or the desktop app have it by default, except on Cursor, which has no tool for
 reading web pages, and on a local-vm host, whose containers have no network. Web pages can carry
 instructions, so remove it from a Tag that handles secrets. On Claude Code, Codex, and OpenCode, a
-Task without `web:fetch` starts its turn with a line saying so, so the Tag can tell the person that
-it has no web access and that an operator can grant `web:fetch`. The line states the Task's
+Run without `web:fetch` starts its turn with a line saying so, so the Tag can tell the person that
+it has no web access and that an operator can grant `web:fetch`. The line states the Run's
 allowed actions and grants nothing.
 
 Other `namespace:action` names can be stored but enable nothing in the built-in harnesses. Published actions should describe authority, not a particular harness API.
 
 ### Runtime actions in a Project
 
-A Project stores the runtime actions its Tasks may receive. Without an explicit list, it gets
+A Project stores the runtime actions its Runs may receive. Without an explicit list, it gets
 the actions its owner Tag's Permission Sets allow, resolved once at creation:
 
 | Project created | Default runtime actions |
 | --- | --- |
 | By an operator (`supertag project create`, API) | Union across the sets the owner holds itself and its active Roles |
-| From a collaboration thread (`@SuperTag /goal`) | The invoking Task's: the Tag's own sets, its Roles, and the Permission Sets activated at that location |
+| From a collaboration thread (`@SuperTag /goal`) | The invoking Run's: the Tag's own sets, its Roles, and the Permission Sets activated at that location |
 
-An operator's explicit list narrows the default and never widens it. A Task in the Project
+An operator's explicit list narrows the default and never widens it. A Run in the Project
 receives the actions within the Project's list. Approval travels with the action: the action
-stays gated when the Task's own Permission Sets, or those of the Task or owner it inherits the
+stays gated when the Run's own Permission Sets, or those of the Run or owner it inherits the
 action from, mark it `approvalRequired: true`. See
 [Project runtime actions](coordination.md#project-runtime-actions).
 
@@ -305,9 +305,9 @@ granted tool.
 ### How the Worker enforces grants
 
 The Worklet keeps each host catalog server running and holds its tool list; every Tag on the host
-shares the server. When a Task Attempt starts, its Worker takes that list and keeps the granted
+shares the server. When an Attempt starts, its Worker takes that list and keeps the granted
 tools. For a Workspace's `.mcp.json` server, the Worker starts the server and lists its tools
-itself. The harness reaches a server only through the per-Task policy proxy on the Worker
+itself. The harness reaches a server only through the per-Run policy proxy on the Worker
 Host. The harness's own MCP configuration is never read. For every call, the proxy checks in
 order:
 
@@ -324,8 +324,8 @@ requirement limited to a resource also applies to a call whose resource the prox
 determine.
 
 Sharing a server changes none of these checks. A Worker reaches a shared server only through its
-Worklet, which checks the grant and the resource again against the Task it assigned that Worker.
-A Task with no `target: mcp` grant reaches no server. Each call's answer returns only to the Task
+Worklet, which checks the grant and the resource again against the Run it assigned that Worker.
+A Run with no `target: mcp` grant reaches no server. Each call's answer returns only to the
 Attempt that made it.
 
 ### Resource mappings
@@ -333,27 +333,27 @@ Attempt that made it.
 A resource mapping tells the proxy which arguments of a tool name a resource. For example, a
 mapping for `create_pull_request` might read the `owner` and `repo` arguments and build
 `repository:OWNER/REPO`. Presets supply mappings for the providers SuperTag knows. A grant with
-`resource` on a server without a mapping fails the Task Attempt before the harness starts. Resource
+`resource` on a server without a mapping fails the Attempt before the harness starts. Resource
 values compare exactly: `repository:ACME/api` does not match `repository:acme/api`.
 
 ### Placement
 
-Which granted servers a Task needs depends on whether it has a Workspace:
+Which granted servers a Run needs depends on whether it has a Workspace:
 
-| Task | Needs |
+| Run | Needs |
 | --- | --- |
-| With a Workspace, such as a work Session Task | Every server its grants name. A server comes from the host, which carries the label `mcp:NAME` for each server its catalog declares, running or not, or from the Workspace's `.mcp.json` servers the Tag lists in [`workspace.mcp`](../guides/workspaces.md#select-repository-skills-and-mcp-servers). |
+| With a Workspace, such as a work Session Run | Every server its grants name. A server comes from the host, which carries the label `mcp:NAME` for each server its catalog declares, running or not, or from the Workspace's `.mcp.json` servers the Tag lists in [`workspace.mcp`](../guides/workspaces.md#select-repository-skills-and-mcp-servers). |
 | Without a Workspace, such as a conversation turn | Only the granted servers a bound Worker Host declares. |
 
 A conversation turn stays light. A granted server that no bound host declares, such as one only a
 Workspace's `.mcp.json` provides, is not available in that turn. Its grants are left out of the
-Task Attempt, so the harness gets no tool for an absent server. The Tag's work Sessions that get
+Attempt, so the harness gets no tool for an absent server. The Tag's work Sessions that get
 that Workspace use the server. A host server whose login lapsed still counts as declared, so the
 turn waits for `supertag mcp login NAME`.
 
-When no bound host provides a needed server, the Task waits. `supertag describe task` shows
-`No bound Worker Host provides MCP server NAME` as the reason it waits. A Worklet that receives a Task for a
-server it cannot provide fails the Task Attempt before the harness starts.
+When no bound host provides a needed server, the Run waits. `supertag describe run` shows
+`No bound Worker Host provides MCP server NAME` as the reason it waits. A Worklet that receives a Run for a
+server it cannot provide fails the Attempt before the harness starts.
 
 ## Tool resolution and adaptation
 
@@ -366,24 +366,24 @@ way. See [MCP tools](../surfaces/worker-tools.md) for the full mappings.
 
 ### Harness-native tools
 
-Runtime actions are captured separately from collaboration surface resources in the immutable Task authorization snapshot. The harness adapter translates them at launch:
+Runtime actions are captured separately from collaboration surface resources in the immutable Run authorization snapshot. The harness adapter translates them at launch:
 
 | Runtime action | Claude Code | Codex | Cursor |
 | --- | --- | --- | --- |
 | `files:read` | enables `Read`, `Glob`, and `Grep` | without `files:write` or `commands:execute`, reads with commands in code mode, under the `supertag` permission profile from `:read-only`: no writes, no network | read, grep, glob, ls, and MCP tools |
 | no write permission | removes `Write` and `Edit` | the `supertag` permission profile from `:read-only` | no edit tool |
 | `files:write` | enables `Write` and `Edit` | Workspace writes in the `supertag` permission profile | adds edit |
-| `commands:execute` | enables `Bash` in Claude Code's own sandbox with [`sandbox-commands: [claude-code]`](supertag-yaml.md#sandboxed-claude-code-commands), or unsandboxed with `allow-unsandboxed-commands: [claude-code]`; with a local-vm or Modal Workspace, or one in your own provider's sandbox, adds the sandbox's command tool instead; otherwise a Claude Code host does not run the Task | enables shell and unified execution features, and lets commands use loopback sockets. A code-mode-only model, which is every current Codex model, runs commands only when the Task also has `web:fetch`; see [Codex commands and models](../operations/requirements.md#codex-commands-and-models) | adds shell only with `files:write`, and locally only with `allow-unsandboxed-commands: [cursor]`; with a local-vm or Modal Workspace, or one in your own provider's sandbox, commands run in the sandbox; otherwise the Task waits |
-| `web:fetch` | enables `WebFetch` | requires `files:write`; enables outbound network in the `supertag` permission profile, for commands too, limited to the Task's [network scope](#network-scopes) | not supported: the Task waits |
+| `commands:execute` | enables `Bash` in Claude Code's own sandbox with [`sandbox-commands: [claude-code]`](supertag-yaml.md#sandboxed-claude-code-commands), or unsandboxed with `allow-unsandboxed-commands: [claude-code]`; with a local-vm or Modal Workspace, or one in your own provider's sandbox, adds the sandbox's command tool instead; otherwise a Claude Code host does not run the Run | enables shell and unified execution features, and lets commands use loopback sockets. A code-mode-only model, which is every current Codex model, runs commands only when the Run also has `web:fetch`; see [Codex commands and models](../operations/requirements.md#codex-commands-and-models) | adds shell only with `files:write`, and locally only with `allow-unsandboxed-commands: [cursor]`; with a local-vm or Modal Workspace, or one in your own provider's sandbox, commands run in the sandbox; otherwise the Run waits |
+| `web:fetch` | enables `WebFetch` | requires `files:write`; enables outbound network in the `supertag` permission profile, for commands too, limited to the Run's [network scope](#network-scopes) | not supported: the Run waits |
 | `web:search` | enables `WebSearch` | enables live web search | adds `webSearch` |
-| `browser:use` | not supported | not supported | not supported: the Task waits |
+| `browser:use` | not supported | not supported | not supported: the Run waits |
 
-`files:write` or `commands:execute` also gives a Codex Task read access. A Codex Task with none of
+`files:write` or `commands:execute` also gives a Codex Run read access. A Codex Run with none of
 `files:read`, `files:write`, and `commands:execute` fails, because Codex reads the Workspace in
-every sandbox mode. Codex has no file-reading tool of its own: a Task with `files:read` and
+every sandbox mode. Codex has no file-reading tool of its own: a Run with `files:read` and
 neither `files:write` nor `commands:execute` reads with commands, as Codex's read-only mode does.
 Its commands write nothing, reach no network, and cannot read the Worker Host's credential
-folders; they read the Workspace and its references. The Task does not gain `commands:execute`. A harness adapter that receives an action it cannot enforce fails the Task
+folders; they read the Workspace and its references. The Run does not gain `commands:execute`. A harness adapter that receives an action it cannot enforce fails the
 Attempt before the harness starts.
 
 ### Cursor limits
@@ -396,7 +396,7 @@ See [Cursor setup and limits](../operations/requirements.md#cursor-setup-and-lim
 ### Codex sandbox network
 
 Many test suites start a local server on `127.0.0.1`. Codex's read-only and workspace-write
-sandboxes deny every socket, so such a command fails with `listen EPERM 127.0.0.1`. When a Task
+sandboxes deny every socket, so such a command fails with `listen EPERM 127.0.0.1`. When a Run
 may run commands, the Codex adapter therefore allows loopback and nothing more:
 
 | Admitted runtime actions | Files Codex may write | Network inside the sandbox |
@@ -405,11 +405,11 @@ may run commands, the Codex adapter therefore allows loopback and nothing more:
 | `commands:execute` without `web:fetch` | the workspace with `files:write`, otherwise none | loopback only |
 | `files:write` and `web:fetch` | the workspace | outbound network |
 
-Every Codex Task with `files:write`, `commands:execute`, or a path scope runs under a
+Every Codex Run with `files:write`, `commands:execute`, or a path scope runs under a
 SuperTag-owned Codex permission profile named `supertag`, in place of Codex's `--sandbox` mode.
 The profile extends Codex's `:workspace` or `:read-only` profile and adds the same filesystem
 rules whatever the network access: [Git metadata](#git-metadata-stays-read-only), Volume copies,
-and the Task's [path scope](#path-scopes).
+and the Run's [path scope](#path-scopes).
 
 For loopback, the profile's network section sets `allow_local_binding = true`. It also turns
 on Codex's managed network proxy in `limited` mode with no allowed domains. Commands can bind,
@@ -423,13 +423,13 @@ managed proxy off, so commands connect to external hosts directly, as well as on
 [network scope](#network-scopes) that limits hosts or methods changes this; see
 [Network scope enforcement](#network-scope-enforcement).
 
-The profile also grants write access to the Task Attempt's output directory, so a Task with
+The profile also grants write access to the Attempt's output directory, so a Run with
 `files:write` can still write files that are not part of the repository, such as reports, there.
 
 ### Git metadata stays read-only
 
 SuperTag runs `git` in a Workspace outside any sandbox, for example to list changed paths and to
-capture a delivery. A Task therefore never writes the Workspace's Git metadata. Otherwise it could
+capture a delivery. A Run therefore never writes the Workspace's Git metadata. Otherwise it could
 set a hook, an fsmonitor, or a filter that SuperTag would then run on the Worker Host.
 
 The `supertag` profile grants read-only access to:
@@ -457,7 +457,7 @@ names another common directory. It never follows a `.git` file to a Git director
 
 ### Path scopes
 
-A path scope narrows a Permission Set's file grants to parts of the Task's Workspace. For
+A path scope narrows a Permission Set's file grants to parts of the Run's Workspace. For
 example, a Builder Role may write only `src/` and `tests/`, never read `.env` files, and let
 commands write pip's cache. Path scopes live only in Permission Sets. A Tag's own
 `allowedActions` stay whole-Workspace.
@@ -466,7 +466,7 @@ A runtime `files:write` or `files:read` permission takes three optional fields:
 
 | Field | On `files:write` | On `files:read` |
 | --- | --- | --- |
-| `paths` | Workspace directories or exact files the Task may write. Omitted: the whole Workspace | Not allowed yet. Reads cover the whole Workspace except `exclude` |
+| `paths` | Workspace directories or exact files the Run may write. Omitted: the whole Workspace | Not allowed yet. Reads cover the whole Workspace except `exclude` |
 | `exclude` | Workspace paths that stay readable but are never written | Workspace paths that are neither read nor written. Only here may an entry be a glob: `*`, `**`, and `?` |
 | `additionalDirectories` | Directories outside the Workspace that are writable | Directories outside the Workspace that are readable |
 
@@ -497,7 +497,7 @@ Entries follow these rules:
   holds at most 64 entries of at most 1024 bytes.
 - `additionalDirectories` entries are absolute or start with `~/`, the only place `~` is allowed.
   `~` is the Worker Host user's home directory. The directory must exist on the Worker Host, or
-  the Task Attempt fails before the harness starts.
+  the Attempt fails before the harness starts.
 - `~`, `/`, `~/.supertag`, and directories that hold SuperTag or harness state or credentials
   are refused, for example `~/.codex`, `~/.claude`, `~/.config/opencode`, and `~/.ssh`. So is a
   directory that contains one of them, such as `~/.config`. The Worklet also refuses an
@@ -510,7 +510,7 @@ Entries follow these rules:
 
 ### Combining path scopes
 
-Every Permission Set a Task receives applies. SuperTag unions the grants. A `files:write` grant
+Every Permission Set a Run receives applies. SuperTag unions the grants. A `files:write` grant
 without `paths`, including a Tag's own `files:write`, makes the whole Workspace writable.
 Precedence is: a `files:read` exclude (hidden) beats a `files:write` exclude (read-only), which
 beats `paths`. A set that only hides, such as `{ action: files:read, exclude: [secrets/] }`, adds
@@ -520,12 +520,12 @@ Hidden and read-only entries match in any letter case, because macOS opens `SECR
 `secrets/x`. `paths` match exactly. Each path is checked after symlinks resolve, so a link
 cannot reach a hidden or read-only file.
 
-A Task keeps the scope recorded when SuperTag accepted it. `supertag describe task` shows it
+A Run keeps the scope recorded when SuperTag accepted it. `supertag describe run` shows it
 under `file_scope`, for example
 `Writes src/, tests/, ~/.cache/pip · Read-only src/generated/ · Hidden **/.env, secrets/`.
 
 Path scopes govern the agent's tools and commands, not the harness itself. The harness's private
-home, the Task Attempt's output directory, Skill files, Volume copies, and the temporary
+home, the Attempt's output directory, Skill files, Volume copies, and the temporary
 directory keep their usual access.
 
 ### Path scope enforcement
@@ -541,21 +541,21 @@ A harness enforces a scope at one of three strengths:
 | Harness | File tools | Commands |
 | --- | --- | --- |
 | Codex | operating system: the `supertag` permission profile | operating system, with or without `web:fetch` |
-| Claude Code | tool: SuperTag's file-tool hook and Claude Code's own deny rules | with `sandbox-commands`, operating system for read-only and hidden entries and write scope at delivery; otherwise write scope at delivery, and hidden entries not enforced, so such a Task waits |
-| OpenCode | tool: OpenCode's `edit` and `read` rules | write scope at delivery; hidden entries not enforced, so such a Task waits |
-| Cursor, remote | tool: SuperTag's Workspace tools | write or hidden scope not enforced, so such a Task waits |
-| Cursor, local | not supported yet: a scoped Task waits | — |
+| Claude Code | tool: SuperTag's file-tool hook and Claude Code's own deny rules | with `sandbox-commands`, operating system for read-only and hidden entries and write scope at delivery; otherwise write scope at delivery, and hidden entries not enforced, so such a Run waits |
+| OpenCode | tool: OpenCode's `edit` and `read` rules | write scope at delivery; hidden entries not enforced, so such a Run waits |
+| Cursor, remote | tool: SuperTag's Workspace tools | write or hidden scope not enforced, so such a Run waits |
+| Cursor, local | not supported yet: a scoped Run waits | — |
 
-SuperTag works out the strength a Task needs. It never asks you to declare one:
+SuperTag works out the strength a Run needs. It never asks you to declare one:
 
 - Commands with hidden entries need the operating system: Codex, or Claude Code on a host with
   `sandbox-commands`.
-- Commands with `paths` or a `files:write` exclude need delivery, so the Task needs a Workspace.
+- Commands with `paths` or a `files:write` exclude need delivery, so the Run needs a Workspace.
 - Without `commands:execute`, every harness above except local Cursor applies the scope with its
   file tools.
 - Cursor cannot grant `additionalDirectories`. Custom harnesses cannot apply any scope.
 
-A Task no host can run waits. `supertag placement explain TASK` names the `file-scope`
+A Run no host can run waits. `supertag placement explain RUN` names the `file-scope`
 requirement and why, for example:
 
 ```text
@@ -565,10 +565,10 @@ remove commands:execute from its Permission Sets
 
 ### Path scope delivery check
 
-When a Task Attempt completes, the Worklet checks every Workspace path the Task added, changed, or
-deleted. A path outside `paths`, in a read-only entry, or hidden fails the Task Attempt. Its
+When an Attempt completes, the Worklet checks every Workspace path the Run added, changed, or
+deleted. A path outside `paths`, in a read-only entry, or hidden fails the Attempt. Its
 result names the paths, at most 20. Nothing is delivered. This check covers commands and any
-harness tool. It does not stop a change that is undone before the Task Attempt ends, or a write
+harness tool. It does not stop a change that is undone before the Attempt ends, or a write
 outside the Workspace.
 
 ### Path scope limits
@@ -580,7 +580,7 @@ outside the Workspace.
   as `src/secret` with `paths: [src/]`. The agent may create it and read what it wrote; the
   delivery check still refuses to deliver it. On macOS such a path stays hidden.
 - Codex on Linux cannot start its sandbox when a hidden glob matches a path inside a hidden
-  directory, for example `secrets/` and `**/.env` with a `secrets/.env`. The Task Attempt fails;
+  directory, for example `secrets/` and `**/.env` with a `secrets/.env`. The Attempt fails;
   nothing is exposed. Hide the directory alone, or narrow the glob.
 - A hard link reaches a file through a different name. On macOS, Codex's sandbox refuses to
   link a hidden file. A harness without that boundary could link one into an allowed path. The
@@ -592,13 +592,13 @@ outside the Workspace.
   read-only or hidden entry. Past the eighth letter of an entry, a denial covers any character in
   that position: a hidden `secrets.production` also hides other names of that length that
   share its first eight letters, such as `secrets.playground`.
-- A Project's runtime actions narrow which actions its Tasks get, not their paths.
+- A Project's runtime actions narrow which actions its Runs get, not their paths.
 
 ### Network scopes
 
 A network scope narrows a Permission Set's `web:fetch` grant to named origins, HTTP methods, and
 URL paths.
-It can also name a credential that the Worker's egress proxy adds to those requests. The Task's commands
+It can also name a credential that the Worker's egress proxy adds to those requests. The Run's commands
 never see the secret, only a placeholder. Network scopes live only in Permission Sets. A Tag's
 own `allowedActions` `web:fetch` reaches every origin.
 
@@ -606,7 +606,7 @@ A runtime `web:fetch` permission takes four optional fields:
 
 | Field | Meaning |
 | --- | --- |
-| `hosts` | Origins the Task may reach, `https://NAME`, `https://NAME:PORT`, or `https://*.NAME` for every subdomain of `NAME`. Omitted: any origin |
+| `hosts` | Origins the Run may reach, `https://NAME`, `https://NAME:PORT`, or `https://*.NAME` for every subdomain of `NAME`. Omitted: any origin |
 | `methods` | HTTP methods allowed on those origins: `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`. Omitted: any method |
 | `paths` | URL path prefixes allowed on those origins, such as `/repos/acme`. Omitted: any path. Needs `hosts` |
 | `credential` | A credential configured on the Worker Host, added to requests this permission allows. Needs `hosts` |
@@ -631,7 +631,7 @@ spec:
     - { target: runtime, action: files:write }
 ```
 
-Read as one statement: *the Task may read packages from PyPI, and read the `acme` organization's
+Read as one statement: *the Run may read packages from PyPI, and read the `acme` organization's
 repositories through the GitHub API with the host's GitHub token, and nothing else on the
 network.*
 
@@ -641,7 +641,7 @@ Entries follow these rules:
   443 is dropped, so `https://pypi.org:443` is `https://pypi.org`. `https://pypi.org` does not
   cover `https://www.pypi.org`.
 - `https://*.example.com` matches `a.example.com` and `a.b.example.com`, but not `example.com`;
-  list both when the Task needs both. A wildcard is allowed only as the first label.
+  list both when the Run needs both. A wildcard is allowed only as the first label.
 - Only `https://` origins are allowed, so a credential never travels in clear text. An origin
   has no path, query, or user name, and is not an IP address or `localhost`.
 - A path prefix matches at a `/` boundary: `/repos/acme` matches `/repos/acme` and
@@ -653,13 +653,13 @@ Entries follow these rules:
 
 `supertag apply` and `supertag diff` refuse an invalid entry and say why.
 
-Every Permission Set a Task receives applies, and their grants combine. A request is allowed when
+Every Permission Set a Run receives applies, and their grants combine. A request is allowed when
 any grant allows its origin, method, and path. A `web:fetch` grant with neither `hosts` nor `methods`,
 including a Tag's own `web:fetch`, allows every request; then only the credential bindings still
 matter. A credential is added only to a request that a grant naming it allows. A request that
 carries a credential's placeholder anywhere else is refused.
 
-A Task keeps the scope recorded when SuperTag accepted it. `supertag describe task` shows it
+A Run keeps the scope recorded when SuperTag accepted it. `supertag describe run` shows it
 under `network_scope`, for example
 `Reaches https://api.github.com (GET; credential github) · https://pypi.org (GET, HEAD)`.
 
@@ -670,8 +670,8 @@ Set names. Configure it on a host service in `supertag.yaml`; see
 [Network credentials](supertag-yaml.md#network-credentials). The Control Plane learns only its
 name.
 
-For each Task Attempt, the Worker makes a placeholder such as
-`supertag-credential-github-4f2c0d1e9b8a7c6d5e4f3a2b`. The Task's commands see it in the
+For each Attempt, the Worker makes a placeholder such as
+`supertag-credential-github-4f2c0d1e9b8a7c6d5e4f3a2b`. The Run's commands see it in the
 variable the host names, such as `GITHUB_TOKEN`. When a command sends a request that a grant
 naming the credential allows, the Worker's egress proxy replaces the placeholder with the
 secret. It replaces it in any header, including inside `Authorization: Basic`, so `git` over
@@ -682,10 +682,10 @@ resource. Keep `methods` and origins as narrow as the work needs.
 
 ### Network scope enforcement
 
-The Worker runs an egress proxy for each Task Attempt whose Task has a network scope. The
-proxy listens on loopback and accepts only that Task Attempt's harness. It refuses an origin
+The Worker runs an egress proxy for each Attempt whose Run has a network scope. The
+proxy listens on loopback and accepts only that Attempt's harness. It refuses an origin
 outside the scope before any TLS. For an allowed origin, it ends TLS with a certificate from a
-certificate authority made for that Task Attempt. It then checks each request's method and
+certificate authority made for that Attempt. It then checks each request's method and
 `Host`, adds credentials, and forwards the request over a verified TLS connection. The
 authority's key never leaves the Worker's memory. The proxy also refuses an origin whose
 address is loopback, private, link-local, or otherwise not public, such as a cloud metadata
@@ -698,12 +698,12 @@ Commands get the authority's certificate in `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE
 | Harness | Scope with `hosts` or `methods` | Scope that only names credentials |
 | --- | --- | --- |
 | Codex, local Worker Host | operating system: the sandbox allows only loopback, Codex's managed network proxy allows only the scope's hosts, and it forwards every connection through the egress proxy | commands reach the network directly, and the proxy variables point at the egress proxy |
-| Claude Code | `WebFetch`: tool, SuperTag's tool hook checks each URL. Commands: operating system, Claude Code's own sandbox sends their traffic only to the egress proxy, on a host that can run it. A scope that names a credential is not supported: the Task waits | not supported: the Task waits |
-| OpenCode, Cursor, custom harnesses | not supported: the Task waits | not supported: the Task waits |
-| Cursor, Claude Code, or OpenCode with a local-vm or Modal Workspace, Task with `commands:execute` | provider network policy: the sandbox has no network at all, DNS included. Commands reach the web only through a relay in the sandbox that carries each connection over the provider's own command channel to the egress proxy on the Worker Host | commands carry the proxy credential and the placeholders through the relay |
+| Claude Code | `WebFetch`: tool, SuperTag's tool hook checks each URL. Commands: operating system, Claude Code's own sandbox sends their traffic only to the egress proxy, on a host that can run it. A scope that names a credential is not supported: the Run waits | not supported: the Run waits |
+| OpenCode, Cursor, custom harnesses | not supported: the Run waits | not supported: the Run waits |
+| Cursor, Claude Code, or OpenCode with a local-vm or Modal Workspace, Run with `commands:execute` | provider network policy: the sandbox has no network at all, DNS included. Commands reach the web only through a relay in the sandbox that carries each connection over the provider's own command channel to the egress proxy on the Worker Host | commands carry the proxy credential and the placeholders through the relay |
 
-A Task waits too when no Worker Host offers a credential its scope names.
-`supertag placement explain TASK` names the `network-scope` requirement and why, for example:
+A Run waits too when no Worker Host offers a credential its scope names.
+`supertag placement explain RUN` names the `network-scope` requirement and why, for example:
 
 ```text
 this Worker Host offers no network credential github; configure it under network-credentials on
@@ -716,16 +716,16 @@ the managed proxy and the egress proxy as well.
 Claude Code's sandbox runs on macOS, and on Linux when `bubblewrap` and `socat` are installed and
 a process may create a user namespace inside bubblewrap's. Ubuntu's `bwrap-userns-restrict`
 AppArmor profile forbids that, so such a host does not offer the sandbox. The
-Worklet of a Claude Code host reports whether it can run the sandbox, and only such a host takes a Task that
-may run commands under a network scope. Claude Code fails the Task Attempt instead of running
+Worklet of a Claude Code host reports whether it can run the sandbox, and only such a host takes a Run that
+may run commands under a network scope. Claude Code fails the Attempt instead of running
 commands unsandboxed when its sandbox does not start. The sandbox isolates only the network:
 commands still need `allow-unsandboxed-commands`. Go programs on macOS, such as `gh`, may not
 trust the proxy's certificate from inside the sandbox.
 
-Claude Code's sandbox connects to the egress proxy without the Task Attempt's proxy password, so
-the proxy of a Claude Code Task Attempt accepts any process on the Worker Host. Such a proxy
-never carries a credential, and it still allows only the Task's scope. A process that can reach
-the Worker Host's loopback, such as another Task's Codex commands, could use it while the Task
+Claude Code's sandbox connects to the egress proxy without the Attempt's proxy password, so
+the proxy of a Claude Code Attempt accepts any process on the Worker Host. Such a proxy
+never carries a credential, and it still allows only the Run's scope. A process that can reach
+the Worker Host's loopback, such as another Run's Codex commands, could use it while the
 Attempt runs.
 
 ### Network log
@@ -733,23 +733,23 @@ Attempt runs.
 The egress proxy records every request it decides: the time, the method, the origin, the path
 without its query, whether it was allowed, the reason for a refusal, the origin's status code, and
 the credential it added. It never records headers or bodies, and it removes secrets and
-placeholders from paths. It keeps the first 500 requests of a Task Attempt and counts the rest.
-`supertag describe task` shows each Task Attempt's log under `network_log`. Operators also see a
+placeholders from paths. It keeps the first 500 requests of an Attempt and counts the rest.
+`supertag describe run` shows each Attempt's log under `network_log`. Operators also see a
 Tag's 20 newest logs in the desktop app's Tag details, opened from the Tag's name above the
 conversation. A log names the origins
-and paths of other people's Tasks, so only operators may read it.
+and paths of other people's Runs, so only operators may read it.
 
 ### Fail-closed behavior
 
 Unknown runtime actions do not enable anything in the built-in harnesses. A harness must fail closed when it cannot enforce an admitted policy. Permission checks select tools; execution-environment isolation, filesystem mounts, and network policy provide the hard boundary.
 
-When a Task's file and command tools run in a remote sandbox,
+When a Run's file and command tools run in a remote sandbox,
 a sandbox that cannot be reached or fails makes the tool return an error. The
 Worklet never runs the operation itself instead.
 
 ### Failed write calls
 
-If execution fails after a write call starts, the Control Plane marks the Task failed and does not
+If execution fails after a write call starts, the Control Plane marks the Run failed and does not
 replay it automatically. The action may already have completed, so an operator must reconcile the
 provider before manually retrying. A harness adapter can provide stronger idempotency with effect
 receipts; see [Reliable external actions](action-effects.md).
@@ -759,15 +759,15 @@ receipts; see [Reliable external actions](action-effects.md).
 Codex enforces the [harness-native tools](#harness-native-tools) runtime actions inside its
 operating-system sandbox. Claude Code, OpenCode, and Cursor on a local Worker Host do not provide
 an enforced command boundary: their shell tools run commands as the Worker Host's user. SuperTag therefore
-places a Task with `commands:execute` on them only when the host service lists them in
+places a Run with `commands:execute` on them only when the host service lists them in
 `allow-unsandboxed-commands`. On a host with `environment: local-vm`, they run
-commands in a container instead. Otherwise the Task goes to a Worker Host that may run commands,
+commands in a container instead. Otherwise the Run goes to a Worker Host that may run commands,
 such as one serving Codex, or waits. See
 [Unsandboxed harnesses](supertag-yaml.md#unsandboxed-harnesses).
 
 `files:write` alone needs no opt-in. The harness writes files through its own file tools, inside
-the Task's worktree, and those tools run no program. A file written there can still be run later,
-by a Task with `commands:execute` or by you, so review delivered changes before running them.
+the Run's worktree, and those tools run no program. A file written there can still be run later,
+by a Run with `commands:execute` or by you, so review delivered changes before running them.
 
 Each Worklet reports this setting in its host's execution profile when it registers. Like labels,
 the setting is self-reported and decides placement, never access.
@@ -780,11 +780,11 @@ boundary.
 - Gateway credentials receive events and deliver replies.
 - Worker Host credentials authenticate harness tools and request-selected resources.
 - A Worker Host's enrolled credential stays with its Worklet, which claims, starts, renews, and
-  finishes Task Attempts with it. Each running Task Attempt's data calls carry a Task Attempt
-  credential instead, which reaches only that Task Attempt's data and ends with its lease. See
+  finishes Attempts with it. Each running Attempt's data calls carry an Attempt
+  credential instead, which reaches only that Attempt's data and ends with its lease. See
   [Callers and roles](control-plane.md#callers-and-roles).
 - Authorization snapshots contain identifiers and policy, never credentials.
-- collaboration surface MCP traffic stays outside the collaboration Gateway. Hosted HTTP calls pass through a Task-scoped policy proxy in the Task Attempt's Worker before reaching the official provider server.
+- collaboration surface MCP traffic stays outside the collaboration Gateway. Hosted HTTP calls pass through a Run-scoped policy proxy in the Attempt's Worker before reaching the official provider server.
 
 Tool allowlists constrain operations; provider-owned resource policies constrain call arguments. When an operation cannot expose a verifiable resource, the built-in harnesses reject it rather than trusting prompt instructions. Native installations and tokens should still be no broader than the permitted repository, channel, or team envelope.
 

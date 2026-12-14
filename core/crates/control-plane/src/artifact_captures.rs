@@ -12,9 +12,9 @@ use uuid::Uuid;
 
 use crate::{
     ControlPlane, Store, StoreError,
-    conversations::task_access_in,
+    conversations::run_access_in,
     policy::decode,
-    store::{Result, invalid, lease_is_live, name, owned, task_row},
+    store::{Result, invalid, lease_is_live, name, owned, run_row},
 };
 
 impl Store {
@@ -57,7 +57,7 @@ impl Store {
         let row = owned(
             &mut tx,
             host,
-            &attempt.task_id,
+            &attempt.run_id,
             &attempt.attempt_id,
             &attempt.lease_token,
         )
@@ -65,11 +65,11 @@ impl Store {
         let now = self.execution_now_ms();
         let prior = sqlx::query(
             "SELECT request_digest,payload,committed_order FROM supertag_v2_artifact_captures
-             WHERE attempt_id=$1 AND operation_id=$2 AND task_id=$3",
+             WHERE attempt_id=$1 AND operation_id=$2 AND run_id=$3",
         )
         .bind(&attempt.attempt_id)
         .bind(&canonical.operation_id)
-        .bind(&attempt.task_id)
+        .bind(&attempt.run_id)
         .fetch_optional(&mut *tx)
         .await?;
         if let Some(prior) = prior {
@@ -127,41 +127,38 @@ impl Store {
         }
         running(&row, now)?;
         crate::artifact_direct::check_source_in(&mut tx, host, &storage).await?;
-        let task = task_row(&row)?;
-        let output_environment = task.workspace.is_some()
-            && task.attempt_execution.as_ref().is_some_and(|execution| {
+        let run = run_row(&row)?;
+        let output_environment = run.workspace.is_some()
+            && run.attempt_execution.as_ref().is_some_and(|execution| {
                 supertag_protocol::harness::has(
                     execution.harness_kind(),
-                    supertag_protocol::harness::TASK_OUTPUTS,
+                    supertag_protocol::harness::RUN_OUTPUTS,
                     supertag_protocol::harness::Lane {
                         remote: execution.remote_file_workspace,
                         ..Default::default()
                     },
                 )
             });
-        let permitted = if canonical.managed_task_output {
+        let permitted = if canonical.managed_run_output {
             output_environment
-                && task
+                && run
                     .allowed_actions
                     .iter()
                     .any(|action| action == "files:write")
         } else {
-            task.allowed_actions
+            run.allowed_actions
                 .iter()
                 .any(|action| action == "files:read")
         };
         if !permitted {
             return Err(StoreError::PermissionDenied);
         }
-        if canonical.declared_task_output {
-            let policy = task
+        if canonical.declared_run_output {
+            let policy = run
                 .output_policy
                 .as_ref()
                 .ok_or(StoreError::PermissionDenied)?;
-            let workspace = task
-                .workspace
-                .as_ref()
-                .ok_or(StoreError::PermissionDenied)?;
+            let workspace = run.workspace.as_ref().ok_or(StoreError::PermissionDenied)?;
             if !output_environment {
                 return Err(StoreError::PermissionDenied);
             }
@@ -183,32 +180,32 @@ impl Store {
             validate_declared_outputs(policy, &canonical.files)?;
         }
         let project_id = sqlx::query_scalar(
-            "SELECT project_id FROM supertag_v2_task_audience WHERE task_id=$1 AND project_id<>''",
+            "SELECT project_id FROM supertag_v2_run_audience WHERE run_id=$1 AND project_id<>''",
         )
-        .bind(&task.task_id)
+        .bind(&run.run_id)
         .fetch_optional(&mut *tx)
         .await?;
         let artifact_id = Uuid::new_v4().to_string();
-        let tag_id = task.tag_id.clone();
+        let tag_id = run.tag_id.clone();
         let mut artifact = CapturedArtifact {
             summary: Some(ArtifactSummary {
                 artifact_id: artifact_id.clone(),
                 description: canonical.description,
                 producer: Some(ArtifactProducer {
-                    task_id: task.task_id,
+                    run_id: run.run_id,
                     attempt_id: attempt.attempt_id.clone(),
-                    tag_id: task.tag_id,
-                    session_id: task.session_id,
+                    tag_id: run.tag_id,
+                    session_id: run.session_id,
                     project_id,
-                    harness_kind: task
+                    harness_kind: run
                         .attempt_execution
-                        .map_or(task.harness_kind, |value| value.harness_kind),
+                        .map_or(run.harness_kind, |value| value.harness_kind),
                     native_session_id: canonical.native_session_id,
                 }),
                 file_count: canonical.files.len() as u32,
                 byte_length,
                 captured_at_ms: now,
-                declared_task_output: canonical.declared_task_output,
+                declared_run_output: canonical.declared_run_output,
             }),
             files: canonical.files,
             inputs: crate::artifact_acquisitions::lineage_in(&mut tx, &attempt.attempt_id).await?,
@@ -221,11 +218,11 @@ impl Store {
         }
         sqlx::query(
             "INSERT INTO supertag_v2_artifact_captures
-               (artifact_id,task_id,attempt_id,operation_id,request_digest,payload)
+               (artifact_id,run_id,attempt_id,operation_id,request_digest,payload)
              VALUES ($1,$2,$3,$4,$5,$6)",
         )
         .bind(artifact_id)
-        .bind(&attempt.task_id)
+        .bind(&attempt.run_id)
         .bind(&attempt.attempt_id)
         .bind(&canonical.operation_id)
         .bind(digest)
@@ -249,14 +246,14 @@ impl Store {
         let mut tx = self.pool.begin().await?;
         let missing = || StoreError::NotFound("artifact was not found".into());
         let row = sqlx::query(
-            "SELECT task_id,payload FROM supertag_v2_artifact_captures
+            "SELECT run_id,payload FROM supertag_v2_artifact_captures
              WHERE artifact_id=$1 AND committed_order IS NOT NULL",
         )
         .bind(artifact_id)
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(missing)?;
-        if !task_access_in(&mut tx, principal, &row.try_get::<String, _>("task_id")?).await? {
+        if !run_access_in(&mut tx, principal, &row.try_get::<String, _>("run_id")?).await? {
             return Err(missing());
         }
         let mut artifact = capture_row(&row)?;
@@ -272,7 +269,7 @@ impl Store {
         input: &ListCapturedArtifactsRequest,
     ) -> Result<ListCapturedArtifactsResponse> {
         crate::store::actor(principal)?;
-        name("Task ID", &input.task_id)?;
+        name("Run ID", &input.run_id)?;
         let before =
             i64::try_from(input.before_order).map_err(|_| invalid("invalid artifact cursor"))?;
         let limit = match input.limit {
@@ -281,15 +278,15 @@ impl Store {
             _ => return Err(invalid("artifact page limit must be at most 100")),
         };
         let mut tx = self.pool.begin().await?;
-        if !task_access_in(&mut tx, principal, &input.task_id).await? {
-            return Err(StoreError::NotFound("Task was not found".into()));
+        if !run_access_in(&mut tx, principal, &input.run_id).await? {
+            return Err(StoreError::NotFound("Run was not found".into()));
         }
         let rows = sqlx::query(
             "SELECT payload,committed_order FROM supertag_v2_artifact_captures
-             WHERE task_id=$1 AND committed_order IS NOT NULL AND ($2=0 OR committed_order<$2)
+             WHERE run_id=$1 AND committed_order IS NOT NULL AND ($2=0 OR committed_order<$2)
              ORDER BY committed_order DESC LIMIT $3",
         )
-        .bind(&input.task_id)
+        .bind(&input.run_id)
         .bind(before)
         .bind(i64::from(limit) + 1)
         .fetch_all(&mut *tx)
@@ -337,7 +334,7 @@ pub(crate) fn submitted_from_row(row: &AnyRow) -> Result<Vec<ArtifactSelection>>
 
 pub(crate) fn normalize_submissions(input: &[ArtifactSelection]) -> Result<Vec<ArtifactSelection>> {
     if input.len() > 100 {
-        return Err(invalid("a Task can submit at most 100 artifacts"));
+        return Err(invalid("a Run can submit at most 100 artifacts"));
     }
     let mut selections = input.to_vec();
     selections.sort_unstable_by(|left, right| left.artifact_id.cmp(&right.artifact_id));
@@ -367,22 +364,22 @@ pub(crate) fn normalize_submissions(input: &[ArtifactSelection]) -> Result<Vec<A
 
 pub(crate) async fn submit_in(
     tx: &mut Transaction<'_, Any>,
-    input: &FinishTaskRequest,
-    output_policy: Option<&TaskOutputPolicy>,
+    input: &FinishRunRequest,
+    output_policy: Option<&RunOutputPolicy>,
 ) -> Result<()> {
     let selections = normalize_submissions(&input.artifacts)?;
     let mut declared_files = Vec::new();
     for selection in &selections {
         let row = sqlx::query(
             "SELECT payload FROM supertag_v2_artifact_captures
-             WHERE artifact_id=$1 AND task_id=$2 AND attempt_id=$3 AND committed_order IS NOT NULL",
+             WHERE artifact_id=$1 AND run_id=$2 AND attempt_id=$3 AND committed_order IS NOT NULL",
         )
         .bind(&selection.artifact_id)
-        .bind(&input.task_id)
+        .bind(&input.run_id)
         .bind(&input.attempt_id)
         .fetch_optional(&mut **tx)
         .await?
-        .ok_or_else(|| invalid("submitted artifact must be committed by this Task Attempt"))?;
+        .ok_or_else(|| invalid("submitted artifact must be committed by this Attempt"))?;
         let artifact = capture_row(&row)?;
         for path in &selection.paths {
             let entry = artifact
@@ -393,7 +390,7 @@ pub(crate) async fn submit_in(
             if artifact
                 .summary
                 .as_ref()
-                .is_some_and(|summary| summary.declared_task_output)
+                .is_some_and(|summary| summary.declared_run_output)
             {
                 declared_files.push(entry.clone());
             }
@@ -405,15 +402,15 @@ pub(crate) async fn submit_in(
     if selections.is_empty() {
         return Ok(());
     }
-    sqlx::query("UPDATE supertag_v2_tasks SET result_artifacts=$1 WHERE task_id=$2")
+    sqlx::query("UPDATE supertag_v2_runs SET result_artifacts=$1 WHERE run_id=$2")
         .bind(SubmittedArtifacts { selections }.encode_to_vec())
-        .bind(&input.task_id)
+        .bind(&input.run_id)
         .execute(&mut **tx)
         .await?;
     Ok(())
 }
 
-fn validate_declared_outputs(policy: &TaskOutputPolicy, files: &[ArtifactFile]) -> Result<()> {
+fn validate_declared_outputs(policy: &RunOutputPolicy, files: &[ArtifactFile]) -> Result<()> {
     let rules = OutputSelection::new(policy).map_err(|error| invalid(error.message()))?;
     let mut selected = std::collections::BTreeSet::new();
     let mut bytes = 0_u64;
@@ -440,7 +437,7 @@ fn validate_declared_outputs(policy: &TaskOutputPolicy, files: &[ArtifactFile]) 
         };
         for path in paths {
             if !selected.insert(path.clone()) {
-                return Err(invalid("declared Task output paths must be unique"));
+                return Err(invalid("declared Run output paths must be unique"));
             }
         }
     }
@@ -451,7 +448,7 @@ fn validate_declared_outputs(policy: &TaskOutputPolicy, files: &[ArtifactFile]) 
                 .max_bytes
                 .unwrap_or(supertag_protocol::artifacts::MAX_ARTIFACT_BYTES)
     {
-        return Err(invalid("declared Task output exceeds its accepted limits"));
+        return Err(invalid("declared Run output exceeds its accepted limits"));
     }
     rules
         .validate(&selected.into_iter().collect::<Vec<_>>())
@@ -459,7 +456,7 @@ fn validate_declared_outputs(policy: &TaskOutputPolicy, files: &[ArtifactFile]) 
 }
 
 pub(crate) fn running(row: &AnyRow, now: i64) -> Result<()> {
-    if row.try_get::<i64, _>("state")? != TaskState::Running as i64 || !lease_is_live(row, now)? {
+    if row.try_get::<i64, _>("state")? != RunState::Running as i64 || !lease_is_live(row, now)? {
         return Err(StoreError::FailedPrecondition(
             "artifact capture requires a running Attempt with current authority".into(),
         ));

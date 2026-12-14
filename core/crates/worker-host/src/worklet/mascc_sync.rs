@@ -65,7 +65,7 @@ impl Grants for ControlPlaneGrants {
         let mut request = crate::request(
             MintWorkspaceGitAccessRequest {
                 attempt: Some(InspectAttemptRequest {
-                    task_id: attempt.task_id.clone(),
+                    run_id: attempt.run_id.clone(),
                     attempt_id: attempt.attempt_id.clone(),
                     lease_token: attempt.lease_token.clone(),
                 }),
@@ -118,7 +118,7 @@ struct Work {
 struct StoreState {
     executable: PathBuf,
     store: Store,
-    /// The remote Workspace, from the latest Task copy that attached to the store.
+    /// The remote Workspace, from the latest Run copy that attached to the store.
     remote: std::sync::Mutex<Workspace>,
     live: std::sync::Mutex<BTreeMap<String, Live>>,
     grant: tokio::sync::Mutex<Option<WorkspaceGitGrant>>,

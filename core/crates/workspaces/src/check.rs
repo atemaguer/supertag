@@ -16,7 +16,7 @@ use crate::{
 pub const DEFAULT_CHECK_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 /// The longest a check may run.
 pub const MAX_CHECK_TIMEOUT: Duration = Duration::from_secs(4 * 60 * 60);
-/// Check output kept for the Session's follow-up Task.
+/// Check output kept for the Session's follow-up Run.
 pub const OUTPUT_TAIL_BYTES: usize = 16 * 1024;
 
 /// A Workspace's check command and how long it may run.
@@ -58,7 +58,7 @@ pub enum Verdict {
 /// Runs the Workspace's `setup`, when it has one, and then `check`, in `checkout`, a checkout of
 /// the commit to judge. `scratch`, a path with no symlink in it, holds the commands' temporary
 /// directory; it must not exist. The check, and only it, also sees `variables`, which say what is
-/// being judged; setup sees what it sees in a Task checkout.
+/// being judged; setup sees what it sees in a Run checkout.
 pub async fn run(
     checkout: &Path,
     scratch: &Path,
@@ -216,7 +216,7 @@ mod tests {
         };
         assert!(reason.contains("did not finish"), "{reason}");
 
-        // The check sees what it judges; setup, which runs the same in a Task checkout, does not.
+        // The check sees what it judges; setup, which runs the same in a Run checkout, does not.
         let told = Check::new(
             r#"test "$SUPERTAG_SESSION_ID" = work/1 && test "$SUPERTAG_CANDIDATE_COMMIT" = abc"#,
             None,

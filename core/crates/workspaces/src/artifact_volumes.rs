@@ -128,7 +128,7 @@ fn child_directory(parent: &File, name: &str, create: bool) -> Result<File> {
 }
 /// The segments of an object key the Control Plane derived: `tags/<sha256(tag)>/…/<sha256>`, at
 /// most 8 segments of letters, digits, `-` and `_`, ending with the object's own SHA-256, which a
-/// checkpoint suffixes with `.bin`. A segment of a Task Attempt's trace ends with its file's name
+/// checkpoint suffixes with `.bin`. A segment of an Attempt's trace ends with its file's name
 /// and segment number instead (`<file>.<segment>.jsonl`), and its normalized trace is
 /// `trace.atif.json`; they are as immutable, since each is written once.
 pub fn key_parts<'a>(key: &'a str, blob: &BlobReference) -> Result<Vec<&'a str>> {

@@ -1,6 +1,6 @@
 //! A conversation turn whose Worklet died while it ran becomes uncertain once its lease lapses,
 //! and the person's next message waits behind it. The operator inbox shows the turn with what
-//! waits behind it; a decision recorded with `supertag task resolve-attempt` frees the Session,
+//! waits behind it; a decision recorded with `supertag run resolve-attempt` frees the Session,
 //! and the queued message then runs. The shipped `supertag` Control Plane and Worklet processes,
 //! on SQLite and PostgreSQL.
 #[path = "support/children.rs"]
@@ -53,7 +53,7 @@ async fn an_uncertain_turn_shows_in_the_inbox_and_its_decision_lets_the_next_tur
 
     // The Worklet dies while the first turn executes, and nothing restarts it.
     success(services.cli(&["message", TAG, "Check CI", "--no-wait"])).await?;
-    let first = only_task(&services).await?;
+    let first = only_run(&services).await?;
     let state = root.join("host");
     let marker = root.join("crash-marker");
     let point = "worker-host.execute.journaled";
@@ -71,36 +71,36 @@ async fn an_uncertain_turn_shows_in_the_inbox_and_its_decision_lets_the_next_tur
         status.signal() == Some(libc::SIGKILL),
         "the Worklet exited with {status}"
     );
-    let attempt = field(&task(&services, &first).await?, "attempt_id")?.to_owned();
+    let attempt = field(&run(&services, &first).await?, "attempt_id")?.to_owned();
 
     // Its lease lapses: the turn is uncertain, and the person's next message waits behind it.
     let deadline = Instant::now() + LAPSE;
-    while task(&services, &first).await?["state"] != "TASK_STATE_UNCERTAIN" {
+    while run(&services, &first).await?["state"] != "RUN_STATE_UNCERTAIN" {
         ensure!(Instant::now() < deadline, "the turn never became uncertain");
         sleep(Duration::from_millis(250)).await;
     }
     success(services.cli(&["message", TAG, "Any news?", "--no-wait"])).await?;
-    let next = json(services.cli(&["get", "tasks", "--tag", TAG])).await?["tasks"]
+    let next = json(services.cli(&["get", "runs", "--tag", TAG])).await?["runs"]
         .as_array()
-        .context("no Tasks")?
+        .context("no Runs")?
         .iter()
-        .find_map(|task| task["task_id"].as_str().filter(|id| *id != first))
-        .context("the second message has no Task")?
+        .find_map(|run| run["run_id"].as_str().filter(|id| *id != first))
+        .context("the second message has no Run")?
         .to_owned();
-    assert_eq!(task(&services, &next).await?["state"], "TASK_STATE_QUEUED");
+    assert_eq!(run(&services, &next).await?["state"], "RUN_STATE_QUEUED");
 
     // The operator inbox shows the conversation turn, what waits behind it, and that its host
     // never confirmed it stopped, so SuperTag leaves it for a person.
-    let inbox = json(services.cli(&["get", "inbox-items", "--kind", "task-attention"])).await?;
+    let inbox = json(services.cli(&["get", "inbox-items", "--kind", "run-attention"])).await?;
     let items = inbox["items"].as_array().context("no inbox items")?;
     let item = items
         .iter()
-        .find(|item| item["task_id"] == first.as_str())
+        .find(|item| item["run_id"] == first.as_str())
         .with_context(|| format!("the uncertain turn is not in the inbox: {inbox}"))?;
     assert_eq!(item["attempt_id"], attempt.as_str(), "{item}");
     let uncertain = &item["uncertain_attempt"];
     assert_eq!(uncertain["tag_id"], TAG, "{item}");
-    assert_eq!(uncertain["blocked_tasks"], 1, "{item}");
+    assert_eq!(uncertain["blocked_runs"], 1, "{item}");
     assert_eq!(uncertain["cleanup"], "unknown", "{item}");
     assert!(uncertain["auto_resolve_at_ms"].is_null(), "{item}");
     assert!(
@@ -112,7 +112,7 @@ async fn an_uncertain_turn_shows_in_the_inbox_and_its_decision_lets_the_next_tur
 
     // The operator checked the host and records the turn as failed.
     success(services.cli(&[
-        "task",
+        "run",
         "resolve-attempt",
         &first,
         &attempt,
@@ -123,14 +123,14 @@ async fn an_uncertain_turn_shows_in_the_inbox_and_its_decision_lets_the_next_tur
         "The test killed the Worklet; its Worker died with it.",
     ]))
     .await?;
-    assert_eq!(task(&services, &first).await?["state"], "TASK_STATE_FAILED");
-    let inbox = json(services.cli(&["get", "inbox-items", "--kind", "task-attention"])).await?;
+    assert_eq!(run(&services, &first).await?["state"], "RUN_STATE_FAILED");
+    let inbox = json(services.cli(&["get", "inbox-items", "--kind", "run-attention"])).await?;
     assert!(
         !inbox["items"]
             .as_array()
             .context("no inbox items")?
             .iter()
-            .any(|item| item["task_id"] == first.as_str()),
+            .any(|item| item["run_id"] == first.as_str()),
         "the decided turn left the inbox: {inbox}"
     );
 
@@ -138,13 +138,13 @@ async fn an_uncertain_turn_shows_in_the_inbox_and_its_decision_lets_the_next_tur
     for _ in 0..3 {
         let ran = timeout(WAIT, services.worklet(&state).status()).await??;
         ensure!(ran.success(), "the Worklet exited with {ran}");
-        if task(&services, &next).await?["state"] == "TASK_STATE_SUCCEEDED" {
+        if run(&services, &next).await?["state"] == "RUN_STATE_SUCCEEDED" {
             break;
         }
     }
-    let answered = task(&services, &next).await?;
-    assert_eq!(answered["state"], "TASK_STATE_SUCCEEDED", "{answered}");
-    assert_eq!(task(&services, &first).await?["state"], "TASK_STATE_FAILED");
+    let answered = run(&services, &next).await?;
+    assert_eq!(answered["state"], "RUN_STATE_SUCCEEDED", "{answered}");
+    assert_eq!(run(&services, &first).await?["state"], "RUN_STATE_FAILED");
     Ok(())
 }
 
@@ -186,7 +186,7 @@ impl Services {
         command
     }
 
-    /// A Worklet that runs one Task Attempt with the fixture adapter.
+    /// A Worklet that runs one Attempt with the fixture adapter.
     fn worklet(&self, state: &Path) -> Command {
         let mut command = bare(&["worklet", "--control-plane", &self.public, "--once"]);
         command
@@ -200,16 +200,16 @@ impl Services {
     }
 }
 
-/// The only Task of the Tag, the first turn.
-async fn only_task(services: &Services) -> Result<String> {
-    let listed = json(services.cli(&["get", "tasks", "--tag", TAG])).await?;
-    let tasks = listed["tasks"].as_array().context("no Tasks")?;
-    ensure!(tasks.len() == 1, "{listed}");
-    Ok(field(&tasks[0], "task_id")?.to_owned())
+/// The only Run of the Tag, the first turn.
+async fn only_run(services: &Services) -> Result<String> {
+    let listed = json(services.cli(&["get", "runs", "--tag", TAG])).await?;
+    let runs = listed["runs"].as_array().context("no Runs")?;
+    ensure!(runs.len() == 1, "{listed}");
+    Ok(field(&runs[0], "run_id")?.to_owned())
 }
 
-async fn task(services: &Services, id: &str) -> Result<Value> {
-    json(services.cli(&["get", "task", id])).await
+async fn run(services: &Services, id: &str) -> Result<Value> {
+    json(services.cli(&["get", "run", id])).await
 }
 
 fn bare(args: &[&str]) -> Command {

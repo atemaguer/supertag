@@ -16,13 +16,13 @@ import {
   memoryFolder,
   observedExecutor,
   type ProjectSignal,
+  RunEventKind,
+  RunState,
   receipt,
   redact,
   sessionRecap,
   startCoordinationHttp,
-  startTaskMcpHttp,
-  TaskEventKind,
-  TaskState,
+  startRunMcpHttp,
   TRACE_DIRECTORY,
   TURN_GUIDANCE,
   tagPortfolio,
@@ -107,13 +107,13 @@ export async function runAdapter(
   cursorApiKey();
   const bridge = harnessClient(bootstrap.endpoint, bootstrap.token);
   const { client, options } = bridge;
-  const run = await receipt(() => client.attach({}, options()));
-  const task = run.task;
+  const harnessAttempt = await receipt(() => client.attach({}, options()));
+  const run = harnessAttempt.run;
   if (
-    !task ||
-    task.state !== TaskState.RUNNING ||
-    !run.attemptId ||
-    task.attemptId !== run.attemptId
+    !run ||
+    run.state !== RunState.RUNNING ||
+    !harnessAttempt.attemptId ||
+    run.attemptId !== harnessAttempt.attemptId
   )
     throw new Error("Harness did not return the active owned Attempt");
 
@@ -123,26 +123,26 @@ export async function runAdapter(
   let outcome: CursorOutcome;
   // Every credential this Attempt holds, so a failure detail can be reported without them.
   const secrets = [bootstrap.token];
-  // Where the Worker asked for this Task Attempt's trace, if it keeps one.
+  // Where the Worker asked for this Attempt's trace, if it keeps one.
   const traceDirectory = process.env[TRACE_DIRECTORY] || undefined;
   try {
     cancellation.throwIfAborted();
-    if ((task.attemptExecution?.remoteFileWorkspace ?? false) !== run.remoteWorkspace)
+    if ((run.attemptExecution?.remoteFileWorkspace ?? false) !== harnessAttempt.remoteWorkspace)
       throw new Error("Cursor Workspace placement differs from the accepted Attempt");
     validateActions(
-      task.allowedActions,
-      run.remoteWorkspace || (configuration.allowUnsandboxedCommands ?? false),
+      run.allowedActions,
+      harnessAttempt.remoteWorkspace || (configuration.allowUnsandboxedCommands ?? false),
     );
     // Remote tools apply the path scope where they run. Cursor's local tools cannot.
     const scopeRefusal = fileScopeRefusal(
-      task,
-      run.remoteWorkspace ? "cursor-remote" : "cursor-local",
+      run,
+      harnessAttempt.remoteWorkspace ? "cursor-remote" : "cursor-local",
     );
     if (scopeRefusal)
       throw new CursorProtocolError(`${scopeRefusal}. Native execution did not start.`);
-    const limits = task.executionLimits;
+    const limits = run.executionLimits;
     if (
-      run.resolvedSkills.length ||
+      harnessAttempt.resolvedSkills.length ||
       limits?.maxNativeAgents !== undefined ||
       limits?.maxReportedCost !== undefined ||
       limits?.maxReportedTokens !== undefined
@@ -151,12 +151,12 @@ export async function runAdapter(
     const apiKey = cursorApiKey();
     if (!apiKey || apiKey.length < 8 || apiKey.length > 4096)
       throw new Error("Cursor requires a valid provider credential");
-    const admittedModels = task.policySnapshot?.execution?.models ?? [];
-    const model = task.attemptExecution
-      ? (task.attemptExecution.selection?.model ?? "auto")
+    const admittedModels = run.policySnapshot?.execution?.models ?? [];
+    const model = run.attemptExecution
+      ? (run.attemptExecution.selection?.model ?? "auto")
       : (configuration.model ?? admittedModels[0] ?? "auto");
-    const acceptedModel = task.executionSelection?.model;
-    const invalidModel = task.attemptExecution
+    const acceptedModel = run.executionSelection?.model;
+    const invalidModel = run.attemptExecution
       ? acceptedModel !== undefined && model !== acceptedModel
       : admittedModels.length > 0 && !admittedModels.includes(model);
     if (invalidModel) throw new Error("Cursor model is outside the accepted policy");
@@ -164,7 +164,7 @@ export async function runAdapter(
     secrets.push(apiKey);
     // Cursor keeps no memory of its own; the Worker Host keeps a folder for it, which only the
     // local file tools reach. A folder they cannot confine refuses the turn.
-    const memory = run.remoteWorkspace
+    const memory = harnessAttempt.remoteWorkspace
       ? undefined
       : await memoryFolder(process.env, process.env["SUPERTAG_WORKSPACE_DIRECTORY"] ?? "").catch(
           () => {
@@ -174,21 +174,23 @@ export async function runAdapter(
           },
         );
     const context = await createWorkspace(
-      task.allowedActions,
+      run.allowedActions,
       configuration.timeoutMs,
       configuration.runnerEntrypoint,
-      run.remoteWorkspace ? createRemoteWorkspaceExecutor(task.allowedActions, bridge) : undefined,
+      harnessAttempt.remoteWorkspace
+        ? createRemoteWorkspaceExecutor(run.allowedActions, bridge)
+        : undefined,
       // A remote Workspace's copies are in its sandbox, reached through the remote tools; a local
-      // Task's references are read-only copies beside its checkout.
-      run.remoteWorkspace ? [] : workspaceCopies(task.workspace),
+      // Run's references are read-only copies beside its checkout.
+      harnessAttempt.remoteWorkspace ? [] : workspaceCopies(run.workspace),
       memory?.directory,
     );
     const { executor, home, nativeWorkspace, runtime, storeDirectory, workspace } = context;
-    const workspaceMode = run.remoteWorkspace ? "remote" : "local";
+    const workspaceMode = harnessAttempt.remoteWorkspace ? "remote" : "local";
     // A checkout its Worklet attached to the operator's mascc: mascc hears of the turn's start
     // and of each file and command tool call, before and after it runs, since every one of them
     // runs here. What it answers joins the prompt or the tool's result; it decides no call.
-    const mascc = run.remoteWorkspace ? undefined : masccFromEnvironment(process.env);
+    const mascc = harnessAttempt.remoteWorkspace ? undefined : masccFromEnvironment(process.env);
     const recorder =
       mascc &&
       genericRecorder(
@@ -199,10 +201,13 @@ export async function runAdapter(
         conflictReporter(bridge.mailbox, cancellation),
       );
     // mascc keeps what it holds for the Session from one turn to the next.
-    const reported = { session: mascc ? masccSession(mascc) : run.attemptId, cwd: workspace };
+    const reported = {
+      session: mascc ? masccSession(mascc) : harnessAttempt.attemptId,
+      cwd: workspace,
+    };
     try {
       phase = "checkpoint restoration";
-      const restored = restoreCheckpoint(run.checkpoint, task, workspaceMode);
+      const restored = restoreCheckpoint(harnessAttempt.checkpoint, run, workspaceMode);
       if (restored)
         await restorePortableCursorSessionState(restored, storeDirectory, nativeWorkspace);
       else await mkdir(storeDirectory, { mode: 0o700 });
@@ -210,11 +215,11 @@ export async function runAdapter(
       phase = "coordination setup";
       const coordination = await startCoordinationHttp(
         bridge,
-        run,
+        harnessAttempt,
         {
-          taskId: task.taskId,
-          tagId: task.tagId,
-          attemptId: run.attemptId,
+          runId: run.runId,
+          tagId: run.tagId,
+          attemptId: harnessAttempt.attemptId,
           secrets,
           signal: cancellation,
           active: () => active,
@@ -222,16 +227,16 @@ export async function runAdapter(
         "cursor",
         recorder !== undefined,
       );
-      let taskMcp: Awaited<ReturnType<typeof startTaskMcpHttp>> | undefined;
+      let runMcp: Awaited<ReturnType<typeof startRunMcpHttp>> | undefined;
       try {
         secrets.push(...coordination.secrets);
         phase = "MCP setup";
-        taskMcp = await startTaskMcpHttp(bridge, task, {
+        runMcp = await startRunMcpHttp(bridge, run, {
           secrets,
           signal: cancellation,
           active: () => active,
         });
-        secrets.push(...taskMcp.secrets);
+        secrets.push(...runMcp.secrets);
         // What mascc holds for this Session reaches the model with the prompt.
         const warnings = recorder
           ? [
@@ -241,15 +246,15 @@ export async function runAdapter(
           : [];
         const prompt = [
           CURSOR_WORKER_POLICY,
-          safeText(task.instructions, secrets),
+          safeText(run.instructions, secrets),
           TURN_GUIDANCE,
-          memoryContext(run, memory ? "cursor" : undefined),
+          memoryContext(harnessAttempt, memory ? "cursor" : undefined),
           memory ? safeText(memory.context, secrets) : "",
-          safeText(tagPortfolio(run), secrets),
-          run.remoteWorkspace
-            ? "Use paths relative to the Task workspace in the admitted file and command tools."
-            : `The Task workspace is ${workspace}. Use the admitted workspace tools for files and commands.`,
-          ...(task.workspace
+          safeText(tagPortfolio(harnessAttempt), secrets),
+          harnessAttempt.remoteWorkspace
+            ? "Use paths relative to the Run workspace in the admitted file and command tools."
+            : `The Run workspace is ${workspace}. Use the admitted workspace tools for files and commands.`,
+          ...(run.workspace
             ? [
                 "SuperTag delivers changes after the Attempt as one new commit that replaces any commits made here, so do not quote their IDs. Do not push or change other branches.",
               ]
@@ -257,14 +262,15 @@ export async function runAdapter(
           restored
             ? ""
             : sessionRecap(
-                run,
-                task.sessionId,
+                harnessAttempt,
+                run.sessionId,
                 secrets,
-                (run.coordination?.mayReadTagSessions || run.coordination?.mayReadOwnSession) ??
+                (harnessAttempt.coordination?.mayReadTagSessions ||
+                  harnessAttempt.coordination?.mayReadOwnSession) ??
                   false,
               ),
           ...warnings.map((warning) => (warning ? safeText(warning, secrets) : "")),
-          safeText(task.prompt, secrets),
+          safeText(run.prompt, secrets),
         ]
           .filter(Boolean)
           .join("\n\n");
@@ -275,7 +281,7 @@ export async function runAdapter(
         // Every event goes through one queue, so sequence numbers follow the order of events.
         let queue: Promise<void> = Promise.resolve();
         let queueFailure: unknown;
-        const publish = (kind: TaskEventKind, output: string) => {
+        const publish = (kind: RunEventKind, output: string) => {
           queue = queue.then(async () => {
             if (queueFailure !== undefined) return;
             try {
@@ -301,7 +307,7 @@ export async function runAdapter(
           pause = undefined;
           const text = safeText(message, secrets);
           message = "";
-          return text.trim() ? publish(TaskEventKind.MESSAGE, text) : queue;
+          return text.trim() ? publish(RunEventKind.MESSAGE, text) : queue;
         };
         const settled = async () => {
           await flush();
@@ -310,7 +316,7 @@ export async function runAdapter(
         const freshAgentId = `agent-${randomUUID()}`;
         const expectedAgentId = restored?.agentId ?? freshAgentId;
         const splitTools = cursorToolsForSplit();
-        const toolPolicy = task.allowedActions.includes("web:search")
+        const toolPolicy = run.allowedActions.includes("web:search")
           ? {
               tools: [...splitTools.tools, "webSearch"],
               disallowedTools: splitTools.disallowedTools.filter((name) => name !== "webSearch"),
@@ -330,7 +336,7 @@ export async function runAdapter(
             ...(restored ? { resumeAgentId: restored.agentId } : {}),
             model,
             mcpServers: {
-              ...taskMcp.servers,
+              ...runMcp.servers,
               ...(coordination.server ? { [COORDINATION_SERVER]: coordination.server } : {}),
             },
             ...toolPolicy,
@@ -361,7 +367,7 @@ export async function runAdapter(
             const summary = safeText(event.progress.summary, secrets);
             if (!event.progress.items?.length) {
               if (summary.trim() && summary.length <= 4000)
-                await publish(TaskEventKind.ACTIVITY, summary);
+                await publish(RunEventKind.ACTIVITY, summary);
             } else {
               const progress = JSON.stringify({
                 type: "progress.updated",
@@ -373,13 +379,13 @@ export async function runAdapter(
                   })),
                 },
               });
-              if (progress.length <= 4000) await publish(TaskEventKind.PROGRESS, progress);
+              if (progress.length <= 4000) await publish(RunEventKind.PROGRESS, progress);
             }
           } else if (event.type === "command.updated") {
             await settled();
             // Cursor's stream hides command lines, which can hold credentials.
             if (event.command.status === "running")
-              await publish(TaskEventKind.ACTIVITY, "Running a shell command");
+              await publish(RunEventKind.ACTIVITY, "Running a shell command");
           } else if (event.type === "usage.updated") {
             const usage = {
               sequence: ++usageSequence,
@@ -408,10 +414,10 @@ export async function runAdapter(
             agentId,
             sensitive,
           );
-          checkpoint = createCheckpoint(task, portable, workspaceMode);
+          checkpoint = createCheckpoint(run, portable, workspaceMode);
         } catch {
           await publish(
-            TaskEventKind.ACTIVITY,
+            RunEventKind.ACTIVITY,
             "Cursor Session archive unavailable. The next Attempt can replay recorded history.",
           );
         }
@@ -422,7 +428,7 @@ export async function runAdapter(
             ...(checkpoint ? { checkpoint } : {}),
             waitingApprovalIds: [
               ...(await coordination.waitingApprovalIds()),
-              ...(await taskMcp.waitingApprovalIds()),
+              ...(await runMcp.waitingApprovalIds()),
             ].sort(),
           },
           await coordination.projectReport(),
@@ -430,7 +436,7 @@ export async function runAdapter(
         );
       } finally {
         active = false;
-        await taskMcp?.close();
+        await runMcp?.close();
         await coordination.close();
       }
     } finally {
@@ -460,10 +466,10 @@ export async function runAdapter(
     try {
       leaveTrace(traceDirectory, {
         attempt: {
-          tagId: task.tagId,
-          sessionId: task.sessionId,
-          taskId: task.taskId,
-          attemptId: run.attemptId,
+          tagId: run.tagId,
+          sessionId: run.sessionId,
+          runId: run.runId,
+          attemptId: harnessAttempt.attemptId,
         },
         redact: (value) => safeText(value, secrets),
       });

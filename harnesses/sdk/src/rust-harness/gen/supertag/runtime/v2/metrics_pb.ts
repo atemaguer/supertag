@@ -14,7 +14,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file supertag/runtime/v2/metrics.proto.
  */
 export const file_supertag_runtime_v2_metrics: GenFile = /*@__PURE__*/
-  fileDesc("CiFzdXBlcnRhZy9ydW50aW1lL3YyL21ldHJpY3MucHJvdG8SE3N1cGVydGFnLnJ1bnRpbWUudjIiEwoRR2V0TWV0cmljc1JlcXVlc3Qi6wMKDk1ldHJpY1NuYXBzaG90EhYKDmNhcHR1cmVkX2F0X21zGAEgASgDEjcKCXJlc291cmNlcxgCIAEoCzIkLnN1cGVydGFnLnJ1bnRpbWUudjIuTWV0cmljUmVzb3VyY2VzEjQKBXRhc2tzGAMgASgLMiUuc3VwZXJ0YWcucnVudGltZS52Mi5NZXRyaWNUYXNrQ291bnRzEi8KBXVzYWdlGAQgASgLMiAuc3VwZXJ0YWcucnVudGltZS52Mi5NZXRyaWNVc2FnZRI5CgpzY2hlZHVsaW5nGAUgASgLMiUuc3VwZXJ0YWcucnVudGltZS52Mi5NZXRyaWNTY2hlZHVsaW5nEjMKB21haWxib3gYBiABKAsyIi5zdXBlcnRhZy5ydW50aW1lLnYyLk1ldHJpY0JhY2tsb2cSQAoOcmVwbHlfZGVsaXZlcnkYByABKAsyKC5zdXBlcnRhZy5ydW50aW1lLnYyLk1ldHJpY1JlcGx5RGVsaXZlcnkSNgoIcmVjb3ZlcnkYmCogASgLMiMuc3VwZXJ0YWcucnVudGltZS52Mi5NZXRyaWNSZWNvdmVyeRI3CglhZG1pc3Npb24YCCABKAsyJC5zdXBlcnRhZy5ydW50aW1lLnYyLk1ldHJpY0FkbWlzc2lvbiJiCg9NZXRyaWNBZG1pc3Npb24SEAoIc2luY2VfbXMYASABKAMSPQoIc3VyZmFjZXMYAiADKAsyKy5zdXBlcnRhZy5ydW50aW1lLnYyLk1ldHJpY1N1cmZhY2VBZG1pc3Npb24iigEKFk1ldHJpY1N1cmZhY2VBZG1pc3Npb24SDwoHc3VyZmFjZRgBIAEoCRIQCghhZG1pdHRlZBgCIAEoAxIOCgZmYWlsZWQYAyABKAMSEgoKYXZlcmFnZV9tcxgEIAEoAxISCgptYXhpbXVtX21zGAUgASgDEhUKDW92ZXJfZGVhZGxpbmUYBiABKAMisgEKDk1ldHJpY1JlY292ZXJ5EhkKEWF3YWl0aW5nX2RlY2lzaW9uGAEgASgDEhsKE2NsZWFudXBfdW5jb25maXJtZWQYAiABKAMSFwoPcmVzb2x2ZWRfZmFpbGVkGAMgASgDEhgKEHJlc29sdmVkX3JldHJpZWQYBCABKAMSGAoQYmxvY2tlZF9zZXNzaW9ucxgFIAEoAxIbChN1bmtub3duX2xpdmVfaW5wdXRzGAYgASgDIqMBCg9NZXRyaWNSZXNvdXJjZXMSDAoEdGFncxgBIAEoAxINCgVyb2xlcxgCIAEoAxIYChByb2xlX2Fzc2lnbm1lbnRzGAMgASgDEhgKEHN1cmZhY2VfYWNjb3VudHMYBCABKAMSFwoPcGVybWlzc2lvbl9zZXRzGAUgASgDEhQKDGNvbnRleHRfc2V0cxgGIAEoAxIQCghzZXNzaW9ucxgHIAEoAyKcAQoQTWV0cmljVGFza0NvdW50cxINCgV0b3RhbBgBIAEoAxIOCgZxdWV1ZWQYAiABKAMSDwoHY2xhaW1lZBgDIAEoAxIPCgdydW5uaW5nGAQgASgDEhEKCXVuY2VydGFpbhgFIAEoAxIRCglzdWNjZWVkZWQYBiABKAMSDgoGZmFpbGVkGAcgASgDEhEKCWNhbmNlbGxlZBgIIAEoAyLqAQoLTWV0cmljVXNhZ2USEAoIYXR0ZW1wdHMYASABKAMSHAoPcmVwb3J0ZWRfdG9rZW5zGAIgASgESACIAQESHgoWdW5rbm93bl90b2tlbl9hdHRlbXB0cxgDIAEoAxI3Cg1yZXBvcnRlZF9jb3N0GAQgAygLMiAuc3VwZXJ0YWcucnVudGltZS52Mi5TcGVuZEFtb3VudBIdChV1bmtub3duX2Nvc3RfYXR0ZW1wdHMYBSABKAMSHwoXZXN0aW1hdGVkX2Nvc3RfYXR0ZW1wdHMYBiABKANCEgoQX3JlcG9ydGVkX3Rva2VucyK2BAoQTWV0cmljU2NoZWR1bGluZxIOCgZxdWV1ZWQYASABKAMSOwoMd29ya2VyX2hvc3RzGAIgAygLMiUuc3VwZXJ0YWcucnVudGltZS52Mi5NZXRyaWNXb3JrZXJIb3N0EiEKE29sZGVzdF9xdWV1ZWRfYXRfbXMYmCogASgDSACIAQESFQoMcGxhY2VkX3Rhc2tzGJkqIAEoAxIeChVhdmVyYWdlX3F1ZXVlX3dhaXRfbXMYmiogASgDEh4KFW1heGltdW1fcXVldWVfd2FpdF9tcxibKiABKAMSGQoQc3RhcnRlZF9hdHRlbXB0cxicKiABKAMSHgoVYXZlcmFnZV9zdGFydF93YWl0X21zGJ0qIAEoAxIeChVtYXhpbXVtX3N0YXJ0X3dhaXRfbXMYniogASgDEjoKD3dvcmtzcGFjZV9yZWFkeRifKiABKAsyIC5zdXBlcnRhZy5ydW50aW1lLnYyLk1ldHJpY1BoYXNlEjsKEGFkYXB0ZXJfYXR0YWNoZWQYoCogASgLMiAuc3VwZXJ0YWcucnVudGltZS52Mi5NZXRyaWNQaGFzZRI2CgtmaXJzdF9ldmVudBihKiABKAsyIC5zdXBlcnRhZy5ydW50aW1lLnYyLk1ldHJpY1BoYXNlEjcKDGZpbmFsaXphdGlvbhiiKiABKAsyIC5zdXBlcnRhZy5ydW50aW1lLnYyLk1ldHJpY1BoYXNlQhYKFF9vbGRlc3RfcXVldWVkX2F0X21zIkYKC01ldHJpY1BoYXNlEhAKCGF0dGVtcHRzGAEgASgDEhEKCW1lZGlhbl9tcxgCIAEoAxISCgptYXhpbXVtX21zGAMgASgDIqgBChBNZXRyaWNXb3JrZXJIb3N0Eg8KB2hvc3RfaWQYASABKAkSLQoFcGhhc2UYAiABKA4yHi5zdXBlcnRhZy5ydW50aW1lLnYyLkhvc3RQaGFzZRIQCghkcmFpbmluZxgDIAEoCBIQCghjYXBhY2l0eRgEIAEoDRIXCg9hdmFpbGFibGVfc2xvdHMYBSABKA0SFwoPYWN0aXZlX2F0dGVtcHRzGAYgASgNIlwKDU1ldHJpY0JhY2tsb2cSDwoHcGVuZGluZxgBIAEoAxIhChRvbGRlc3RfcGVuZGluZ19hdF9tcxgCIAEoA0gAiAEBQhcKFV9vbGRlc3RfcGVuZGluZ19hdF9tcyI2ChNNZXRyaWNSZXBseURlbGl2ZXJ5Eg8KB2JhY2tsb2cYASABKAMSDgoGZmFpbGVkGAIgASgDMmQKB01ldHJpY3MSWQoKR2V0TWV0cmljcxImLnN1cGVydGFnLnJ1bnRpbWUudjIuR2V0TWV0cmljc1JlcXVlc3QaIy5zdXBlcnRhZy5ydW50aW1lLnYyLk1ldHJpY1NuYXBzaG90YgZwcm90bzM", [file_supertag_runtime_v2_runtime, file_supertag_runtime_v2_spend]);
+  fileDesc("CiFzdXBlcnRhZy9ydW50aW1lL3YyL21ldHJpY3MucHJvdG8SE3N1cGVydGFnLnJ1bnRpbWUudjIiEwoRR2V0TWV0cmljc1JlcXVlc3Qi6QMKDk1ldHJpY1NuYXBzaG90EhYKDmNhcHR1cmVkX2F0X21zGAEgASgDEjcKCXJlc291cmNlcxgCIAEoCzIkLnN1cGVydGFnLnJ1bnRpbWUudjIuTWV0cmljUmVzb3VyY2VzEjIKBHJ1bnMYAyABKAsyJC5zdXBlcnRhZy5ydW50aW1lLnYyLk1ldHJpY1J1bkNvdW50cxIvCgV1c2FnZRgEIAEoCzIgLnN1cGVydGFnLnJ1bnRpbWUudjIuTWV0cmljVXNhZ2USOQoKc2NoZWR1bGluZxgFIAEoCzIlLnN1cGVydGFnLnJ1bnRpbWUudjIuTWV0cmljU2NoZWR1bGluZxIzCgdtYWlsYm94GAYgASgLMiIuc3VwZXJ0YWcucnVudGltZS52Mi5NZXRyaWNCYWNrbG9nEkAKDnJlcGx5X2RlbGl2ZXJ5GAcgASgLMiguc3VwZXJ0YWcucnVudGltZS52Mi5NZXRyaWNSZXBseURlbGl2ZXJ5EjYKCHJlY292ZXJ5GJgqIAEoCzIjLnN1cGVydGFnLnJ1bnRpbWUudjIuTWV0cmljUmVjb3ZlcnkSNwoJYWRtaXNzaW9uGAggASgLMiQuc3VwZXJ0YWcucnVudGltZS52Mi5NZXRyaWNBZG1pc3Npb24iYgoPTWV0cmljQWRtaXNzaW9uEhAKCHNpbmNlX21zGAEgASgDEj0KCHN1cmZhY2VzGAIgAygLMisuc3VwZXJ0YWcucnVudGltZS52Mi5NZXRyaWNTdXJmYWNlQWRtaXNzaW9uIooBChZNZXRyaWNTdXJmYWNlQWRtaXNzaW9uEg8KB3N1cmZhY2UYASABKAkSEAoIYWRtaXR0ZWQYAiABKAMSDgoGZmFpbGVkGAMgASgDEhIKCmF2ZXJhZ2VfbXMYBCABKAMSEgoKbWF4aW11bV9tcxgFIAEoAxIVCg1vdmVyX2RlYWRsaW5lGAYgASgDIrIBCg5NZXRyaWNSZWNvdmVyeRIZChFhd2FpdGluZ19kZWNpc2lvbhgBIAEoAxIbChNjbGVhbnVwX3VuY29uZmlybWVkGAIgASgDEhcKD3Jlc29sdmVkX2ZhaWxlZBgDIAEoAxIYChByZXNvbHZlZF9yZXRyaWVkGAQgASgDEhgKEGJsb2NrZWRfc2Vzc2lvbnMYBSABKAMSGwoTdW5rbm93bl9saXZlX2lucHV0cxgGIAEoAyKjAQoPTWV0cmljUmVzb3VyY2VzEgwKBHRhZ3MYASABKAMSDQoFcm9sZXMYAiABKAMSGAoQcm9sZV9hc3NpZ25tZW50cxgDIAEoAxIYChBzdXJmYWNlX2FjY291bnRzGAQgASgDEhcKD3Blcm1pc3Npb25fc2V0cxgFIAEoAxIUCgxjb250ZXh0X3NldHMYBiABKAMSEAoIc2Vzc2lvbnMYByABKAMimwEKD01ldHJpY1J1bkNvdW50cxINCgV0b3RhbBgBIAEoAxIOCgZxdWV1ZWQYAiABKAMSDwoHY2xhaW1lZBgDIAEoAxIPCgdydW5uaW5nGAQgASgDEhEKCXVuY2VydGFpbhgFIAEoAxIRCglzdWNjZWVkZWQYBiABKAMSDgoGZmFpbGVkGAcgASgDEhEKCWNhbmNlbGxlZBgIIAEoAyLqAQoLTWV0cmljVXNhZ2USEAoIYXR0ZW1wdHMYASABKAMSHAoPcmVwb3J0ZWRfdG9rZW5zGAIgASgESACIAQESHgoWdW5rbm93bl90b2tlbl9hdHRlbXB0cxgDIAEoAxI3Cg1yZXBvcnRlZF9jb3N0GAQgAygLMiAuc3VwZXJ0YWcucnVudGltZS52Mi5TcGVuZEFtb3VudBIdChV1bmtub3duX2Nvc3RfYXR0ZW1wdHMYBSABKAMSHwoXZXN0aW1hdGVkX2Nvc3RfYXR0ZW1wdHMYBiABKANCEgoQX3JlcG9ydGVkX3Rva2VucyK1BAoQTWV0cmljU2NoZWR1bGluZxIOCgZxdWV1ZWQYASABKAMSOwoMd29ya2VyX2hvc3RzGAIgAygLMiUuc3VwZXJ0YWcucnVudGltZS52Mi5NZXRyaWNXb3JrZXJIb3N0EiEKE29sZGVzdF9xdWV1ZWRfYXRfbXMYmCogASgDSACIAQESFAoLcGxhY2VkX3J1bnMYmSogASgDEh4KFWF2ZXJhZ2VfcXVldWVfd2FpdF9tcxiaKiABKAMSHgoVbWF4aW11bV9xdWV1ZV93YWl0X21zGJsqIAEoAxIZChBzdGFydGVkX2F0dGVtcHRzGJwqIAEoAxIeChVhdmVyYWdlX3N0YXJ0X3dhaXRfbXMYnSogASgDEh4KFW1heGltdW1fc3RhcnRfd2FpdF9tcxieKiABKAMSOgoPd29ya3NwYWNlX3JlYWR5GJ8qIAEoCzIgLnN1cGVydGFnLnJ1bnRpbWUudjIuTWV0cmljUGhhc2USOwoQYWRhcHRlcl9hdHRhY2hlZBigKiABKAsyIC5zdXBlcnRhZy5ydW50aW1lLnYyLk1ldHJpY1BoYXNlEjYKC2ZpcnN0X2V2ZW50GKEqIAEoCzIgLnN1cGVydGFnLnJ1bnRpbWUudjIuTWV0cmljUGhhc2USNwoMZmluYWxpemF0aW9uGKIqIAEoCzIgLnN1cGVydGFnLnJ1bnRpbWUudjIuTWV0cmljUGhhc2VCFgoUX29sZGVzdF9xdWV1ZWRfYXRfbXMiRgoLTWV0cmljUGhhc2USEAoIYXR0ZW1wdHMYASABKAMSEQoJbWVkaWFuX21zGAIgASgDEhIKCm1heGltdW1fbXMYAyABKAMiqAEKEE1ldHJpY1dvcmtlckhvc3QSDwoHaG9zdF9pZBgBIAEoCRItCgVwaGFzZRgCIAEoDjIeLnN1cGVydGFnLnJ1bnRpbWUudjIuSG9zdFBoYXNlEhAKCGRyYWluaW5nGAMgASgIEhAKCGNhcGFjaXR5GAQgASgNEhcKD2F2YWlsYWJsZV9zbG90cxgFIAEoDRIXCg9hY3RpdmVfYXR0ZW1wdHMYBiABKA0iXAoNTWV0cmljQmFja2xvZxIPCgdwZW5kaW5nGAEgASgDEiEKFG9sZGVzdF9wZW5kaW5nX2F0X21zGAIgASgDSACIAQFCFwoVX29sZGVzdF9wZW5kaW5nX2F0X21zIjYKE01ldHJpY1JlcGx5RGVsaXZlcnkSDwoHYmFja2xvZxgBIAEoAxIOCgZmYWlsZWQYAiABKAMyZAoHTWV0cmljcxJZCgpHZXRNZXRyaWNzEiYuc3VwZXJ0YWcucnVudGltZS52Mi5HZXRNZXRyaWNzUmVxdWVzdBojLnN1cGVydGFnLnJ1bnRpbWUudjIuTWV0cmljU25hcHNob3RiBnByb3RvMw", [file_supertag_runtime_v2_runtime, file_supertag_runtime_v2_spend]);
 
 /**
  * @generated from message supertag.runtime.v2.GetMetricsRequest
@@ -46,9 +46,9 @@ export type MetricSnapshot = Message<"supertag.runtime.v2.MetricSnapshot"> & {
   resources?: MetricResources | undefined;
 
   /**
-   * @generated from field: supertag.runtime.v2.MetricTaskCounts tasks = 3;
+   * @generated from field: supertag.runtime.v2.MetricRunCounts runs = 3;
    */
-  tasks?: MetricTaskCounts | undefined;
+  runs?: MetricRunCounts | undefined;
 
   /**
    * @generated from field: supertag.runtime.v2.MetricUsage usage = 4;
@@ -75,7 +75,7 @@ export type MetricSnapshot = Message<"supertag.runtime.v2.MetricSnapshot"> & {
   replyDelivery?: MetricReplyDelivery | undefined;
 
   /**
-   * Task Attempts that may have executed and the operator decisions recorded for them.
+   * Attempts that may have executed and the operator decisions recorded for them.
    *
    * @generated from field: supertag.runtime.v2.MetricRecovery recovery = 5400;
    */
@@ -193,7 +193,7 @@ export type MetricRecovery = Message<"supertag.runtime.v2.MetricRecovery"> & {
   cleanupUnconfirmed: bigint;
 
   /**
-   * Recorded `supertag task resolve-attempt` decisions.
+   * Recorded `supertag run resolve-attempt` decisions.
    *
    * @generated from field: int64 resolved_failed = 3;
    */
@@ -205,7 +205,7 @@ export type MetricRecovery = Message<"supertag.runtime.v2.MetricRecovery"> & {
   resolvedRetried: bigint;
 
   /**
-   * Sessions whose queued Task waits behind another of their Tasks that is claimed, running,
+   * Sessions whose queued Run waits behind another of their Runs that is claimed, running,
    * uncertain, or not yet cleaned up.
    *
    * @generated from field: int64 blocked_sessions = 5;
@@ -264,7 +264,7 @@ export type MetricResources = Message<"supertag.runtime.v2.MetricResources"> & {
   contextSets: bigint;
 
   /**
-   * Distinct Sessions that have received a Task.
+   * Distinct Sessions that have received a Run.
    *
    * @generated from field: int64 sessions = 7;
    */
@@ -279,11 +279,11 @@ export const MetricResourcesSchema: GenMessage<MetricResources> = /*@__PURE__*/
   messageDesc(file_supertag_runtime_v2_metrics, 5);
 
 /**
- * Tasks by state.
+ * Runs by state.
  *
- * @generated from message supertag.runtime.v2.MetricTaskCounts
+ * @generated from message supertag.runtime.v2.MetricRunCounts
  */
-export type MetricTaskCounts = Message<"supertag.runtime.v2.MetricTaskCounts"> & {
+export type MetricRunCounts = Message<"supertag.runtime.v2.MetricRunCounts"> & {
   /**
    * @generated from field: int64 total = 1;
    */
@@ -326,10 +326,10 @@ export type MetricTaskCounts = Message<"supertag.runtime.v2.MetricTaskCounts"> &
 };
 
 /**
- * Describes the message supertag.runtime.v2.MetricTaskCounts.
- * Use `create(MetricTaskCountsSchema)` to create a new message.
+ * Describes the message supertag.runtime.v2.MetricRunCounts.
+ * Use `create(MetricRunCountsSchema)` to create a new message.
  */
-export const MetricTaskCountsSchema: GenMessage<MetricTaskCounts> = /*@__PURE__*/
+export const MetricRunCountsSchema: GenMessage<MetricRunCounts> = /*@__PURE__*/
   messageDesc(file_supertag_runtime_v2_metrics, 6);
 
 /**
@@ -386,7 +386,7 @@ export const MetricUsageSchema: GenMessage<MetricUsage> = /*@__PURE__*/
  */
 export type MetricScheduling = Message<"supertag.runtime.v2.MetricScheduling"> & {
   /**
-   * Tasks waiting for a Worker Host.
+   * Runs waiting for a Worker Host.
    *
    * @generated from field: int64 queued = 1;
    */
@@ -400,18 +400,18 @@ export type MetricScheduling = Message<"supertag.runtime.v2.MetricScheduling"> &
   workerHosts: MetricWorkerHost[];
 
   /**
-   * When the longest-waiting queued Task was accepted. Absent when none waits.
+   * When the longest-waiting queued Run was accepted. Absent when none waits.
    *
    * @generated from field: optional int64 oldest_queued_at_ms = 5400;
    */
   oldestQueuedAtMs?: bigint | undefined;
 
   /**
-   * Tasks a Worker Host claimed at least once, measured from acceptance to first claim.
+   * Runs a Worker Host claimed at least once, measured from acceptance to first claim.
    *
-   * @generated from field: int64 placed_tasks = 5401;
+   * @generated from field: int64 placed_runs = 5401;
    */
-  placedTasks: bigint;
+  placedRuns: bigint;
 
   /**
    * @generated from field: int64 average_queue_wait_ms = 5402;

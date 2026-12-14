@@ -1,6 +1,6 @@
 # CLI reference
 
-The help of `supertag` and of every visible command. For a task-oriented tour, see
+The help of `supertag` and of every visible command. For a run-oriented tour, see
 [Use the CLI](../operations/cli.md).
 
 Generated from the CLI's help and checked by `core/crates/cli/tests/cli_help.rs`. Do not
@@ -38,8 +38,8 @@ Commands:
   surface-account   Record verified connector accounts for surface policy
   surface-location  Bind a connector account's locations to a Tag and its policy
   host              Enroll, drain, resume, bind, and revoke Worker Hosts, and rotate their credentials
-  placement         Choose which labelled Worker Hosts run a Tag, and explain waiting Tasks
-  question          Answer questions Project Tasks ask the operator
+  placement         Choose which labelled Worker Hosts run a Tag, and explain waiting Runs
+  question          Answer questions Project Runs ask the operator
   approval          Approve or deny actions waiting on an operator, or on you for your own personal Tag
   mcp               List this host's catalog MCP servers and log in to OAuth servers
   mailbox-grant     Manage permission to send direct messages between Tags
@@ -54,23 +54,23 @@ Commands:
   config            Print the resolved supertag.yaml that supertag up runs
   control-plane     Run the Control Plane: the public API for operator clients, Worker Hosts, and Gateways, and the service that stores work and schedules execution
   gateway           Run a Gateway: the endpoint clients and operators connect to, which forwards their calls to the Control Plane, and collaboration surface webhooks and connections, reply delivery, and operator notifications as gateway:NAME. Or enroll, revoke, and rotate the credentials of Gateways
-  worklet           Run this Worker Host's Worklet, which connects the host and runs accepted Tasks
+  worklet           Run this Worker Host's Worklet, which connects the host and runs accepted Runs
   client            Revoke client devices and rotate their credentials
   auth-key          Create and revoke Auth Keys that enroll Worker Hosts and Gateways
   user              Admit people as Users: one invite key joins all of a User's devices and Worker Hosts
   connect           Save a Gateway under a name for `--gateway NAME`. Reads one secret from SUPERTAG_OPERATOR_TOKEN, or from standard input when that is not set, with a masked prompt in a terminal: an operator token is checked and saved; a User's invite key (stak_...) enrolls this device as client:NAME and saves only the resulting credential. With --keep-credential it reads no secret and points a saved Gateway at a new URL
   disconnect        Forget a Gateway saved with `supertag connect`: remove it and its credential from this device. Its enrolled client stays until an operator revokes it. A Gateway saved in the desktop app is removed there
   tag               Set up and retire Tags
-  task              Submit, cancel, and steer Tasks, and read their events, usage, and published results
+  run               Submit, cancel, and steer Runs, and read their events, usage, and published results
   volume            Register Volumes and copy immutable artifact files into explicitly mapped storage
-  workspace-volume  Register a Volume whose files Tasks receive as Workspace copies
+  workspace-volume  Register a Volume whose files Runs receive as Workspace copies
   session           Close a Work Session so it no longer counts toward its Tag's limit
   schedule          Wake a Tag later in your conversation with it, or pause and resume a Schedule
   trigger           Test a Trigger with a signed event, or list its recent deliveries. Declare Triggers with apply
-  input             Resolve a message whose delivery to a running Task is uncertain
+  input             Resolve a message whose delivery to a running Run is uncertain
   test              Check operator settings by sending a sample
   spend             Report recorded spend by Project, Tag, day, or Team
-  metrics           Read an operational snapshot: resource and Task counts, usage, Worker Host capacity, Mailbox and reply backlogs, and how Tags' memory is used on this machine's Worker Hosts
+  metrics           Read an operational snapshot: resource and Run counts, usage, Worker Host capacity, Mailbox and reply backlogs, and how Tags' memory is used on this machine's Worker Hosts
   get               Read one resource by kind and ID, or list a kind, as JSON
   describe          Describe one resource in readable text
   delete            Delete one resource by kind and ID
@@ -117,7 +117,7 @@ Start local services or configured Worker Hosts in the background and return whe
 
 With --foreground, supervise them in this terminal until interrupted. A service with restart: unless-stopped makes up install a per-user service unit (launchd on macOS, systemd on Linux) that runs the supervisor and starts it again after a failure or login.
 
-Running services are left alone when nothing changed. When only hosts changed, up starts the new ones, stops the removed ones, and restarts each changed one after its running Task Attempts finish; the other services keep running. A changed Control Plane, Gateway or file-wide setting restarts every service once no Task Attempt runs; so does another build of SuperTag, such as the release before an upgrade, which up stops and starts again with this CLI's executable. A state directory has one supervisor: `supertag up --foreground`, as a service unit runs it, refuses to start while another supervisor runs on the same state directory and says to run `supertag up` or `supertag down` instead. After a supervisor stops without stopping its services, such as when it crashed, the next one starts once those services have exited.
+Running services are left alone when nothing changed. When only hosts changed, up starts the new ones, stops the removed ones, and restarts each changed one after its running Attempts finish; the other services keep running. A changed Control Plane, Gateway or file-wide setting restarts every service once no Attempt runs; so does another build of SuperTag, such as the release before an upgrade, which up stops and starts again with this CLI's executable. A state directory has one supervisor: `supertag up --foreground`, as a service unit runs it, refuses to start while another supervisor runs on the same state directory and says to run `supertag up` or `supertag down` instead. After a supervisor stops without stopping its services, such as when it crashed, the next one starts once those services have exited.
 
 ~/.supertag always runs a local Control Plane and Gateway: when its supertag.yaml has no local Control Plane, up adds the one supertag init writes and prints that it did. A file with comments or variables is left alone, and up names the entry to add.
 
@@ -134,7 +134,7 @@ Options:
           Run in this terminal with each service's logs here until interrupted
 
       --force
-          Stop and restart changed services at once, without waiting for running Task Attempts
+          Stop and restart changed services at once, without waiting for running Attempts
 
   -h, --help
           Print help (see a summary with '-h')
@@ -255,7 +255,7 @@ Options:
 ```text
 Stop this machine's SuperTag services, draining local Worker Hosts first.
 
-When the Control Plane cannot be reached or speaks another protocol, as after an upgrade, down stops the services without draining. Worklets still stop gracefully, and their running Task Attempts follow the recovery rules.
+When the Control Plane cannot be reached or speaks another protocol, as after an upgrade, down stops the services without draining. Worklets still stop gracefully, and their running Attempts follow the recovery rules.
 
 Usage: supertag down [OPTIONS]
 
@@ -270,7 +270,7 @@ Options:
           Also uninstall the per-user service unit
 
       --force
-          Do not wait for running Task Attempts
+          Do not wait for running Attempts
 
   -h, --help
           Print help (see a summary with '-h')
@@ -639,7 +639,7 @@ Options:
       --require-ready        Fail unless at least one Worker Host is ready
   -h, --help                 Print help
 
-The operator token comes from SUPERTAG_OPERATOR_TOKEN or --env-file (the operator.env setup wrote). Use SUPERTAG_SERVER_CA_FILE when the Control Plane's certificate comes from a private CA, and SUPERTAG_CLIENT_CERT_FILE and SUPERTAG_CLIENT_KEY_FILE when the Control Plane requires client certificates. Verification registers no Worker Host and runs no Task.
+The operator token comes from SUPERTAG_OPERATOR_TOKEN or --env-file (the operator.env setup wrote). Use SUPERTAG_SERVER_CA_FILE when the Control Plane's certificate comes from a private CA, and SUPERTAG_CLIENT_CERT_FILE and SUPERTAG_CLIENT_KEY_FILE when the Control Plane requires client certificates. Verification registers no Worker Host and runs no Run.
 ```
 
 ## `supertag deploy`
@@ -982,11 +982,11 @@ Options:
           The Workspace Credential that pushes to the remote
 
       --land <LAND>
-          Where Session changes land beyond the Session's branch supertag/session/ID, which every delivered Task updates on the remote
+          Where Session changes land beyond the Session's branch supertag/session/ID, which every delivered Run updates on the remote
 
           Possible values:
           - merge:  Finished Sessions merge into --target, which is pushed
-          - review: Each delivered Task updates its Session's branch and a draft pull request against --base. Needs a GitHub remote
+          - review: Each delivered Run updates its Session's branch and a draft pull request against --base. Needs a GitHub remote
 
       --target <TARGET>
           The branch finished Sessions merge into, with --land merge
@@ -1687,10 +1687,10 @@ Enroll, drain, resume, bind, and revoke Worker Hosts, and rotate their credentia
 Usage: supertag host [OPTIONS] <COMMAND>
 
 Commands:
-  drain              Stop assigning new Tasks while the Worker Host finishes current work
-  resume             Assign new Tasks to the Worker Host again
+  drain              Stop assigning new Runs while the Worker Host finishes current work
+  resume             Assign new Runs to the Worker Host again
   bind               Bind an enrolled Worker Host to more Tags without enrolling it again. A personal Tag runs only on hosts bound to it, even a host for every Tag
-  unbind             Remove Tags from a Worker Host's bindings. It claims no new Task of them; Task Attempts it already holds run to the end
+  unbind             Remove Tags from a Worker Host's bindings. It claims no new Run of them; Attempts it already holds run to the end
   enroll             Enroll this installation with a host Auth Key. Its own --control-plane and --state-directory name the Control Plane to enroll with and the new Worker Host's state
   revoke             Revoke a Worker Host and its execution authority
   rotate-credential  Replace a Worker Host's credential: this machine's own stopped host with --host-state-directory, or any host as an operator with HOST and --out. The previous one stops working at once
@@ -1708,7 +1708,7 @@ Options:
 ## `supertag host drain`
 
 ```text
-Stop assigning new Tasks while the Worker Host finishes current work
+Stop assigning new Runs while the Worker Host finishes current work
 
 Usage: supertag host drain [OPTIONS] <HOST_ID>
 
@@ -1727,7 +1727,7 @@ Options:
 ## `supertag host resume`
 
 ```text
-Assign new Tasks to the Worker Host again
+Assign new Runs to the Worker Host again
 
 Usage: supertag host resume [OPTIONS] <HOST_ID>
 
@@ -1771,7 +1771,7 @@ Options:
 ## `supertag host unbind`
 
 ```text
-Remove Tags from a Worker Host's bindings. It claims no new Task of them; Task Attempts it already holds run to the end
+Remove Tags from a Worker Host's bindings. It claims no new Run of them; Attempts it already holds run to the end
 
 Usage: supertag host unbind [OPTIONS] --tag <TAG> <HOST_ID>
 
@@ -1859,13 +1859,13 @@ Options:
 ## `supertag placement`
 
 ```text
-Choose which labelled Worker Hosts run a Tag, and explain waiting Tasks
+Choose which labelled Worker Hosts run a Tag, and explain waiting Runs
 
 Usage: supertag placement [OPTIONS] <COMMAND>
 
 Commands:
-  runs-on  Replace the labels a bound Worker Host must carry to run a Tag's Tasks
-  explain  Explain which bound Worker Hosts can take a Task, and why others cannot
+  runs-on  Replace the labels a bound Worker Host must carry to run a Tag's Runs
+  explain  Explain which bound Worker Hosts can take a Run, and why others cannot
   help     Print this message or the help of the given subcommand(s)
 
 Options:
@@ -1880,7 +1880,7 @@ Options:
 ## `supertag placement runs-on`
 
 ```text
-Replace the labels a bound Worker Host must carry to run a Tag's Tasks
+Replace the labels a bound Worker Host must carry to run a Tag's Runs
 
 Usage: supertag placement runs-on [OPTIONS] <TAG_ID> [LABELS]...
 
@@ -1900,12 +1900,12 @@ Options:
 ## `supertag placement explain`
 
 ```text
-Explain which bound Worker Hosts can take a Task, and why others cannot
+Explain which bound Worker Hosts can take a Run, and why others cannot
 
-Usage: supertag placement explain [OPTIONS] <TASK_ID>
+Usage: supertag placement explain [OPTIONS] <RUN_ID>
 
 Arguments:
-  <TASK_ID>  
+  <RUN_ID>  
 
 Options:
       --gateway <URL|NAME>
@@ -1919,7 +1919,7 @@ Options:
 ## `supertag question`
 
 ```text
-Answer questions Project Tasks ask the operator
+Answer questions Project Runs ask the operator
 
 Usage: supertag question [OPTIONS] <COMMAND>
 
@@ -1941,11 +1941,11 @@ Options:
 ```text
 Answer a Project question in the owner's Session
 
-Usage: supertag question answer [OPTIONS] <TASK_ID> <TEXT>
+Usage: supertag question answer [OPTIONS] <RUN_ID> <TEXT>
 
 Arguments:
-  <TASK_ID>  The Task that asked
-  <TEXT>     The answer, or `-` to read it from standard input and keep it out of the process list
+  <RUN_ID>  The Run that asked
+  <TEXT>    The answer, or `-` to read it from standard input and keep it out of the process list
 
 Options:
       --gateway <URL|NAME>
@@ -2263,7 +2263,7 @@ Usage: supertag team [OPTIONS] <COMMAND>
 Commands:
   create  Create a Team of existing Tags and Users
   update  Replace the selected fields of a Team
-  halt    Halt a Team: its Tags start no Task Attempt, their running Attempts stop and run again after resume, and their open Projects pause
+  halt    Halt a Team: its Tags start no Attempt, their running Attempts stop and run again after resume, and their open Projects pause
   resume  Resume a halted Team, unpausing only the Projects its halt paused
   help    Print this message or the help of the given subcommand(s)
 
@@ -2347,7 +2347,7 @@ Options:
 ## `supertag team halt`
 
 ```text
-Halt a Team: its Tags start no Task Attempt, their running Attempts stop and run again after resume, and their open Projects pause
+Halt a Team: its Tags start no Attempt, their running Attempts stop and run again after resume, and their open Projects pause
 
 Usage: supertag team halt [OPTIONS] <TEAM>
 
@@ -2470,7 +2470,7 @@ Options:
 ```text
 Install the latest SuperTag release, or the one --version names, and restart the local services on it.
 
-Downloads the release the install script would, checks it against the release's SHA256SUMS, installs it beside the running one, and switches the supertag link once its supertag and supertag-tui report the release's version. When the local services run an older release from supertag.yaml and no Task Attempt is running, they restart on the new one; otherwise update says what to run later. The desktop app and a supertag built from source update another way, which update names.
+Downloads the release the install script would, checks it against the release's SHA256SUMS, installs it beside the running one, and switches the supertag link once its supertag and supertag-tui report the release's version. When the local services run an older release from supertag.yaml and no Attempt is running, they restart on the new one; otherwise update says what to run later. The desktop app and a supertag built from source update another way, which update names.
 
 Usage: supertag update [OPTIONS]
 
@@ -2488,7 +2488,7 @@ Options:
           Before switching to the new release, run this shell command with SUPERTAG_UPDATE_BINARY naming the new release's supertag, such as an end-to-end test against a throwaway instance. If it fails, nothing changes
 
       --wait
-          When Task Attempts are running, wait for them to finish and then restart the local services, instead of leaving them on the previous release
+          When Attempts are running, wait for them to finish and then restart the local services, instead of leaving them on the previous release
 
   -h, --help
           Print help (see a summary with '-h')
@@ -2531,7 +2531,7 @@ Options:
       --audit-log <stderr|PATH>
           Also write each committed audit entry as one JSON line to `stderr` or to this absolute file path, created owner-only. The database keeps every entry either way
       --traces <database|host|volume=NAME>
-          Where the organization keeps the traces of its Task Attempts: `database` (this Control Plane's own database), `host` (the artifact storage of the Worker Host that ran the Attempt), or `volume=NAME` (a registered Volume) [default: database]
+          Where the organization keeps the traces of its Attempts: `database` (this Control Plane's own database), `host` (the artifact storage of the Worker Host that ran the Attempt), or `volume=NAME` (a registered Volume) [default: database]
   -h, --help
           Print help
 ```
@@ -2727,9 +2727,9 @@ Options:
 ## `supertag worklet`
 
 ```text
-Run this Worker Host's Worklet, which connects the host and runs accepted Tasks.
+Run this Worker Host's Worklet, which connects the host and runs accepted Runs.
 
-The Worklet registers the host, claims Tasks, and runs each Task Attempt in a Worker process of its own, which runs the harness adapter.
+The Worklet registers the host, claims Runs, and runs each Attempt in a Worker process of its own, which runs the harness adapter.
 
 Usage: supertag worklet [OPTIONS] --control-plane <CONTROL_PLANE> --state-directory <STATE_DIRECTORY>
 
@@ -2750,10 +2750,10 @@ Options:
           Argument passed to the --adapter executable. Repeat for more arguments
 
       --adapter-capability <NAME>
-          A function or convenience capability the --adapter executable supports, such as live-input. Repeat for more. SuperTag shows them and routes by them; security and limits are confirmed when each Task runs
+          A function or convenience capability the --adapter executable supports, such as live-input. Repeat for more. SuperTag shows them and routes by them; security and limits are confirmed when each Run starts
 
       --harness <HARNESS>
-          Built-in harness to use for Tasks on this host
+          Built-in harness to use for Runs on this host
           
           [possible values: codex, claude-code, openai-agents, opencode, cursor]
 
@@ -2773,16 +2773,16 @@ Options:
           Absolute OpenCode executable path. Otherwise resolve opencode on PATH
 
       --opencode-auth-file <OPENCODE_AUTH_FILE>
-          OpenCode's auth file (its auth.json): owner-only, absolute, API-key sign-ins only. Each Task reads only its own provider's entry; a provider without one uses its environment key
+          OpenCode's auth file (its auth.json): owner-only, absolute, API-key sign-ins only. Each Run reads only its own provider's entry; a provider without one uses its environment key
 
       --allow-unsandboxed-commands
           Allow Claude Code, OpenCode, or Cursor commands without an operating-system sandbox
 
       --sandbox-commands
-          Run Claude Code's commands under Claude Code's own operating-system sandbox, confined to the Task's Workspace and permissions, with no network unless the Task has web:fetch
+          Run Claude Code's commands under Claude Code's own operating-system sandbox, confined to the Run's Workspace and permissions, with no network unless the Run has web:fetch
 
       --network-credential <NAME=VARIABLE>
-          NAME=VARIABLE: a network credential the egress proxy injects for Tasks whose network scope names NAME. The sandbox sees VARIABLE holding a placeholder; the value comes from this host's SUPERTAG_NETWORK_CREDENTIAL_NAME variable. Repeat for more credentials
+          NAME=VARIABLE: a network credential the egress proxy injects for Runs whose network scope names NAME. The sandbox sees VARIABLE holding a placeholder; the value comes from this host's SUPERTAG_NETWORK_CREDENTIAL_NAME variable. Repeat for more credentials
 
       --claude-path <CLAUDE_PATH>
           Claude executable used by the Agent SDK
@@ -2791,19 +2791,19 @@ Options:
           Codex executable. Otherwise resolve codex on PATH
 
       --workspace-id <WORKSPACE_ID>
-          Local Workspace that this host can prepare for accepted Tasks. Repeat it, each followed by its --workspace-source, to map several Workspaces
+          Local Workspace that this host can prepare for accepted Runs. Repeat it, each followed by its --workspace-source, to map several Workspaces
 
       --workspace-source <WORKSPACE_SOURCE>
-          Trusted local Git source for the preceding --workspace-id; Tasks run in separate pinned checkouts. Several Workspace IDs may name the same source
+          Trusted local Git source for the preceding --workspace-id; Runs use separate pinned checkouts. Several Workspace IDs may name the same source
 
       --workspace-setup <ID=COMMAND>
-          ID=COMMAND: a shell command, such as `npm ci`, that prepares each new Task checkout of a local Workspace. It runs on this host, outside any harness sandbox, in the checkout on the Workspace's base commit, with a 10-minute limit
+          ID=COMMAND: a shell command, such as `npm ci`, that prepares each new Run checkout of a local Workspace. It runs on this host, outside any harness sandbox, in the checkout on the Workspace's base commit, with a 10-minute limit
 
       --workspace-mascc <ID=PATH>
-          ID=PATH: the absolute path of a mascc executable on this host. Each Task checkout of the Workspace is attached to it (`mascc workspace attach`), and the harness reports its tool calls there, so mascc can tell where Sessions' work overlaps. For a remote Workspace whose Workspace resource sets `mascc`, this host also exchanges mascc's records with the other Worker Hosts through the remote
+          ID=PATH: the absolute path of a mascc executable on this host. Each Run checkout of the Workspace is attached to it (`mascc workspace attach`), and the harness reports its tool calls there, so mascc can tell where Sessions' work overlaps. For a remote Workspace whose Workspace resource sets `mascc`, this host also exchanges mascc's records with the other Worker Hosts through the remote
 
       --workspace-mascc-target <ID=BRANCH>
-          ID=BRANCH: the branch the local Workspace's Sessions merge into on this machine, which its --workspace-mascc is told with each Task checkout
+          ID=BRANCH: the branch the local Workspace's Sessions merge into on this machine, which its --workspace-mascc is told with each Run checkout
 
       --workspace-patch <ID>
           ID: deliver a local Workspace as patches only; this host writes no Session branch into its repository
@@ -2854,7 +2854,7 @@ Options:
           A Worker Host variable passed to your own sandbox provider, such as its API key. Repeat for more; no other variable reaches it
 
       --local-vm
-          Run each Task's commands and file tools in a container on this machine's Docker, through the installed local-vm provider
+          Run each Run's commands and file tools in a container on this machine's Docker, through the installed local-vm provider
 
       --local-vm-workspace-provider <LOCAL_VM_WORKSPACE_PROVIDER>
           Executable for the local-vm provider instead of the installed one, such as Node from a source checkout
@@ -2863,11 +2863,11 @@ Options:
           Argument to the local-vm provider executable, such as its entrypoint
 
       --mcp-catalog <MCP_CATALOG>
-          Owner-only JSON catalog of HTTP and stdio MCP tools for Claude Code Tasks.
+          Owner-only JSON catalog of HTTP and stdio MCP tools for Claude Code Runs.
           
           Use {"version":1,"servers":[{"name":"catalog","url":"https://example.com/mcp","headerEnv":{"Authorization":"CATALOG_AUTH"}}]}. Set CATALOG_AUTH to the full header value in the Worker Host environment, or use "headerFile":{"Authorization":"/PATH"} to read it from a file. An HTTP server with "oauth":true instead uses the login `supertag mcp login NAME --mcp-catalog PATH` stores on this host.
           
-          An HTTP server may instead mint its credentials for each Task Attempt, with exactly one of: "oauth":{"refreshTokenEnv":"VAR"} (a refresh token, or the JSON `supertag mcp login NAME --export` prints); "clientCredentials":{"clientId":"ID","clientSecretEnv":"VAR"} or {"clientId":"ID","assertionKeyEnv":"VAR"} (a client secret, or an RSA or EC private key for a signed JWT client assertion; also "clientIdEnv", "scope", and "tokenUrl"); "githubApp":{"appId":1,"installationId":2,"privateKeyEnv":"VAR"} (a GitHub App installation token); or "helper":["/path/to/command","arg"] (a host command that prints a JSON object of header names to values). Each VAR names a Worker Host variable; each *Env field may instead be the matching *File field naming a file, such as "clientSecretFile" or "privateKeyFile". Without "tokenUrl", the token endpoint comes from the server's OAuth metadata and must share the server's origin.
+          An HTTP server may instead mint its credentials for each Attempt, with exactly one of: "oauth":{"refreshTokenEnv":"VAR"} (a refresh token, or the JSON `supertag mcp login NAME --export` prints); "clientCredentials":{"clientId":"ID","clientSecretEnv":"VAR"} or {"clientId":"ID","assertionKeyEnv":"VAR"} (a client secret, or an RSA or EC private key for a signed JWT client assertion; also "clientIdEnv", "scope", and "tokenUrl"); "githubApp":{"appId":1,"installationId":2,"privateKeyEnv":"VAR"} (a GitHub App installation token); or "helper":["/path/to/command","arg"] (a host command that prints a JSON object of header names to values). Each VAR names a Worker Host variable; each *Env field may instead be the matching *File field naming a file, such as "clientSecretFile" or "privateKeyFile". Without "tokenUrl", the token endpoint comes from the server's OAuth metadata and must share the server's origin.
           
           A stdio server has a command instead of a url, such as {"name":"db","command":["npx","-y","@acme/db-mcp"],"env":{"DB_TOKEN":"ACME_DB_TOKEN"}}. The Worker Host launches it once, when it starts, with only its env, each value read from the named Worker Host variable or, for {"file":"/PATH"}, from that file, plus HOME, PATH, and a few locale variables. It keeps it running for every Tag on the host, starts it again when it stops answering or one of its files changes, and stops its process group when the host stops.
           
@@ -2877,34 +2877,34 @@ Options:
           
           A file path is absolute or starts with ~/. The file must be a regular file, not a symbolic link, owned by the Worker Host's user and not readable or writable by group or others, holding one value (a private key or refresh token JSON may span lines). The Worklet reads it at start, so a missing file leaves its server out, and the Worker reads it again at each use, so a replaced file takes effect without a restart.
           
-          Edits take effect without a restart: the Worklet reads the catalog again when it changes, and SIGHUP forces a reload. It starts added servers, stops removed ones, starts changed ones again, and uses the catalog for the Task Attempts that start afterwards.
+          Edits take effect without a restart: the Worklet reads the catalog again when it changes, and SIGHUP forces a reload. It starts added servers, stops removed ones, starts changed ones again, and uses the catalog for the Attempts that start afterwards.
           
           A server that fails its checks, such as one that names a SUPERTAG_* variable, is left out, at start and at each reload, and the Worklet prints a warning naming it and why; the other servers are offered. A file that cannot be read as a catalog starts the host without MCP servers, and at a reload leaves the servers in use.
           
-          Catalog entries expose tools only when the Task's accepted Permission Sets grant them. Calls requiring approval appear in the operator Inbox. Endpoints must use HTTPS or literal loopback HTTP.
+          Catalog entries expose tools only when the Run's accepted Permission Sets grant them. Calls requiring approval appear in the operator Inbox. Endpoints must use HTTPS or literal loopback HTTP.
 
       --skill-catalog <SKILL_CATALOG>
           Private host allowlist of Skill packages.
           
-          A directory holds one directory per Skill. A JSON file lists them: {"version":1,"skills":[{"id":"review","path":"skills/review","version":"1"}]}. Its "github" list names Skills in a GitHub repository, fetched at an exact commit when a Task needs one: {"repository":"acme/skills","path":"catalog","revision":"main","skills":["review"]}. A new Task pins the revision's current commit and its retries keep it, on this host or another. Git on this host must be able to read the repository.
+          A directory holds one directory per Skill. A JSON file lists them: {"version":1,"skills":[{"id":"review","path":"skills/review","version":"1"}]}. Its "github" list names Skills in a GitHub repository, fetched at an exact commit when a Run needs one: {"repository":"acme/skills","path":"catalog","revision":"main","skills":["review"]}. A new Run pins the revision's current commit and its retries keep it, on this host or another. Git on this host must be able to read the repository.
           
-          Edits take effect for the Task Attempts that start afterwards: the Worklet reads the catalog again when it changes, and SIGHUP forces a reload. A catalog that fails its checks leaves the one in use.
+          Edits take effect for the Attempts that start afterwards: the Worklet reads the catalog again when it changes, and SIGHUP forces a reload. A catalog that fails its checks leaves the one in use.
 
       --attempt-timeout-seconds <ATTEMPT_TIMEOUT_SECONDS>
-          Seconds a Task Attempt may run before this host stops it, from 1 through 86400
+          Seconds an Attempt may run before this host stops it, from 1 through 86400
           
           [default: 3600]
 
       --concurrency <CONCURRENCY>
-          Task Attempts this host runs at once across all its harnesses: the slots of its Worker pool, from 1 through 16
+          Attempts this host runs at once across all its harnesses: the slots of its Worker pool, from 1 through 16
           
           [default: 1]
 
       --harness-limit <HARNESS_LIMIT>
-          At most this many of this harness's Task Attempts at once, within --concurrency, from 1 through 16. Without it, the harness may use every slot
+          At most this many of this harness's Attempts at once, within --concurrency, from 1 through 16. Without it, the harness may use every slot
 
       --once
-          Exit after running one Task Attempt
+          Exit after running one Attempt
 
       --wait-for-recovery
           Stay connected while an interrupted Attempt waits for an operator decision, instead of exiting
@@ -3235,7 +3235,7 @@ Options:
       --name <DISPLAY_NAME>
           Display name. Defaults to the Tag ID for a new Tag
       --instructions <INSTRUCTIONS>
-          Standing instructions the Tag follows in every Task
+          Standing instructions the Tag follows in every Run
       --state-directory <STATE_DIRECTORY>
           Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
       --allow <ALLOW>
@@ -3263,11 +3263,11 @@ Options:
       --workspace-mounts <WORKSPACE_MOUNTS>
           JSON array of {volumeId,destination,maxBytes,access} for Workspace Volume copies; maxBytes defaults to 1 GiB (at most 20 GiB); access is read-only (default) or read-write
       --workspace-mcp <WORKSPACE_MCP>
-          A server the Workspace's `.mcp.json` declares that this Tag's Tasks may use, read from the Task's base commit. May be repeated
+          A server the Workspace's `.mcp.json` declares that this Tag's Runs may use, read from the Run's base commit. May be repeated
       --workspace-reference <WORKSPACE>
-          Another Workspace this Tag's Tasks read, checked out read-only beside its own and never delivered: a Workspace a Worker Host maps, read at the branch its repository has checked out, or a remote Workspace, at the commit each Session pins. May be repeated
+          Another Workspace this Tag's Runs read, checked out read-only beside its own and never delivered: a Workspace a Worker Host maps, read at the branch its repository has checked out, or a remote Workspace, at the commit each Session pins. May be repeated
       --harness <HARNESS>
-          Required harness for Tasks accepted from this Tag [possible values: codex, claude-code, openai-agents, opencode, cursor]
+          Required harness for Runs accepted from this Tag [possible values: codex, claude-code, openai-agents, opencode, cursor]
       --model <MODELS>
           Allowed model IDs, with the default first. May be repeated
       --effort <EFFORTS>
@@ -3281,7 +3281,7 @@ Options:
       --memory [<MEMORY>]
           Keep memory: notes the Tag writes and a daily review of its work. With false, the Tag keeps no notes and does not review. Omit to keep it as it is; a new Tag keeps memory [possible values: true, false]
       --start-rate <START_RATE>
-          At most how many of the Tag's Task Attempts start per period, as STARTS/PERIOD such as 10/1h (periods in m, h, or d, from 1m to 7d), or none to remove it. A Task over it waits; a person's message always starts. Omit to keep it as it is; a new Tag has none
+          At most how many of the Tag's Attempts start per period, as STARTS/PERIOD such as 10/1h (periods in m, h, or d, from 1m to 7d), or none to remove it. A Run over it waits; a person's message always starts. Omit to keep it as it is; a new Tag has none
       --volume <VOLUME>
           The Volume that keeps the Tag's work beyond any one Worker Host: a copy of every capture, written by the capturing host directly. none removes it. A capture fails when its copy cannot be written. Omit to keep it as it is; a new Tag has none
       --sponsor <USER>
@@ -3354,22 +3354,22 @@ Options:
 The local Gateway serves one location per Surface Account and one per provider; remove a location before adding another.
 ```
 
-## `supertag task`
+## `supertag run`
 
 ```text
-Submit, cancel, and steer Tasks, and read their events, usage, and published results
+Submit, cancel, and steer Runs, and read their events, usage, and published results
 
-Usage: supertag task [OPTIONS] <COMMAND>
+Usage: supertag run [OPTIONS] <COMMAND>
 
 Commands:
   submit           Accept one turn of work in a Tag's Session
-  cancel           Cancel a Task
-  events           Read a page of recorded Task events
-  trace            Print the trace of a Task Attempt: what its harness reasoned, each tool call with its input and output, and what it said, as one ATIF document. Operators only
-  search           Search the stored traces for steps that hold every word: what a harness reasoned, its tool calls, the start of each tool output, and what it said. Prints pointers, newest first, each with a snippet; `task trace` prints the trace a hit names. Operators only
-  usage            Read native token usage recorded for a Task Attempt
-  input            Send a message to a running Task, with a queued fallback if it cannot take it
-  resolve-attempt  Record an audited decision for a stopped, uncertain Task Attempt
+  cancel           Cancel a Run
+  events           Read a page of recorded Run events
+  trace            Print the trace of an Attempt: what its harness reasoned, each tool call with its input and output, and what it said, as one ATIF document. Operators only
+  search           Search the stored traces for steps that hold every word: what a harness reasoned, its tool calls, the start of each tool output, and what it said. Prints pointers, newest first, each with a snippet; `run trace` prints the trace a hit names. Operators only
+  usage            Read native token usage recorded for an Attempt
+  input            Send a message to a running Run, with a queued fallback if it cannot take it
+  resolve-attempt  Record an audited decision for a stopped, uncertain Attempt
   help             Print this message or the help of the given subcommand(s)
 
 Options:
@@ -3381,12 +3381,12 @@ Options:
           Print help
 ```
 
-## `supertag task submit`
+## `supertag run submit`
 
 ```text
 Accept one turn of work in a Tag's Session
 
-Usage: supertag task submit [OPTIONS] --tag <TAG> --session <SESSION> <PROMPT>
+Usage: supertag run submit [OPTIONS] --tag <TAG> --session <SESSION> <PROMPT>
 
 Arguments:
   <PROMPT>  
@@ -3418,15 +3418,15 @@ Options:
           Print help
 ```
 
-## `supertag task cancel`
+## `supertag run cancel`
 
 ```text
-Cancel a Task
+Cancel a Run
 
-Usage: supertag task cancel [OPTIONS] <TASK_ID>
+Usage: supertag run cancel [OPTIONS] <RUN_ID>
 
 Arguments:
-  <TASK_ID>  
+  <RUN_ID>  
 
 Options:
       --gateway <URL|NAME>
@@ -3437,15 +3437,15 @@ Options:
           Print help
 ```
 
-## `supertag task events`
+## `supertag run events`
 
 ```text
-Read a page of recorded Task events
+Read a page of recorded Run events
 
-Usage: supertag task events [OPTIONS] <TASK_ID>
+Usage: supertag run events [OPTIONS] <RUN_ID>
 
 Arguments:
-  <TASK_ID>  
+  <RUN_ID>  
 
 Options:
       --after <AFTER>
@@ -3458,19 +3458,19 @@ Options:
           Print help
 ```
 
-## `supertag task trace`
+## `supertag run trace`
 
 ```text
-Print the trace of a Task Attempt: what its harness reasoned, each tool call with its input and output, and what it said, as one ATIF document. Operators only
+Print the trace of an Attempt: what its harness reasoned, each tool call with its input and output, and what it said, as one ATIF document. Operators only
 
-Usage: supertag task trace [OPTIONS] <TASK_ID>
+Usage: supertag run trace [OPTIONS] <RUN_ID>
 
 Arguments:
-  <TASK_ID>  
+  <RUN_ID>  
 
 Options:
       --attempt <ATTEMPT>
-          The Task Attempt whose trace to print. Default: the Task's latest that stored one
+          The Attempt whose trace to print. Default: the Run's latest that stored one
       --gateway <URL|NAME>
           Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
       --raw
@@ -3483,12 +3483,12 @@ Options:
           Print help
 ```
 
-## `supertag task search`
+## `supertag run search`
 
 ```text
-Search the stored traces for steps that hold every word: what a harness reasoned, its tool calls, the start of each tool output, and what it said. Prints pointers, newest first, each with a snippet; `task trace` prints the trace a hit names. Operators only
+Search the stored traces for steps that hold every word: what a harness reasoned, its tool calls, the start of each tool output, and what it said. Prints pointers, newest first, each with a snippet; `run trace` prints the trace a hit names. Operators only
 
-Usage: supertag task search [OPTIONS] <QUERY>
+Usage: supertag run search [OPTIONS] <QUERY>
 
 Arguments:
   <QUERY>  Words to find, matched whole in any case. Words joined by punctuation, or inside double quotes, must be side by side
@@ -3516,15 +3516,15 @@ Options:
           Print help
 ```
 
-## `supertag task usage`
+## `supertag run usage`
 
 ```text
-Read native token usage recorded for a Task Attempt
+Read native token usage recorded for an Attempt
 
-Usage: supertag task usage [OPTIONS] <TASK_ID> <ATTEMPT_ID>
+Usage: supertag run usage [OPTIONS] <RUN_ID> <ATTEMPT_ID>
 
 Arguments:
-  <TASK_ID>     
+  <RUN_ID>      
   <ATTEMPT_ID>  
 
 Options:
@@ -3538,16 +3538,16 @@ Options:
           Print help
 ```
 
-## `supertag task input`
+## `supertag run input`
 
 ```text
-Send a message to a running Task, with a queued fallback if it cannot take it
+Send a message to a running Run, with a queued fallback if it cannot take it
 
-Usage: supertag task input [OPTIONS] <TASK_ID> <TEXT>
+Usage: supertag run input [OPTIONS] <RUN_ID> <TEXT>
 
 Arguments:
-  <TASK_ID>  
-  <TEXT>     
+  <RUN_ID>  
+  <TEXT>    
 
 Options:
       --gateway <URL|NAME>
@@ -3560,20 +3560,20 @@ Options:
           Print help
 ```
 
-## `supertag task resolve-attempt`
+## `supertag run resolve-attempt`
 
 ```text
-Record an audited decision for a stopped, uncertain Task Attempt
+Record an audited decision for a stopped, uncertain Attempt
 
-Usage: supertag task resolve-attempt [OPTIONS] --decision <DECISION> --evidence <EVIDENCE> <TASK_ID> <ATTEMPT_ID>
+Usage: supertag run resolve-attempt [OPTIONS] --decision <DECISION> --evidence <EVIDENCE> <RUN_ID> <ATTEMPT_ID>
 
 Arguments:
-  <TASK_ID>     
+  <RUN_ID>      
   <ATTEMPT_ID>  
 
 Options:
       --decision <DECISION>
-          Mark the Attempt failed, or run the Task again [possible values: failed, retry]
+          Mark the Attempt failed, or run the Run again [possible values: failed, retry]
       --gateway <URL|NAME>
           Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
       --evidence <EVIDENCE>
@@ -3700,7 +3700,7 @@ Options:
 ## `supertag workspace-volume`
 
 ```text
-Register a Volume whose files Tasks receive as Workspace copies
+Register a Volume whose files Runs receive as Workspace copies
 
 Usage: supertag workspace-volume [OPTIONS] <COMMAND>
 
@@ -3962,7 +3962,7 @@ Options:
 ## `supertag input`
 
 ```text
-Resolve a message whose delivery to a running Task is uncertain
+Resolve a message whose delivery to a running Run is uncertain
 
 Usage: supertag input [OPTIONS] <COMMAND>
 
@@ -4061,7 +4061,7 @@ Options:
 ## `supertag metrics`
 
 ```text
-Read an operational snapshot: resource and Task counts, usage, Worker Host capacity, Mailbox and reply backlogs, and how Tags' memory is used on this machine's Worker Hosts
+Read an operational snapshot: resource and Run counts, usage, Worker Host capacity, Mailbox and reply backlogs, and how Tags' memory is used on this machine's Worker Hosts
 
 Usage: supertag metrics [OPTIONS]
 
@@ -4085,13 +4085,13 @@ Usage: supertag get [OPTIONS] <COMMAND>
 
 Commands:
   tag               Read a Tag by its permanent ID, including after retirement, or list active Tags [alias: tags]
-  task              Read a Task, or list recent Tasks, newest first [alias: tasks]
+  run               Read a Run, or list recent Runs, newest first [alias: runs]
   project           Read one Project, or list Projects [alias: projects]
   team              Read one Team by ID or name, or list Teams, optionally for one member Tag [alias: teams]
   host              Read one Worker Host, or list Worker Hosts and their readiness [alias: hosts]
   gateway           Read one enrolled Gateway, or list them, revoked ones included [alias: gateways]
   client            Read one enrolled client device, or list them, revoked ones included [alias: clients]
-  session           Read one Work Session, its latest Task, and its report, or list the Work Sessions started from a parent Session [alias: sessions]
+  session           Read one Work Session, its latest Run, and its report, or list the Work Sessions started from a parent Session [alias: sessions]
   role              Read a Role by ID or name, or list Roles [alias: roles]
   permission-set    Read a Permission Set by ID or name, or list Permission Sets [alias: permission-sets]
   context-set       Read a Context Set by ID or name, or list Context Sets [alias: context-sets]
@@ -4103,10 +4103,10 @@ Commands:
   auth-key          Read one Auth Key without its secret, or list Auth Keys, revoked, expired and used ones included [alias: auth-keys]
   user              Read one User, or list Users: the people admitted to the Control Plane [alias: users]
   operator-token    Read one Operator Token without its secret, or list them. Admin operator token only [alias: operator-tokens]
-  artifact          Read an artifact's provenance and exact file manifest, or list the artifacts a Task captured [alias: artifacts]
+  artifact          Read an artifact's provenance and exact file manifest, or list the artifacts a Run captured [alias: artifacts]
   landing           Read where one Session's changes landed on a remote Workspace, or list landings [alias: landings]
   reply             Read a connector reply, its delivery status, and its audit history, or list replies [alias: replies]
-  input             Read the delivery status and fallback Task of a message sent to a running Task [alias: inputs]
+  input             Read the delivery status and fallback Run of a message sent to a running Run [alias: inputs]
   surface-account   Read one verified connector account, or list them [alias: surface-accounts]
   surface-location  Read one surface location's Tag and policy, or list locations [alias: surface-locations]
   role-assignment   List Role assignments [alias: role-assignments]
@@ -4114,7 +4114,7 @@ Commands:
   message           List the messages sent to or from a Tag [alias: messages]
   workstream-post   List a Team's newest Workstream posts, or those after a sequence [alias: workstream-posts]
   approval          Read the action, resource, and exact arguments an approval requests, or list approval history [alias: approvals]
-  question          Read the full question a Project Task asked [alias: questions]
+  question          Read the full question a Project Run asked [alias: questions]
   inbox-item        List the questions and work waiting for an operator [alias: inbox-items]
   schedule          Read one Schedule: its next time, recurrence, missed occurrences, and latest turn, or list the Schedules that have not finished [alias: schedules]
   trigger           Read one Trigger: the Tag it wakes, its prompt, filter, and deduplication, or list them [alias: triggers]
@@ -4157,27 +4157,27 @@ Options:
           Print help
 ```
 
-## `supertag get task`
+## `supertag get run`
 
 ```text
-Read a Task, or list recent Tasks, newest first
+Read a Run, or list recent Runs, newest first
 
-Usage: supertag get task [OPTIONS] [ID]
+Usage: supertag get run [OPTIONS] [ID]
 
 Arguments:
-  [ID]  Task ID. Omit to list
+  [ID]  Run ID. Omit to list
 
 Options:
       --gateway <URL|NAME>
           Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
       --tag <TAG>
-          Only this Tag's Tasks
+          Only this Tag's Runs
       --session <SESSION>
-          Only this Session's Tasks
+          Only this Session's Runs
       --state-directory <STATE_DIRECTORY>
           Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
       --limit <LIMIT>
-          Most Tasks to return on one page, up to 100 [default: 20]
+          Most Runs to return on one page, up to 100 [default: 20]
       --cursor <CURSOR>
           Continue from the cursor the previous page returned [default: ""]
   -h, --help
@@ -4304,7 +4304,7 @@ Options:
 ## `supertag get session`
 
 ```text
-Read one Work Session, its latest Task, and its report, or list the Work Sessions started from a parent Session
+Read one Work Session, its latest Run, and its report, or list the Work Sessions started from a parent Session
 
 Usage: supertag get session [OPTIONS] [ID]
 
@@ -4314,16 +4314,16 @@ Arguments:
 Options:
       --gateway <URL|NAME>
           Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
-      --report-task <REPORT_TASK>
-          Show the child Task associated with this report
+      --report-run <REPORT_RUN>
+          Show the child Run associated with this report
       --parent-tag <PARENT_TAG>
           Tag that started the Work Sessions
       --state-directory <STATE_DIRECTORY>
           Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
       --parent-session <PARENT_SESSION>
           Session that started the Work Sessions
-      --starter-task <STARTER_TASK>
-          Only Work Sessions started by this Task
+      --starter-run <STARTER_RUN>
+          Only Work Sessions started by this Run
       --limit <LIMIT>
           Most entries to return on one page [default: 32]
       --cursor <CURSOR>
@@ -4586,18 +4586,18 @@ Options:
 ## `supertag get artifact`
 
 ```text
-Read an artifact's provenance and exact file manifest, or list the artifacts a Task captured
+Read an artifact's provenance and exact file manifest, or list the artifacts a Run captured
 
 Usage: supertag get artifact [OPTIONS] [ID]
 
 Arguments:
-  [ID]  Artifact ID. Omit to list with --task
+  [ID]  Artifact ID. Omit to list with --run
 
 Options:
       --gateway <URL|NAME>
           Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
-      --task <TASK>
-          Task whose artifacts to list
+      --run <RUN>
+          Run whose artifacts to list
       --limit <LIMIT>
           Most entries to return on one page [default: 50]
       --state-directory <STATE_DIRECTORY>
@@ -4621,8 +4621,8 @@ Arguments:
 Options:
       --gateway <URL|NAME>
           Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
-      --task-id <TASK_ID>
-          Only landings of this Task's delivery [default: ""]
+      --run-id <RUN_ID>
+          Only landings of this Run's delivery [default: ""]
       --session-id <SESSION_ID>
           Only landings of this Session [default: ""]
       --state-directory <STATE_DIRECTORY>
@@ -4665,12 +4665,12 @@ Options:
 ## `supertag get input`
 
 ```text
-Read the delivery status and fallback Task of a message sent to a running Task
+Read the delivery status and fallback Run of a message sent to a running Run
 
 Usage: supertag get input [OPTIONS] <ID>
 
 Arguments:
-  <ID>  Input ID, as `task input` printed it
+  <ID>  Input ID, as `run input` printed it
 
 Options:
       --gateway <URL|NAME>
@@ -4838,10 +4838,10 @@ Options:
           Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
       --project <PROJECT>
           Only approvals for this Project [default: ""]
+      --run <RUN>
+          Only approvals requested by this Run [default: ""]
       --state-directory <STATE_DIRECTORY>
           Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
-      --task <TASK>
-          Only approvals requested by this Task [default: ""]
       --pending
           Only requests that still wait for a decision
       --limit <LIMIT>
@@ -4855,12 +4855,12 @@ Options:
 ## `supertag get question`
 
 ```text
-Read the full question a Project Task asked
+Read the full question a Project Run asked
 
 Usage: supertag get question [OPTIONS] <ID>
 
 Arguments:
-  <ID>  The ID of the Task that asked
+  <ID>  The ID of the Run that asked
 
 Options:
       --gateway <URL|NAME>
@@ -4884,7 +4884,7 @@ Options:
       --project <PROJECT>
           Only items for this Project [default: ""]
       --kind <KIND>
-          Only items of this kind [possible values: question, budget, limit, task-attention, approval, mcp-login, wake-limit, team-halt, credential-expiry]
+          Only items of this kind [possible values: question, budget, limit, run-attention, approval, mcp-login, wake-limit, team-halt, credential-expiry]
       --state-directory <STATE_DIRECTORY>
           Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
       --limit <LIMIT>
@@ -5004,7 +5004,7 @@ Describe one resource in readable text
 Usage: supertag describe [OPTIONS] <KIND> <ID>
 
 Arguments:
-  <KIND>  The kind of resource. Only kinds read by ID can be described [possible values: tag, task, project, team, host, gateway, client, session, role, permission-set, context-set, resource-set, volume, volume-copy, workspace-volume, workspace, auth-key, user, operator-token, artifact, landing, reply, input, surface-account, surface-location, approval, question, schedule, trigger, memory]
+  <KIND>  The kind of resource. Only kinds read by ID can be described [possible values: tag, run, project, team, host, gateway, client, session, role, permission-set, context-set, resource-set, volume, volume-copy, workspace-volume, workspace, auth-key, user, operator-token, artifact, landing, reply, input, surface-account, surface-location, approval, question, schedule, trigger, memory]
   <ID>    The resource's ID or name
 
 Options:
@@ -5276,7 +5276,7 @@ Options:
       --gateway <URL|NAME>
           Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
       --tag <TAG>
-          Instead of one memory, drop all of this Tag's memory: each Worker Host deletes its copies before it next runs one of the Tag's Tasks, and those on this machine at once. Operators only
+          Instead of one memory, drop all of this Tag's memory: each Worker Host deletes its copies before it next runs one of the Tag's Runs, and those on this machine at once. Operators only
       --dry-run
           Check that the memory exists and show what would be deleted, without deleting it
       --state-directory <STATE_DIRECTORY>
@@ -5293,7 +5293,7 @@ Stream change notices, reconnecting from the last resume token
 Usage: supertag watch [OPTIONS] [KIND]...
 
 Arguments:
-  [KIND]...  Only these kinds of change; omit for every kind. `watch project ID` follows one Project's progress as a timeline until it closes. `watch inbox-item` prints each item waiting on a person once, as it appears [possible values: tag, task, conversation-message, project, team, message, workstream-post, inbox-item, schedule]
+  [KIND]...  Only these kinds of change; omit for every kind. `watch project ID` follows one Project's progress as a timeline until it closes. `watch inbox-item` prints each item waiting on a person once, as it appears [possible values: tag, run, conversation-message, project, team, message, workstream-post, inbox-item, schedule]
 
 Options:
       --gateway <URL|NAME>
@@ -5303,7 +5303,7 @@ Options:
       --project <PROJECT>
           With `watch inbox-item`: only items for this Project
       --kind <KIND>
-          With `watch inbox-item`: only items of this kind [possible values: question, budget, limit, task-attention, approval, mcp-login, wake-limit, team-halt, credential-expiry]
+          With `watch inbox-item`: only items of this kind [possible values: question, budget, limit, run-attention, approval, mcp-login, wake-limit, team-halt, credential-expiry]
       --settle-seconds <SETTLE_SECONDS>
           With `watch project ID`: seconds to wait after the Project closes for its running Sessions to record their turns [default: 10]
       --resume-token <RESUME_TOKEN>
@@ -5326,7 +5326,7 @@ Manage a Project and inspect its owner's work
 Usage: supertag project [OPTIONS] <COMMAND>
 
 Commands:
-  create               Record a Project and queue the owner's first Task
+  create               Record a Project and queue the owner's first Run
   commit-reviews       List commit review requests and recorded verdicts for a Project
   set-limits           Change the deadline or monetary limit
   set-instructions     Replace the Project's instructions. The change reaches the next turn of its conversation and Work Sessions started after it
@@ -5334,9 +5334,9 @@ Commands:
   set-runtime-actions  Replace the runtime-action ceiling for future Project turns
   pause                Pause the Project. Resuming it later queues an owner turn that reports what happened
   resume               Resume a paused Project
-  cancel               Cancel the Project and its open Tasks
+  cancel               Cancel the Project and its open Runs
   review               Approve the owner's assessment of a Project ready for review, or request changes with feedback the owner works from
-  complete             Complete an open Project, ongoing or not, with an assessment of its outcome and the results that support it. Its open Tasks are cancelled
+  complete             Complete an open Project, ongoing or not, with an assessment of its outcome and the results that support it. Its open Runs are cancelled
   help                 Print this message or the help of the given subcommand(s)
 
 Options:
@@ -5351,7 +5351,7 @@ Options:
 ## `supertag project create`
 
 ```text
-Record a Project and queue the owner's first Task
+Record a Project and queue the owner's first Run
 
 Usage: supertag project create [OPTIONS] --owner <OWNER> <PROJECT_ID> <OUTCOME>
 
@@ -5380,8 +5380,8 @@ Options:
           Narrow runtime actions to this list; repeat for each allowed action
       --no-runtime-actions
           Create the Project with no runtime actions
-      --notification-task <NOTIFICATION_TASK>
-          Post the Project's limit notices and completion report in the thread of this surface Task, in place of its start thread
+      --notification-run <NOTIFICATION_RUN>
+          Post the Project's limit notices and completion report in the thread of this surface Run, in place of its start thread
       --instructions <INSTRUCTIONS>
           Standing instructions for the Project's work, up to 16,000 characters. Unlike the outcome, they can change later with `project set-instructions`
       --instructions-file <PATH>
@@ -5393,7 +5393,7 @@ Options:
       --workspace-ref <WORKSPACE_REF>
           Local Git branch whose current commit each new Session starts from, such as main
       --workspace-reference <WORKSPACE>
-          Another Workspace the Project's Tasks read, checked out read-only beside its own and never delivered. May be repeated
+          Another Workspace the Project's Runs read, checked out read-only beside its own and never delivered. May be repeated
   -h, --help
           Print help
 ```
@@ -5579,7 +5579,7 @@ Options:
 ## `supertag project cancel`
 
 ```text
-Cancel the Project and its open Tasks
+Cancel the Project and its open Runs
 
 Usage: supertag project cancel [OPTIONS] <PROJECT_ID>
 
@@ -5626,7 +5626,7 @@ Options:
 ## `supertag project complete`
 
 ```text
-Complete an open Project, ongoing or not, with an assessment of its outcome and the results that support it. Its open Tasks are cancelled
+Complete an open Project, ongoing or not, with an assessment of its outcome and the results that support it. Its open Runs are cancelled
 
 Usage: supertag project complete [OPTIONS] --summary-file <SUMMARY_FILE> <PROJECT_ID>
 

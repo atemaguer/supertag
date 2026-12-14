@@ -16,7 +16,7 @@ Security and accountability are part of that design. Each **Tag** is a persisten
 multiplayer AI actor with its own identity, responsibilities, permissions, and work history.
 SuperTag gives each Tag a non-human identity in its access
 model. A **Context Set** selects reusable knowledge that may be included, a **Permission Set**
-selects allowed actions, and a **Task** is one turn of work that records the policy that
+selects allowed actions, and a **Run** is one turn of work that records the policy that
 applies to it.
 
 A **Role** describes a job a Tag holds: its purpose, responsibilities, how it works, and what it may do. A **Team** is a flat list of member
@@ -25,7 +25,7 @@ owns. A **Mailbox** is a Tag's inbox for messages from other Tags. Together, you
 organization**: Teams may pursue different Projects but share one Control Plane, its rules, and
 its record of the work. The **Control Plane** is the service that stores the organization
 and applies its rules. **Worker Hosts** are machines or sandboxes that run the work. On a Worker
-Host, each Task Attempt runs in a **Worker** that drives a **harness**, an agent system such as
+Host, each Attempt runs in a **Worker** that drives a **harness**, an agent system such as
 Codex.
 
 Agent systems evolve quickly. This comparison describes what each system is mainly built around as
@@ -42,7 +42,7 @@ of November 2026. The links point to each system's own documentation.
 | [OpenClaw](https://docs.openclaw.ai/) | A self-hosted personal assistant Gateway with channels, routing, and [multiple isolated agents](https://docs.openclaw.ai/concepts/multi-agent) | A personal assistant. Tags are built for teams and organizations: they have Roles, work in Teams, own outcomes that come with evidence, and act only within the permissions and approvals you set |
 | [Hermes Agent](https://hermes-agent.nousresearch.com/docs/) | A general autonomous agent with persistent memory, specialist Bots, goals, and [multi-agent Kanban coordination](https://hermes-agent.nousresearch.com/docs/user-guide/features/kanban) | A general agent runtime. SuperTag focuses on Teams with Roles, shared outcomes, permissions, and work across different coding agents and machines |
 | [Claude Managed Agents](https://platform.claude.com/docs/en/managed-agents/overview) and the [OpenAI Agents API](https://developers.openai.com/api/docs/guides/agents-api/overview) | Agent platforms that run agents you build as a managed service, with hosted sessions and sandboxes | Each runs one company's models, with the agent loop on that company's servers, and leaves identity, teams, and responsibilities to you. SuperTag runs on your machines across Claude Code, Codex, Cursor, and OpenCode, with Tags, Roles, Teams, and outcomes ready to configure |
-| [Codex](https://learn.chatgpt.com/docs/codex/cli), [Claude Code](https://code.claude.com/docs/en/overview), and [OpenCode](https://opencode.ai/docs/) | harnesses that execute agentic work in a local or hosted environment | Execution systems a SuperTag Worker Host can run one accepted Task on |
+| [Codex](https://learn.chatgpt.com/docs/codex/cli), [Claude Code](https://code.claude.com/docs/en/overview), and [OpenCode](https://opencode.ai/docs/) | harnesses that execute agentic work in a local or hosted environment | Execution systems a SuperTag Worker Host can run one accepted Run on |
 | SuperTag | An organizational Control Plane and Worker Hosts | The layer that records who acts, why work exists, how Teams coordinate, and which limits apply |
 
 These categories overlap. Grok Bot coordinates several Bots, and dots plans teams of dots. OpenClaw
@@ -57,13 +57,13 @@ or harness session:
 
 - **Tags and Roles** define accountable actors, how they work, and what they may do.
 - **Teams** establish membership.
-- **Projects, Sessions, and Tasks** connect desired outcomes to the work that delivers them and
+- **Projects, Sessions, and Runs** connect desired outcomes to the work that delivers them and
   to its evidence.
 - **Workstreams and Mailboxes** carry communication. A Team's Workstream holds the posts its
   members share. A Mailbox is where one Tag receives another's messages, inside a Team or across
   Teams by grant.
 - **Context Sets and Permission Sets** separate reusable knowledge from authority.
-- **Requester and source rules, budgets, approvals, and Task policy records**
+- **Requester and source rules, budgets, approvals, and Run policy records**
   prevent execution from silently gaining more authority.
 - **Recovery and audit** preserve accountability when work spans processes, retries, and hosts.
 - **Worker Hosts, Workers, and harnesses** let the same organization use different execution
@@ -71,7 +71,7 @@ or harness session:
 
 Coordination inside a harness stays local to that harness. Its manager and native subagents can use
 the harness's own communication primitives for tightly coupled work. Communication between Tags crosses the
-SuperTag boundary through durable Tasks and Mailboxes. Members of one Team also share its
+SuperTag boundary through durable Runs and Mailboxes. Members of one Team also share its
 Workstream.
 
 ## Applications built on SuperTag

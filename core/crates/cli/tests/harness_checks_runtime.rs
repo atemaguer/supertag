@@ -1,6 +1,6 @@
 //! Harness sign-in checks and host startup checks through the shipped binary, with fake harness
 //! CLIs on PATH: `supertag sign-in`, and a configured host service that `supertag up` refuses to
-//! start when its Codex CLI or configured models cannot run Tasks.
+//! start when its Codex CLI or configured models cannot run Runs.
 #[path = "support/children.rs"]
 mod children;
 #[path = "../../../test-support/executables.rs"]

@@ -1,6 +1,6 @@
 //! Durable reply claim expiry and evidence-backed reconciliation. Never repost on expiry.
 //!
-//! A Gateway account's reply claim that finds nothing ready is held, as a Worker Host's Task
+//! A Gateway account's reply claim that finds nothing ready is held, as a Worker Host's Run
 //! claim is (see [`crate::claims`]). While held it only reads: it checks whether a claim would
 //! find anything when a committed write wakes it, and at least once a second for what becomes
 //! ready with time or on another replica. It claims, in a write transaction, only once that
@@ -30,7 +30,7 @@ const RECHECK: Duration = Duration::from_secs(1);
 
 /// SQL condition on `supertag_v2_replies`: [`crate::reply_progress::FINAL_READY`] as it holds
 /// once the claim's sweep released the progress leases that expired by `$4`.
-const READY_AFTER_SWEEP: &str = "NOT EXISTS (SELECT 1 FROM supertag_v2_reply_progress p WHERE p.task_id=supertag_v2_replies.task_id AND p.provider_receipt IS NOT NULL AND ((p.lease_token IS NOT NULL AND (p.lease_expires_at_ms IS NULL OR p.lease_expires_at_ms>$4)) OR p.next_at_ms>$4)) AND NOT EXISTS (SELECT 1 FROM supertag_v2_reply_progress p WHERE p.task_id=supertag_v2_replies.task_id AND p.provider_receipt IS NULL AND p.lease_token IS NOT NULL AND (p.lease_expires_at_ms IS NULL OR p.lease_expires_at_ms>$4))";
+const READY_AFTER_SWEEP: &str = "NOT EXISTS (SELECT 1 FROM supertag_v2_reply_progress p WHERE p.run_id=supertag_v2_replies.run_id AND p.provider_receipt IS NOT NULL AND ((p.lease_token IS NOT NULL AND (p.lease_expires_at_ms IS NULL OR p.lease_expires_at_ms>$4)) OR p.next_at_ms>$4)) AND NOT EXISTS (SELECT 1 FROM supertag_v2_reply_progress p WHERE p.run_id=supertag_v2_replies.run_id AND p.provider_receipt IS NULL AND p.lease_token IS NOT NULL AND (p.lease_expires_at_ms IS NULL OR p.lease_expires_at_ms>$4))";
 
 impl Store {
     pub async fn claim_reply(
@@ -93,7 +93,7 @@ impl Store {
     }
 
     /// Whether claiming now would return or queue a reply for `account`: one this operation
-    /// already claimed, a ready one, or the final reply of a failed or cancelled Task. Reads
+    /// already claimed, a ready one, or the final reply of a failed or cancelled Run. Reads
     /// only, so a held claim that finds nothing writes nothing. Checks `owner` as the claim does.
     async fn reply_claimable(
         &self,
@@ -109,17 +109,17 @@ impl Store {
         let found = sqlx::query(&format!(
             "SELECT 1 FROM supertag_v2_reply_claims WHERE account_id=$1 AND operation_id=$2
              UNION ALL SELECT 1 FROM supertag_v2_replies WHERE account_id=$1 AND state=$3 AND {READY_AFTER_SWEEP}
-             UNION ALL SELECT 1 FROM supertag_v2_reply_progress p JOIN supertag_v2_tasks t ON t.task_id=p.task_id
+             UNION ALL SELECT 1 FROM supertag_v2_reply_progress p JOIN supertag_v2_runs t ON t.run_id=p.run_id
                WHERE p.account_id=$1 AND p.closed=0 AND t.state IN ($5,$6)
-                 AND NOT EXISTS (SELECT 1 FROM supertag_v2_replies r WHERE r.task_id=p.task_id)
+                 AND NOT EXISTS (SELECT 1 FROM supertag_v2_replies r WHERE r.run_id=p.run_id)
              LIMIT 1"
         ))
         .bind(account)
         .bind(operation_id)
         .bind(ReplyState::Pending as i64)
         .bind(now)
-        .bind(TaskState::Failed as i64)
-        .bind(TaskState::Cancelled as i64)
+        .bind(RunState::Failed as i64)
+        .bind(RunState::Cancelled as i64)
         .fetch_optional(&mut *tx)
         .await?
         .is_some();

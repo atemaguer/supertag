@@ -7,11 +7,11 @@ from typing import Any
 import pytest
 
 from supertag.models import (
+    AttemptSpec,
     EnvironmentLifetime,
     ExecutionConfiguration,
     ProviderConfiguration,
     ResolutionContext,
-    TaskAttemptSpec,
     WorkerProfile,
     WorkerProfileRef,
     wire,
@@ -39,12 +39,12 @@ from supertag.tools import (
     tool_call_outcome_from_text,
 )
 
-from .helpers import task_attempt
+from .helpers import attempt_spec
 
 
 def resolution_context() -> ResolutionContext:
     return ResolutionContext(
-        TaskAttemptSpec.from_wire(task_attempt(profile_id="runtime")),
+        AttemptSpec.from_wire(attempt_spec(profile_id="runtime")),
         WorkerProfile(
             ref=WorkerProfileRef("runtime", "1"),
             worker_type="runtime",
@@ -175,8 +175,8 @@ async def test_worker_managed_invocation_and_write_replay() -> None:
     assert result.content == {"commentId": "42"}
 
     reliable = ReliableToolInvokerRegistry([invoker], MemoryToolEffectJournal())
-    first = await reliable.invoke([tool()], request(key="task-1/comment/final"))
-    replay = await reliable.invoke([tool()], request(key="task-1/comment/final"))
+    first = await reliable.invoke([tool()], request(key="run-1/comment/final"))
+    replay = await reliable.invoke([tool()], request(key="run-1/comment/final"))
     assert first[2] is False
     assert replay[2] is True
     assert invoker.calls == 2  # one direct call plus one reliable call
@@ -186,7 +186,7 @@ async def test_worker_managed_invocation_and_write_replay() -> None:
 async def test_file_journal_replays_across_registry_instances(tmp_path: Path) -> None:
     path = tmp_path / "effects.json"
     invoker = FakeInvoker()
-    invocation = request(key="task-1/comment/durable")
+    invocation = request(key="run-1/comment/durable")
     await ReliableToolInvokerRegistry([invoker], FileToolEffectJournal(path)).invoke(
         [tool()], invocation
     )
@@ -202,9 +202,9 @@ async def test_file_journal_replays_across_registry_instances(tmp_path: Path) ->
 async def test_in_doubt_effect_fails_closed() -> None:
     journal = MemoryToolEffectJournal()
     reliable = ReliableToolInvokerRegistry([FakeInvoker()], journal)
-    invocation = request(key="task-1/comment/ambiguous")
+    invocation = request(key="run-1/comment/ambiguous")
     await reliable.invoke([tool()], invocation)
-    completed = journal.records["task-1/comment/ambiguous"]
+    completed = journal.records["run-1/comment/ambiguous"]
     journal.records[completed.key] = replace(
         completed, state="started", completed_at=None, result=None
     )

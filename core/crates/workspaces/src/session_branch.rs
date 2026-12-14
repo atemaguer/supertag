@@ -4,7 +4,7 @@
 //! it checks the bundle's size and digest against the Control Plane's receipt, that the bundle
 //! names exactly one ref, `refs/heads/supertag-deliveries/<delivery-id>`, at the delivered commit,
 //! and builds on nothing but its start commit's history. It then unbundles only that ref's objects into a private quarantine,
-//! checks them strictly, and confirms the commit descends from the Task's base and start commits.
+//! checks them strictly, and confirms the commit descends from the Run's base and start commits.
 //! Only a delivery that passes every check reaches the repository's objects, and only
 //! `refs/heads/<branch>` moves. Hooks and
 //! filesystem monitors are disabled and nothing is checked out, so no working tree filter runs.
@@ -30,7 +30,7 @@ pub const MAX_BUNDLE_BYTES: u64 = 268_435_456;
 const MAX_GIT_OUTPUT: usize = 1_048_576;
 const PREFIX: &str = "supertag/session/";
 
-/// What the Control Plane accepted for one Task: its Session branch and delivery receipt.
+/// What the Control Plane accepted for one Run: its Session branch and delivery receipt.
 #[derive(Clone, Debug)]
 pub struct SessionDelivery {
     pub branch: String,
@@ -278,7 +278,7 @@ pub async fn import(
                 cancel
             )
             .await?,
-            "delivered commit does not descend from the Task's {what} commit"
+            "delivered commit does not descend from the Run's {what} commit"
         );
     }
 

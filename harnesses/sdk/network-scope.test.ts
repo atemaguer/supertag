@@ -47,11 +47,11 @@ it("matches origins, wildcards, methods, and path prefixes as the egress proxy d
   expect(networkCredentials(scope)).toEqual(["github"]);
 });
 
-it("reads a Task's scope only while it admits web:fetch", () => {
-  const task = (actions: string[]) => ({
+it("reads a Run's scope only while it admits web:fetch", () => {
+  const run = (actions: string[]) => ({
     allowedActions: actions,
     policySnapshot: { runtimeAuthority: { network: scope } },
   });
-  expect(networkScopeOf(task(["web:fetch"]))).toBe(scope);
-  expect(networkScopeOf(task(["files:read"]))).toBeUndefined();
+  expect(networkScopeOf(run(["web:fetch"]))).toBe(scope);
+  expect(networkScopeOf(run(["files:read"]))).toBeUndefined();
 });

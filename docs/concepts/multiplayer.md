@@ -18,15 +18,15 @@ perform or observe every step.
 
 Terms used on this page (see the [glossary](../reference/glossary.md)):
 
-- A **Task** is one accepted request; a **Session** groups Tasks from the same conversation.
-- A captured artifact preserves reusable work with its producing Task and **Task Attempt**, one
-  execution or retry of that Task.
+- A **Run** is one accepted request; a **Session** groups Runs from the same conversation.
+- A captured artifact preserves reusable work with its producing Run and **Attempt**, one
+  execution or retry of that Run.
 - A **Project** is an outcome a Tag owns, with success criteria, a budget, and a deadline.
 - A **Team** is a group of member Tags and people.
 - A Team's **Workstream** is its shared record of posts, and a Tag's **Mailbox** is its inbox for
   messages from other Tags. Teams use these resources to coordinate without merging the private
   conversations of their execution systems.
-- A **Worker Host** is a machine or sandbox where Tasks run, each through a harness, an agent
+- A **Worker Host** is a machine or sandbox where Runs execute, each through a harness, an agent
   system such as Codex.
 
 ## Teammates can ask directly
@@ -57,27 +57,27 @@ digests. To wake another Tag, a Tag sends a message instead. See
 
 ## Teammates can spot overlapping edits
 
-Suppose two work Sessions of one Project edit `src/session.ts` in separate Task worktrees.
+Suppose two work Sessions of one Project edit `src/session.ts` in separate Run worktrees.
 SuperTag warns the Project in its own thread, once per overlapping batch of paths, so the owner
 can coordinate before conflicting work is finished. The notice names the repository and the
 shared files.
 
-Worklets on local Worker Hosts check changed files while Tasks run. The check needs a readable local worktree,
+Worklets on local Worker Hosts check changed files while Runs are running. The check needs a readable local worktree,
 so it skips remote environments without one. See
 [overlap warnings](../reference/coordination.md#overlap-warnings).
 
 ## Same Session: automatic
 
 A thread or work item anchors a Session. Each Session maps to one native harness session, and a
-new Task resumes it whenever the harness can load it. For example, Alice asks a question in a
-thread, and Bob follows up in the same thread an hour later. Bob's Task continues Alice's native
-conversation, even if an operator changed the Tag's permissions in between. Bob's Task runs under
+new Run resumes it whenever the harness can load it. For example, Alice asks a question in a
+thread, and Bob follows up in the same thread an hour later. Bob's Run continues Alice's native
+conversation, even if an operator changed the Tag's permissions in between. Bob's Run executes under
 the new permissions; the transcript keeps what the thread already saw.
 
 When no usable native state exists, such as on the first turn, after 14 idle days, or after a
-failed turn, the new Task receives bounded history entries derived from earlier
-completed Tasks in that Session instead. Stored Task results remain the source for that replay. See
-[Session](tasks.md#session).
+failed turn, the new Run receives bounded history entries derived from earlier
+completed Runs in that Session instead. Stored Run results remain the source for that replay. See
+[Session](runs.md#session).
 
 ## Across Sessions: one Tag, many conversations
 
@@ -105,7 +105,7 @@ explicit ways:
 - **Work Sessions.** A conversation, or a Project's conversation, can start work Sessions for
   longer work. Each one has the starting Session's audience and permissions, sees only its own
   work, and its result comes back to the starting Session as a report from the Tag. See
-  [Session](tasks.md#session).
+  [Session](runs.md#session).
 - **Captured artifacts.** A Context Set can select artifacts captured in another Session, as the
   next section describes.
 - **The Mailbox and Workstream.** Another Tag can send a message, and a Team's Workstream holds
@@ -118,10 +118,10 @@ Every Session has an audience, decided by the conversation it comes from. Nobody
 | Audience | Conversations |
 | --- | --- |
 | shared | channels, threads, issues, pull requests, group chats, the Tag's inbox, an operator's Project |
-| private | a Lark direct chat, a person's conversation in the desktop app or with `supertag message`, a Session an operator or client started with `supertag task submit`, a client's Project |
+| private | a Lark direct chat, a person's conversation in the desktop app or with `supertag message`, a Session an operator or client started with `supertag run submit`, a client's Project |
 
 A turn sees the Tag's shared Sessions and the private Sessions of the same person: Alice's
-conversation in the desktop app reads the Sessions she started with `supertag task submit`, never
+conversation in the desktop app reads the Sessions she started with `supertag run submit`, never
 Bob's. A turn in a shared
 thread sees only shared Sessions, because SuperTag does not record who wrote each message there.
 A work Session inherits its starting Session's audience. A Project started in a private
@@ -129,26 +129,26 @@ conversation reports only to the conversation it started in, and only that perso
 
 ### Captured artifacts
 
-To hand reusable work, such as a findings document, to another location's Tasks automatically, a
+To hand reusable work, such as a findings document, to another location's Runs automatically, a
 **Context Set** can select captured artifacts. Artifact selection rules name exact source
-locations and destinations. The receiving Task gets bounded artifact summaries and IDs, and the
-agent can inspect and retrieve those exact admitted artifacts. A Task's ordinary response does not
+locations and destinations. The receiving Run gets bounded artifact summaries and IDs, and the
+agent can inspect and retrieve those exact admitted artifacts. A Run's ordinary response does not
 become a shared artifact automatically.
 
-## Visible task lifecycle
+## Visible run lifecycle
 
 The originating thread is also the shared place where people observe the work:
 
-1. SuperTag accepts and stores the Task;
+1. SuperTag accepts and stores the Run;
 2. completion returns the useful outcome in the original conversation;
 3. a final failure returns a concise error in the same thread.
 
-In Slack, SuperTag also acknowledges the Task when it accepts it, naming the Workspace when the
-Task has one. While the Task runs, that message shows the latest message the Tag wrote, such as
+In Slack, SuperTag also acknowledges the Run when it accepts it, naming the Workspace when the
+Run has one. While the Run is running, that message shows the latest message the Tag wrote, such as
 the sentence saying what it is about to do, once the Tag moves on to its work, or its plan. The
 result replaces it instead of adding another reply, and the result is written only once. Editing one message keeps the thread to one reply per turn and notifies
 nobody until the result arrives. SuperTag stores outgoing updates separately from the
-Task Attempt, so a long-running Task does not block delivery. Routine retries, tool events, and
+Attempt, so a long-running Run does not block delivery. Routine retries, tool events, and
 internal IDs stay in the audit history instead of filling the conversation.
 
 ## Safety properties
@@ -163,4 +163,4 @@ internal IDs stay in the audit history instead of filling the conversation.
 - Failed executions do not advance automatic same-Session continuity.
 
 For retrieval limits and resolution details, see the [context resolution reference](../reference/context-resolution.md).
-For the underlying lifecycle vocabulary, see [Tasks and Sessions](tasks.md).
+For the underlying lifecycle vocabulary, see [Runs and Sessions](runs.md).

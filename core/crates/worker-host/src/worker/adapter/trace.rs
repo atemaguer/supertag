@@ -128,7 +128,7 @@ impl ship::Index for AttemptIndex {
     }
 }
 
-/// A running Attempt's trace: its directory, and the task shipping it.
+/// A running Attempt's trace: its directory, and the run shipping it.
 pub(super) struct Trace {
     directory: PathBuf,
     stop: CancellationToken,
@@ -152,7 +152,7 @@ impl Trace {
             .clone()
             .filter(|_| bridge.protocol_minor >= traces::MINOR)?;
         let indexed = store.search_index;
-        let task = bridge.assignment.task.as_ref()?;
+        let run = bridge.assignment.run.as_ref()?;
         let attempt = bridge.attempt();
         let directory = state.join("traces").join(&attempt.attempt_id);
         let opened = private_directory(&directory.join(traces::RAW))
@@ -167,8 +167,8 @@ impl Trace {
                     Place {
                         backend: store.backend(),
                         key_prefix: traces::key_prefix(
-                            &task.tag_id,
-                            &task.session_id,
+                            &run.tag_id,
+                            &run.session_id,
                             &attempt.attempt_id,
                         ),
                         volumes: bridge.storage.volumes.clone(),

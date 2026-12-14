@@ -18,7 +18,7 @@
 //!   journals before it answers, the `Outcome` it finishes the Attempt with, and `Request`s for
 //!   host-signed calls and for the host catalog MCP servers the Worklet keeps running. The
 //!   Worklet makes a host-signed call only for the requesting Worker's own Attempt, and an MCP
-//!   request only within the grants of the Task it assigned that Worker.
+//!   request only within the grants of the Run it assigned that Worker.
 //!
 //! The Worker is never handed the host credential: not in its environment, its arguments, or any
 //! message here. That is no boundary between processes of one OS user: the host's state directory
@@ -44,7 +44,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use supertag_protocol::v2::{
     AuthorizeArtifactTransferRequest, CloseTraceRequest, GetReviewArtifactRequest, HostRecord,
     IndexTraceStepsRequest, InspectAttemptRequest, MintWorkspaceGitAccessRequest,
-    PutTraceObjectRequest, ReportAppliedLimitsRequest, SessionCheckpoint, Task,
+    PutTraceObjectRequest, ReportAppliedLimitsRequest, Run, SessionCheckpoint,
     VerifyWorkspaceOutputRemoteRequest, VolumeObjectGrantRequest,
 };
 use supertag_workspaces::TransferArtifact;
@@ -60,7 +60,7 @@ use tokio_util::sync::CancellationToken;
 use tonic::{Code, Status};
 
 use crate::{
-    worker::task_outputs::PendingOutputs,
+    worker::run_outputs::PendingOutputs,
     worklet::{
         journal::{Attempt, PendingCheckpoint},
         workspaces::PreparedWorkspace,
@@ -69,7 +69,7 @@ use crate::{
 
 /// The file descriptor a Worker inherits its end of the socket pair as.
 pub(crate) const CHANNEL_FD: i32 = 3;
-/// The largest message either side accepts: an `Assign` carries the Task and the Session
+/// The largest message either side accepts: an `Assign` carries the Run and the Session
 /// checkpoint the Attempt resumes from.
 pub(crate) const MAX_FRAME_BYTES: usize = 32 * 1024 * 1024;
 /// How long a Worker waits for its Worklet to answer one request.
@@ -155,7 +155,7 @@ impl Redaction {
 
 /// The secrets of `environment` a Worker hides but does not inherit: every credential-named or
 /// URL-credential value except `host_credential` and the network credentials, which the Worker
-/// receives only when its Task's network scope names them.
+/// receives only when its Run's network scope names them.
 pub(crate) fn environment_redactions<'a>(
     environment: impl IntoIterator<Item = (&'a str, &'a str)>,
     host_credential: &str,
@@ -184,7 +184,7 @@ pub(crate) struct NetworkCredential {
     pub(crate) value: String,
 }
 
-/// The one Task Attempt a Worker runs: the claimed and started Task, its prepared checkout, its
+/// The one Attempt a Worker runs: the claimed and started Run, its prepared checkout, its
 /// Attempt credential (in `attempt`), where its data calls go, and the secrets it may use.
 #[derive(Deserialize, Serialize)]
 pub(crate) struct Assign {
@@ -192,7 +192,7 @@ pub(crate) struct Assign {
     pub(crate) slot: String,
     pub(crate) state_directory: PathBuf,
     pub(crate) attempt: Attempt,
-    pub(crate) task: Proto<Task>,
+    pub(crate) run: Proto<Run>,
     pub(crate) workspace: Option<PreparedWorkspace>,
     /// The Session checkpoint this host holds for the Attempt to resume from.
     pub(crate) checkpoint: Option<Proto<SessionCheckpoint>>,
@@ -249,16 +249,16 @@ pub(crate) enum WorkerState {
 
 /// A stage of the journal entry the Worker reached. The Worklet makes it durable before it
 /// answers; the Worker does not go on until it has. The checkout each names is the one the
-/// Worklet assigned, and the delivery's path scope the Task's: the Worker names neither.
+/// Worklet assigned, and the delivery's path scope the Run's: the Worker names neither.
 #[allow(clippy::large_enum_variant)]
 #[derive(Deserialize, Serialize)]
 pub(crate) enum Milestone {
-    /// Staging the Task's artifact inputs or Workspace copies in the assigned checkout.
+    /// Staging the Run's artifact inputs or Workspace copies in the assigned checkout.
     PreparingInputs,
     /// Launching the harness.
     Executing,
     /// The turn ended in the assigned Workspace. Durable before the Worker freezes and publishes
-    /// its Task outputs and writes its Volume copies back, so that a Worker stopped meanwhile
+    /// its Run outputs and writes its Volume copies back, so that a Worker stopped meanwhile
     /// leaves the captures for another to resume rather than an interrupted Attempt.
     Finalizing {
         completion: Completion,
@@ -269,7 +269,7 @@ pub(crate) enum Milestone {
     },
 }
 
-/// What a Worker started to resume a Finalizing Attempt's captures needs: the Task outputs a
+/// What a Worker started to resume a Finalizing Attempt's captures needs: the Run outputs a
 /// successful turn left, and whether a remote Workspace's capture froze them already.
 #[derive(Deserialize, Serialize)]
 pub(crate) struct ResumeCaptures {
@@ -317,7 +317,7 @@ pub(crate) enum Outcome {
         #[serde(default)]
         reply_reported: bool,
     },
-    /// The captures of the Finalizing turn are kept: its Task outputs, now frozen and
+    /// The captures of the Finalizing turn are kept: its Run outputs, now frozen and
     /// published, and its Volume copies, written back. The Worklet finalizes and lands the
     /// delivery, then finishes with it.
     Finalizing {
@@ -344,7 +344,7 @@ pub(crate) enum HostCall {
     MintGitAccess(Proto<MintWorkspaceGitAccessRequest>),
     VerifyOutputRemote(Proto<VerifyWorkspaceOutputRemoteRequest>),
     /// A request to a host catalog MCP server the Worklet keeps running. It names no Attempt:
-    /// the Worklet answers it for the Task it assigned the requesting Worker.
+    /// the Worklet answers it for the Run it assigned the requesting Worker.
     Mcp(crate::worker::mcp::McpRequest),
 }
 
@@ -587,7 +587,7 @@ impl WorkletLink {
     }
 
     /// A request to a host catalog MCP server, which the Worklet answers for this Worker's
-    /// Task. The answer is the Worklet's encoding of the result or its refusal.
+    /// Run. The answer is the Worklet's encoding of the result or its refusal.
     pub(crate) async fn mcp(
         &self,
         request: crate::worker::mcp::McpRequest,
@@ -665,7 +665,7 @@ mod tests {
     #[test]
     fn a_host_call_names_only_the_workers_own_attempt() {
         let own = InspectAttemptRequest {
-            task_id: "task".into(),
+            run_id: "run".into(),
             attempt_id: "attempt".into(),
             lease_token: "lease".into(),
         };
@@ -699,7 +699,7 @@ mod tests {
             landing.check(&own).is_err(),
             "a Worker cannot push a landing"
         );
-        // An MCP request names no Attempt: the Worklet answers it for the Task it assigned.
+        // An MCP request names no Attempt: the Worklet answers it for the Run it assigned.
         let open = HostCall::Mcp(crate::worker::mcp::McpRequest::Open {
             server: "docs".into(),
         });
@@ -724,12 +724,12 @@ mod tests {
             (Code::PermissionDenied, "no")
         );
         let call = HostCall::Inspect(Proto(InspectAttemptRequest {
-            task_id: "t".into(),
+            run_id: "t".into(),
             ..Default::default()
         }));
         let text = serde_json::to_string(&call).unwrap();
         match serde_json::from_str::<HostCall>(&text).unwrap() {
-            HostCall::Inspect(Proto(request)) => assert_eq!(request.task_id, "t"),
+            HostCall::Inspect(Proto(request)) => assert_eq!(request.run_id, "t"),
             _ => panic!("wrong call"),
         }
     }

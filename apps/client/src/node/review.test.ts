@@ -6,7 +6,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   ProjectStatus,
-  TaskState,
+  RunState,
 } from "../../../../harnesses/sdk/src/rust-harness/gen/supertag/runtime/v2/runtime_pb";
 import { project, sessionBranch, workSession } from "./coordination";
 import { deliveryDiff, validRef } from "./review";
@@ -127,7 +127,7 @@ it("converts Projects and Work Sessions for the views", () => {
       status: ProjectStatus.READY_FOR_REVIEW,
       revision: 3n,
       ongoing: false,
-      startingTaskId: "t",
+      startingRunId: "t",
       budgetLimitMinor: 30_000n,
       budgetCurrency: "USD",
       reportedSpendMinor: 125n,
@@ -141,7 +141,7 @@ it("converts Projects and Work Sessions for the views", () => {
     status: "ready_for_review",
     revision: 3,
     ongoing: false,
-    startingTaskId: "t",
+    startingRunId: "t",
     budget: { minor: 30_000, currency: "USD" },
     spentMinor: 125,
     createdBy: "operator:local",
@@ -151,13 +151,13 @@ it("converts Projects and Work Sessions for the views", () => {
     title: "t",
     parentTagId: "lead",
     parentSessionId: "conversation/lead",
-    starterTaskId: "a",
+    starterRunId: "a",
     tagId: "lead",
-    latestTaskId: "b",
-    latestTaskState: TaskState.RUNNING,
+    latestRunId: "b",
+    latestRunState: RunState.RUNNING,
     question: { text: "Which region?", workSessionId: "work/1" },
     createdOrder: 1n,
   } as never);
-  expect(work).toMatchObject({ latestTaskState: "running", question: "Which region?" });
+  expect(work).toMatchObject({ latestRunState: "running", question: "Which region?" });
   expect(work.delivery).toBeUndefined();
 });

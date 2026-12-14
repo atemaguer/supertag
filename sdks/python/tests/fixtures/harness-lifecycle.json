@@ -1,7 +1,7 @@
 {
   "version": 1,
   "attempt": {
-    "taskId": "task-fixture",
+    "runId": "run-fixture",
     "attemptId": "attempt-fixture"
   },
   "cases": [
@@ -10,14 +10,14 @@
       "valid": true,
       "events": [
         {
-          "taskId": "task-fixture",
+          "runId": "run-fixture",
           "attemptId": "attempt-fixture",
           "at": "2026-09-01T00:00:00.000Z",
           "type": "execution.started",
           "workerId": "fixture-worker"
         },
         {
-          "taskId": "task-fixture",
+          "runId": "run-fixture",
           "attemptId": "attempt-fixture",
           "at": "2026-09-01T00:00:00.000Z",
           "type": "output.message",
@@ -28,7 +28,7 @@
           }
         },
         {
-          "taskId": "task-fixture",
+          "runId": "run-fixture",
           "attemptId": "attempt-fixture",
           "at": "2026-09-01T00:00:00.000Z",
           "type": "execution.completed"
@@ -40,14 +40,14 @@
       "valid": true,
       "events": [
         {
-          "taskId": "task-fixture",
+          "runId": "run-fixture",
           "attemptId": "attempt-fixture",
           "at": "2026-09-01T00:00:00.000Z",
           "type": "execution.started",
           "workerId": "fixture-worker"
         },
         {
-          "taskId": "task-fixture",
+          "runId": "run-fixture",
           "attemptId": "attempt-fixture",
           "at": "2026-09-01T00:00:00.000Z",
           "type": "execution.failed",
@@ -63,20 +63,20 @@
       "valid": false,
       "events": [
         {
-          "taskId": "task-fixture",
+          "runId": "run-fixture",
           "attemptId": "attempt-fixture",
           "at": "2026-09-01T00:00:00.000Z",
           "type": "execution.started",
           "workerId": "fixture-worker"
         },
         {
-          "taskId": "task-fixture",
+          "runId": "run-fixture",
           "attemptId": "attempt-fixture",
           "at": "2026-09-01T00:00:00.000Z",
           "type": "execution.completed"
         },
         {
-          "taskId": "task-fixture",
+          "runId": "run-fixture",
           "attemptId": "attempt-fixture",
           "at": "2026-09-01T00:00:00.000Z",
           "type": "execution.failed",
@@ -92,20 +92,20 @@
       "valid": false,
       "events": [
         {
-          "taskId": "task-fixture",
+          "runId": "run-fixture",
           "attemptId": "attempt-fixture",
           "at": "2026-09-01T00:00:00.000Z",
           "type": "execution.started",
           "workerId": "fixture-worker"
         },
         {
-          "taskId": "task-fixture",
+          "runId": "run-fixture",
           "attemptId": "attempt-fixture",
           "at": "2026-09-01T00:00:00.000Z",
           "type": "execution.completed"
         },
         {
-          "taskId": "task-fixture",
+          "runId": "run-fixture",
           "attemptId": "attempt-fixture",
           "at": "2026-09-01T00:00:00.000Z",
           "type": "output.message",
@@ -122,14 +122,14 @@
       "valid": false,
       "events": [
         {
-          "taskId": "task-fixture",
+          "runId": "run-fixture",
           "attemptId": "attempt-fixture",
           "at": "2026-09-01T00:00:00.000Z",
           "type": "execution.started",
           "workerId": "fixture-worker"
         },
         {
-          "taskId": "other",
+          "runId": "other",
           "attemptId": "attempt-fixture",
           "at": "2026-09-01T00:00:00.000Z",
           "type": "output.message",
@@ -140,7 +140,7 @@
           }
         },
         {
-          "taskId": "task-fixture",
+          "runId": "run-fixture",
           "attemptId": "attempt-fixture",
           "at": "2026-09-01T00:00:00.000Z",
           "type": "execution.completed"
@@ -152,7 +152,7 @@
       "valid": false,
       "events": [
         {
-          "taskId": "task-fixture",
+          "runId": "run-fixture",
           "attemptId": "attempt-fixture",
           "at": "2026-09-01T00:00:00.000Z",
           "type": "output.message",
@@ -163,7 +163,7 @@
           }
         },
         {
-          "taskId": "task-fixture",
+          "runId": "run-fixture",
           "attemptId": "attempt-fixture",
           "at": "2026-09-01T00:00:00.000Z",
           "type": "execution.completed"
@@ -175,14 +175,14 @@
       "valid": false,
       "events": [
         {
-          "taskId": "task-fixture",
+          "runId": "run-fixture",
           "attemptId": "attempt-fixture",
           "at": "2026-09-01T00:00:00.000Z",
           "type": "execution.started",
           "workerId": "fixture-worker"
         },
         {
-          "taskId": "task-fixture",
+          "runId": "run-fixture",
           "attemptId": "attempt-fixture",
           "at": "2026-09-01T00:00:00.000Z",
           "type": "output.message",

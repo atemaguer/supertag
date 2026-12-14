@@ -6,8 +6,8 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use supertag_protocol::v2::{
     HarnessPublishTextRequest, HarnessSettleLiveInputRequest, HarnessTakeLiveInputRequest,
-    HarnessUsageRequest, LiveInput, LiveInputReceipt, LiveInputState, NativeTokenUsage,
-    TakeInputResponse, Task, TaskEventKind, harness_client::HarnessClient,
+    HarnessUsageRequest, LiveInput, LiveInputReceipt, LiveInputState, NativeTokenUsage, Run,
+    RunEventKind, TakeInputResponse, harness_client::HarnessClient,
 };
 use tokio::{
     io::{AsyncWriteExt, BufReader},
@@ -220,7 +220,7 @@ struct Stream {
     unknown_progress: std::collections::HashSet<String>,
     /// The turn's reports to the operator's mascc, when its checkout is attached to one.
     mascc: Option<crate::mascc::Observer>,
-    /// What gives the Task web:fetch and files:write, for the failure that asks for them: on
+    /// What gives the Run web:fetch and files:write, for the failure that asks for them: on
     /// its Tag, or on its Project when the Project's ceiling keeps them from it.
     code_mode_grant: String,
 }
@@ -370,8 +370,8 @@ impl Stream {
                     "Codex moderation metadata belongs to an inactive turn"
                 );
             }
-            // The model's plan, shown while the Task runs, as TypeScript shows Codex
-            // `todo_list` items (`taskProgressFromCodexTodo`). Progress is cosmetic: a plan for
+            // The model's plan, shown while the Run is running, as TypeScript shows Codex
+            // `todo_list` items (`runProgressFromCodexTodo`). Progress is cosmetic: a plan for
             // another turn or one this adapter cannot read is skipped, never fatal.
             "turn/plan/updated" => {
                 let active = self.turn_requested
@@ -382,7 +382,7 @@ impl Stream {
                         harness,
                         token,
                         &mut self.sequence,
-                        TaskEventKind::Progress,
+                        RunEventKind::Progress,
                         &auth::redact(progress, secrets),
                     )
                     .await?;
@@ -584,7 +584,7 @@ impl Stream {
                 if let Some((kind, text)) = self.native.accept(&serde_json::to_vec(&normalized)?)? {
                     let text = auth::redact(text, secrets);
                     // Activity is cut to length only once redacted, so no partial secret shows.
-                    let text = if kind == TaskEventKind::Activity {
+                    let text = if kind == RunEventKind::Activity {
                         events::shorten(text)
                     } else {
                         text
@@ -606,7 +606,7 @@ impl Stream {
                 bail!("Codex reported a failed turn")
             }
             // A code-mode-only model has no other command tool, so it would answer that commands
-            // are disabled and the Task would succeed without them. Neither the Control Plane nor
+            // are disabled and the Run would succeed without them. Neither the Control Plane nor
             // `model/list` exposes a model's tool mode, so the earliest sign is this warning, sent
             // when the turn starts and before the model acts.
             "warning"
@@ -617,7 +617,7 @@ impl Stream {
             {
                 bail!(
                     "Codex model {} needs Codex code mode to run commands, and SuperTag starts \
-                     code mode only when the Task also has web:fetch, because code-mode commands \
+                     code mode only when the Run also has web:fetch, because code-mode commands \
                      can reach the network that the commands:execute sandbox otherwise blocks. \
                      {}. Or select a Codex model that is not code-mode-only, or, to only read \
                      files, take commands:execute away and keep files:read",
@@ -742,7 +742,7 @@ async fn settle(
                 let returned = response.into_inner();
                 ensure!(
                     returned.input_id == input.input_id
-                        && returned.task_id == input.task_id
+                        && returned.run_id == input.run_id
                         && returned.attempt_id == input.attempt_id,
                     "Codex input receipt has mismatched identity"
                 );
@@ -845,7 +845,7 @@ async fn restrict_skills(
 pub(crate) async fn execute(
     input: ChildStdin,
     output: ChildStdout,
-    task: &Task,
+    run: &Run,
     attempt_id: &str,
     params: Value,
     policy: Policy,
@@ -930,7 +930,7 @@ pub(crate) async fn execute(
     stream.model(&response)?;
     stream.mascc = questions.mascc.take();
     stream.code_mode_grant =
-        supertag_protocol::native_tools::grant_advice(task, &["web:fetch", "files:write"]);
+        supertag_protocol::native_tools::grant_advice(run, &["web:fetch", "files:write"]);
     for notification in buffered.drain(..) {
         if respond_tool(&mut transport, &stream, questions, &notification).await? {
             continue;
@@ -952,13 +952,13 @@ pub(crate) async fn execute(
     let portfolio = questions.portfolio();
     // No turn guidance: Codex opens a longer turn with a short message on its own (measured
     // 2026-11-18: 10 of 10 turns with and without it), unlike Claude Code.
-    let mut prompt = format!("Tag instructions:\n{}\n\n", task.instructions);
+    let mut prompt = format!("Tag instructions:\n{}\n\n", run.instructions);
     let harness_memory = memory.then_some(supertag_protocol::HarnessMemory::Codex);
     prompt.push_str(&format!(
         "{}\n\n",
         supertag_protocol::memory_context(questions.memory_trusted(), harness_memory)
     ));
-    if let Some(note) = supertag_protocol::web_access_note(&task.allowed_actions) {
+    if let Some(note) = supertag_protocol::web_access_note(&run.allowed_actions) {
         prompt.push_str(&format!("{note}\n\n"));
     }
     if !portfolio.is_empty() {
@@ -973,7 +973,7 @@ pub(crate) async fn execute(
     {
         prompt.push_str(&format!("{}\n\n", auth::redact(warnings, secrets)));
     }
-    prompt.push_str(&format!("Task:\n{}\n", task.prompt));
+    prompt.push_str(&format!("Request:\n{}\n", run.prompt));
     let response = transport
         .call(
             "turn/start",
@@ -1065,7 +1065,7 @@ pub(crate) async fn execute(
                     // itself and answers with an empty take.
                     if let Some(input)=taken?.and_then(|taken|taken.input.map(|input|(input,taken.valid_for_ms))) {
                         let (input,valid_for_ms)=input;
-                        ensure!(input.task_id==task.task_id && input.attempt_id==attempt_id && input.state()==LiveInputState::Dispatching,"Codex input has mismatched Attempt identity or state");
+                        ensure!(input.run_id==run.run_id && input.attempt_id==attempt_id && input.state()==LiveInputState::Dispatching,"Codex input has mismatched Attempt identity or state");
                         let deadline=sent.checked_add(Duration::from_millis(valid_for_ms)).context("invalid Codex input authority")?;
                         if stream.completed || Instant::now()>=deadline {
                             settle(harness,token,&input,LiveInputReceipt::Rejected).await?;
@@ -1215,7 +1215,7 @@ async fn await_consolidation(
                     bail!("Codex returned an unexpected response identity");
                 }
                 // The consolidation agent's own thread reports on itself; only the turn's thread
-                // reaches the Task.
+                // reaches the Run.
                 if value["params"]["threadId"].as_str() == Some(stream.thread.as_str()) {
                     stream.notification(value, harness, token, secrets).await?;
                 }
@@ -1231,8 +1231,8 @@ async fn await_consolidation(
     Ok(())
 }
 
-/// A `progress.updated` Task event for a Codex plan: the first eight steps, the first
-/// incomplete one active, as TypeScript `taskProgressFromCodexTodo` formats a todo list. A step
+/// A `progress.updated` Run event for a Codex plan: the first eight steps, the first
+/// incomplete one active, as TypeScript `runProgressFromCodexTodo` formats a todo list. A step
 /// status other than `completed` counts as incomplete. `None` when the plan is unreadable.
 fn plan_progress(params: &Value) -> Option<String> {
     let plan = params["plan"].as_array()?;
@@ -1361,7 +1361,7 @@ mod tests {
             let admitted=std::collections::BTreeSet::from([selected.join("SKILL.md").to_str().unwrap().to_owned()]);
             restrict_skills(&mut transport,&json!(workspace),&admitted,&mut buffered).await?;
             // A new path is enabled on refresh: production refuses writable
-            // Skill-bearing Tasks until a native scope-wide allowlist is proven.
+            // Skill-bearing Runs until a native scope-wide allowlist is proven.
             let late=workspace.join(".agents/skills/late");std::fs::create_dir(&late)?;
             std::fs::write(late.join("SKILL.md"),"---\nname: late\ndescription: Late fixture.\n---\nFixture only.\n")?;
             let refreshed=transport.call("skills/list",json!({"cwds":[workspace],"forceReload":true}),&mut buffered).await?;
@@ -1679,7 +1679,7 @@ mod tests {
         Ok(())
     }
 
-    /// One live model turn (operator-approved): a Task with files:read alone reads with code-mode
+    /// One live model turn (operator-approved): a Run with files:read alone reads with code-mode
     /// commands, which write nothing, reach no network, and read no denied path. Prints what
     /// happened; a person judges. Needs the same variables as the probe above.
     #[cfg(target_os = "macos")]
@@ -2046,12 +2046,12 @@ mod tests {
         Ok(())
     }
 
-    /// Codex's configured sandbox applies a Task's path scope to commands: writes outside the
+    /// Codex's configured sandbox applies a Run's path scope to commands: writes outside the
     /// write paths or into a read-only entry fail, hidden files cannot be read by `cat`, `grep`,
     /// Python, or through a symbolic or hard link, and an outside directory is writable.
     #[tokio::test]
     #[ignore = "requires SUPERTAG_TEST_CODEX_BINARY; credential-free native sandbox probe"]
-    async fn installed_sandbox_applies_the_tasks_path_scope() -> Result<()> {
+    async fn installed_sandbox_applies_the_runs_path_scope() -> Result<()> {
         path_scope_probe(&[]).await
     }
 

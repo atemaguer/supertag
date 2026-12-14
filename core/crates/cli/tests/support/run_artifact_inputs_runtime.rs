@@ -156,7 +156,7 @@ async fn accepted_inputs_reach_an_exclusive_workspace_before_native_launch(
     let native = claude_fixture(root.path())?;
     let claude = bridges::entry("claude-code")?;
     let services = LanguageServices::start(root.path(), &database).await?;
-    // A fixture Task creates and submits a file through the real declared-output lifecycle.
+    // A fixture Run creates and submits a file through the real declared-output lifecycle.
     services
         .operator(&[
             "tag",
@@ -226,7 +226,7 @@ async fn accepted_inputs_reach_an_exclusive_workspace_before_native_launch(
     success(producer(&services.public)).await?;
     let accepted = services
         .operator(&[
-            "task",
+            "run",
             "submit",
             "--tag",
             "input-owner",
@@ -234,20 +234,20 @@ async fn accepted_inputs_reach_an_exclusive_workspace_before_native_launch(
             session,
             "--outputs",
             policy.to_str().context("policy path")?,
-            "Submit evidence for a subsequent Task.",
+            "Submit evidence for a subsequent Run.",
         ])
         .await?;
     success(producer(&services.public)).await?;
     let produced = services
-        .operator(&["get", "task", accepted["task_id"].as_str().unwrap()])
+        .operator(&["get", "run", accepted["run_id"].as_str().unwrap()])
         .await?;
-    assert_eq!(produced["state"], "TASK_STATE_SUCCEEDED", "{produced}");
+    assert_eq!(produced["state"], "RUN_STATE_SUCCEEDED", "{produced}");
     let artifact_id = produced["artifacts"][0]["artifact_id"]
         .as_str()
         .context("submitted artifact")?;
     let input = format!("{artifact_id}:evidence.txt");
     let args = [
-        "task",
+        "run",
         "submit",
         "--tag",
         "input-owner",
@@ -257,7 +257,7 @@ async fn accepted_inputs_reach_an_exclusive_workspace_before_native_launch(
         &input,
         "--operation-id",
         "exact-input",
-        "task-artifact-consumer",
+        "run-artifact-consumer",
     ];
     let queued = services.operator(&args).await?;
     assert_eq!(queued["input_artifacts"][0]["artifact_id"], artifact_id);
@@ -277,11 +277,11 @@ async fn accepted_inputs_reach_an_exclusive_workspace_before_native_launch(
     // Claude's actual manager with the input path supplied before native launch.
     let attempt = interrupt_input_receipt(&services, root.path(), worker).await?;
     let result = services
-        .operator(&["get", "task", queued["task_id"].as_str().unwrap()])
+        .operator(&["get", "run", queued["run_id"].as_str().unwrap()])
         .await?;
-    assert_eq!(result["state"], "TASK_STATE_SUCCEEDED", "{result}");
+    assert_eq!(result["state"], "RUN_STATE_SUCCEEDED", "{result}");
     assert_eq!(result["attempt_id"], attempt);
-    assert_eq!(result["result"], "verified supplied Task artifact input");
+    assert_eq!(result["result"], "verified supplied Run artifact input");
     assert_eq!(result["workspace_delivery"]["changed_files"], 0);
     assert!(!source.join("inputs").exists());
     services.stop().await

@@ -1,7 +1,7 @@
 //! A Work Session's lifecycle as its parent sees it: continuing always works under the parent's
 //! current authority; a report whose turn failed is carried by the next turn of its Session; a
 //! close to land stands until the Workspace lands it or a person must decide; a discard stops
-//! every pending follow-up; a closed Work Session leaves no queued Task behind; and the open
+//! every pending follow-up; a closed Work Session leaves no queued Run behind; and the open
 //! Work Sessions listed are the ones counted.
 mod support;
 
@@ -19,11 +19,11 @@ const HEAD: &str = "3333333333333333333333333333333333333333";
 const FIXED: &str = "4444444444444444444444444444444444444444";
 const LANDED: &str = "5555555555555555555555555555555555555555";
 
-async fn submit(store: &Store, tag: &str, session: &str, prompt: &str) -> Task {
+async fn submit(store: &Store, tag: &str, session: &str, prompt: &str) -> Run {
     store
-        .submit_task(
+        .submit_run(
             OPERATOR,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 tag_id: tag.into(),
                 session_id: session.into(),
                 operation_id: Uuid::new_v4().to_string(),
@@ -35,7 +35,7 @@ async fn submit(store: &Store, tag: &str, session: &str, prompt: &str) -> Task {
         .unwrap()
 }
 
-/// Claims the next Task, which must be `expected`, with `operation`, and starts it.
+/// Claims the next Run, which must be `expected`, with `operation`, and starts it.
 async fn claim(
     store: &Store,
     host: &HostAuthority,
@@ -43,26 +43,26 @@ async fn claim(
     operation: &str,
 ) -> (InspectAttemptRequest, Vec<JoinedMessage>) {
     let assignment = store
-        .claim_task_with_workspaces(host, operation, &[REPOSITORY.into()])
+        .claim_run_with_workspaces(host, operation, &[REPOSITORY.into()])
         .await
         .unwrap()
         .unwrap_or_else(|| panic!("no claim for {expected}"));
-    let claimed = assignment.task.as_ref().unwrap();
+    let claimed = assignment.run.as_ref().unwrap();
     assert_eq!(
-        claimed.task_id, expected,
+        claimed.run_id, expected,
         "claimed {} in {}: {}",
-        claimed.task_id, claimed.session_id, claimed.prompt
+        claimed.run_id, claimed.session_id, claimed.prompt
     );
     let attempt = InspectAttemptRequest {
-        task_id: expected.into(),
+        run_id: expected.into(),
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     };
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -112,10 +112,10 @@ async fn finish_with(
         None => None,
     };
     store
-        .finish_task(
+        .finish_run(
             host,
-            &FinishTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &FinishRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
                 succeeded,
@@ -144,8 +144,8 @@ async fn deliver(
     attempt: &InspectAttemptRequest,
     head: &str,
 ) -> WorkspaceDeliveryReference {
-    let task = store.get_task(&attempt.task_id).await.unwrap();
-    let base = task.workspace.as_ref().unwrap().base_commit.clone();
+    let run = store.get_run(&attempt.run_id).await.unwrap();
+    let base = run.workspace.as_ref().unwrap().base_commit.clone();
     let start = store
         .get_workspace_continuation(host, attempt)
         .await
@@ -163,7 +163,7 @@ async fn deliver(
             delivery_id: format!(
                 "{:x}",
                 Sha256::digest(
-                    serde_json::to_vec(&(&attempt.task_id, &attempt.attempt_id)).unwrap()
+                    serde_json::to_vec(&(&attempt.run_id, &attempt.attempt_id)).unwrap()
                 )
             ),
             base_commit: base,
@@ -198,11 +198,11 @@ fn work(operation: &str, title: &str) -> StartWorkSessionRequest {
     }
 }
 
-/// The queued Tasks of a Session, by ID and prompt.
+/// The queued Runs of a Session, by ID and prompt.
 async fn queued(url: &str, session: &str) -> Vec<(String, String)> {
     let mut database = sqlx::AnyConnection::connect(url).await.unwrap();
     let rows: Vec<(String, String)> = sqlx::query_as(
-        "SELECT task_id, prompt FROM supertag_v2_tasks WHERE session_id=$1 AND state=1 ORDER BY accepted_order",
+        "SELECT run_id, prompt FROM supertag_v2_runs WHERE session_id=$1 AND state=1 ORDER BY accepted_order",
     )
     .bind(session)
     .fetch_all(&mut database)
@@ -236,7 +236,7 @@ async fn continuation_after_main_moved(url: &str) {
         base_commit: commit.into(),
     };
     let parent = submit(&store, "engineer", "direct", "Build it").await;
-    let parent = start(&store, &host, &parent.task_id).await;
+    let parent = start(&store, &host, &parent.run_id).await;
     store
         .resolve_workspace_ref(&host, &resolve(&parent, FIRST))
         .await
@@ -249,7 +249,7 @@ async fn continuation_after_main_moved(url: &str) {
         .await
         .unwrap();
     finish(&store, &host, &parent, true, Some(FIRST)).await;
-    let child = start(&store, &host, &started.latest_task_id).await;
+    let child = start(&store, &host, &started.latest_run_id).await;
     store
         .resolve_workspace_ref(&host, &resolve(&child, FIRST))
         .await
@@ -259,7 +259,7 @@ async fn continuation_after_main_moved(url: &str) {
         .get_work_session(OPERATOR, &started.work_session_id)
         .await
         .unwrap()
-        .report_task_id
+        .report_run_id
         .unwrap();
     let report = start(&store, &host, &report).await;
     store
@@ -279,7 +279,7 @@ async fn continuation_after_main_moved(url: &str) {
         .await
         .unwrap();
     let later = submit(&store, "engineer", "direct", "Fix the review comments").await;
-    let later = start(&store, &host, &later.task_id).await;
+    let later = start(&store, &host, &later.run_id).await;
     store
         .resolve_workspace_ref(&host, &resolve(&later, MOVED))
         .await
@@ -295,14 +295,14 @@ async fn continuation_after_main_moved(url: &str) {
         )
         .await
         .expect("a continuation after main moved and the Tag's instructions changed");
-    assert_ne!(continued.latest_task_id, started.latest_task_id);
-    let next = store.get_task(&continued.latest_task_id).await.unwrap();
+    assert_ne!(continued.latest_run_id, started.latest_run_id);
+    let next = store.get_run(&continued.latest_run_id).await.unwrap();
     assert_eq!(next.instructions, "Change the repository carefully");
     // It works on the base its delivery was made on, not where main moved.
     assert_eq!(next.workspace.as_ref().unwrap().base_commit, FIRST);
     finish(&store, &host, &later, true, Some(MOVED)).await;
     // It continues from what it delivered.
-    let next = start(&store, &host, &continued.latest_task_id).await;
+    let next = start(&store, &host, &continued.latest_run_id).await;
     let resumed = store
         .get_workspace_continuation(&host, &next)
         .await
@@ -323,19 +323,19 @@ async fn report_is_a_durable_outbox(url: &str) {
         .await
         .unwrap();
     let parent = submit(&store, "writer", "talk", "Start the work").await;
-    let parent = start(&store, &host, &parent.task_id).await;
+    let parent = start(&store, &host, &parent.run_id).await;
     let started = store
         .start_work_session(&AttemptAccess::new(&host, &parent), &work("draft", "Draft"))
         .await
         .unwrap();
     finish(&store, &host, &parent, true, None).await;
-    let child = start(&store, &host, &started.latest_task_id).await;
+    let child = start(&store, &host, &started.latest_run_id).await;
     finish(&store, &host, &child, true, None).await;
     let report = store
         .get_work_session(OPERATOR, &started.work_session_id)
         .await
         .unwrap()
-        .report_task_id
+        .report_run_id
         .unwrap();
     let (report_attempt, joined) = claim(&store, &host, &report, "report").await;
     assert!(joined.is_empty());
@@ -345,12 +345,12 @@ async fn report_is_a_durable_outbox(url: &str) {
     let carried = |joined: &[JoinedMessage]| {
         joined
             .iter()
-            .filter(|message| message.task_id == report)
+            .filter(|message| message.run_id == report)
             .map(|message| message.text.clone())
             .collect::<Vec<_>>()
     };
     let next = submit(&store, "writer", "talk", "Where are we?").await;
-    let (next_attempt, joined) = claim(&store, &host, &next.task_id, "next").await;
+    let (next_attempt, joined) = claim(&store, &host, &next.run_id, "next").await;
     let text = carried(&joined);
     assert_eq!(text.len(), 1, "{joined:?}");
     assert!(text[0].contains("Child result"), "{}", text[0]);
@@ -358,11 +358,11 @@ async fn report_is_a_durable_outbox(url: &str) {
     // It fails too: the one after carries the report again.
     finish(&store, &host, &next_attempt, false, None).await;
     let again = submit(&store, "writer", "talk", "Anything?").await;
-    let (again_attempt, joined) = claim(&store, &host, &again.task_id, "again").await;
+    let (again_attempt, joined) = claim(&store, &host, &again.run_id, "again").await;
     assert_eq!(carried(&joined).len(), 1, "{joined:?}");
     // A lost claim response replays the same messages.
     let replay = store
-        .claim_task_with_workspaces(&host, "again", &[REPOSITORY.into()])
+        .claim_run_with_workspaces(&host, "again", &[REPOSITORY.into()])
         .await
         .unwrap()
         .unwrap();
@@ -370,7 +370,7 @@ async fn report_is_a_durable_outbox(url: &str) {
     finish(&store, &host, &again_attempt, true, None).await;
     // Delivered: no later turn carries it.
     let last = submit(&store, "writer", "talk", "Thanks").await;
-    let (last_attempt, joined) = claim(&store, &host, &last.task_id, "last").await;
+    let (last_attempt, joined) = claim(&store, &host, &last.run_id, "last").await;
     assert!(carried(&joined).is_empty(), "{joined:?}");
     finish(&store, &host, &last_attempt, true, None).await;
     store.close().await;
@@ -395,7 +395,7 @@ async fn project(store: &Store, id: &str) -> Project {
 /// Starts a Work Session from the Project's first turn, has it deliver HEAD, and closes it to
 /// land from its report turn. Returns the Work Session.
 async fn delivered_and_closed(store: &Store, host: &HostAuthority, goal: &Project) -> WorkSession {
-    let owner = start(store, host, &goal.starting_task_id).await;
+    let owner = start(store, host, &goal.starting_run_id).await;
     let started = store
         .start_work_session(
             &AttemptAccess::new(host, &owner),
@@ -404,17 +404,17 @@ async fn delivered_and_closed(store: &Store, host: &HostAuthority, goal: &Projec
         .await
         .unwrap();
     finish(store, host, &owner, true, Some(FIRST)).await;
-    let child = start(store, host, &started.latest_task_id).await;
+    let child = start(store, host, &started.latest_run_id).await;
     finish(store, host, &child, true, Some(HEAD)).await;
     let report = store
         .get_work_session(OPERATOR, &started.work_session_id)
         .await
         .unwrap()
-        .report_task_id
+        .report_run_id
         .unwrap();
     assert!(
         store
-            .get_task(&report)
+            .get_run(&report)
             .await
             .unwrap()
             .prompt
@@ -497,18 +497,18 @@ async fn close_means_land_when_green(url: &str) {
             .any(|work| work.work_session_id == id)
     );
 
-    // The merge fails the Workspace's check: the Work Session gets a follow-up Task.
+    // The merge fails the Workspace's check: the Work Session gets a follow-up Run.
     let follow_up = store
         .return_landing_check_failure(OPERATOR, &check_failure("check-1", &id))
         .await
         .unwrap();
-    let fixing = start(&store, &host, &follow_up.task_id).await;
+    let fixing = start(&store, &host, &follow_up.run_id).await;
     finish(&store, &host, &fixing, true, Some(FIXED)).await;
     // The fix merges again with no owner turn: no report, and the supervisor's listing of closed
     // Work Sessions to land names the follow-up's delivery.
     let after = store.get_work_session(OPERATOR, &id).await.unwrap();
-    assert_eq!(after.latest_task_id, follow_up.task_id);
-    assert_eq!(after.report_task_id, None);
+    assert_eq!(after.latest_run_id, follow_up.run_id);
+    assert_eq!(after.report_run_id, None);
     assert!(
         queued(url, &goal.session_id).await.is_empty(),
         "{:?}",
@@ -519,7 +519,7 @@ async fn close_means_land_when_green(url: &str) {
         .iter()
         .find(|work| work.work_session_id == id)
         .expect("listed to land");
-    assert_eq!(pending.latest_task_id, follow_up.task_id);
+    assert_eq!(pending.latest_run_id, follow_up.run_id);
     assert_eq!(
         pending.workspace_delivery.as_ref().unwrap().head_commit,
         FIXED
@@ -583,7 +583,7 @@ async fn close_means_land_when_green(url: &str) {
         .return_landing_check_failure(OPERATOR, &check_failure("check-2", &id))
         .await
         .unwrap();
-    let running = start(&store, &host, &follow_up.task_id).await;
+    let running = start(&store, &host, &follow_up.run_id).await;
     let discarded = store
         .close_work_session(
             OPERATOR,
@@ -598,8 +598,8 @@ async fn close_means_land_when_green(url: &str) {
     assert_eq!(discarded.close_reason(), WorkSessionCloseReason::Discarded);
     assert!(discarded.closed_at_ms >= closed_at);
     assert_eq!(
-        store.get_task(&running.task_id).await.unwrap().state(),
-        TaskState::Cancelled
+        store.get_run(&running.run_id).await.unwrap().state(),
+        RunState::Cancelled
     );
     assert!(
         !unlanded(&store)
@@ -628,20 +628,20 @@ async fn close_means_land_when_green(url: &str) {
             )
             .await
             .unwrap();
-        let fixing = start(&store, &host, &follow_up.task_id).await;
+        let fixing = start(&store, &host, &follow_up.run_id).await;
         finish(&store, &host, &fixing, true, Some(FIXED)).await;
-        follow_ups.push(follow_up.task_id);
+        follow_ups.push(follow_up.run_id);
         if attempt == 1 {
             // The second turn, recorded as a conflict wake instead of a check follow-up.
             let mut database = sqlx::AnyConnection::connect(url).await.unwrap();
-            sqlx::query("DELETE FROM supertag_v2_landing_check_failures WHERE task_id=$1")
+            sqlx::query("DELETE FROM supertag_v2_landing_check_failures WHERE run_id=$1")
                 .bind(&follow_ups[1])
                 .execute(&mut database)
                 .await
                 .unwrap();
             sqlx::query(
                 "INSERT INTO supertag_v2_session_conflict_wakes
-                    (tag_id,session_id,warning_id,task_id,woken_at_ms) VALUES ('lead',$1,'w-1',$2,0)",
+                    (tag_id,session_id,warning_id,run_id,woken_at_ms) VALUES ('lead',$1,'w-1',$2,0)",
             )
             .bind(&id)
             .bind(&follow_ups[1])
@@ -669,14 +669,14 @@ async fn close_means_land_when_green(url: &str) {
         .await
     {
         Err(StoreError::FailedPrecondition(reason)) => {
-            assert!(reason.contains("3 follow-up Tasks in a row"), "{reason}")
+            assert!(reason.contains("3 follow-up Runs in a row"), "{reason}")
         }
         other => panic!("a fourth follow-up in a row was started: {other:?}"),
     }
     store.close().await;
 }
 
-/// A closed Work Session leaves no queued Task behind, a closed Project gets no follow-up that
+/// A closed Work Session leaves no queued Run behind, a closed Project gets no follow-up that
 /// could never run, and the open Work Sessions listed are the ones counted.
 async fn no_orphans(url: &str) {
     let store = Store::open(url).await.unwrap();
@@ -695,9 +695,9 @@ async fn no_orphans(url: &str) {
         .await
         .unwrap();
 
-    // Closing a Work Session cancels its queued Task, with no report.
+    // Closing a Work Session cancels its queued Run, with no report.
     let parent = submit(&store, "lead", "talk", "Start and stop").await;
-    let parent = start(&store, &host, &parent.task_id).await;
+    let parent = start(&store, &host, &parent.run_id).await;
     let started = store
         .start_work_session(&AttemptAccess::new(&host, &parent), &work("stop", "Stop"))
         .await
@@ -713,12 +713,8 @@ async fn no_orphans(url: &str) {
         .await
         .unwrap();
     assert_eq!(
-        store
-            .get_task(&started.latest_task_id)
-            .await
-            .unwrap()
-            .state(),
-        TaskState::Cancelled
+        store.get_run(&started.latest_run_id).await.unwrap().state(),
+        RunState::Cancelled
     );
     finish(&store, &host, &parent, true, Some(FIRST)).await;
     store.sweep_work_sessions().await.unwrap();
@@ -728,7 +724,7 @@ async fn no_orphans(url: &str) {
             .get_work_session(OPERATOR, &started.work_session_id)
             .await
             .unwrap()
-            .report_task_id,
+            .report_run_id,
         None
     );
 
@@ -772,7 +768,7 @@ async fn no_orphans(url: &str) {
     ];
     let mut open = Vec::new();
     for (parent, conversation) in parents.iter().zip(["one", "two"]) {
-        let parent = start(&store, &host, &parent.task_id).await;
+        let parent = start(&store, &host, &parent.run_id).await;
         open.push(
             store
                 .start_work_session(
@@ -787,8 +783,8 @@ async fn no_orphans(url: &str) {
     let mut database = sqlx::AnyConnection::connect(url).await.unwrap();
     database
         .execute(
-            sqlx::query("DELETE FROM supertag_v2_work_session_tasks WHERE task_id=$1")
-                .bind(&open[1].latest_task_id),
+            sqlx::query("DELETE FROM supertag_v2_work_session_runs WHERE run_id=$1")
+                .bind(&open[1].latest_run_id),
         )
         .await
         .unwrap();
@@ -831,7 +827,7 @@ async fn no_orphans(url: &str) {
     store.close().await;
 }
 
-/// Each scenario runs against its own database, so no Task one leaves queued is claimed by another.
+/// Each scenario runs against its own database, so no Run one leaves queued is claimed by another.
 async fn scenario(name: &str, url: String) {
     match name {
         "continue" => continuation_after_main_moved(&url).await,

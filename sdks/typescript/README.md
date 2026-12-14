@@ -15,8 +15,8 @@ This package is the TypeScript SDK. It has two entry points:
   first call and names it on every call.
 - `supertag-ai/harness`: `openHarness` reads the execution bootstrap a Worklet writes to a
   harness adapter's standard input and connects to the Worklet's private harness service for
-  that one Task, including Worker-managed effect receipts. Each event an adapter publishes names
-  its `TaskEventKind`: a whole message, an activity line, or a plan.
+  that one Run, including Worker-managed effect receipts. Each event an adapter publishes names
+  its `RunEventKind`: a whole message, an activity line, or a plan.
 
 ```sh
 npm install supertag-ai
@@ -50,7 +50,7 @@ certificate. Connecting times out after 30 seconds for an `https://` URL, or 5 f
 
 Besides the operator services, the client has `enrollments` (`whoAmI`, and `enroll` with an
 Auth Key), for operators `users` (`inviteUser`, `listUsers`, `removeUser`, and the rest of
-User management), `memories`, `networkLogs`, `schedules`, `taskFiles`, and, for operators, `spend`
+User management), `memories`, `networkLogs`, `schedules`, `runFiles`, and, for operators, `spend`
 (`getSpend`, recorded spend by Project, Tag, Team, or day), `metrics` (`getMetrics`), and `triggers`
 (`put`, `get`, `list`, `delete`, and `listDeliveries`: what `kind: Trigger` manifests declare). A Gateway whose
 protocol version is incompatible with this client's (`PROTOCOL`) rejects every call with

@@ -3,7 +3,7 @@
 //! Time and persisted observations are inputs; this module never reads a clock,
 //! stores a Project, sends a notice, or cancels execution. Controller/store
 //! integration must record observations with revision checks, deduplicate notice
-//! keys durably, and re-read exact Task/Attempt identities before applying stops.
+//! keys durably, and re-read exact Run/Attempt identities before applying stops.
 //! As in the existing controller, sweeps select execution-started Projects whose
 //! status is neither Completed nor Cancelled; this module does not query candidates.
 
@@ -164,16 +164,16 @@ pub enum AdmissionBlocker {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum TaskPhase {
+pub enum RunPhase {
     Pending,
     Running { attempt_id: String },
     Settled,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TaskObservation {
-    pub task_id: String,
-    pub phase: TaskPhase,
+pub struct RunObservation {
+    pub run_id: String,
+    pub phase: RunPhase,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -184,7 +184,7 @@ pub enum StopReason {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StopTarget {
-    pub task_id: String,
+    pub run_id: String,
     pub attempt_id: Option<String>,
 }
 
@@ -194,7 +194,7 @@ pub struct SweepDecision {
     pub admission_blocker: Option<AdmissionBlocker>,
     pub stop_reason: Option<StopReason>,
     pub stop_targets: Vec<StopTarget>,
-    /// Whether already observed Task settlement permits the transition to Limited.
+    /// Whether already observed Run settlement permits the transition to Limited.
     pub limit_now: bool,
 }
 
@@ -439,19 +439,19 @@ pub fn evaluate_limits(
 pub fn should_limit(
     project: &ProjectLimits,
     state: &LimitState,
-    tasks: &[TaskObservation],
+    runs: &[RunObservation],
     now: Timestamp,
     grace_ms: Option<i64>,
 ) -> bool {
     project.status != ProjectStatus::Limited
         && (budget_exhausted(project, state) || deadline_stops_running(project, now, grace_ms))
-        && tasks
+        && runs
             .iter()
-            .all(|task| !matches!(task.phase, TaskPhase::Running { .. }))
+            .all(|run| !matches!(run.phase, RunPhase::Running { .. }))
 }
 
 /// Plan one sweep without performing effects. `owner_active: None` means no owner was found,
-/// which does not revoke authority. Each Task appears once in the caller's persisted snapshot.
+/// which does not revoke authority. Each Run appears once in the caller's persisted snapshot.
 ///
 /// Stop targets are requests, not evidence of cancellation. After stopping, the controller
 /// must observe settlement before recomputing `should_limit`; a lost acknowledgement must
@@ -460,14 +460,14 @@ pub fn plan_sweep(
     project: &ProjectLimits,
     now: Timestamp,
     spend: Option<&ReportedSpend>,
-    tasks: &[TaskObservation],
+    runs: &[RunObservation],
     owner_active: Option<bool>,
     grace_ms: Option<i64>,
 ) -> SweepDecision {
     let state = evaluate_limits(project, now, spend);
-    let open = tasks
+    let open = runs
         .iter()
-        .any(|task| !matches!(task.phase, TaskPhase::Settled));
+        .any(|run| !matches!(run.phase, RunPhase::Settled));
     let stop_reason = if !open {
         None
     } else if deadline_stops_running(project, now, grace_ms) {
@@ -478,16 +478,15 @@ pub fn plan_sweep(
         None
     };
     let stop_targets = if stop_reason.is_some() {
-        tasks
-            .iter()
-            .filter_map(|task| {
-                let attempt_id = match &task.phase {
-                    TaskPhase::Pending => None,
-                    TaskPhase::Running { attempt_id } => Some(attempt_id.clone()),
-                    TaskPhase::Settled => return None,
+        runs.iter()
+            .filter_map(|run| {
+                let attempt_id = match &run.phase {
+                    RunPhase::Pending => None,
+                    RunPhase::Running { attempt_id } => Some(attempt_id.clone()),
+                    RunPhase::Settled => return None,
                 };
                 Some(StopTarget {
-                    task_id: task.task_id.clone(),
+                    run_id: run.run_id.clone(),
                     attempt_id,
                 })
             })
@@ -495,7 +494,7 @@ pub fn plan_sweep(
     } else {
         vec![]
     };
-    let limit_now = should_limit(project, &state, tasks, now, grace_ms);
+    let limit_now = should_limit(project, &state, runs, now, grace_ms);
     let updated = ProjectLimits {
         state: state.clone(),
         ..project.clone()
@@ -578,7 +577,7 @@ pub fn limit_events(project: &ProjectLimits) -> Vec<Notice> {
             key: format!("budget-exhausted-{}", entry.limit_minor),
             kind: NoticeKind::ProjectBudgetExhausted,
             at: entry.at,
-            message: format!("Provider-reported spend reached the Project budget: {} of {} minor units of {unit}. New Tasks and continuations are refused; running Task Attempts finish, and cost beyond the limit is recorded as overrun.", entry.spent_minor, entry.limit_minor),
+            message: format!("Provider-reported spend reached the Project budget: {} of {} minor units of {unit}. New Runs and continuations are refused; running Attempts finish, and cost beyond the limit is recorded as overrun.", entry.spent_minor, entry.limit_minor),
         });
     }
     for entry in &state.deadline_warnings {
@@ -603,7 +602,7 @@ pub fn limit_events(project: &ProjectLimits) -> Vec<Notice> {
             key: format!("deadline-passed-{}", entry.deadline),
             kind: NoticeKind::DeadlinePassed,
             at: entry.at,
-            message: format!("The Project deadline {} passed. New Tasks and continuations are refused. Running Task Attempts may finish for {}, and the owner may still complete the Project in that time.", entry.deadline, grace_description(project)),
+            message: format!("The Project deadline {} passed. New Runs and continuations are refused. Running Attempts may finish for {}, and the owner may still complete the Project in that time.", entry.deadline, grace_description(project)),
         });
     }
     notices
@@ -645,7 +644,7 @@ pub fn deadline_notices(project: &ProjectLimits) -> Vec<Notice> {
     {
         notices.push(Notice {
             key: format!("deadline-passed-{deadline}"), kind: NoticeKind::DeadlinePassed, at: entry.at,
-            message: format!("The Project deadline {deadline} passed. New Tasks and continuations are refused. Complete the Project now if its statement is satisfied; running Task Attempts keep authority for {}.", grace_description(project)),
+            message: format!("The Project deadline {deadline} passed. New Runs and continuations are refused. Complete the Project now if its statement is satisfied; running Attempts keep authority for {}.", grace_description(project)),
         });
     }
     notices.sort_by_key(|notice| notice.at);
@@ -696,10 +695,10 @@ mod tests {
         }
     }
 
-    fn running(task: &str, attempt: &str) -> TaskObservation {
-        TaskObservation {
-            task_id: task.into(),
-            phase: TaskPhase::Running {
+    fn running(run: &str, attempt: &str) -> RunObservation {
+        RunObservation {
+            run_id: run.into(),
+            phase: RunPhase::Running {
                 attempt_id: attempt.into(),
             },
         }
@@ -737,8 +736,8 @@ mod tests {
         let mut subject = project();
         subject.budget_limit_minor = Some(500);
         subject.budget_currency = Some("USD".into());
-        let tasks = [running("starting-task", "attempt-1")];
-        let decision = plan_sweep(&subject, at(1), Some(&spend(700)), &tasks, Some(true), None);
+        let runs = [running("starting-run", "attempt-1")];
+        let decision = plan_sweep(&subject, at(1), Some(&spend(700)), &runs, Some(true), None);
         assert_eq!(
             decision.admission_blocker,
             Some(AdmissionBlocker::BudgetExhausted)
@@ -856,40 +855,40 @@ mod tests {
     fn grace_expiry_targets_exact_work_and_notice_identities_then_waits_for_settlement() {
         let mut subject = project();
         subject.deadline = Some(at(60));
-        let tasks = [
+        let runs = [
             running("start", "start-attempt"),
             running("deadline-notice", "notice-attempt"),
-            TaskObservation {
-                task_id: "queued-notice".into(),
-                phase: TaskPhase::Pending,
+            RunObservation {
+                run_id: "queued-notice".into(),
+                phase: RunPhase::Pending,
             },
-            TaskObservation {
-                task_id: "old-turn".into(),
-                phase: TaskPhase::Settled,
+            RunObservation {
+                run_id: "old-turn".into(),
+                phase: RunPhase::Settled,
             },
         ];
-        let before = plan_sweep(&subject, at(74), None, &tasks, Some(true), None);
+        let before = plan_sweep(&subject, at(74), None, &runs, Some(true), None);
         assert_eq!(
             before.admission_blocker,
             Some(AdmissionBlocker::DeadlinePassed)
         );
         assert!(before.stop_targets.is_empty());
         assert!(!before.limit_now);
-        let after = plan_sweep(&subject, at(75), None, &tasks, Some(true), None);
+        let after = plan_sweep(&subject, at(75), None, &runs, Some(true), None);
         assert_eq!(after.stop_reason, Some(StopReason::DeadlineGraceExpired));
         assert_eq!(
             after.stop_targets,
             [
                 StopTarget {
-                    task_id: "start".into(),
+                    run_id: "start".into(),
                     attempt_id: Some("start-attempt".into())
                 },
                 StopTarget {
-                    task_id: "deadline-notice".into(),
+                    run_id: "deadline-notice".into(),
                     attempt_id: Some("notice-attempt".into())
                 },
                 StopTarget {
-                    task_id: "queued-notice".into(),
+                    run_id: "queued-notice".into(),
                     attempt_id: None
                 }
             ]
@@ -898,7 +897,7 @@ mod tests {
             after
                 .stop_targets
                 .iter()
-                .filter(|target| target.task_id == "start")
+                .filter(|target| target.run_id == "start")
                 .count(),
             1
         );
@@ -931,18 +930,18 @@ mod tests {
             assert_eq!(admission_blocker(&subject, at(20)), Some(blocker));
         }
         subject.status = ProjectStatus::Working;
-        let tasks = [running("task", "attempt")];
+        let runs = [running("run", "attempt")];
         assert_eq!(
-            plan_sweep(&subject, at(20), None, &tasks, Some(false), None).stop_reason,
+            plan_sweep(&subject, at(20), None, &runs, Some(false), None).stop_reason,
             Some(StopReason::DeadlineGraceExpired)
         );
         subject.deadline = None;
         assert_eq!(
-            plan_sweep(&subject, at(20), None, &tasks, Some(false), None).stop_reason,
+            plan_sweep(&subject, at(20), None, &runs, Some(false), None).stop_reason,
             Some(StopReason::OwnerInactive)
         );
         assert!(
-            plan_sweep(&subject, at(20), None, &tasks, None, None)
+            plan_sweep(&subject, at(20), None, &runs, None, None)
                 .stop_targets
                 .is_empty()
         );
@@ -1148,7 +1147,7 @@ mod tests {
         assert!(
             notices[2]
                 .message
-                .ends_with("running Task Attempts keep authority for 5 minutes.")
+                .ends_with("running Attempts keep authority for 5 minutes.")
         );
         assert!(deadline_set_message(at(20), at(0), Some(at(10))).starts_with("An operator moved the Project deadline from 2030-01-01T00:10:00.000Z to 2030-01-01T00:20:00.000Z: about 20 minutes left."));
         assert!(deadline_set_message(at(0), at(0), None).contains("it has already passed"));

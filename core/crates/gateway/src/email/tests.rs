@@ -11,8 +11,8 @@ use std::{
     path::Path,
 };
 use supertag_protocol::v2::{
-    self, ClaimReplyResponse, ConnectorLease, Reply, ReplyLease, ReplyState, SettleReplyRequest,
-    Task, connector_server::ConnectorServer,
+    self, ClaimReplyResponse, ConnectorLease, Reply, ReplyLease, ReplyState, Run,
+    SettleReplyRequest, connector_server::ConnectorServer,
 };
 use tokio::{
     io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader},
@@ -522,15 +522,15 @@ impl Drop for AbortOnDrop {
     }
 }
 
-/// A Control Plane that admits events like the real one: one Task per event ID, the same Task
-/// for a repeat, and a conflict for a repeat with other content. Each new Task gets a reply.
+/// A Control Plane that admits events like the real one: one Run per event ID, the same Run
+/// for a repeat, and a conflict for a repeat with other content. Each new Run gets a reply.
 #[derive(Clone, Default)]
 struct ControlPlane(Arc<Mutex<Admissions>>);
 #[derive(Default)]
 struct Admissions {
     /// Every `AcceptEvent` call, repeats included.
     calls: Vec<AcceptEventRequest>,
-    tasks: HashMap<String, AcceptEventRequest>,
+    runs: HashMap<String, AcceptEventRequest>,
     unavailable: bool,
     replies: VecDeque<Reply>,
     claims: HashMap<String, ClaimReplyResponse>,
@@ -552,7 +552,7 @@ impl v2::connector_server::Connector for ControlPlane {
     async fn accept_event(
         &self,
         request: tonic::Request<AcceptEventRequest>,
-    ) -> Result<tonic::Response<Task>, tonic::Status> {
+    ) -> Result<tonic::Response<Run>, tonic::Status> {
         assert_eq!(
             request
                 .metadata()
@@ -566,29 +566,29 @@ impl v2::connector_server::Connector for ControlPlane {
         if state.unavailable {
             return Err(tonic::Status::unavailable("restarting"));
         }
-        let task = Task {
-            task_id: format!("task-{}", input.event_id),
+        let run = Run {
+            run_id: format!("run-{}", input.event_id),
             ..Default::default()
         };
-        if let Some(prior) = state.tasks.get(&input.event_id) {
+        if let Some(prior) = state.runs.get(&input.event_id) {
             return if *prior == input {
-                Ok(tonic::Response::new(task))
+                Ok(tonic::Response::new(run))
             } else {
                 Err(tonic::Status::already_exists("different content"))
             };
         }
-        state.tasks.insert(input.event_id.clone(), input.clone());
-        let reply_id = format!("reply-{}", state.tasks.len());
+        state.runs.insert(input.event_id.clone(), input.clone());
+        let reply_id = format!("reply-{}", state.runs.len());
         state.replies.push_back(Reply {
             reply_id,
-            task_id: task.task_id.clone(),
+            run_id: run.run_id.clone(),
             account_id: input.account_id,
             destination: input.destination,
             text: "The numbers add up.".into(),
             state: ReplyState::Claimed.into(),
             ..Default::default()
         });
-        Ok(tonic::Response::new(task))
+        Ok(tonic::Response::new(run))
     }
     async fn accept_slack_event(
         &self,
@@ -1066,7 +1066,7 @@ async fn a_mail_becomes_one_turn_and_its_reply_threads_under_it() -> Result<()> 
     let state = world.control_plane.state();
     let thread = thread_key(MAILBOX, "alice@example.com", "first@example.com");
     let prefix = hex::encode(&Sha256::digest(MAILBOX)[..4]);
-    assert_eq!(state.tasks.len(), 1);
+    assert_eq!(state.runs.len(), 1);
     let event = &state.calls[0];
     assert_eq!(event.account_id, "email/mail");
     assert_eq!(event.event_id, format!("{prefix}-7-2"));
@@ -1119,14 +1119,14 @@ async fn a_crash_before_the_message_is_marked_read_does_not_create_a_second_turn
     world.imap.state().refuse_store = true;
     assert!(world.poll().await.is_err());
     assert_eq!(world.imap.read_flags(), [false]);
-    assert_eq!(world.control_plane.state().tasks.len(), 1);
+    assert_eq!(world.control_plane.state().runs.len(), 1);
     // The next visit reads the same message under the same event ID with the same content.
     world.imap.state().refuse_store = false;
     assert!(!world.poll().await?);
     let state = world.control_plane.state();
     assert_eq!(state.calls.len(), 2);
     assert_eq!(state.calls[0], state.calls[1]);
-    assert_eq!(state.tasks.len(), 1);
+    assert_eq!(state.runs.len(), 1);
     assert_eq!(state.replies.len(), 1);
     assert_eq!(world.imap.read_flags(), [true]);
     // The broken connection was replaced.
@@ -1625,7 +1625,7 @@ async fn a_sender_that_answers_every_answer_is_stopped_at_the_hourly_limit() -> 
         ));
     }
     while world.poll().await? {}
-    assert_eq!(world.control_plane.state().tasks.len(), limits::PER_THREAD);
+    assert_eq!(world.control_plane.state().runs.len(), limits::PER_THREAD);
     // The one over the limit is ignored for good, not left to be read again.
     assert!(world.imap.read_flags().iter().all(|read| *read));
     Ok(())
@@ -1691,7 +1691,7 @@ async fn reading_an_old_message_again_does_not_roll_the_thread_record_back() -> 
     world.imap.state().messages[0].1 = false;
     world.poll().await?;
     assert_eq!(world.control_plane.state().calls.len(), 3);
-    assert_eq!(world.control_plane.state().tasks.len(), 2);
+    assert_eq!(world.control_plane.state().runs.len(), 2);
     assert_eq!(world.email.0.threads.load(&thread)?.unwrap(), latest);
     assert_eq!(world.imap.read_flags(), [true, true]);
     Ok(())

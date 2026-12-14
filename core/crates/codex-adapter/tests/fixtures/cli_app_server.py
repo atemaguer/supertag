@@ -10,7 +10,7 @@ if sys.argv[1:] == ["--version"]:
     print("codex-cli 0.163.0")
     sys.exit(0)
 assert sys.argv[1:4] == ["app-server", "--listen", "stdio://"]
-# A Task that only reads runs offline, read-only commands under SuperTag's profile from :read-only.
+# A Run that only reads runs offline, read-only commands under SuperTag's profile from :read-only.
 for flag in ['model="fixture-model"', 'permissions.supertag.extends=":read-only"', 'features.code_mode_host=true']:
     assert flag in sys.argv
 for name in ["SUPERTAG_HOST_TOKEN", "SUPERTAG_OPERATOR_TOKEN", "SUPERTAG_GATEWAY_CREDENTIAL", "SUPERTAG_ADAPTER_STATE_DIRECTORY"]:

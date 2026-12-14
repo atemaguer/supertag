@@ -57,10 +57,10 @@ export async function nativeEnvironment(environment: NodeJS.ProcessEnv, declared
         ? !/^outputs\/[a-f0-9]{64}$/u.test(mapped)
         : mapped !== declaredOutput
     )
-      throw new Error("Task output directory is outside the current workspace");
+      throw new Error("Run output directory is outside the current workspace");
     env["SUPERTAG_OUTPUT_DIR"] = directory;
   }
-  // The Tag's native memory, which the Worker Host keeps across Tasks: Claude Code's auto-memory
+  // The Tag's native memory, which the Worker Host keeps across Runs: Claude Code's auto-memory
   // directory. With our custom system prompt, Claude Code describes the directory to the model
   // only when this variable names it; the `autoMemoryDirectory` setting alone moves it silently.
   let memory: string | undefined;

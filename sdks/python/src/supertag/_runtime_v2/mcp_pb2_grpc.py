@@ -70,7 +70,7 @@ class HarnessMcpServicer:
 
     def CheckTool(self, request, context):
         """Decides one native tool call, such as a shell command or a file write, before the harness
-        runs it, and records the decision as the Task's `TOOL_DECISION` event.
+        runs it, and records the decision as the Run's `TOOL_DECISION` event.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')

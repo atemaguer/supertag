@@ -14,7 +14,7 @@ it("centres the command palette through the dialog's translate variables, which 
 });
 
 it("keeps the side pane under the top strip out of the window's drag region", () => {
-  // A drag region takes clicks whatever is drawn above it, so without this the Task activity
+  // A drag region takes clicks whatever is drawn above it, so without this the Run activity
   // and Tag details close buttons, under the top strip, move the window instead.
   expect(css).toMatch(/\.activity-frame \{\n\s+-webkit-app-region: no-drag;/);
 });
@@ -31,7 +31,7 @@ it("keeps the update banner above the page and under dialogs", () => {
 it("styles every class a component names", () => {
   // A deleted block of rules once left the Gateway menu unstyled: transparent, its icons and
   // text unlaid-out. Classes here are named in a component and deliberately have no rule.
-  const hooks = new Set(["task-file-view", "palette-row", "shortcuts-dialog", "avatar-monogram"]);
+  const hooks = new Set(["run-file-view", "palette-row", "shortcuts-dialog", "avatar-monogram"]);
   const directory = new URL("./src/components/", import.meta.url);
   const unstyled: string[] = [];
   for (const file of readdirSync(directory)) {

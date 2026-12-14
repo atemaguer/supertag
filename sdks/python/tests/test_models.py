@@ -3,25 +3,25 @@ from __future__ import annotations
 import pytest
 
 from supertag.models import (
+    AttemptSpec,
     EnvironmentLifetime,
     ExecutionConfiguration,
     ProviderConfiguration,
     ResourceRef,
-    TaskAttemptSpec,
     WorkerProfile,
     WorkerProfileRef,
     wire,
 )
 
-from .helpers import task_attempt
+from .helpers import attempt_spec
 
 
-def test_task_attempt_has_explicit_round_trip_wire_boundary() -> None:
-    raw = task_attempt()
+def test_attempt_has_explicit_round_trip_wire_boundary() -> None:
+    raw = attempt_spec()
     raw["futureOptionalField"] = {"value": True}
-    spec = TaskAttemptSpec.from_wire(raw)
+    spec = AttemptSpec.from_wire(raw)
 
-    assert spec.task_id == "task-1"
+    assert spec.run_id == "run-1"
     assert spec.worker_profile == WorkerProfileRef("codex", "1")
     assert spec.to_wire() == raw
 
@@ -49,17 +49,17 @@ def test_nested_sdk_values_encode_camel_case_without_leaking_python_names() -> N
     assert "worker_type" not in encoded
 
 
-def test_task_execution_requirements_validate_and_round_trip() -> None:
+def test_run_execution_requirements_validate_and_round_trip() -> None:
     import pytest
 
-    raw = task_attempt()
+    raw = attempt_spec()
     raw["execution"] = {
         "requires": [{"id": "supertag.process-output-streaming", "version": 1}],
         "prefers": [],
         "harness": "codex",
         "profile": {"id": "codex", "revision": "1"},
     }
-    assert TaskAttemptSpec.from_wire(raw).to_wire()["execution"] == raw["execution"]
+    assert AttemptSpec.from_wire(raw).to_wire()["execution"] == raw["execution"]
     for invalid in (
         {"requires": [{"id": "x", "version": "1"}]},
         {"unknown": True},
@@ -67,19 +67,19 @@ def test_task_execution_requirements_validate_and_round_trip() -> None:
     ):
         raw["execution"] = invalid
         with pytest.raises(ValueError):
-            TaskAttemptSpec.from_wire(raw)
+            AttemptSpec.from_wire(raw)
     raw.pop("execution")
     with pytest.raises(ValueError):
-        TaskAttemptSpec.from_wire(raw)
+        AttemptSpec.from_wire(raw)
 
 
 def test_authorization_tag_cannot_bind_a_worker_profile() -> None:
     import pytest
 
-    raw = task_attempt()
+    raw = attempt_spec()
     raw["authorization"]["tag"]["workerProfile"] = raw["workerProfile"]
     with pytest.raises(ValueError, match="belongs to the Attempt"):
-        TaskAttemptSpec.from_wire(raw)
+        AttemptSpec.from_wire(raw)
 
 
 def test_profile_capability_wire_and_requirement_isolation() -> None:
@@ -110,7 +110,7 @@ def test_profile_capability_wire_and_requirement_isolation() -> None:
             "harness": "codex",
         }
     ]
-    spec = task_attempt()
+    spec = attempt_spec()
     spec["execution"] = {"harness": "codex", "requires": [{"id": "narrow", "version": 1}]}
     assert _supports_required_context(descriptor, spec)
     for requirements in (
@@ -137,7 +137,7 @@ def test_artifact_selection_preserves_exact_catalog_entries() -> None:
             "uri": "supertag-artifact:sha256:abc",
             "artifactId": "research-1",
             "path": "report/findings.md",
-            "provenance": {"taskId": "producer", "attemptId": "producer-attempt"},
+            "provenance": {"runId": "producer", "attemptId": "producer-attempt"},
         }
     )
     assert resource.to_wire()["artifactId"] == selection.artifact_id
@@ -153,9 +153,9 @@ def test_artifact_selection_rejects_ambiguous_paths(paths: list[str]) -> None:
 
 
 def test_output_policy_round_trip_and_validation() -> None:
-    raw = task_attempt()
+    raw = attempt_spec()
     raw["execution"] = {"outputs": {"required": ["outputs/report.md"], "git": "capture"}}
-    assert TaskAttemptSpec.from_wire(raw).to_wire()["execution"] == raw["execution"]
+    assert AttemptSpec.from_wire(raw).to_wire()["execution"] == raw["execution"]
     for policy in (
         {"directory": "../secret"},
         {"maxFiles": 101},
@@ -166,7 +166,7 @@ def test_output_policy_round_trip_and_validation() -> None:
     ):
         raw["execution"] = {"outputs": policy}
         with pytest.raises(ValueError):
-            TaskAttemptSpec.from_wire(raw)
+            AttemptSpec.from_wire(raw)
 
 
 def test_output_policy_requires_worker_capability() -> None:
@@ -179,7 +179,7 @@ def test_output_policy_requires_worker_capability() -> None:
         _supports_required_context,
     )
 
-    raw = task_attempt()
+    raw = attempt_spec()
     raw["execution"] = {"outputs": {}}
     descriptor = WorkerDescriptor(
         id="custom",

@@ -14,7 +14,7 @@ export function gatewaySession(connectionId: string, scope: string, principal?: 
     messages: (read) => api.listMessages({ connectionId, read }),
     send: (tagId, text, operationId) => api.sendMessage({ connectionId, tagId, text, operationId }),
     markRead: (tagId, order) => api.markConversationRead({ connectionId, tagId, order }),
-    events: (taskId, afterSequence) => api.listTaskEvents({ connectionId, taskId, afterSequence }),
+    events: (runId, afterSequence) => api.listRunEvents({ connectionId, runId, afterSequence }),
     async follow(read, receive) {
       const followId = await api.startConversationFollow({ connectionId, read }, receive);
       return () => api.stopConversationFollow({ followId });
@@ -27,10 +27,10 @@ export function gatewaySession(connectionId: string, scope: string, principal?: 
           hostPhases: () => api.hostPhases({ connectionId }),
         }
       : {}),
-    locateTaskFiles: (taskId) => api.locateTaskFiles({ connectionId, taskId }),
-    listTaskFiles: (taskId, path) => api.listTaskFiles({ connectionId, taskId, path }),
-    readTaskFile: (taskId, path) => api.readTaskFile({ connectionId, taskId, path }),
-    revealTaskFile: (taskId, path) => api.revealTaskFile({ connectionId, taskId, path }),
+    locateRunFiles: (runId) => api.locateRunFiles({ connectionId, runId }),
+    listRunFiles: (runId, path) => api.listRunFiles({ connectionId, runId, path }),
+    readRunFile: (runId, path) => api.readRunFile({ connectionId, runId, path }),
+    revealRunFile: (runId, path) => api.revealRunFile({ connectionId, runId, path }),
     tagActivity: (tagId) => api.tagActivity({ connectionId, tagId }),
     schedules: (tagId) => api.listSchedules({ connectionId, tagId }),
     changeSchedule: (scheduleId, action) =>
@@ -39,8 +39,8 @@ export function gatewaySession(connectionId: string, scope: string, principal?: 
     approval: (approvalId) => api.getApproval({ connectionId, approvalId }),
     decideApproval: (approvalId, approve, reason) =>
       api.decideApproval({ connectionId, approvalId, approve, reason }),
-    resolveAttempt: (taskId, attemptId, decision) =>
-      api.resolveAttempt({ connectionId, taskId, attemptId, decision }),
+    resolveAttempt: (runId, attemptId, decision) =>
+      api.resolveAttempt({ connectionId, runId, attemptId, decision }),
     readCache: (key) => api.readCache({ connectionId, key }),
     writeCache: (key, value) => api.writeCache({ connectionId, key, value }),
   };

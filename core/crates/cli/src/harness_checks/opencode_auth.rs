@@ -1,7 +1,7 @@
 //! OpenCode's sign-in file (`opencode auth login` writes it), as a host's `opencode-auth-file`
 //! names it: `{ PROVIDER: { "type": "api", "key": KEY }, ... }`. `supertag init` reads only which
 //! providers it holds and of what kind; only a sign-in probe reads one provider's entry, to copy it
-//! into its private OpenCode home as a Task Attempt does. No key is ever printed.
+//! into its private OpenCode home as an Attempt does. No key is ever printed.
 use std::{
     collections::BTreeMap,
     fs::File,
@@ -19,9 +19,9 @@ const MAX_FILE: u64 = 1024 * 1024;
 /// The kind of one provider's sign-in in the file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Entry {
-    /// An API key, which a Task Attempt can use.
+    /// An API key, which an Attempt can use.
     ApiKey,
-    /// Another kind, such as an OAuth sign-in, which Task Attempts refuse.
+    /// Another kind, such as an OAuth sign-in, which Attempts refuse.
     Other,
 }
 

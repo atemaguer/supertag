@@ -1,5 +1,5 @@
 //! `supertag get landings`: where each Session's changes landed on its Workspace's remote,
-//! separately from the Task's own result.
+//! separately from the Run's own result.
 use anyhow::Result;
 use clap::Args;
 use serde_json::{Value, json};
@@ -10,9 +10,9 @@ use crate::{Connection, connect_operator, request};
 // Options for `supertag get landings`.
 #[derive(Args)]
 pub struct ListArgs {
-    /// Only landings of this Task's delivery.
+    /// Only landings of this Run's delivery.
     #[arg(long, default_value = "", conflicts_with = "id")]
-    task_id: String,
+    run_id: String,
     /// Only landings of this Session.
     #[arg(long, default_value = "", conflicts_with = "id")]
     session_id: String,
@@ -50,7 +50,7 @@ pub(crate) async fn list(connection: Connection, args: ListArgs) -> Result<Value
     let page = client(channel)
         .list(request(
             ListWorkspaceLandingsRequest {
-                task_id: args.task_id,
+                run_id: args.run_id,
                 session_id: args.session_id,
                 limit: args.limit,
                 before_order: args.before_order,
@@ -72,7 +72,7 @@ fn name(value: &str, prefix: &str) -> String {
 fn describe(value: WorkspaceLanding) -> Value {
     json!({
         "landing_id": value.landing_id,
-        "task_id": value.task_id,
+        "run_id": value.run_id,
         "tag_id": value.tag_id,
         "session_id": value.session_id,
         "workspace_id": value.workspace_id,
@@ -86,7 +86,7 @@ fn describe(value: WorkspaceLanding) -> Value {
         "landed_commit": value.landed_commit,
         "target_commit": value.target_commit,
         "conflicts": value.conflicts,
-        "follow_up_task_id": value.follow_up_task_id,
+        "follow_up_run_id": value.follow_up_run_id,
         "pull_request": value.pull_request.map(|pull_request| json!({
             "repository": pull_request.repository,
             "number": pull_request.number,

@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 
-def task_attempt(
+def attempt_spec(
     *,
     profile_id: str = "codex",
     revision: str = "1",
@@ -13,7 +13,7 @@ def task_attempt(
     profile = {"id": profile_id, "revision": revision}
     value: dict[str, Any] = {
         "version": 2,
-        "taskId": "task-1",
+        "runId": "run-1",
         "attemptId": "attempt-1",
         "tag": {"id": "tag-1", "name": "Engineering"},
         "input": {

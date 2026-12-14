@@ -55,7 +55,7 @@ struct State {
     version: &'static str,
     session_id: Option<header::HeaderValue>,
     credentials: Credentials,
-    /// Every credential this session sent; all are withheld from Task-visible output.
+    /// Every credential this session sent; all are withheld from Run-visible output.
     tokens: Vec<String>,
 }
 
@@ -187,7 +187,7 @@ impl Session {
         Ok(())
     }
 
-    /// Fetches this server's credentials again, as each Task Attempt that uses the server does
+    /// Fetches this server's credentials again, as each Attempt that uses the server does
     /// when it starts: the login's access token, the minted headers, and the header files.
     /// Returns whether any value a request carries changed.
     pub(super) async fn renew(&self) -> Result<bool, Failure> {

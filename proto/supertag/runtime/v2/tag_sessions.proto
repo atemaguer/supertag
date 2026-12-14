@@ -65,7 +65,7 @@ enum TagSessionAudience {
 enum TagSessionKind {
   TAG_SESSION_KIND_UNSPECIFIED = 0;
   // One person's: an operator or client conversation, a direct chat, or a Session one person
-  // submitted Tasks to.
+  // submitted Runs to.
   TAG_SESSION_KIND_CONVERSATION = 1;
   // A collaboration surface's channel, thread, issue, or pull request.
   TAG_SESSION_KIND_THREAD = 2;
@@ -141,7 +141,7 @@ message TagSessionSummary {
   // per-turn limits are checked only by the call.
   bool may_continue = 15;
   bool may_close = 16;
-  // The harness of its latest Task.
+  // The harness of its latest Run.
   HarnessKind harness = 17;
   // Its latest delivered commit, when it delivered one that changed something. One entry per
   // repository.
@@ -175,7 +175,7 @@ message ListTagSessionsResponse {
 }
 
 // `query` is 1 to 200 characters, matched case-insensitively against each
-// succeeded Task's request and result.
+// succeeded Run's request and result.
 message SearchTagSessionsRequest {
   reserved 1;
   reserved "attempt";
@@ -185,7 +185,7 @@ message SearchTagSessionsRequest {
 
 message TagSessionSearchHit {
   string session_id = 1;
-  string task_id = 2;
+  string run_id = 2;
   optional int64 completed_at_ms = 3;
   string provider = 4;
   string scope = 5;
@@ -199,7 +199,7 @@ message SearchTagSessionsResponse {
   repeated TagSessionSearchHit matches = 1;
 }
 
-// One page of a visible Session's finished Tasks of the caller's Tag, newest
+// One page of a visible Session's finished Runs of the caller's Tag, newest
 // page first; `before` is a previous page's `next_before`.
 message ReadTagSessionRequest {
   reserved 1;
@@ -210,8 +210,8 @@ message ReadTagSessionRequest {
 }
 
 message TagSessionEntry {
-  string task_id = 1;
-  TaskState state = 2;
+  string run_id = 1;
+  RunState state = 2;
   // At most 2,000 characters, then `[truncated]`.
   string request = 3;
   // At most 4,000 characters, then `[truncated]`.
@@ -246,7 +246,7 @@ message SetTagSessionSummaryResponse {
 message ReadTagTurnRequest {
   reserved 1;
   reserved "attempt";
-  string task_id = 2;
+  string run_id = 2;
   optional uint64 after = 3;
   // At most 100 per page (default 50).
   uint32 limit = 4;
@@ -256,10 +256,10 @@ message ReadTagTurnRequest {
 // 512 KiB. `next_after` is set when a later page may exist.
 message ReadTagTurnResponse {
   string session_id = 1;
-  TaskState state = 2;
-  repeated TaskEvent events = 3;
+  RunState state = 2;
+  repeated RunEvent events = 3;
   optional uint64 next_after = 4;
-  // The trace of the turn's latest Task Attempt that stored one, which `read_trace` reads.
+  // The trace of the turn's latest Attempt that stored one, which `read_trace` reads.
   // Unset when the turn stored none.
   optional TagTurnTrace trace = 5;
 }
@@ -276,8 +276,8 @@ message TagTurnTrace {
 }
 
 message FindTagTraceRequest {
-  string task_id = 1;
-  // The Task Attempt whose trace to find. Empty: the Task's latest Attempt that stored one.
+  string run_id = 1;
+  // The Attempt whose trace to find. Empty: the Run's latest Attempt that stored one.
   string attempt_id = 2;
   // TRACE_BACKEND_DATABASE: which part of the normalized trace's bytes, from 0.
   uint32 part = 3;
@@ -286,15 +286,15 @@ message FindTagTraceRequest {
 message FindTagTraceResponse {
   string session_id = 1;
   // The trace's record. `objects` holds only the normalized trace, when there is one.
-  TaskTrace trace = 2;
+  RunTrace trace = 2;
   // The normalized trace, or where its bytes are. Unset when the trace has no normalized form.
   StoredTraceObject normalized = 3;
 }
 
 // A range of a trace's steps: those after step `after`, at most `limit` of them.
 message ReadTagTraceRequest {
-  string task_id = 1;
-  // The Task Attempt whose trace to read. Empty: the Task's latest Attempt that stored one.
+  string run_id = 1;
+  // The Attempt whose trace to read. Empty: the Run's latest Attempt that stored one.
   string attempt_id = 2;
   // A previous response's `next_after`; 0 or unset starts at the first step.
   uint32 after = 3;
@@ -369,7 +369,7 @@ message ReadTagProjectRequest {
 }
 
 // What a Tag reads of a Project: its record, budget pool, deadline,
-// limit notices, and the status of each of its Sessions. It carries no Task
+// limit notices, and the status of each of its Sessions. It carries no Run
 // prompts, results, or failure text.
 message TagProjectView {
   Project project = 1;

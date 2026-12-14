@@ -94,7 +94,7 @@ supertag verify deployment https://supertag.example.com \
 - **TLS.** Under Compose the Control Plane needs a certificate for its public host name; one
   from your own CA means clients set `SUPERTAG_SERVER_CA_FILE`. See
   [TLS files](../../deploy/native/README.md#tls-files). Cloudflare and Modal need none.
-- **Data endpoint.** To carry Task Attempts' events and streamed text through the Gateway, set
+- **Data endpoint.** To carry Attempts' events and streamed text through the Gateway, set
   `SUPERTAG_DATA_ENDPOINT` on the Control Plane to the Gateway's `https://` URL, and
   make that URL reachable from every Worker Host. Workers then use only the Gateway for those
   calls, with no fallback; when that URL is unreachable, each Worker logs `the data endpoint URL is
@@ -135,7 +135,7 @@ with the deployment's owner.
   `supertag deploy secret push`, then `supertag deploy`. HashiCorp Vault is optional
   (`--credential-vault vault`, or `credential-vault: vault` in `supertag-deploy.yaml`).
 - Persistent state directories for Worker Hosts. The Control Plane stores no artifact or
-  Workspace delivery bytes and relays none: each Worker Host keeps what its Tasks produce, or its
+  Workspace delivery bytes and relays none: each Worker Host keeps what its Runs produce, or its
   Worklet writes it to a shared Volume or pushes deliveries to the Workspace's git remote. Files on an
   ephemeral host without a Volume or a remote Workspace are lost with it.
 

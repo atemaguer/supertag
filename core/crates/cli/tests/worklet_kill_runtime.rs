@@ -1,14 +1,14 @@
-//! A Worklet and its Worker killed at the journal stages of a Task that delivers to a local
+//! A Worklet and its Worker killed at the journal stages of a Run that delivers to a local
 //! Workspace: Finalizing (the Worklet journaled that the turn ended, and either it or its Worker
 //! died before the Worker kept the turn's captures, which a new Worker then resumes; or the
 //! Worklet journaled the Worker's outcome, or the Worker handed it over and died before it
-//! exited) and Terminal (the Worklet journaled the settled Task, before
+//! exited) and Terminal (the Worklet journaled the settled Run, before
 //! its cleanup). Each case runs the shipped `supertag` Control Plane and Worklet processes
 //! with a test-only crash point, restarts only the Worklet when it was the one killed, and
-//! asserts the Task succeeds once: one harness launch, its delivery committed, one Attempt, and
+//! asserts the Run succeeds once: one harness launch, its delivery committed, one Attempt, and
 //! the host's entry and checkout cleared. The earlier stages (Claim, Starting, Executing, and a
-//! Task without a Workspace) are in `crash_durability.rs`; PreparingInputs, which only a harness
-//! with Task artifact inputs reaches, in `support/task_artifact_inputs_runtime.rs`.
+//! Run without a Workspace) are in `crash_durability.rs`; PreparingInputs, which only a harness
+//! with Run artifact inputs reaches, in `support/run_artifact_inputs_runtime.rs`.
 #[path = "support/children.rs"]
 mod children;
 #[path = "../../../test-support/executables.rs"]
@@ -158,7 +158,7 @@ impl Services {
         command
     }
 
-    /// A Worklet that runs one Task Attempt, with `crash` selecting its crash point.
+    /// A Worklet that runs one Attempt, with `crash` selecting its crash point.
     fn worklet(
         &self,
         state: &Path,
@@ -218,8 +218,8 @@ async fn scenario(database: &str, killed: Killed, point: &str, stage: &str) -> R
         &base,
     ]))
     .await?;
-    let task = json(services.cli(&[
-        "task",
+    let run = json(services.cli(&[
+        "run",
         "submit",
         "--tag",
         "builder",
@@ -228,7 +228,7 @@ async fn scenario(database: &str, killed: Killed, point: &str, stage: &str) -> R
         "add a line",
     ]))
     .await?;
-    let task_id = field(&task, "task_id")?.to_owned();
+    let run_id = field(&run, "run_id")?.to_owned();
     let state = root.join("host");
     let marker = root.join("crash-marker");
     let status = timeout(
@@ -253,7 +253,7 @@ async fn scenario(database: &str, killed: Killed, point: &str, stage: &str) -> R
             // The journal entry still names the stage the Worklet died at.
             let journal: Value = serde_json::from_slice(&std::fs::read(&entry)?)?;
             assert_eq!(journal["stage"], stage);
-            assert_eq!(journal["task_id"], task_id.as_str());
+            assert_eq!(journal["run_id"], run_id.as_str());
             // Only the killed process restarts.
             let restarted = timeout(
                 WAIT,
@@ -269,8 +269,8 @@ async fn scenario(database: &str, killed: Killed, point: &str, stage: &str) -> R
         // The Worklet recovered its Worker's Attempt itself and settled it.
         Killed::Worker => ensure!(status.success(), "the Worklet exited with {status}"),
     }
-    let settled = json(services.cli(&["get", "task", &task_id])).await?;
-    assert_eq!(settled["state"], "TASK_STATE_SUCCEEDED", "{settled}");
+    let settled = json(services.cli(&["get", "run", &run_id])).await?;
+    assert_eq!(settled["state"], "RUN_STATE_SUCCEEDED", "{settled}");
     assert_eq!(
         settled["result"]
             .as_str()
@@ -286,7 +286,7 @@ async fn scenario(database: &str, killed: Killed, point: &str, stage: &str) -> R
     // settled.
     let launched = std::fs::read_to_string(&launches)?.lines().count();
     assert_eq!(launched, 1, "the harness launched {launched} times");
-    let attempts = json(services.cli(&["get", "task", &task_id])).await?;
+    let attempts = json(services.cli(&["get", "run", &run_id])).await?;
     assert_eq!(attempts["attempt_id"], settled["attempt_id"]);
     assert!(!entry.exists(), "the settled Attempt's entry was cleared");
     // A later host finds nothing left to do for it.
@@ -298,8 +298,8 @@ async fn scenario(database: &str, killed: Killed, point: &str, stage: &str) -> R
     ensure!(again.success());
     assert_eq!(std::fs::read_to_string(&launches)?.lines().count(), 1);
     assert_eq!(
-        json(services.cli(&["get", "task", &task_id])).await?["state"],
-        "TASK_STATE_SUCCEEDED"
+        json(services.cli(&["get", "run", &run_id])).await?["state"],
+        "RUN_STATE_SUCCEEDED"
     );
     Ok(())
 }

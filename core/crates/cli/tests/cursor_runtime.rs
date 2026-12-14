@@ -25,9 +25,9 @@ use serde_json::{Value, json};
 use supertag_protocol::{
     CRASH_MARKER_ENV, CRASH_POINT_ENV, authenticated_request,
     v2::{
-        AttemptCleanup, CancelTaskRequest, GetTaskRequest, HarnessKind, ListEventsRequest,
-        ListNativeUsageRequest, PutTagRequest, SubmitTaskRequest, Task, TaskEvent, TaskEventKind,
-        TaskState, WorkspaceSpec, operator_client::OperatorClient,
+        AttemptCleanup, CancelRunRequest, GetRunRequest, HarnessKind, ListEventsRequest,
+        ListNativeUsageRequest, PutTagRequest, Run, RunEvent, RunEventKind, RunState,
+        SubmitRunRequest, WorkspaceSpec, operator_client::OperatorClient,
     },
     valid_sha256,
 };
@@ -40,9 +40,9 @@ use tonic::{Request, transport::Channel};
 use uuid::Uuid;
 
 const BINARY: &str = env!("CARGO_BIN_EXE_supertag");
-/// Bounds one test wait for a service, Task, or fixture step. Only the test waits this long; the
+/// Bounds one test wait for a service, Run, or fixture step. Only the test waits this long; the
 /// product's own deadlines are unchanged. Parallel cases on a loaded machine (other builds, a
-/// shared PostgreSQL server) have stretched a remote Task past 30 seconds.
+/// shared PostgreSQL server) have stretched a remote Run past 30 seconds.
 const WAIT: Duration = Duration::from_secs(90);
 /// Bounds one test RPC, for the same reason.
 const RPC_DEADLINE: Duration = Duration::from_secs(15);
@@ -324,7 +324,7 @@ impl<'a> Runtime<'a> {
         self.operator
             .put_tag(self.credentials.request(PutTagRequest {
                 tag_id: tag_id.into(),
-                instructions: "Follow the fixture Task with its admitted tools.".into(),
+                instructions: "Follow the fixture Run with its admitted tools.".into(),
                 allowed_actions: actions.iter().map(|action| (*action).into()).collect(),
                 workspace: Some(WorkspaceSpec {
                     base_ref: String::new(),
@@ -391,14 +391,14 @@ impl<'a> Runtime<'a> {
         Ok(())
     }
 
-    async fn submit(&mut self, tag_id: &str, mode: &str) -> Result<Task> {
+    async fn submit(&mut self, tag_id: &str, mode: &str) -> Result<Run> {
         self.submit_in(tag_id, SESSION, mode).await
     }
 
-    async fn submit_in(&mut self, tag_id: &str, session: &str, mode: &str) -> Result<Task> {
+    async fn submit_in(&mut self, tag_id: &str, session: &str, mode: &str) -> Result<Run> {
         Ok(self
             .operator
-            .submit_task(self.credentials.request(SubmitTaskRequest {
+            .submit_run(self.credentials.request(SubmitRunRequest {
                 tag_id: tag_id.into(),
                 session_id: session.into(),
                 operation_id: Uuid::new_v4().to_string(),
@@ -535,22 +535,22 @@ impl<'a> Runtime<'a> {
         command
     }
 
-    async fn task(&mut self, id: &str) -> Result<Task> {
+    async fn run(&mut self, id: &str) -> Result<Run> {
         Ok(self
             .operator
-            .get_task(
+            .get_run(
                 self.credentials
-                    .request(GetTaskRequest { task_id: id.into() })?,
+                    .request(GetRunRequest { run_id: id.into() })?,
             )
             .await?
             .into_inner())
     }
 
-    async fn events(&mut self, id: &str) -> Result<Vec<TaskEvent>> {
+    async fn events(&mut self, id: &str) -> Result<Vec<RunEvent>> {
         Ok(self
             .operator
             .list_events(self.credentials.request(ListEventsRequest {
-                task_id: id.into(),
+                run_id: id.into(),
                 after_sequence: 0,
                 limit: 32,
             })?)
@@ -563,14 +563,14 @@ impl<'a> Runtime<'a> {
         let deadline = Instant::now() + WAIT;
         let marker = format!("cursor-stream:{mode}");
         loop {
-            let task = self.task(id).await?;
+            let run = self.run(id).await?;
             ensure!(
                 matches!(
-                    task.state(),
-                    TaskState::Queued | TaskState::Claimed | TaskState::Running
+                    run.state(),
+                    RunState::Queued | RunState::Claimed | RunState::Running
                 ),
                 "Cursor settled before live output: {:?}; fixture: {:?}; provider: {:?}",
-                task.result,
+                run.result,
                 fixture.trace()?,
                 fixture.provider_trace()?
             );
@@ -580,7 +580,7 @@ impl<'a> Runtime<'a> {
                 .iter()
                 .any(|event| event.text.contains(&marker))
             {
-                ensure!(task.state() == TaskState::Running);
+                ensure!(run.state() == RunState::Running);
                 return Ok(());
             }
             ensure!(
@@ -592,14 +592,14 @@ impl<'a> Runtime<'a> {
         }
     }
 
-    async fn assert_success(&mut self, id: &str, mode: &str) -> Result<Task> {
-        let task = self.task(id).await?;
+    async fn assert_success(&mut self, id: &str, mode: &str) -> Result<Run> {
+        let run = self.run(id).await?;
         ensure!(
-            task.state() == TaskState::Succeeded,
-            "Cursor Task failed: {:?}",
-            task.result
+            run.state() == RunState::Succeeded,
+            "Cursor Run failed: {:?}",
+            run.result
         );
-        let result = task.result.as_deref().context("Cursor result missing")?;
+        let result = run.result.as_deref().context("Cursor result missing")?;
         ensure!(result.contains(&format!("cursor-complete:{mode}")) && secret_free(result));
         let events = self.events(id).await?;
         ensure!(
@@ -611,30 +611,30 @@ impl<'a> Runtime<'a> {
         ensure!(
             events
                 .iter()
-                .any(|event| event.kind() == TaskEventKind::Activity
+                .any(|event| event.kind() == RunEventKind::Activity
                     && event.text == "Cursor is reasoning")
                 && events
                     .iter()
-                    .any(|event| event.kind() == TaskEventKind::Message
+                    .any(|event| event.kind() == RunEventKind::Message
                         && event.text == format!("cursor-stream:{mode} [REDACTED]")),
             "Cursor activity was not reported as an activity line and one message: {events:?}"
         );
-        Ok(task)
+        Ok(run)
     }
 
     async fn checkpoint(&self) -> Result<(String, String, String, String, i64)> {
         sqlx::any::install_default_drivers();
         let mut db = database::connect(&self.database).await?;
-        Ok(sqlx::query_as("SELECT c.task_id,c.harness,c.format,c.sha256,c.byte_length FROM supertag_v2_session_checkpoints s JOIN supertag_v2_checkpoints c ON s.attempt_id=c.attempt_id WHERE s.tag_id=$1 AND s.session_id=$2 AND c.committed=1")
+        Ok(sqlx::query_as("SELECT c.run_id,c.harness,c.format,c.sha256,c.byte_length FROM supertag_v2_session_checkpoints s JOIN supertag_v2_checkpoints c ON s.attempt_id=c.attempt_id WHERE s.tag_id=$1 AND s.session_id=$2 AND c.committed=1")
             .bind(TAG).bind(SESSION).fetch_one(&mut db).await?)
     }
 
-    async fn assert_usage(&mut self, task: &Task) -> Result<()> {
+    async fn assert_usage(&mut self, run: &Run) -> Result<()> {
         let reports = self
             .operator
             .list_native_usage(self.credentials.request(ListNativeUsageRequest {
-                task_id: task.task_id.clone(),
-                attempt_id: task.attempt_id.clone().context("missing Cursor Attempt")?,
+                run_id: run.run_id.clone(),
+                attempt_id: run.attempt_id.clone().context("missing Cursor Attempt")?,
                 after_sequence: 0,
                 limit: 32,
             })?)
@@ -680,11 +680,11 @@ database_tests! {
     #[tokio::test]
     cursor_streams_scoped_tools_and_resumes_after_services_restart;
     #[tokio::test]
-    cursor_keeps_the_tags_memory_folder_across_tasks;
+    cursor_keeps_the_tags_memory_folder_across_runs;
     #[tokio::test]
     cursor_cancellation_reaps_native_descendant_and_keeps_prior_checkpoint;
     #[tokio::test]
-    cursor_provider_failure_reaches_the_task_result_redacted;
+    cursor_provider_failure_reaches_the_run_result_redacted;
     #[tokio::test]
     cursor_rides_out_a_stalled_control_plane;
     #[tokio::test]
@@ -702,9 +702,9 @@ database_tests! {
     #[tokio::test]
     cursor_remote_workspace_refuses_a_nonliteral_dockerfile_user_before_any_provider_call;
     #[tokio::test]
-    cursor_remote_cleanup_failure_reaches_the_task_report_redacted;
+    cursor_remote_cleanup_failure_reaches_the_run_report_redacted;
     #[tokio::test]
-    cursor_reply_reaches_the_fenced_task_from_a_restarted_worklets_journal;
+    cursor_reply_reaches_the_fenced_run_from_a_restarted_worklets_journal;
     #[tokio::test]
     cursor_remote_workspace_reuses_and_warms_prepared_artifacts;
     #[tokio::test]
@@ -715,7 +715,7 @@ database_tests! {
     cursor_remote_sandbox_prepared_before_launch_is_replaced_from_the_starting_files;
 }
 
-/// A Cursor Task with `commands:execute` on a remote Workspace host: the host never takes
+/// A Cursor Run with `commands:execute` on a remote Workspace host: the host never takes
 /// `--allow-unsandboxed-commands`, the provider receives the action, the command tool runs in the
 /// sandbox and its write is delivered.
 async fn cursor_remote_workspace_runs_commands_in_the_sandbox_without_the_unsandboxed_opt_in(
@@ -733,7 +733,7 @@ async fn cursor_remote_workspace_runs_commands_in_the_sandbox_without_the_unsand
             &["files:read", "files:write", "commands:execute"],
         )
         .await?;
-    let task = runtime.submit(TAG, "remote-command").await?;
+    let run = runtime.submit(TAG, "remote-command").await?;
     worker_finished(
         runtime.worker_with_remote(
             &fixture,
@@ -744,18 +744,15 @@ async fn cursor_remote_workspace_runs_commands_in_the_sandbox_without_the_unsand
         &fixture,
     )
     .await?;
-    let task = match runtime
-        .assert_success(&task.task_id, "remote-command")
-        .await
-    {
-        Ok(task) => task,
+    let run = match runtime.assert_success(&run.run_id, "remote-command").await {
+        Ok(run) => run,
         Err(error) => anyhow::bail!(
             "{error:#}; fixture: {:?}; provider: {:?}",
             fixture.trace()?,
             fixture.provider_trace()?
         ),
     };
-    let delivery = task
+    let delivery = run
         .workspace_delivery
         .as_ref()
         .context("remote command delivery missing")?;
@@ -872,9 +869,9 @@ async fn commit_mcp(fixture: &mut Fixture) -> Result<()> {
     Ok(())
 }
 
-/// The Task's Workspace selects a repository stdio server. On a remote Workspace it runs inside
+/// The Run's Workspace selects a repository stdio server. On a remote Workspace it runs inside
 /// the sandbox, from the provider's trusted copy of the base commit beside the checkout, with no
-/// Worker Host variable, behind the Worker Host's grants and approvals. The Task's own edits to
+/// Worker Host variable, behind the Worker Host's grants and approvals. The Run's own edits to
 /// the server, its marker, and `.mcp.json` change nothing it runs.
 async fn sandbox_mcp(provider: RemoteWorkspace, database: &str) -> Result<()> {
     let directory = tempfile::tempdir()?;
@@ -902,7 +899,7 @@ async fn sandbox_mcp(provider: RemoteWorkspace, database: &str) -> Result<()> {
             ]),
         )
         .await?;
-    let task = runtime.submit(TAG, "remote-mcp").await?;
+    let run = runtime.submit(TAG, "remote-mcp").await?;
     let mut worker = runtime.worker_command(&fixture, "remote-mcp");
     worker
         .arg("--workspace-id")
@@ -932,13 +929,13 @@ async fn sandbox_mcp(provider: RemoteWorkspace, database: &str) -> Result<()> {
     let trace = fixture.trace()?;
     let Some(calls) = trace.iter().find(|entry| entry["type"] == "mcp") else {
         anyhow::bail!(
-            "the fixture made no MCP calls: {trace:?}; Task: {:?}; provider: {:?}",
-            runtime.task(&task.task_id).await?,
+            "the fixture made no MCP calls: {trace:?}; Run: {:?}; provider: {:?}",
+            runtime.run(&run.run_id).await?,
             fixture.provider_trace()?
         );
     };
     // Only granted tools reach the harness, and the server runs from the trusted copy: the
-    // Task's rewrite of its marker and script changes nothing, and it sees no host variable.
+    // Run's rewrite of its marker and script changes nothing, and it sees no host variable.
     assert_eq!(calls["listed"], json!(["read_marker", "write_note"]));
     assert_eq!(calls["toolNames"], json!(["read_marker", "write_note"]));
     assert_eq!(
@@ -992,17 +989,17 @@ async fn sandbox_mcp(provider: RemoteWorkspace, database: &str) -> Result<()> {
     // The Worker Host's own MCP snapshot is gone, and no host value reached the provider.
     let serialized = serde_json::to_string(&provider_trace)?;
     assert!(!serialized.contains("host-canary"));
-    let task = runtime.task(&task.task_id).await?;
-    let result = task.result.clone().unwrap_or_default();
+    let run = runtime.run(&run.run_id).await?;
+    let result = run.result.clone().unwrap_or_default();
     assert!(secret_free(&result), "{result}");
     // The Attempt finished; the write_note call waits for its decision, never having run.
-    assert_eq!(task.state(), TaskState::Succeeded, "{task:?}");
+    assert_eq!(run.state(), RunState::Succeeded, "{run:?}");
     sqlx::any::install_default_drivers();
     let mut connection = database::connect(&runtime.database).await?;
     let pending: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM supertag_v2_approvals WHERE attempt_id=$1 AND state=1 AND action LIKE 'mcp:%'",
     )
-    .bind(task.attempt_id.as_deref().context("Attempt")?)
+    .bind(run.attempt_id.as_deref().context("Attempt")?)
     .fetch_one(&mut connection)
     .await?;
     assert_eq!(pending, 1);
@@ -1036,7 +1033,7 @@ async fn cursor_remote_workspace_refuses_a_stdio_mcp_credential_before_any_provi
             ]),
         )
         .await?;
-    let task = runtime.submit(TAG, "remote-mcp").await?;
+    let run = runtime.submit(TAG, "remote-mcp").await?;
     let mut worker = runtime.worker_command(&fixture, "refused");
     worker
         .arg("--workspace-id")
@@ -1052,11 +1049,11 @@ async fn cursor_remote_workspace_refuses_a_stdio_mcp_credential_before_any_provi
         .env("FIXTURE_PROVIDER_TOKEN", "synthetic-generic-provider-token")
         .env("SUPERTAG_MCP_DB_TOKEN", "db-canary-token");
     worker_finished(worker.spawn()?, &fixture).await?;
-    let task = runtime.task(&task.task_id).await?;
-    assert_eq!(task.state(), TaskState::Failed, "{task:?}");
-    let result = task.result.clone().unwrap_or_default();
+    let run = runtime.run(&run.run_id).await?;
+    assert_eq!(run.state(), RunState::Failed, "{run:?}");
+    let result = run.result.clone().unwrap_or_default();
     assert!(
-        result.contains("Workspace MCP server db references host credential SUPERTAG_MCP_DB_TOKEN in its env, but Workspace provider runs Workspace stdio servers inside the Task's sandbox"),
+        result.contains("Workspace MCP server db references host credential SUPERTAG_MCP_DB_TOKEN in its env, but Workspace provider runs Workspace stdio servers inside the Run's sandbox"),
         "{result}"
     );
     assert!(!result.contains("db-canary-token"), "{result}");
@@ -1129,19 +1126,17 @@ async fn remote_devcontainer(provider: RemoteWorkspace, database: &str) -> Resul
             &["files:read", "files:write"],
         )
         .await?;
-    let task = runtime.submit(TAG, "remote-first").await?;
+    let run = runtime.submit(TAG, "remote-first").await?;
     let worker = runtime.worker_with_remote(&fixture, "remote-first", false, Some(provider))?;
     runtime
-        .wait_stream(&fixture, &task.task_id, "remote-first")
+        .wait_stream(&fixture, &run.run_id, "remote-first")
         .await?;
     let runner = pid(&fixture.started("remote-first")?, "pid")?;
     std::fs::write(fixture.root.join(format!("release-{runner}")), b"go")?;
     worker_finished(worker, &fixture).await?;
-    let task = runtime
-        .assert_success(&task.task_id, "remote-first")
-        .await?;
-    // Only the Task's own edit is delivered; the ignored setup output stays in the sandbox.
-    let delivery = task
+    let run = runtime.assert_success(&run.run_id, "remote-first").await?;
+    // Only the Run's own edit is delivered; the ignored setup output stays in the sandbox.
+    let delivery = run
         .workspace_delivery
         .as_ref()
         .context("remote delivery missing")?;
@@ -1172,7 +1167,7 @@ async fn remote_devcontainer(provider: RemoteWorkspace, database: &str) -> Resul
     // The image is built before the sandbox exists; setup runs only once it is staged.
     assert!(order("environment") < order("allocate"));
     assert!(order("allocate") < order("setup"));
-    // Setup ran in a preparation sandbox, which was snapshotted; the Task's sandbox started from
+    // Setup ran in a preparation sandbox, which was snapshotted; the Run's sandbox started from
     // that artifact and ran no setup of its own.
     assert_eq!(environment_prepare(&trace), [true]);
     let snapshot = trace
@@ -1223,15 +1218,15 @@ fn environment_prepare(trace: &[Value]) -> Vec<bool> {
         .collect()
 }
 
-/// Runs one remote Task in its own Session on a Worker Host that keeps `label`'s state
+/// Runs one remote Run in its own Session on a Worker Host that keeps `label`'s state
 /// directory, so its prepared Workspace records, releasing the fixture's writes as they start.
-async fn remote_task(
+async fn remote_run(
     runtime: &mut Runtime<'_>,
     fixture: &Fixture,
     label: &str,
     session: &str,
-) -> Result<Task> {
-    let task = runtime.submit_in(TAG, session, "remote-first").await?;
+) -> Result<Run> {
+    let run = runtime.submit_in(TAG, session, "remote-first").await?;
     let mut worker =
         runtime.worker_with_remote(fixture, label, false, Some(RemoteWorkspace::Generic))?;
     let finished: std::process::ExitStatus = timeout(WAIT, async {
@@ -1250,24 +1245,24 @@ async fn remote_task(
         }
     })
     .await
-    .context("remote Task did not settle")??;
+    .context("remote Run did not settle")??;
     ensure!(
         finished.success(),
         "Worker Host failed; provider: {:?}",
         fixture.provider_trace()?
     );
-    let settled = runtime.task(&task.task_id).await?;
+    let settled = runtime.run(&run.run_id).await?;
     ensure!(
-        settled.state() == TaskState::Succeeded,
+        settled.state() == RunState::Succeeded,
         "{session}: {:?}; fixture: {:?}; provider: {:?}",
         settled.result,
         fixture.trace()?,
         fixture.provider_trace()?
     );
-    runtime.assert_success(&task.task_id, "remote-first").await
+    runtime.assert_success(&run.run_id, "remote-first").await
 }
 
-/// One prepared artifact per trusted commit serves every Task; a new trusted commit prepares warm from
+/// One prepared artifact per trusted commit serves every Run; a new trusted commit prepares warm from
 /// its ancestor's artifact, running `updateContentCommand` alone; artifacts beyond three per
 /// Workspace are deleted.
 async fn cursor_remote_workspace_reuses_and_warms_prepared_artifacts(
@@ -1303,8 +1298,8 @@ async fn cursor_remote_workspace_reuses_and_warms_prepared_artifacts(
             .collect()
     };
 
-    // The first Task prepares cold: every lifecycle command, once, in a preparation sandbox.
-    remote_task(&mut runtime, &fixture, "prepared", "first").await?;
+    // The first Run prepares cold: every lifecycle command, once, in a preparation sandbox.
+    remote_run(&mut runtime, &fixture, "prepared", "first").await?;
     let trace = fixture.provider_trace()?;
     let setups = kinds(&trace, "setup");
     assert_eq!(setups.len(), 1, "{trace:?}");
@@ -1321,7 +1316,7 @@ async fn cursor_remote_workspace_reuses_and_warms_prepared_artifacts(
     );
 
     // The same trusted commit reuses the artifact: no preparation, no setup.
-    remote_task(&mut runtime, &fixture, "prepared", "second").await?;
+    remote_run(&mut runtime, &fixture, "prepared", "second").await?;
     let trace = fixture.provider_trace()?;
     assert_eq!(kinds(&trace, "setup").len(), 1);
     assert_eq!(kinds(&trace, "snapshot").len(), 1);
@@ -1352,7 +1347,7 @@ async fn cursor_remote_workspace_reuses_and_warms_prepared_artifacts(
             )
             .await?;
         let before = fixture.provider_trace()?.len();
-        remote_task(&mut runtime, &fixture, "prepared", &format!("base-{round}")).await?;
+        remote_run(&mut runtime, &fixture, "prepared", &format!("base-{round}")).await?;
         let trace = fixture.provider_trace()?;
         // This round prepared exactly once, warm: a failed warm preparation is retried cold,
         // which would show as a second setup here.
@@ -1388,7 +1383,7 @@ async fn cursor_remote_workspace_reuses_and_warms_prepared_artifacts(
         );
         assert!(std::fs::read_to_string(checkout.join(".setup-update"))?.ends_with(content));
         artifacts.push(snapshot["artifact"].clone());
-        let allocation = kinds(&trace, "allocate").pop().context("Task allocation")?;
+        let allocation = kinds(&trace, "allocate").pop().context("Run allocation")?;
         assert_eq!(allocation["preparedArtifact"], snapshot["artifact"]);
     }
     // Four artifacts for one Workspace: the least recently used one is deleted.
@@ -1399,13 +1394,13 @@ async fn cursor_remote_workspace_reuses_and_warms_prepared_artifacts(
 }
 
 /// TypeScript parity (`tests/durable-cleanup-unknown.test.ts`, second case): a sandbox the host
-/// cannot stop leaves the Attempt uncertain, and the host's reasons reach the Task execution
+/// cannot stop leaves the Attempt uncertain, and the host's reasons reach the Run execution
 /// report with the values of its own credential variables redacted. Two layers are checked: the
 /// provider's failure text, which quotes its credential and a URL password, never crosses the
 /// provider transport; and the host redacts its credential variables from the text that does,
 /// shown by a variable whose value is a word of the transport's own failure. The unit tests of
 /// `cleanup_failure` cover redacting each kind of secret from a cause.
-async fn cursor_remote_cleanup_failure_reaches_the_task_report_redacted(
+async fn cursor_remote_cleanup_failure_reaches_the_run_report_redacted(
     database: String,
 ) -> Result<()> {
     let directory = tempfile::tempdir()?;
@@ -1424,7 +1419,7 @@ async fn cursor_remote_cleanup_failure_reaches_the_task_report_redacted(
             &["files:read", "files:write"],
         )
         .await?;
-    let task = runtime.submit(TAG, "remote-first").await?;
+    let run = runtime.submit(TAG, "remote-first").await?;
     // A credential variable only this Worker Host holds, whose value the transport's own failure
     // text contains, so the reason reaches the report only through the host's redaction.
     let worker = runtime
@@ -1437,7 +1432,7 @@ async fn cursor_remote_cleanup_failure_reaches_the_task_report_redacted(
         .env("FIXTURE_HOST_ONLY_TOKEN", "operation")
         .spawn()?;
     runtime
-        .wait_stream(&fixture, &task.task_id, "remote-first")
+        .wait_stream(&fixture, &run.run_id, "remote-first")
         .await?;
     let runner = pid(&fixture.started("remote-first")?, "pid")?;
     std::fs::write(fixture.root.join(format!("release-{runner}")), b"go")?;
@@ -1455,12 +1450,12 @@ async fn cursor_remote_cleanup_failure_reaches_the_task_report_redacted(
         "{:?}",
         fixture.provider_trace()?
     );
-    let task = runtime.task(&task.task_id).await?;
+    let run = runtime.run(&run.run_id).await?;
     ensure!(
-        matches!(task.state(), TaskState::Running | TaskState::Uncertain),
-        "{task:?}"
+        matches!(run.state(), RunState::Running | RunState::Uncertain),
+        "{run:?}"
     );
-    let report = task.execution_report.context("execution report")?;
+    let report = run.execution_report.context("execution report")?;
     assert_eq!(report.cleanup(), AttemptCleanup::Unknown, "{report:?}");
     let reasons = report.cleanup_failure.join("\n");
     // The host redacted its own variable's value from the transport's failure.
@@ -1487,9 +1482,9 @@ async fn cursor_remote_cleanup_failure_reaches_the_task_report_redacted(
 
 /// A Worklet that dies once it journaled a finished turn's Finalizing stage, after its Worker's
 /// report of the reply was lost, reports the reply from its journal when it starts again, even
-/// though the sandbox it cannot stop keeps the Task fenced: the Task shows the reply rather than
+/// though the sandbox it cannot stop keeps the Run fenced: the Run shows the reply rather than
 /// waiting for its lease to lapse into Uncertain. Once the sandbox stops, it finishes.
-async fn cursor_reply_reaches_the_fenced_task_from_a_restarted_worklets_journal(
+async fn cursor_reply_reaches_the_fenced_run_from_a_restarted_worklets_journal(
     database: String,
 ) -> Result<()> {
     const MODE: &str = "remote-first";
@@ -1508,7 +1503,7 @@ async fn cursor_reply_reaches_the_fenced_task_from_a_restarted_worklets_journal(
             &["files:read", "files:write"],
         )
         .await?;
-    let task = runtime.submit(TAG, MODE).await?;
+    let run = runtime.submit(TAG, MODE).await?;
     let host = |runtime: &Runtime<'_>| {
         let mut command = runtime.remote_worker_command(
             &fixture,
@@ -1523,7 +1518,7 @@ async fn cursor_reply_reaches_the_fenced_task_from_a_restarted_worklets_journal(
         command
     };
     let crashed = host(&runtime).spawn()?;
-    runtime.wait_stream(&fixture, &task.task_id, MODE).await?;
+    runtime.wait_stream(&fixture, &run.run_id, MODE).await?;
     let runner = pid(&fixture.started(MODE)?, "pid")?;
     std::fs::write(fixture.root.join(format!("release-{runner}")), b"go")?;
     let output = timeout(WAIT, crashed.wait_with_output()).await??;
@@ -1532,10 +1527,10 @@ async fn cursor_reply_reaches_the_fenced_task_from_a_restarted_worklets_journal(
         "the Worklet did not stop at its Finalizing stage: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let interrupted = runtime.task(&task.task_id).await?;
+    let interrupted = runtime.run(&run.run_id).await?;
     ensure!(
-        interrupted.state() == TaskState::Running && interrupted.result.is_none(),
-        "the lost report reached the Task: {interrupted:?}"
+        interrupted.state() == RunState::Running && interrupted.result.is_none(),
+        "the lost report reached the Run: {interrupted:?}"
     );
     assert!(fixture.reply_resends()?.is_empty());
     // The restarted Worklet reports the reply, then cannot stop the sandbox.
@@ -1545,14 +1540,14 @@ async fn cursor_reply_reaches_the_fenced_task_from_a_restarted_worklets_journal(
         "a sandbox the host could not stop was treated as stopped: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let fenced = runtime.task(&task.task_id).await?;
+    let fenced = runtime.run(&run.run_id).await?;
     ensure!(
-        fenced.state() == TaskState::Running
+        fenced.state() == RunState::Running
             && fenced
                 .result
                 .as_deref()
                 .is_some_and(|result| result.contains(&format!("cursor-complete:{MODE}"))),
-        "the fenced Task never showed the reply: {fenced:?}"
+        "the fenced Run never showed the reply: {fenced:?}"
     );
     assert_eq!(fixture.reply_resends()?.len(), 1);
     std::fs::remove_file(&fail_stop)?;
@@ -1562,9 +1557,9 @@ async fn cursor_reply_reaches_the_fenced_task_from_a_restarted_worklets_journal(
         "the Worker Host did not finish the Attempt: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let finished = runtime.task(&task.task_id).await?;
+    let finished = runtime.run(&run.run_id).await?;
     ensure!(
-        finished.state() == TaskState::Succeeded
+        finished.state() == RunState::Succeeded
             && finished
                 .result
                 .as_deref()
@@ -1607,15 +1602,15 @@ async fn cursor_remote_workspace_refuses_a_nonliteral_dockerfile_user_before_any
             &["files:read", "files:write"],
         )
         .await?;
-    let task = runtime.submit(TAG, "remote-first").await?;
+    let run = runtime.submit(TAG, "remote-first").await?;
     worker_finished(
         runtime.worker_with_remote(&fixture, "refused", false, Some(RemoteWorkspace::Generic))?,
         &fixture,
     )
     .await?;
-    let task = runtime.task(&task.task_id).await?;
-    assert_eq!(task.state(), TaskState::Failed, "{task:?}");
-    let result = task.result.clone().unwrap_or_default();
+    let run = runtime.run(&run.run_id).await?;
+    assert_eq!(run.state(), RunState::Failed, "{run:?}");
+    let result = run.result.clone().unwrap_or_default();
     assert!(
         result.contains(
             "Remote Workspace devcontainer: devcontainer build.dockerfile USER must name a literal user or user:group"
@@ -1646,7 +1641,7 @@ async fn remote_workspace_round_trip(provider: RemoteWorkspace, database: &str) 
     std::fs::write(fixture.root.join("hold-stop"), b"enabled")?;
     let worker = runtime.worker_with_remote(&fixture, "remote-first", false, Some(provider))?;
     runtime
-        .wait_stream(&fixture, &first.task_id, "remote-first")
+        .wait_stream(&fixture, &first.run_id, "remote-first")
         .await?;
     let first_call = fixture.started("remote-first")?;
     let runner = pid(&first_call, "pid")?;
@@ -1667,18 +1662,17 @@ async fn remote_workspace_round_trip(provider: RemoteWorkspace, database: &str) 
     sqlx::any::install_default_drivers();
     let mut connection = database::connect(&runtime.database).await?;
     let before: i64 =
-        sqlx::query_scalar("SELECT lease_expires_at_ms FROM supertag_v2_tasks WHERE task_id=$1")
-            .bind(&first.task_id)
+        sqlx::query_scalar("SELECT lease_expires_at_ms FROM supertag_v2_runs WHERE run_id=$1")
+            .bind(&first.run_id)
             .fetch_one(&mut connection)
             .await?;
     let deadline = Instant::now() + Duration::from_secs(8);
     loop {
-        let renewed: i64 = sqlx::query_scalar(
-            "SELECT lease_expires_at_ms FROM supertag_v2_tasks WHERE task_id=$1",
-        )
-        .bind(&first.task_id)
-        .fetch_one(&mut connection)
-        .await?;
+        let renewed: i64 =
+            sqlx::query_scalar("SELECT lease_expires_at_ms FROM supertag_v2_runs WHERE run_id=$1")
+                .bind(&first.run_id)
+                .fetch_one(&mut connection)
+                .await?;
         if renewed > before + 500 {
             break;
         }
@@ -1705,14 +1699,14 @@ async fn remote_workspace_round_trip(provider: RemoteWorkspace, database: &str) 
         ensure!(profile.remote_file_workspace);
         ensure!(profile.unverified_workspace_provider == (provider == RemoteWorkspace::Generic));
     }
-    let during_stop = runtime.task(&first.task_id).await?;
-    assert_eq!(during_stop.state(), TaskState::Running);
+    let during_stop = runtime.run(&first.run_id).await?;
+    assert_eq!(during_stop.state(), RunState::Running);
     assert!(during_stop.workspace_delivery.is_none());
     std::fs::remove_file(fixture.root.join("hold-stop"))?;
     worker_finished(worker, &fixture).await?;
     gone(runner).await?;
     let first = runtime
-        .assert_success(&first.task_id, "remote-first")
+        .assert_success(&first.run_id, "remote-first")
         .await?;
     let first_delivery = first
         .workspace_delivery
@@ -1742,7 +1736,7 @@ async fn remote_workspace_round_trip(provider: RemoteWorkspace, database: &str) 
     )
     .await?;
     let second = runtime
-        .assert_success(&second.task_id, "remote-resume")
+        .assert_success(&second.run_id, "remote-resume")
         .await?;
     let delivery = second
         .workspace_delivery
@@ -1786,12 +1780,12 @@ async fn remote_workspace_round_trip(provider: RemoteWorkspace, database: &str) 
     assert_eq!(stages[0]["before"], "initial-content\n");
     assert_eq!(stages[1]["startCommit"], first_delivery.head_commit);
     assert_eq!(stages[1]["before"], "first-turn-content\n");
-    for (allocation, task) in allocations.iter().zip([&first, &second]) {
+    for (allocation, run) in allocations.iter().zip([&first, &second]) {
         assert_eq!(allocation["provider"], provider.name());
-        assert_eq!(allocation["owner"]["taskId"], task.task_id);
+        assert_eq!(allocation["owner"]["runId"], run.run_id);
         assert_eq!(
             allocation["owner"]["attemptId"],
-            task.attempt_id.as_deref().unwrap()
+            run.attempt_id.as_deref().unwrap()
         );
         let stop = stops
             .iter()
@@ -1886,7 +1880,7 @@ async fn cursor_streams_scoped_tools_and_resumes_after_services_restart(
     let first = runtime.submit(TAG, "first").await?;
     let worker = runtime.worker(&fixture, "first", true)?;
     runtime
-        .wait_stream(&fixture, &first.task_id, "first")
+        .wait_stream(&fixture, &first.run_id, "first")
         .await?;
     let first_call = fixture.started("first")?;
     let runner = pid(&first_call, "pid")?;
@@ -1900,7 +1894,7 @@ async fn cursor_streams_scoped_tools_and_resumes_after_services_restart(
     let stderr = worker_output(worker, &fixture).await?;
     assert!(stderr.contains(CURSOR_KEY_WARNING), "{stderr}");
     gone(runner).await?;
-    let completed = runtime.assert_success(&first.task_id, "first").await?;
+    let completed = runtime.assert_success(&first.run_id, "first").await?;
     assert!(
         completed
             .workspace_delivery
@@ -1910,14 +1904,11 @@ async fn cursor_streams_scoped_tools_and_resumes_after_services_restart(
     // The Worker's own report of the reply landed, so its Worklet sent it no more.
     assert!(fixture.reply_resends()?.is_empty());
     runtime.assert_usage(&completed).await?;
-    assert_eq!(
-        runtime.task(&wrong.task_id).await?.state(),
-        TaskState::Queued
-    );
+    assert_eq!(runtime.run(&wrong.run_id).await?.state(), RunState::Queued);
     let checkpoint = runtime.checkpoint().await?;
     assert_eq!(
         (&checkpoint.0, checkpoint.1.as_str(), checkpoint.2.as_str()),
-        (&first.task_id, "cursor", "cursor-sdk-v1")
+        (&first.run_id, "cursor", "cursor-sdk-v1")
     );
     assert!(valid_sha256(&checkpoint.3) && checkpoint.4 > 0);
     runtime.stop().await?;
@@ -1930,14 +1921,14 @@ async fn cursor_streams_scoped_tools_and_resumes_after_services_restart(
     let second = runtime.submit(TAG, "resume").await?;
     let stderr = worker_output(runtime.worker(&fixture, "second", false)?, &fixture).await?;
     assert!(!stderr.contains(CURSOR_KEY_WARNING), "{stderr}");
-    let completed = runtime.assert_success(&second.task_id, "resume").await?;
+    let completed = runtime.assert_success(&second.run_id, "resume").await?;
     runtime.assert_usage(&completed).await?;
     let second_call = fixture.started("resume")?;
     assert_eq!(first_call["agentId"], second_call["agentId"]);
     assert_eq!(second_call["restoredFrom"], "first");
     assert_ne!(first_call["cwd"], second_call["cwd"]);
     assert_ne!(first_call["home"], second_call["home"]);
-    assert_eq!(runtime.checkpoint().await?.0, second.task_id);
+    assert_eq!(runtime.checkpoint().await?.0, second.run_id);
     assert_eq!(
         std::fs::read_to_string(fixture.source.join("workspace.txt"))?,
         "initial-content\n"
@@ -1949,7 +1940,7 @@ async fn cursor_streams_scoped_tools_and_resumes_after_services_restart(
 /// the Tag. A read-only turn writes it with the local file tools, which reach that folder and no
 /// more; the host merges it into its store and derives its records; a turn in another Session
 /// loads its index and reads the memory on demand.
-async fn cursor_keeps_the_tags_memory_folder_across_tasks(database: String) -> Result<()> {
+async fn cursor_keeps_the_tags_memory_folder_across_runs(database: String) -> Result<()> {
     let directory = tempfile::tempdir()?;
     let fixture = Fixture::prepare(directory.path()).await?;
     let credentials = Credentials::new();
@@ -1959,7 +1950,7 @@ async fn cursor_keeps_the_tags_memory_folder_across_tasks(database: String) -> R
         .await?;
     let first = runtime.submit(TAG, "memory").await?;
     worker_finished(runtime.worker(&fixture, "memory", false)?, &fixture).await?;
-    runtime.assert_success(&first.task_id, "memory").await?;
+    runtime.assert_success(&first.run_id, "memory").await?;
     let tag = format!(
         "{:x}",
         <sha2::Sha256 as sha2::Digest>::digest(TAG.as_bytes())
@@ -1993,7 +1984,7 @@ async fn cursor_keeps_the_tags_memory_folder_across_tasks(database: String) -> R
         .await?;
     worker_finished(runtime.worker(&fixture, "memory-recall", false)?, &fixture).await?;
     runtime
-        .assert_success(&second.task_id, "memory-recall")
+        .assert_success(&second.run_id, "memory-recall")
         .await?;
     let traced: Vec<Value> = fixture
         .trace()?
@@ -2011,7 +2002,7 @@ async fn cursor_keeps_the_tags_memory_folder_across_tasks(database: String) -> R
 /// A Control Plane that answers nothing for a while, as a starved one under load does, delays
 /// the Attempt but does not fail it. The Worker Host holds each harness call while it retries
 /// upstream within execution authority (30 s, renewed every few seconds), so the adapter waits
-/// for it. The adapter used to give up after three 5 s tries and fail the Task with only
+/// for it. The adapter used to give up after three 5 s tries and fail the Run with only
 /// "Cursor execution failed.".
 async fn cursor_rides_out_a_stalled_control_plane(database: String) -> Result<()> {
     /// Longer than the adapter's old three 5 s tries, and well within execution authority.
@@ -2023,7 +2014,7 @@ async fn cursor_rides_out_a_stalled_control_plane(database: String) -> Result<()
     runtime
         .tag(&fixture, TAG, HarnessKind::Cursor, &["files:read"])
         .await?;
-    let task = runtime.submit(TAG, "baseline").await?;
+    let run = runtime.submit(TAG, "baseline").await?;
     let worker = runtime.worker(&fixture, "baseline", false)?;
     timeout(WAIT, async {
         while fixture.started("baseline").is_err() {
@@ -2041,11 +2032,11 @@ async fn cursor_rides_out_a_stalled_control_plane(database: String) -> Result<()
     // SAFETY: as above; the stopped child is still this test's own process.
     ensure!(unsafe { libc::kill(control, libc::SIGCONT) } == 0);
     worker_finished(worker, &fixture).await?;
-    runtime.assert_success(&task.task_id, "baseline").await?;
+    runtime.assert_success(&run.run_id, "baseline").await?;
     runtime.stop().await
 }
 
-async fn cursor_provider_failure_reaches_the_task_result_redacted(database: String) -> Result<()> {
+async fn cursor_provider_failure_reaches_the_run_result_redacted(database: String) -> Result<()> {
     let directory = tempfile::tempdir()?;
     let fixture = Fixture::prepare(directory.path()).await?;
     let credentials = Credentials::new();
@@ -2053,14 +2044,14 @@ async fn cursor_provider_failure_reaches_the_task_result_redacted(database: Stri
     runtime
         .tag(&fixture, TAG, HarnessKind::Cursor, &["files:read"])
         .await?;
-    let task = runtime.submit(TAG, "provider-failure").await?;
+    let run = runtime.submit(TAG, "provider-failure").await?;
     worker_finished(
         runtime.worker(&fixture, "provider-failure", false)?,
         &fixture,
     )
     .await?;
-    let failed = runtime.task(&task.task_id).await?;
-    assert_eq!(failed.state(), TaskState::Failed);
+    let failed = runtime.run(&run.run_id).await?;
+    assert_eq!(failed.state(), RunState::Failed);
     assert_eq!(
         failed.result.as_deref(),
         Some(
@@ -2083,13 +2074,13 @@ async fn cursor_cancellation_reaps_native_descendant_and_keeps_prior_checkpoint(
         .await?;
     let initial = runtime.submit(TAG, "baseline").await?;
     worker_finished(runtime.worker(&fixture, "baseline", false)?, &fixture).await?;
-    runtime.assert_success(&initial.task_id, "baseline").await?;
+    runtime.assert_success(&initial.run_id, "baseline").await?;
     let prior = runtime.checkpoint().await?;
 
     let cancelled = runtime.submit(TAG, "cancel").await?;
     let worker = runtime.worker(&fixture, "cancel", false)?;
     runtime
-        .wait_stream(&fixture, &cancelled.task_id, "cancel")
+        .wait_stream(&fixture, &cancelled.run_id, "cancel")
         .await?;
     let call = fixture.started("cancel")?;
     let runner = pid(&call, "pid")?;
@@ -2097,20 +2088,20 @@ async fn cursor_cancellation_reaps_native_descendant_and_keeps_prior_checkpoint(
     assert_eq!(unsafe { libc::kill(helper, 0) }, 0);
     runtime
         .operator
-        .cancel_task(credentials.request(CancelTaskRequest {
-            task_id: cancelled.task_id.clone(),
+        .cancel_run(credentials.request(CancelRunRequest {
+            run_id: cancelled.run_id.clone(),
         })?)
         .await?;
     worker_finished(worker, &fixture).await?;
     gone(runner).await?;
     gone(helper).await?;
     assert_eq!(
-        runtime.task(&cancelled.task_id).await?.state(),
-        TaskState::Cancelled
+        runtime.run(&cancelled.run_id).await?.state(),
+        RunState::Cancelled
     );
     assert!(
         runtime
-            .events(&cancelled.task_id)
+            .events(&cancelled.run_id)
             .await?
             .iter()
             .all(|event| !event.text.contains("cursor-complete:cancel"))
@@ -2120,10 +2111,10 @@ async fn cursor_cancellation_reaps_native_descendant_and_keeps_prior_checkpoint(
     let continuation = runtime.submit(TAG, "after-cancel").await?;
     worker_finished(runtime.worker(&fixture, "after-cancel", false)?, &fixture).await?;
     runtime
-        .assert_success(&continuation.task_id, "after-cancel")
+        .assert_success(&continuation.run_id, "after-cancel")
         .await?;
     assert_eq!(fixture.started("after-cancel")?["agentId"], call["agentId"]);
-    assert_eq!(runtime.checkpoint().await?.0, continuation.task_id);
+    assert_eq!(runtime.checkpoint().await?.0, continuation.run_id);
     runtime.stop().await
 }
 
@@ -2181,14 +2172,11 @@ async fn cursor_remote_lost_allocation_ack_keeps_work_fenced_until_absence_is_co
         "a tool ran in a sandbox whose allocation was never confirmed"
     );
     assert!(matches!(
-        runtime.task(&first.task_id).await?.state(),
-        TaskState::Running | TaskState::Uncertain
+        runtime.run(&first.run_id).await?.state(),
+        RunState::Running | RunState::Uncertain
     ));
     let follow = runtime.submit(TAG, "remote-first").await?;
-    assert_eq!(
-        runtime.task(&follow.task_id).await?.state(),
-        TaskState::Queued
-    );
+    assert_eq!(runtime.run(&follow.run_id).await?.state(), RunState::Queued);
     std::fs::remove_file(fixture.root.join("refuse-stop"))?;
     let recovered = timeout(
         WAIT,
@@ -2229,10 +2217,7 @@ async fn cursor_remote_lost_allocation_ack_keeps_work_fenced_until_absence_is_co
         &fixture,
     )
     .await?;
-    assert_eq!(
-        runtime.task(&follow.task_id).await?.state(),
-        TaskState::Queued
-    );
+    assert_eq!(runtime.run(&follow.run_id).await?.state(), RunState::Queued);
     assert_eq!(
         std::fs::read_to_string(fixture.source.join("workspace.txt"))?,
         "initial-content\n"
@@ -2254,7 +2239,7 @@ fn allocated_before_turn(fixture: &Fixture) -> Result<Vec<u64>> {
         .collect()
 }
 
-/// A Task whose MCP grant needs the sandbox before the Harness starts: the Worker Host prepares it
+/// A Run whose MCP grant needs the sandbox before the Harness starts: the Worker Host prepares it
 /// before launch, and a sandbox lost mid-turn there is replaced the same way, from the turn's
 /// starting files, through the same replacer.
 async fn cursor_remote_sandbox_prepared_before_launch_is_replaced_from_the_starting_files(
@@ -2281,7 +2266,7 @@ async fn cursor_remote_sandbox_prepared_before_launch_is_replaced_from_the_start
             json!([{"target": "mcp", "action": "tools/read_marker"}]),
         )
         .await?;
-    let task = runtime
+    let run = runtime
         .submit_in(TAG, "sandbox-lost-early", "remote-sandbox-lost")
         .await?;
     let worker = runtime.worker_with_remote(
@@ -2298,7 +2283,7 @@ async fn cursor_remote_sandbox_prepared_before_launch_is_replaced_from_the_start
         fixture.provider_trace()?
     );
     runtime
-        .assert_success(&task.task_id, "remote-sandbox-lost")
+        .assert_success(&run.run_id, "remote-sandbox-lost")
         .await?;
     // The sandbox existed before the model started. (On the deferred path it may or may not.)
     assert_eq!(allocated_before_turn(&fixture)?, [1]);
@@ -2376,7 +2361,7 @@ async fn cursor_remote_sandbox_lost_mid_turn_is_replaced_from_the_starting_files
         fixture.provider_trace()?
     );
     runtime
-        .assert_success(&replaced.task_id, "remote-sandbox-lost")
+        .assert_success(&replaced.run_id, "remote-sandbox-lost")
         .await?;
     // Two sandboxes: the lost one was stopped before its replacement was allocated, and the
     // turn's output came from the replacement, without the edit lost with the first.
@@ -2414,8 +2399,8 @@ async fn cursor_remote_sandbox_lost_mid_turn_is_replaced_from_the_starting_files
         Some(RemoteWorkspace::Generic),
     )?;
     let _ = timeout(WAIT, worker.wait_with_output()).await??;
-    let failed = runtime.task(&failed.task_id).await?;
-    assert_eq!(failed.state(), TaskState::Failed, "{:?}", failed.result);
+    let failed = runtime.run(&failed.run_id).await?;
+    assert_eq!(failed.state(), RunState::Failed, "{:?}", failed.result);
     // The third loss was reported as not replaced, and the harness gave up.
     assert!(
         fixture

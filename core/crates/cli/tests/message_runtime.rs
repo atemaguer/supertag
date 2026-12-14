@@ -20,8 +20,8 @@ use supertag_protocol::{
     authenticated_request,
     negotiation::ProtocolChannel,
     v2::{
-        ConversationMessage, ListConversationsRequest, ListMessagesRequest, SendMessageRequest,
-        TaskState, conversations_client::ConversationsClient,
+        ConversationMessage, ListConversationsRequest, ListMessagesRequest, RunState,
+        SendMessageRequest, conversations_client::ConversationsClient,
     },
 };
 use tokio::{
@@ -164,17 +164,14 @@ async fn conversation(
 }
 
 fn prompt(message: &ConversationMessage) -> &str {
-    message
-        .task
-        .as_ref()
-        .map_or("", |task| task.prompt.as_str())
+    message.run.as_ref().map_or("", |run| run.prompt.as_str())
 }
 
 fn result(message: &ConversationMessage) -> &str {
     message
-        .task
+        .run
         .as_ref()
-        .and_then(|task| task.result.as_deref())
+        .and_then(|run| run.result.as_deref())
         .unwrap_or("")
 }
 
@@ -229,7 +226,7 @@ async fn message_prints_the_reply_in_the_conversation_other_clients_show(
         anyhow::bail!("one message expected: {messages:?}");
     };
     ensure!(prompt(first) == "Hello there");
-    ensure!(first.task.as_ref().unwrap().state() == TaskState::Succeeded);
+    ensure!(first.run.as_ref().unwrap().state() == RunState::Succeeded);
     ensure!(result(first).contains("Hello there"), "{}", result(first));
     ensure!(
         printed
@@ -276,7 +273,7 @@ async fn message_prints_the_reply_in_the_conversation_other_clients_show(
             let (_, messages) = conversation(&mut client, &token, "engineer").await?;
             if messages.last().is_some_and(|message| {
                 prompt(message) == "From the desktop app"
-                    && message.task.as_ref().unwrap().state() == TaskState::Succeeded
+                    && message.run.as_ref().unwrap().state() == RunState::Succeeded
             }) {
                 return Ok::<_, anyhow::Error>(());
             }
@@ -308,7 +305,7 @@ async fn message_prints_the_reply_in_the_conversation_other_clients_show(
             ensure!(id == conversation_id, "the conversation was replaced");
             if messages.last().is_some_and(|message| {
                 prompt(message) == "No wait"
-                    && message.task.as_ref().unwrap().state() == TaskState::Succeeded
+                    && message.run.as_ref().unwrap().state() == RunState::Succeeded
             }) {
                 return Ok::<_, anyhow::Error>(messages);
             }
@@ -329,7 +326,7 @@ async fn message_prints_the_reply_in_the_conversation_other_clients_show(
         "{prompts:?}"
     );
 
-    // An unknown Tag is refused as `task submit` refuses it; an empty message is refused too.
+    // An unknown Tag is refused as `run submit` refuses it; an empty message is refused too.
     let output = supertag(&state, &["message", "nobody", "Hello"], None).await?;
     ensure!(!output.status.success());
     let error = String::from_utf8_lossy(&output.stderr);
@@ -339,17 +336,17 @@ async fn message_prints_the_reply_in_the_conversation_other_clients_show(
     let error = String::from_utf8_lossy(&output.stderr);
     ensure!(error.contains("the message is empty"), "{error}");
 
-    // task submit refuses the conversation's own Session and names this command.
+    // run submit refuses the conversation's own Session and names this command.
     let session = messages[0]
-        .task
+        .run
         .as_ref()
-        .map(|task| task.session_id.clone())
+        .map(|run| run.session_id.clone())
         .unwrap_or_default();
     ensure!(session.starts_with("conversation/"), "{session}");
     let output = supertag(
         &state,
         &[
-            "task",
+            "run",
             "submit",
             "--tag",
             "engineer",
@@ -419,7 +416,7 @@ async fn message_prints_the_reply_in_the_conversation_other_clients_show(
         joined
             .live_input
             .as_ref()
-            .is_some_and(|input| input.task_id == first.task.as_ref().unwrap().task_id),
+            .is_some_and(|input| input.run_id == first.run.as_ref().unwrap().run_id),
         "{joined:?}"
     );
     ensure!(

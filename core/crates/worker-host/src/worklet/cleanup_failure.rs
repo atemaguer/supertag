@@ -5,8 +5,8 @@
 //! characters, with the values only this host knows redacted before anything leaves it: its
 //! credential variables and credential, the Attempt's lease token, and, when the adapter run
 //! failed, the adapter's bootstrap token and the Attempt's resolved MCP credentials (TypeScript's
-//! runtime-input values). The Control Plane stores them for the Task execution report and shows
-//! them in `supertag get task`.
+//! runtime-input values). The Control Plane stores them for the Run execution report and shows
+//! them in `supertag get run`.
 //!
 //! Difference: TypeScript also keeps the causes of an execution error that preceded the cleanup
 //! failure. A Rust Attempt's execution failure is its harness result, not an error, so the reasons
@@ -119,8 +119,8 @@ pub(crate) async fn report(
     request.set_timeout(Duration::from_secs(5));
     if host.report_cleanup_failure(request).await.is_err() {
         supertag_protocol::terminal_text::warn(&format!(
-            "Task {} Attempt {}: the Control Plane did not record why cleanup could not be confirmed",
-            attempt.task_id, attempt.attempt_id
+            "Run {} Attempt {}: the Control Plane did not record why cleanup could not be confirmed",
+            attempt.run_id, attempt.attempt_id
         ));
     }
 }
@@ -170,12 +170,12 @@ mod tests {
                 SensitiveValue::High("mcp-credential-1234".into()),
                 SensitiveValue::High("bootstrap-5678".into()),
             ]))
-            .context("Task t Attempt a needs recovery with lease-9012");
+            .context("Run t Attempt a needs recovery with lease-9012");
         let secrets = secrets(&error, &["host-token-3456", "lease-9012"]);
         assert_eq!(
             reasons(&error, &secrets),
             [
-                "Task t Attempt a needs recovery with [REDACTED]",
+                "Run t Attempt a needs recovery with [REDACTED]",
                 "MCP server rejected [REDACTED] and [REDACTED]",
             ]
         );

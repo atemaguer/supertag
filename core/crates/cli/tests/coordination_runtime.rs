@@ -28,7 +28,7 @@ use uuid::Uuid;
 
 const BINARY: &str = env!("CARGO_BIN_EXE_supertag");
 const ADAPTER: &str = env!("CARGO_BIN_EXE_supertag-fixture-adapter");
-/// Bounds one test wait for a service, a command, or a Task. Only the test waits this long; the
+/// Bounds one test wait for a service, a command, or a Run. Only the test waits this long; the
 /// product's own deadlines are unchanged. Parallel cases on a loaded machine have stretched a
 /// service's startup past 30 seconds.
 const WAIT: Duration = Duration::from_secs(90);
@@ -237,7 +237,7 @@ async fn work_session_limits_show_and_an_operator_closes_one(database: String) -
     .await?;
     ensure!(!refused.status.success(), "1,025 is above the limit");
     json(cli(&[
-        "task",
+        "run",
         "submit",
         "--tag",
         "lead",
@@ -322,7 +322,7 @@ async fn a_tag_schedules_a_follow_up_that_the_sweep_fires(database: String) -> R
     ]))
     .await?;
     let submitted = json(cli(&[
-        "task",
+        "run",
         "submit",
         "--tag",
         "lead",
@@ -338,10 +338,10 @@ async fn a_tag_schedules_a_follow_up_that_the_sweep_fires(database: String) -> R
         &["--schedule=2h", "--stay-quiet"],
     ))
     .await?;
-    let first = json(cli(&["get", "task", field(&submitted, "task_id")?])).await?;
+    let first = json(cli(&["get", "run", field(&submitted, "run_id")?])).await?;
     // A person's message is always answered, even when the harness asks to stay quiet.
     ensure!(
-        first["state"] == "TASK_STATE_SUCCEEDED" && first["quiet"] == false,
+        first["state"] == "RUN_STATE_SUCCEEDED" && first["quiet"] == false,
         "{first}"
     );
     let listed = json(cli(&["get", "schedules", "--tag", "lead"])).await?;
@@ -375,7 +375,7 @@ async fn a_tag_schedules_a_follow_up_that_the_sweep_fires(database: String) -> R
     .await
     .context("the Schedule did not fire")??;
     ensure!(fired["fire_count"] == 1, "{fired}");
-    let woken = field(&fired, "last_task_id")?.to_owned();
+    let woken = field(&fired, "last_run_id")?.to_owned();
     success(credentials.worker(
         &public(&services),
         &root.join("second"),
@@ -383,9 +383,9 @@ async fn a_tag_schedules_a_follow_up_that_the_sweep_fires(database: String) -> R
         &["--schedule=2h", "--stay-quiet"],
     ))
     .await?;
-    let woken = json(cli(&["get", "task", &woken])).await?;
+    let woken = json(cli(&["get", "run", &woken])).await?;
     ensure!(
-        woken["state"] == "TASK_STATE_SUCCEEDED"
+        woken["state"] == "RUN_STATE_SUCCEEDED"
             // No person waits on a Schedule's turn, so it may finish quietly.
             && woken["quiet"] == true
             && woken["session_id"] == "ops"
@@ -519,7 +519,7 @@ async fn an_owner_report_finishes_its_project_through_the_worker_host(
     }
     // A turn outside any Project may not report one; the fixture sends progress.
     json(cli(&[
-        "task",
+        "run",
         "submit",
         "--tag",
         "owner",
@@ -594,7 +594,7 @@ async fn overlapping_work_sessions_warn_their_project_once(database: String) -> 
         .as_array()
         .context("Work Sessions")?
         .iter()
-        .map(|work| field(work, "latest_task_id").map(str::to_owned))
+        .map(|work| field(work, "latest_run_id").map(str::to_owned))
         .collect::<Result<_>>()?;
     ensure!(children.len() == 2, "expected two Work Sessions: {work}");
     // Both children edit the same files of their own checkouts and stay running until released.
@@ -637,7 +637,7 @@ async fn overlapping_work_sessions_warn_their_project_once(database: String) -> 
     let mut db = database::connect(&database).await?;
     let notices = || {
         sqlx::query_scalar::<_, String>(
-            "SELECT task_id FROM supertag_v2_project_notices WHERE project_id='release' AND notice_key LIKE 'overlap:%' ORDER BY task_id",
+            "SELECT run_id FROM supertag_v2_project_notices WHERE project_id='release' AND notice_key LIKE 'overlap:%' ORDER BY run_id",
         )
     };
     // The fixture writes workspace.txt, then artifact.bin. A scan between the two writes shares
@@ -677,20 +677,20 @@ async fn overlapping_work_sessions_warn_their_project_once(database: String) -> 
     assert_eq!(notices().fetch_all(&mut db).await?, told);
     let mut prompts = Vec::new();
     for notice in &told {
-        let task = json(cli(&["get", "task", notice])).await?;
-        assert_eq!(task["tag_id"], "owner");
-        assert_eq!(task["session_id"], session.as_str());
+        let run = json(cli(&["get", "run", notice])).await?;
+        assert_eq!(run["tag_id"], "owner");
+        assert_eq!(run["session_id"], session.as_str());
         let prompt: String =
-            sqlx::query_scalar("SELECT prompt FROM supertag_v2_tasks WHERE task_id=$1")
+            sqlx::query_scalar("SELECT prompt FROM supertag_v2_runs WHERE run_id=$1")
                 .bind(notice)
                 .fetch_one(&mut db)
                 .await?;
         prompts.push(prompt);
     }
-    // Each notice names the reporting Task first, so the order can differ between notices.
+    // Each notice names the reporting Run first, so the order can differ between notices.
     let told_as = |files: &str, first: &str, second: &str| {
         format!(
-            "Tasks {first} and {second} of this Project are both changing {files} in Workspace project. Coordinate them before their changes conflict: continue one work Session with what the other changes, or let one finish first."
+            "Runs {first} and {second} of this Project are both changing {files} in Workspace project. Coordinate them before their changes conflict: continue one work Session with what the other changes, or let one finish first."
         )
     };
     let files_told = |prompt: &String| {
@@ -724,8 +724,8 @@ async fn overlapping_work_sessions_warn_their_project_once(database: String) -> 
         );
     }
     for child in &children {
-        let task = json(cli(&["get", "task", child])).await?;
-        assert_eq!(task["state"], "TASK_STATE_SUCCEEDED", "{task}");
+        let run = json(cli(&["get", "run", child])).await?;
+        assert_eq!(run["state"], "RUN_STATE_SUCCEEDED", "{run}");
     }
     // Finished Attempts are no longer compared: the notices told above stay the only ones.
     assert_eq!(notices().fetch_all(&mut db).await?, told);
@@ -754,7 +754,7 @@ async fn worker_managed_effects_replay_and_stay_in_doubt_across_restart(
     let first = json(services.cli(
         &credentials,
         &[
-            "task",
+            "run",
             "submit",
             "--tag",
             "integrator",
@@ -765,9 +765,8 @@ async fn worker_managed_effects_replay_and_stay_in_doubt_across_restart(
     ))
     .await?;
     success(credentials.worker(&services.public, &root.join("host-one"), None, &[&mode])).await?;
-    let first =
-        json(services.cli(&credentials, &["get", "task", field(&first, "task_id")?])).await?;
-    assert_eq!(first["state"], "TASK_STATE_SUCCEEDED", "{first}");
+    let first = json(services.cli(&credentials, &["get", "run", field(&first, "run_id")?])).await?;
+    assert_eq!(first["state"], "RUN_STATE_SUCCEEDED", "{first}");
     assert_eq!(
         first["result"],
         "ticket/1 created {\"ticket\":\"T-1\"}\nticket/1 replayed {\"ticket\":\"T-1\"}\nticket/1 reuse refused\nticket/2 left in doubt"
@@ -778,7 +777,7 @@ async fn worker_managed_effects_replay_and_stay_in_doubt_across_restart(
     let retry = json(services.cli(
         &credentials,
         &[
-            "task",
+            "run",
             "submit",
             "--tag",
             "integrator",
@@ -789,9 +788,8 @@ async fn worker_managed_effects_replay_and_stay_in_doubt_across_restart(
     ))
     .await?;
     success(credentials.worker(&services.public, &root.join("host-two"), None, &[&mode])).await?;
-    let retry =
-        json(services.cli(&credentials, &["get", "task", field(&retry, "task_id")?])).await?;
-    assert_eq!(retry["state"], "TASK_STATE_SUCCEEDED", "{retry}");
+    let retry = json(services.cli(&credentials, &["get", "run", field(&retry, "run_id")?])).await?;
+    assert_eq!(retry["state"], "RUN_STATE_SUCCEEDED", "{retry}");
     assert_eq!(
         retry["result"],
         "ticket/1 replayed {\"ticket\":\"T-1\"}\nticket/2 in doubt\nticket/2 replayed {\"ticket\":\"T-2\",\"reconciled\":true}\nticket/3 created {\"ticket\":\"T-3\"}"

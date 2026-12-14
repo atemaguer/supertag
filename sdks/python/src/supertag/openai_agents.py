@@ -26,10 +26,10 @@ from .models import (
     HarnessCapabilities,
     HarnessPlan,
     ProviderConfiguration,
+    RunCancelledError,
     SessionStateRef,
     SessionStateStore,
     StoredHarnessSessionState,
-    TaskCancelledError,
     WorkerDescriptor,
     WorkerProfile,
     WorkerProfileRef,
@@ -90,7 +90,7 @@ class OpenAIAgentsRunner(Protocol):
 
 
 class OpenAIAgentsHarness:
-    """Run a SuperTag Task with OpenAI's Agents SDK."""
+    """Run a SuperTag Run with OpenAI's Agents SDK."""
 
     id = "openai-agents"
 
@@ -201,7 +201,7 @@ class OpenAIAgentsHarness:
                     next_event.cancel()
                     with suppress(asyncio.CancelledError, StopAsyncIteration):
                         await next_event
-                    raise TaskCancelledError(cancellation.reason)
+                    raise RunCancelledError(cancellation.reason)
                 if next_event not in done:
                     await run.cancel()
                     next_event.cancel()
@@ -492,7 +492,7 @@ class _OfficialOpenAIAgentsRunner:
 
         @function_tool
         async def read_workspace_file(path: str) -> str:
-            """Read a UTF-8 text file below the Task workspace using its relative path."""
+            """Read a UTF-8 text file below the Run workspace using its relative path."""
             return _read_workspace_file(workspace, path)
 
         session = _MemorySession(session_items)
@@ -521,7 +521,7 @@ class _OfficialOpenAIAgentsRunner:
 def _read_workspace_file(workspace: Path, path: str) -> str:
     candidate = (workspace / path).resolve()
     if not candidate.is_relative_to(workspace):
-        raise ValueError("Path escapes the Task workspace")
+        raise ValueError("Path escapes the Run workspace")
     parts = candidate.relative_to(workspace).parts
     if not parts:
         raise ValueError("Workspace file must be a regular file")
@@ -610,7 +610,7 @@ def _latest_requester_message(attempt: dict[str, Any]) -> str:
                     f"OpenAI Agents request exceeds {MAX_QUESTION_CHARACTERS} characters"
                 )
             return question
-    raise ValueError("Task Attempt has no requester message")
+    raise ValueError("Attempt has no requester message")
 
 
 def _normalize_response(value: str) -> str:

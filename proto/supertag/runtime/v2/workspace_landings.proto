@@ -3,19 +3,19 @@ package supertag.runtime.v2;
 import "supertag/runtime/v2/runtime.proto";
 import "supertag/runtime/v2/workspaces.proto";
 
-// Operators see where each Session's changes landed, separately from the Task's own result:
-// a Task succeeds whether or not its changes reached the remote.
+// Operators see where each Session's changes landed, separately from the Run's own result:
+// a Run succeeds whether or not its changes reached the remote.
 service WorkspaceLandings {
   rpc Get(GetWorkspaceLandingRequest) returns (WorkspaceLanding);
   rpc List(ListWorkspaceLandingsRequest) returns (ListWorkspaceLandingsResponse);
   // A local Workspace's merge, which `supertag up` makes in the operator's own repository,
-  // conflicted: the Session receives a follow-up Task that merges the target and resolves it.
-  rpc ReturnConflict(ReturnLandingConflictRequest) returns (Task);
+  // conflicted: the Session receives a follow-up Run that merges the target and resolves it.
+  rpc ReturnConflict(ReturnLandingConflictRequest) returns (Run);
   // A local Workspace's check failed on the Session's merge with its target, so the target did
-  // not move: the Session receives a follow-up Task that merges the target and fixes the cause.
+  // not move: the Session receives a follow-up Run that merges the target and fixes the cause.
   // After three such follow-ups in a row it receives none, and the call fails with
   // FAILED_PRECONDITION: the landing waits for a person.
-  rpc ReturnCheckFailure(ReturnLandingCheckFailureRequest) returns (Task);
+  rpc ReturnCheckFailure(ReturnLandingCheckFailureRequest) returns (Run);
   // A local Workspace's Session merged into its target, or stopped and waits for a person: the
   // Project its Work Session serves, if any, is told, and a blocked one works again.
   rpc RecordLocal(RecordLocalLandingRequest) returns (RecordLocalLandingResponse);
@@ -60,7 +60,7 @@ enum WorkspaceLandingState {
   WORKSPACE_LANDING_STATE_CLAIMED = 2;
   WORKSPACE_LANDING_STATE_LANDED = 3;
   // The Session's changes conflict with the target. Nothing was pushed to the target, and the
-  // Session received a follow-up Task to merge the target and resolve the conflicts.
+  // Session received a follow-up Run to merge the target and resolve the conflicts.
   WORKSPACE_LANDING_STATE_CONFLICT = 4;
   // Refused until someone acts, such as a branch moved outside SuperTag or a missing credential.
   WORKSPACE_LANDING_STATE_HELD = 5;
@@ -70,7 +70,7 @@ enum WorkspaceLandingState {
 
 message WorkspaceLanding {
   string landing_id = 1;
-  string task_id = 2;
+  string run_id = 2;
   string tag_id = 3;
   string session_id = 4;
   string workspace_id = 5;
@@ -88,7 +88,7 @@ message WorkspaceLanding {
   // Conflict: the target commit the Session must merge, and the conflicting paths.
   string target_commit = 14;
   repeated string conflicts = 15;
-  optional string follow_up_task_id = 16;
+  optional string follow_up_run_id = 16;
   int64 created_order = 17;
   // A merge commit's author: the Tag's name and a SuperTag no-reply address.
   string author_name = 18;
@@ -147,7 +147,7 @@ message RecordLocalLandingResponse {
   bool notified = 1;
 }
 message ListWorkspaceLandingsRequest {
-  string task_id = 1;
+  string run_id = 1;
   uint32 limit = 2;
   int64 before_order = 3;
   string session_id = 4;
@@ -157,7 +157,7 @@ message ListWorkspaceLandingsResponse {
   int64 next_before_order = 2;
 }
 
-// A Session's source, pinned once: every Task of the Session starts from the same commit.
+// A Session's source, pinned once: every Run of the Session starts from the same commit.
 message WorkspaceSourcePin {
   string pin_id = 1;
   string tag_id = 2;
@@ -180,7 +180,7 @@ message PinWorkspaceSourceRequest {
   string selector_digest = 2;
   string resolved_ref = 3;
   string commit = 4;
-  // Set instead of a commit when the source cannot be read; the Session's queued Tasks fail
+  // Set instead of a commit when the source cannot be read; the Session's queued Runs fail
   // with it.
   string error = 5;
 }
@@ -189,7 +189,7 @@ message ListUnverifiedLandingsRequest { uint32 limit = 1; }
 message ListUnverifiedLandingsResponse { repeated UnverifiedLanding landings = 1; }
 message UnverifiedLanding {
   WorkspaceLanding landing = 1;
-  // The remote Workspace as the landing's Task recorded it, to read the branch with.
+  // The remote Workspace as the landing's Run recorded it, to read the branch with.
   Workspace workspace = 2;
 }
 message RecordLandingVerificationRequest {
@@ -209,10 +209,10 @@ message ClaimWorkspaceLandingResponse {
   BlobHolder holder = 4;
   // Git delivery's claims only: the push credential's name, which its review adapter uses.
   string credential = 5;
-  // A Worker Host's claims and renewals only: the remote Workspace as the landing's Task
+  // A Worker Host's claims and renewals only: the remote Workspace as the landing's Run
   // recorded it, whose push credential `WorkspaceGitAccess.Mint` grants for the lease.
   Workspace workspace = 6;
-  // The calling Worker Host runs this Task's Tag only for its Work Sessions: it may receive a
+  // The calling Worker Host runs this Run's Tag only for its Work Sessions: it may receive a
   // minted Workspace credential, such as a GitHub App token, never a stored token or SSH key.
   bool minted_credentials_only = 7;
 }

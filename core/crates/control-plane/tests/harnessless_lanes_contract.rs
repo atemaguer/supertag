@@ -1,5 +1,5 @@
-//! A Tag that names no harness runs on any lane whose harness can run its Tasks: a Codex lane
-//! leaves a reply-only Task to another, `placement explain` says why it waits when no lane can,
+//! A Tag that names no harness runs on any lane whose harness can run its Runs: a Codex lane
+//! leaves a reply-only Run to another, `placement explain` says why it waits when no lane can,
 //! and the Tag may still choose its first harness after it has run.
 
 mod support;
@@ -44,9 +44,9 @@ async fn report(store: &Store, host: &HostAuthority, lanes: &[HarnessKind]) {
 
 async fn submit(store: &Store, tag: &str, session: &str) -> String {
     store
-        .submit_task(
+        .submit_run(
             OP,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 tag_id: tag.into(),
                 session_id: session.into(),
                 operation_id: format!("{tag}-{session}-{}", Uuid::new_v4()),
@@ -56,15 +56,15 @@ async fn submit(store: &Store, tag: &str, session: &str) -> String {
         )
         .await
         .unwrap()
-        .task_id
+        .run_id
 }
 
 async fn claim(store: &Store, host: &HostAuthority, lane: HarnessKind) -> Option<String> {
     store
-        .claim_task_for_host(host, &Uuid::new_v4().to_string(), &[], lane)
+        .claim_run_for_host(host, &Uuid::new_v4().to_string(), &[], lane)
         .await
         .unwrap()
-        .map(|assignment| assignment.task.unwrap().task_id)
+        .map(|assignment| assignment.run.unwrap().run_id)
 }
 
 /// A reply-only Tag with no harness.
@@ -86,7 +86,7 @@ async fn open(directory: &tempfile::TempDir, name: &str) -> Store {
 }
 
 #[tokio::test]
-async fn codex_lane_leaves_reply_only_task_to_claude_code() {
+async fn codex_lane_leaves_reply_only_run_to_claude_code() {
     let directory = tempfile::tempdir().unwrap();
     let store = open(&directory, "lanes.db").await;
     let host = support::register_host(&store, "both").await;
@@ -100,9 +100,9 @@ async fn codex_lane_leaves_reply_only_task_to_claude_code() {
     let first = submit(&store, "personal", "first").await;
     let second = submit(&store, "personal", "second").await;
 
-    // The Codex lane cannot run a Task that may not read files, so it leaves both.
+    // The Codex lane cannot run a Run that may not read files, so it leaves both.
     assert_eq!(claim(&store, &host, HarnessKind::Codex).await, None);
-    let explained = store.diagnose_task_placement(&first).await.unwrap();
+    let explained = store.diagnose_run_placement(&first).await.unwrap();
     assert_eq!(
         (explained.requirement.as_str(), explained.summary.as_str()),
         ("", "")
@@ -128,21 +128,21 @@ async fn codex_lane_leaves_reply_only_task_to_claude_code() {
 }
 
 #[tokio::test]
-async fn reply_only_task_waits_with_only_a_codex_lane() {
+async fn reply_only_run_waits_with_only_a_codex_lane() {
     let directory = tempfile::tempdir().unwrap();
     let store = open(&directory, "codex.db").await;
     let host = support::register_host(&store, "codex").await;
     report(&store, &host, &[HarnessKind::Codex]).await;
     reply_only(&store, "personal").await;
-    let task = submit(&store, "personal", "first").await;
+    let run = submit(&store, "personal", "first").await;
 
     assert_eq!(claim(&store, &host, HarnessKind::Codex).await, None);
-    let waiting = store.diagnose_task_placement(&task).await.unwrap();
+    let waiting = store.diagnose_run_placement(&run).await.unwrap();
     assert_eq!(waiting.requirement, "runtime-actions");
     assert_eq!(
         waiting.summary,
         format!(
-            "Waiting: no eligible Worker Host runs a harness that can run this Task. {CODEX_REASON}"
+            "Waiting: no eligible Worker Host runs a harness that can run this Run. {CODEX_REASON}"
         )
     );
     let [codex] = &waiting.hosts[..] else {
@@ -158,7 +158,7 @@ async fn reply_only_task_waits_with_only_a_codex_lane() {
     report(&store, &claude, &[HarnessKind::ClaudeCode]).await;
     assert_eq!(
         store
-            .diagnose_task_placement(&task)
+            .diagnose_run_placement(&run)
             .await
             .unwrap()
             .requirement,
@@ -166,7 +166,7 @@ async fn reply_only_task_waits_with_only_a_codex_lane() {
     );
     assert_eq!(
         claim(&store, &claude, HarnessKind::ClaudeCode).await,
-        Some(task)
+        Some(run)
     );
     store.close().await;
 }
@@ -203,7 +203,7 @@ async fn harnessless_tag_chooses_its_harness_after_it_has_run() {
     assert_eq!(chosen.harness_kind(), HarnessKind::ClaudeCode);
     // Its conversation continues on that harness.
     let next = submit(&store, "personal", "inbox").await;
-    let next = store.get_task(&next).await.unwrap();
+    let next = store.get_run(&next).await.unwrap();
     assert_eq!(next.harness_kind(), HarnessKind::ClaudeCode);
 
     // After that it keeps its harness.

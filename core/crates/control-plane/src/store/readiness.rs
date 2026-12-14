@@ -139,9 +139,9 @@ impl Store {
             .bind(i64::from(input.reason)).bind(i64::from(input.harness_kind)).bind(workspaces).bind(now).bind(expires)
             .bind(execution_profile).bind(disk.map(|disk| disk.0)).bind(disk.map(|disk| disk.1)).bind(labels).bind(harnesses)
             .execute(&mut *transaction).await?;
-        // The machine a client must be on to read this host's Task files itself.
+        // The machine a client must be on to read this host's Run files itself.
         let machine =
-            Some(input.machine_id.as_str()).filter(|id| crate::task_files::valid_machine_id(id));
+            Some(input.machine_id.as_str()).filter(|id| crate::run_files::valid_machine_id(id));
         sqlx::query("UPDATE supertag_v2_host_readiness SET machine_id=$1 WHERE host_id=$2")
             .bind(machine)
             .bind(host.id())
@@ -259,15 +259,15 @@ async fn uncertain_attempts_in(
     id: &str,
     now: i64,
 ) -> Result<(Vec<HostUncertainAttempt>, u32)> {
-    const WHERE: &str = "FROM supertag_v2_tasks WHERE host_principal=$1 AND attempt_id IS NOT NULL
+    const WHERE: &str = "FROM supertag_v2_runs WHERE host_principal=$1 AND attempt_id IS NOT NULL
         AND (state=$2 OR (state IN ($3,$4) AND cleanup_pending=1
           AND (lease_expires_at_ms IS NULL OR lease_expires_at_ms<=$5)))";
     let count = format!("SELECT COUNT(*) {WHERE}");
     let total: i64 = sqlx::query_scalar(&count)
         .bind(format!("host:{id}"))
-        .bind(TaskState::Uncertain as i64)
-        .bind(TaskState::Running as i64)
-        .bind(TaskState::Cancelled as i64)
+        .bind(RunState::Uncertain as i64)
+        .bind(RunState::Running as i64)
+        .bind(RunState::Cancelled as i64)
         .bind(now)
         .fetch_one(&mut **transaction)
         .await?;
@@ -275,23 +275,23 @@ async fn uncertain_attempts_in(
         return Ok((vec![], 0));
     }
     let list = format!(
-        "SELECT task_id,attempt_id,harness_kind,state,lease_expires_at_ms,cleanup_observed {WHERE} \
-         ORDER BY COALESCE(lease_expires_at_ms,0),task_id LIMIT {UNCERTAIN_ATTEMPTS_LISTED}"
+        "SELECT run_id,attempt_id,harness_kind,state,lease_expires_at_ms,cleanup_observed {WHERE} \
+         ORDER BY COALESCE(lease_expires_at_ms,0),run_id LIMIT {UNCERTAIN_ATTEMPTS_LISTED}"
     );
     let rows = sqlx::query(&list)
         .bind(format!("host:{id}"))
-        .bind(TaskState::Uncertain as i64)
-        .bind(TaskState::Running as i64)
-        .bind(TaskState::Cancelled as i64)
+        .bind(RunState::Uncertain as i64)
+        .bind(RunState::Running as i64)
+        .bind(RunState::Cancelled as i64)
         .bind(now)
         .fetch_all(&mut **transaction)
         .await?;
     let mut attempts = Vec::with_capacity(rows.len());
     for row in rows {
-        let state = TaskState::try_from(row.try_get::<i64, _>("state")? as i32).unwrap_or_default();
+        let state = RunState::try_from(row.try_get::<i64, _>("state")? as i32).unwrap_or_default();
         let cleanup_observed = row.try_get::<i64, _>("cleanup_observed")? == 1;
         let reason = match (state, cleanup_observed) {
-            (TaskState::Cancelled, _) => {
+            (RunState::Cancelled, _) => {
                 "cancelled, but the host did not confirm its execution stopped before its lease lapsed"
             }
             (_, true) => {
@@ -302,7 +302,7 @@ async fn uncertain_attempts_in(
             }
         };
         attempts.push(HostUncertainAttempt {
-            task_id: row.try_get("task_id")?,
+            run_id: row.try_get("run_id")?,
             attempt_id: row.try_get("attempt_id")?,
             harness_kind: row.try_get::<i64, _>("harness_kind")? as i32,
             reason: reason.into(),
@@ -310,7 +310,7 @@ async fn uncertain_attempts_in(
                 .try_get::<Option<i64>, _>("lease_expires_at_ms")?
                 .unwrap_or_default(),
             cleanup_observed,
-            cancelled: state == TaskState::Cancelled,
+            cancelled: state == RunState::Cancelled,
         });
     }
     Ok((attempts, u32::try_from(total).unwrap_or(u32::MAX)))
@@ -335,7 +335,7 @@ pub(crate) async fn status_in(
     // Reservations and unconfirmed cleanup consume capacity, including a replaced
     // generation. Once cleanup is proven the Session can still require recovery,
     // but that stopped process no longer occupies a native execution slot.
-    let occupied_by_harness: Vec<(i64, i64)> = sqlx::query_as("SELECT harness_kind,COUNT(*) FROM supertag_v2_tasks WHERE host_principal=$1 AND (state IN (2,6) OR ((state=7 OR cleanup_pending=1) AND cleanup_observed=0)) GROUP BY harness_kind")
+    let occupied_by_harness: Vec<(i64, i64)> = sqlx::query_as("SELECT harness_kind,COUNT(*) FROM supertag_v2_runs WHERE host_principal=$1 AND (state IN (2,6) OR ((state=7 OR cleanup_pending=1) AND cleanup_observed=0)) GROUP BY harness_kind")
         .bind(format!("host:{id}")).fetch_all(&mut **transaction).await?;
     let occupied: i64 = occupied_by_harness.iter().map(|(_, count)| count).sum();
     let (uncertain_attempts, total_uncertain_attempts) =
@@ -535,8 +535,8 @@ fn harness_capacities(input: &ReportHostRequest) -> Result<Option<Vec<u8>>> {
     Ok(Some(HostHarnessCapacities { harnesses }.encode_to_vec()))
 }
 
-/// What `host_id`'s Task Attempts delivered: every committed Workspace delivery it holds, those in
-/// Work Sessions, and those whose Task's landing completed.
+/// What `host_id`'s Attempts delivered: every committed Workspace delivery it holds, those in
+/// Work Sessions, and those whose Run's landing completed.
 async fn contribution_in(
     transaction: &mut Transaction<'_, Any>,
     host_id: &str,
@@ -544,9 +544,9 @@ async fn contribution_in(
     let row = sqlx::query(
         "SELECT COUNT(*) AS deliveries,
                 COALESCE(SUM(CASE WHEN t.session_id LIKE 'work/%' THEN 1 ELSE 0 END),0) AS work_session_deliveries,
-                COALESCE(SUM(CASE WHEN EXISTS (SELECT 1 FROM supertag_v2_workspace_landings l WHERE l.task_id=d.task_id AND l.state=$2) THEN 1 ELSE 0 END),0) AS landed,
+                COALESCE(SUM(CASE WHEN EXISTS (SELECT 1 FROM supertag_v2_workspace_landings l WHERE l.run_id=d.run_id AND l.state=$2) THEN 1 ELSE 0 END),0) AS landed,
                 MAX(d.committed_at_ms) AS last_delivered_at_ms
-         FROM supertag_v2_workspace_deliveries d JOIN supertag_v2_tasks t ON t.task_id=d.task_id
+         FROM supertag_v2_workspace_deliveries d JOIN supertag_v2_runs t ON t.run_id=d.run_id
          WHERE d.holder_host_id=$1 AND d.committed_at_ms IS NOT NULL",
     )
     .bind(host_id)

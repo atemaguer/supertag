@@ -21,9 +21,9 @@ import {
   OperatorEvents,
   ProjectStatus,
   Projects,
-  type TaskEvent,
-  TaskEventKind,
-  TaskState,
+  type RunEvent,
+  RunEventKind,
+  RunState,
   Teams,
   type WatchEvent,
   WatchKind,
@@ -57,14 +57,14 @@ export interface FakeProject {
   budgetLimitMinor?: bigint;
   budgetCurrency?: string;
   reportedSpendMinor?: bigint;
-  startingTaskId?: string;
+  startingRunId?: string;
   completionSummary?: string;
 }
 
 export interface FakeInboxItem {
   key: string;
   kind: InboxItemKind;
-  taskId: string;
+  runId: string;
   projectId?: string;
   reason?: string;
   question?: string;
@@ -79,7 +79,7 @@ export interface FakeInboxItem {
   uncertainAttempt?: {
     tagId: string;
     sessionId: string;
-    blockedTasks: number;
+    blockedRuns: number;
     executionReport: { cleanup: AttemptCleanup; complete: boolean };
     autoResolveAtMs?: bigint;
     heldReason?: string;
@@ -91,22 +91,22 @@ export interface FakeWorkSession {
   title: string;
   tagId: string;
   parentSessionId: string;
-  latestTaskId: string;
-  latestTaskState: TaskState;
-  reportTaskId?: string;
+  latestRunId: string;
+  latestRunState: RunState;
+  reportRunId?: string;
   headCommit?: string;
   baseCommit?: string;
   pullRequest?: string;
 }
 
 interface Turn {
-  taskId: string;
+  runId: string;
   order: number;
   prompt: string;
-  state: TaskState;
+  state: RunState;
   result?: string;
   sentAtMs: number;
-  events: { sequence: number; kind: TaskEventKind; text: string }[];
+  events: { sequence: number; kind: RunEventKind; text: string }[];
   /** An uncertain turn's Attempt, which a decision names. */
   attemptId?: string;
 }
@@ -145,7 +145,7 @@ export class FakeGateway {
   private turns = new Map<string, Turn[]>();
   private follows = new Map<string, Set<Queue<Init<FollowConversationResponse>>>>();
   private watches = new Set<Queue<Init<WatchEvent>>>();
-  private nextTask = 0;
+  private nextRun = 0;
   /** While true, the Watch fails as a Gateway that stopped answering does. */
   private watchDown = false;
   /** Messages the Gateway accepted, in order. */
@@ -160,29 +160,29 @@ export class FakeGateway {
   /** When set, `CreateProject` answers with no started turn this many times. */
   unstartedProjects = 0;
   inbox: FakeInboxItem[] = [];
-  readonly answers: { taskId: string; text: string }[] = [];
+  readonly answers: { runId: string; text: string }[] = [];
   readonly decisions: { approvalId: string; approve: boolean; reason: string }[] = [];
-  /** Decisions about uncertain Task Attempts, in order. */
+  /** Decisions about uncertain Attempts, in order. */
   readonly resolutions: {
-    taskId: string;
+    runId: string;
     attemptId: string;
     decision: AttemptDecision;
     evidence: string;
     confirmedStopped: boolean;
   }[] = [];
-  /** What the execution report of an uncertain Task says of cleanup. */
+  /** What the execution report of an uncertain Run says of cleanup. */
   uncertainCleanup = AttemptCleanup.CONFIRMED;
   readonly reviews: { projectId: string; approved: boolean; feedback: string }[] = [];
   teams: { teamId: string; name: string; memberTagIds: string[] }[] = [];
   posts: { postId: string; teamId: string; authorTagId: string; body: string; sequence: number }[] =
     [];
   workSessions: FakeWorkSession[] = [];
-  /** Activity lines of a Task, for `ListEvents`. */
+  /** Activity lines of a Run, for `ListEvents`. */
   activity = new Map<string, string[]>();
   schedules: { scheduleId: string; tagId: string; note: string; state: ScheduleState }[] = [];
   networkLogs: {
     tagId: string;
-    taskId: string;
+    runId: string;
     allowed: number;
     denied: number;
     requests: { method: string; origin: string; path: string; allowed: boolean; reason?: string }[];
@@ -194,7 +194,7 @@ export class FakeGateway {
   /** Tags created through the Gateway, with each `PutTag` request. */
   readonly putTags: Record<string, unknown>[] = [];
   /** Follow-ups submitted to Projects' owners, answered at once. */
-  readonly submitted: { tagId: string; sessionId: string; prompt: string; taskId: string }[] = [];
+  readonly submitted: { tagId: string; sessionId: string; prompt: string; runId: string }[] = [];
 
   constructor(
     tags: FakeTag[],
@@ -216,10 +216,10 @@ export class FakeGateway {
   addTurn(tagId: string, prompt: string, result: string, sentAtMs = Date.now()) {
     const turns = this.turnsOf(tagId);
     const turn: Turn = {
-      taskId: `task-${++this.nextTask}`,
+      runId: `run-${++this.nextRun}`,
       order: turns.length + 1,
       prompt,
-      state: TaskState.SUCCEEDED,
+      state: RunState.SUCCEEDED,
       result,
       sentAtMs,
       events: [],
@@ -230,8 +230,8 @@ export class FakeGateway {
 
   private message(tagId: string, turn: Turn): Init<ConversationMessage> {
     return {
-      task: {
-        taskId: turn.taskId,
+      run: {
+        runId: turn.runId,
         tagId,
         sessionId: `conversation/${tagId}`,
         prompt: turn.prompt,
@@ -245,8 +245,8 @@ export class FakeGateway {
         sequence: BigInt(event.sequence),
         kind: event.kind,
         text: event.text,
-        taskId: turn.taskId,
-      })) as never as TaskEvent[],
+        runId: turn.runId,
+      })) as never as RunEvent[],
     };
   }
 
@@ -275,7 +275,7 @@ export class FakeGateway {
         (turn) => turn.result !== undefined && turn.order > (this.read.get(tagId) ?? 0),
       ).length,
       working: turns.some(
-        (turn) => turn.state === TaskState.RUNNING || turn.state === TaskState.QUEUED,
+        (turn) => turn.state === RunState.RUNNING || turn.state === RunState.QUEUED,
       ),
     };
   }
@@ -283,7 +283,7 @@ export class FakeGateway {
   private read = new Map<string, number>();
 
   /** Pushes the turn's current state to every follow of its conversation, and a Watch change. */
-  changed(tagId: string, turn: Turn, texts: { taskId: string; text: string }[] = []) {
+  changed(tagId: string, turn: Turn, texts: { runId: string; text: string }[] = []) {
     for (const follow of this.follows.get(tagId) ?? []) {
       follow.push({ messages: this.page(tagId, [turn], true) as never, waits: [], texts } as never);
     }
@@ -330,7 +330,7 @@ export class FakeGateway {
       status: project.status ?? ProjectStatus.WORKING,
       revision: 1n,
       ongoing: false,
-      startingTaskId: project.startingTaskId ?? "",
+      startingRunId: project.startingRunId ?? "",
       ...(project.budgetLimitMinor !== undefined
         ? { budgetLimitMinor: project.budgetLimitMinor, budgetCurrency: project.budgetCurrency }
         : {}),
@@ -348,12 +348,12 @@ export class FakeGateway {
       title: work.title,
       parentTagId: work.tagId,
       parentSessionId: work.parentSessionId,
-      starterTaskId: "starter",
+      starterRunId: "starter",
       tagId: work.tagId,
-      latestTaskId: work.latestTaskId,
-      latestTaskState: work.latestTaskState,
-      ...(work.reportTaskId
-        ? { reportTaskId: work.reportTaskId, reportTaskState: TaskState.SUCCEEDED }
+      latestRunId: work.latestRunId,
+      latestRunState: work.latestRunState,
+      ...(work.reportRunId
+        ? { reportRunId: work.reportRunId, reportRunState: RunState.SUCCEEDED }
         : {}),
       ...(work.headCommit
         ? {
@@ -371,28 +371,28 @@ export class FakeGateway {
   }
 
   /** Streams `text` as the text the running turn is writing. */
-  writing(tagId: string, taskId: string, text: string) {
+  writing(tagId: string, runId: string, text: string) {
     for (const follow of this.follows.get(tagId) ?? []) {
-      follow.push({ waits: [], texts: [{ taskId, text }] } as never);
+      follow.push({ waits: [], texts: [{ runId, text }] } as never);
     }
   }
 
   /** The running turn finishes with `result`. */
-  finish(tagId: string, taskId: string, result: string) {
-    const turn = this.turnsOf(tagId).find((candidate) => candidate.taskId === taskId);
-    if (!turn) throw new Error(`no turn ${taskId}`);
-    turn.state = TaskState.SUCCEEDED;
+  finish(tagId: string, runId: string, result: string) {
+    const turn = this.turnsOf(tagId).find((candidate) => candidate.runId === runId);
+    if (!turn) throw new Error(`no turn ${runId}`);
+    turn.state = RunState.SUCCEEDED;
     turn.result = result;
-    this.changed(tagId, turn, [{ taskId, text: "" }]);
+    this.changed(tagId, turn, [{ runId, text: "" }]);
   }
 
-  /** The Attempt of `taskId` while its turn or inbox item is uncertain. */
-  uncertainTask(taskId: string): string | undefined {
+  /** The Attempt of `runId` while its turn or inbox item is uncertain. */
+  uncertainRun(runId: string): string | undefined {
     for (const turns of this.turns.values()) {
-      const turn = turns.find((each) => each.taskId === taskId);
-      if (turn?.state === TaskState.UNCERTAIN) return turn.attemptId;
+      const turn = turns.find((each) => each.runId === runId);
+      if (turn?.state === RunState.UNCERTAIN) return turn.attemptId;
     }
-    return this.inbox.find((item) => item.taskId === taskId && item.uncertainAttempt)?.attemptId;
+    return this.inbox.find((item) => item.runId === runId && item.uncertainAttempt)?.attemptId;
   }
 
   /** A `GatewayClient` over this fake. */
@@ -428,12 +428,12 @@ export class FakeGateway {
           })),
           nextCursor: "",
         }),
-        listEvents: (request: { taskId: string; afterSequence: bigint }) => ({
-          events: (fake.activity.get(request.taskId) ?? [])
+        listEvents: (request: { runId: string; afterSequence: bigint }) => ({
+          events: (fake.activity.get(request.runId) ?? [])
             .map((text, index) => ({
-              taskId: request.taskId,
+              runId: request.runId,
               sequence: BigInt(index + 1),
-              kind: TaskEventKind.ACTIVITY,
+              kind: RunEventKind.ACTIVITY,
               text,
             }))
             .filter((event) => event.sequence > request.afterSequence),
@@ -457,66 +457,66 @@ export class FakeGateway {
           idleProjects: [],
         }),
         resolveAttempt: (request: {
-          taskId: string;
+          runId: string;
           attemptId: string;
           decision: AttemptDecision;
           evidence: string;
           confirmedStopped: boolean;
         }) => {
           fake.resolutions.push({
-            taskId: request.taskId,
+            runId: request.runId,
             attemptId: request.attemptId,
             decision: request.decision,
             evidence: request.evidence,
             confirmedStopped: request.confirmedStopped,
           });
-          fake.inbox = fake.inbox.filter((item) => item.taskId !== request.taskId);
+          fake.inbox = fake.inbox.filter((item) => item.runId !== request.runId);
           for (const [tagId, turns] of fake.turns) {
-            const turn = turns.find((each) => each.taskId === request.taskId);
+            const turn = turns.find((each) => each.runId === request.runId);
             if (!turn) continue;
             turn.state =
-              request.decision === AttemptDecision.RETRY ? TaskState.QUEUED : TaskState.FAILED;
+              request.decision === AttemptDecision.RETRY ? RunState.QUEUED : RunState.FAILED;
             delete turn.attemptId;
             fake.changed(tagId, turn);
           }
           return {
-            taskId: request.taskId,
+            runId: request.runId,
             attemptId: request.attemptId,
             decision: request.decision,
             evidence: request.evidence,
           };
         },
-        submitTask: (request: { tagId: string; sessionId: string; prompt: string }) => {
-          const taskId = `task-${++fake.nextTask}`;
-          fake.submitted.push({ ...request, taskId });
+        submitRun: (request: { tagId: string; sessionId: string; prompt: string }) => {
+          const runId = `run-${++fake.nextRun}`;
+          fake.submitted.push({ ...request, runId });
           return {
-            taskId,
+            runId,
             tagId: request.tagId,
             sessionId: request.sessionId,
-            state: TaskState.QUEUED,
+            state: RunState.QUEUED,
           };
         },
-        getTask: (request: { taskId: string }) => {
-          const uncertain = fake.uncertainTask(request.taskId);
+        getRun: (request: { runId: string }) => {
+          const uncertain = fake.uncertainRun(request.runId);
           if (uncertain)
             return {
-              taskId: request.taskId,
-              state: TaskState.UNCERTAIN,
+              runId: request.runId,
+              state: RunState.UNCERTAIN,
               attemptId: uncertain,
               executionReport: { cleanup: fake.uncertainCleanup, complete: true },
             };
-          const submitted = fake.submitted.find((task) => task.taskId === request.taskId);
+          const submitted = fake.submitted.find((run) => run.runId === request.runId);
           if (submitted)
             return {
-              taskId: request.taskId,
+              runId: request.runId,
               tagId: submitted.tagId,
-              state: TaskState.SUCCEEDED,
+              state: RunState.SUCCEEDED,
               result: `Noted: ${submitted.prompt}`,
             };
           return {
-            taskId: request.taskId,
-            state: TaskState.SUCCEEDED,
-            result: `The report of ${request.taskId}`,
+            runId: request.runId,
+            state: RunState.SUCCEEDED,
+            result: `The report of ${request.runId}`,
           };
         },
       } as never);
@@ -555,7 +555,7 @@ export class FakeGateway {
             fake.projects.push(found);
           }
           if (fake.unstartedProjects > 0) fake.unstartedProjects--;
-          else found.startingTaskId ||= `task-${++fake.nextTask}`;
+          else found.startingRunId ||= `run-${++fake.nextRun}`;
           return fake.projectMessage(found);
         },
         reviewProject: (request: { projectId: string; approved: boolean; feedback: string }) => {
@@ -578,7 +578,7 @@ export class FakeGateway {
             occurrence: "1",
             kind: item.kind,
             projectId: item.projectId ?? "",
-            taskId: item.taskId,
+            runId: item.runId,
             operatorEligible: true,
             actionableSinceMs: BigInt(Date.now()),
             reason: item.reason ?? "",
@@ -615,10 +615,10 @@ export class FakeGateway {
               : ApprovalState.PENDING,
           };
         },
-        answerQuestion: (request: { taskId: string; text: string }) => {
-          fake.answers.push({ taskId: request.taskId, text: request.text });
-          fake.inbox = fake.inbox.filter((item) => item.taskId !== request.taskId);
-          return { taskId: `task-${++fake.nextTask}` };
+        answerQuestion: (request: { runId: string; text: string }) => {
+          fake.answers.push({ runId: request.runId, text: request.text });
+          fake.inbox = fake.inbox.filter((item) => item.runId !== request.runId);
+          return { runId: `run-${++fake.nextRun}` };
         },
         decideApproval: (request: { approvalId: string; approve: boolean; reason: string }) => {
           fake.decisions.push({
@@ -651,7 +651,7 @@ export class FakeGateway {
             .map((post) => ({
               ...post,
               toTagIds: [],
-              sourceTaskId: "",
+              sourceRunId: "",
               sequence: BigInt(post.sequence),
               createdAtMs: BigInt(Date.now()),
             })),
@@ -695,7 +695,7 @@ export class FakeGateway {
         note: schedule.note,
         state: schedule.state,
         atMs: BigInt(Date.now() + 3_600_000),
-        createdBy: "task:1",
+        createdBy: "run:1",
         fireCount: 0n,
         missedCount: 0n,
       });
@@ -724,8 +724,8 @@ export class FakeGateway {
           logs: fake.networkLogs
             .filter((log) => log.tagId === request.tagId)
             .map((log) => ({
-              taskId: log.taskId,
-              attemptId: `${log.taskId}-1`,
+              runId: log.runId,
+              attemptId: `${log.runId}-1`,
               log: {
                 allowed: BigInt(log.allowed),
                 denied: BigInt(log.denied),
@@ -770,10 +770,10 @@ export class FakeGateway {
           });
           const turns = fake.turnsOf(request.tagId);
           const turn: Turn = {
-            taskId: `task-${++fake.nextTask}`,
+            runId: `run-${++fake.nextRun}`,
             order: turns.length + 1,
             prompt: request.text,
-            state: TaskState.RUNNING,
+            state: RunState.RUNNING,
             sentAtMs: Date.now(),
             events: [],
           };
@@ -782,7 +782,7 @@ export class FakeGateway {
             fake.changed(request.tagId, turn);
             if (fake.autoReply)
               setTimeout(
-                () => fake.finish(request.tagId, turn.taskId, `Process requests: ${request.text}`),
+                () => fake.finish(request.tagId, turn.runId, `Process requests: ${request.text}`),
                 5,
               );
           });

@@ -2,7 +2,7 @@ import { appendFileSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 /**
- * What a harness adapter leaves in its Task Attempt's trace directory, which the Worker ships:
+ * What a harness adapter leaves in its Attempt's trace directory, which the Worker ships:
  * the harness's own records as append-only JSONL under `raw/` while the turn runs, and their
  * normalized form, one ATIF v1.8 document (Harbor's Agent Trajectory Interchange Format), as
  * `trace.atif.json` when the harness stops. An adapter knows nothing of where a trace is kept.
@@ -55,11 +55,11 @@ export interface Trajectory {
   extra?: Json;
 }
 
-/** The Task Attempt a trace belongs to, which its `extra.supertag` names. */
+/** The Attempt a trace belongs to, which its `extra.supertag` names. */
 export interface TraceAttempt {
   tagId: string;
   sessionId: string;
-  taskId: string;
+  runId: string;
   attemptId: string;
 }
 
@@ -79,7 +79,7 @@ export function appendRawRecords(directory: string, file: string, lines: string)
 }
 
 /**
- * Writes the turn's normalized trace into the Attempt's trace directory, naming the Task Attempt
+ * Writes the turn's normalized trace into the Attempt's trace directory, naming the Attempt
  * it belongs to in `extra.supertag`, with every string through `redact`. It is written whole
  * under another name first, so the Worker never reads half a document.
  */
@@ -96,7 +96,7 @@ export function writeTrace(
       supertag: {
         tag_id: attempt.tagId,
         session_id: attempt.sessionId,
-        task_id: attempt.taskId,
+        run_id: attempt.runId,
         attempt_id: attempt.attemptId,
       },
     },

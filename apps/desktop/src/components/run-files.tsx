@@ -1,4 +1,4 @@
-import type { Gateway, TaskFileEntry, TaskFilesPlace } from "@supertag/client/model";
+import type { Gateway, RunFileEntry, RunFilesPlace } from "@supertag/client/model";
 import { describe } from "@supertag/client/model";
 import { ArrowLeft, File, FileText, Folder, FolderOpen, Link2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
@@ -6,7 +6,7 @@ import { sessionBranch } from "../lib/session-branch";
 import { CopyText } from "./conversation-entry";
 import { Button } from "./ui/button";
 
-/** How often a running Task's listing is read again. */
+/** How often a running Run's listing is read again. */
 const LIVE_INTERVAL = 3_000;
 
 /** A size in words: `512 B`, `4.0 KB`, `1.2 MB`. */
@@ -17,18 +17,18 @@ export function sizeWords(bytes: number): string {
 }
 
 /**
- * A Task's files, read where they live. When the Task runs on this machine, the app lists its
+ * A Run's files, read where they live. When the Run executes on this machine, the app lists its
  * checkout and opens text files read-only; binary files are listed only. Otherwise it says why the
  * files can't be read here. No file passes through SuperTag's servers.
  */
-export function TaskFiles({
+export function RunFiles({
   gateway,
-  taskId,
+  runId,
   session,
 }: {
   gateway: Gateway;
-  taskId: string;
-  /** The Task's Tag and Session, to name the branch its finished work is on. */
+  runId: string;
+  /** The Run's Tag and Session, to name the branch its finished work is on. */
   session?: { tagId: string; sessionId: string };
 }) {
   const [branch, setBranch] = useState<string>();
@@ -45,33 +45,33 @@ export function TaskFiles({
       cancelled = true;
     };
   }, [tagId, sessionId]);
-  const [place, setPlace] = useState<TaskFilesPlace>();
+  const [place, setPlace] = useState<RunFilesPlace>();
   const [folder, setFolder] = useState("");
-  const [entries, setEntries] = useState<TaskFileEntry[]>();
+  const [entries, setEntries] = useState<RunFileEntry[]>();
   const [open, setOpen] = useState<{ path: string; text: string }>();
   const [error, setError] = useState("");
 
   useEffect(() => {
-    if (!gateway.locateTaskFiles) return;
+    if (!gateway.locateRunFiles) return;
     let cancelled = false;
     gateway
-      .locateTaskFiles(taskId)
+      .locateRunFiles(runId)
       .then((next) => !cancelled && setPlace(next))
       .catch((error) => !cancelled && setError(describe(error)));
     return () => {
       cancelled = true;
     };
-  }, [gateway, taskId]);
+  }, [gateway, runId]);
 
   const list = useCallback(async () => {
-    if (!place?.local || !gateway.listTaskFiles) return;
+    if (!place?.local || !gateway.listRunFiles) return;
     try {
-      setEntries(await gateway.listTaskFiles(taskId, folder));
+      setEntries(await gateway.listRunFiles(runId, folder));
       setError("");
     } catch (error) {
       setError(describe(error));
     }
-  }, [gateway, taskId, folder, place]);
+  }, [gateway, runId, folder, place]);
 
   useEffect(() => {
     void list();
@@ -80,15 +80,15 @@ export function TaskFiles({
     return () => clearInterval(timer);
   }, [list, place]);
 
-  async function view(entry: TaskFileEntry) {
+  async function view(entry: RunFileEntry) {
     if (entry.kind === "directory") {
       setFolder(entry.path);
       setEntries(undefined);
       return;
     }
-    if (!entry.text || !gateway.readTaskFile) return;
+    if (!entry.text || !gateway.readRunFile) return;
     try {
-      const file = await gateway.readTaskFile(taskId, entry.path);
+      const file = await gateway.readRunFile(runId, entry.path);
       setOpen({ path: file.path, text: file.text });
       setError("");
     } catch (error) {
@@ -101,11 +101,11 @@ export function TaskFiles({
     setEntries(undefined);
   }
 
-  if (!gateway.locateTaskFiles) return null;
-  const reveal = gateway.revealTaskFile;
+  if (!gateway.locateRunFiles) return null;
+  const reveal = gateway.revealRunFile;
   return (
-    <section className="details-section task-files" aria-labelledby="task-files-heading">
-      <h3 id="task-files-heading">Files</h3>
+    <section className="details-section run-files" aria-labelledby="run-files-heading">
+      <h3 id="run-files-heading">Files</h3>
       {error && (
         <p className="activity-status" role="status">
           {error}
@@ -119,8 +119,8 @@ export function TaskFiles({
       )}
       {place && !place.live && branch && <BranchHint branch={branch} />}
       {place?.local && open && (
-        <div className="task-file-view">
-          <div className="task-file-bar">
+        <div className="run-file-view">
+          <div className="run-file-bar">
             <Button
               variant="ghost"
               size="icon"
@@ -130,7 +130,7 @@ export function TaskFiles({
             >
               <ArrowLeft size={14} aria-hidden />
             </Button>
-            <span className="task-file-path" title={open.path}>
+            <span className="run-file-path" title={open.path}>
               {open.path}
             </span>
             {reveal && (
@@ -140,24 +140,24 @@ export function TaskFiles({
                 className="icon-button"
                 aria-label={`Show ${open.path} in Finder`}
                 title="Show in Finder"
-                onClick={() => void reveal(taskId, open.path)}
+                onClick={() => void reveal(runId, open.path)}
               >
                 <FolderOpen size={14} aria-hidden />
               </Button>
             )}
           </div>
-          <pre className="task-file-text">{open.text}</pre>
+          <pre className="run-file-text">{open.text}</pre>
         </div>
       )}
       {place?.local && !open && (
         <>
           {folder && (
-            <button type="button" className="task-file-up" onClick={up}>
+            <button type="button" className="run-file-up" onClick={up}>
               <ArrowLeft size={12} aria-hidden /> {folder}
             </button>
           )}
           {entries?.length === 0 && <p className="activity-status">This folder is empty.</p>}
-          <ul className="task-file-list" aria-label="Task files">
+          <ul className="run-file-list" aria-label="Run files">
             {entries?.map((entry) => {
               const Icon =
                 entry.kind === "directory"
@@ -180,13 +180,13 @@ export function TaskFiles({
                 <li key={entry.path}>
                   <button
                     type="button"
-                    className="task-file"
+                    className="run-file"
                     disabled={!opens}
                     title={opens ? entry.path : "Binary files and links are listed only"}
                     onClick={() => void view(entry)}
                   >
                     <Icon size={13} aria-hidden />
-                    <span className="task-file-name">{entry.name}</span>
+                    <span className="run-file-name">{entry.name}</span>
                     {note && <small>{note}</small>}
                   </button>
                 </li>
@@ -200,8 +200,8 @@ export function TaskFiles({
 }
 
 /**
- * Where a finished Task's work is: its Session's branch, in the repository of the Workspace the
- * Tag works in, with commands to copy. A Task that made no commit leaves no branch.
+ * Where a finished Run's work is: its Session's branch, in the repository of the Workspace the
+ * Tag works in, with commands to copy. A Run that made no commit leaves no branch.
  */
 function BranchHint({ branch }: { branch: string }) {
   const commands = [`git diff main...${branch}`, `git checkout ${branch}`];

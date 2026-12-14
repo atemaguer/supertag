@@ -11,11 +11,11 @@ const REPOSITORY: &str = "project";
 const BASE: &str = "1111111111111111111111111111111111111111";
 const HEAD: &str = "2222222222222222222222222222222222222222";
 
-async fn submit(store: &Store, session_id: &str) -> Result<Task, StoreError> {
+async fn submit(store: &Store, session_id: &str) -> Result<Run, StoreError> {
     store
-        .submit_task(
+        .submit_run(
             OPERATOR,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 output_policy: None,
                 execution_limits: None,
                 tag_id: "engineer".into(),
@@ -32,16 +32,16 @@ async fn claim(
     store: &Store,
     host: &HostAuthority,
     operation: &str,
-    expected_task: &str,
+    expected_run: &str,
 ) -> InspectAttemptRequest {
     let assignment = store
-        .claim_task_with_workspaces(host, operation, &[REPOSITORY.into()])
+        .claim_run_with_workspaces(host, operation, &[REPOSITORY.into()])
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(assignment.task.unwrap().task_id, expected_task);
+    assert_eq!(assignment.run.unwrap().run_id, expected_run);
     let attempt = InspectAttemptRequest {
-        task_id: expected_task.into(),
+        run_id: expected_run.into(),
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     };
@@ -50,10 +50,10 @@ async fn claim(
         Err(StoreError::FailedPrecondition(_))
     ));
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -78,7 +78,7 @@ fn delivery(attempt: &InspectAttemptRequest, start: &str, head: &str) -> Workspa
             delivery_id: format!(
                 "{:x}",
                 Sha256::digest(
-                    serde_json::to_vec(&(&attempt.task_id, &attempt.attempt_id)).unwrap()
+                    serde_json::to_vec(&(&attempt.run_id, &attempt.attempt_id)).unwrap()
                 )
             ),
             base_commit: BASE.into(),
@@ -95,12 +95,12 @@ fn delivery(attempt: &InspectAttemptRequest, start: &str, head: &str) -> Workspa
 fn finish(
     attempt: &InspectAttemptRequest,
     workspace_delivery: Option<WorkspaceDeliveryReference>,
-) -> FinishTaskRequest {
-    FinishTaskRequest {
-        task_id: attempt.task_id.clone(),
+) -> FinishRunRequest {
+    FinishRunRequest {
+        run_id: attempt.run_id.clone(),
         attempt_id: attempt.attempt_id.clone(),
         lease_token: attempt.lease_token.clone(),
-        result: "Workspace Task finished".into(),
+        result: "Workspace Run finished".into(),
         succeeded: true,
         workspace_delivery,
         ..Default::default()
@@ -138,14 +138,14 @@ async fn exercise(url: &str) {
     assert_eq!(first.workspace.as_ref(), Some(&spec));
     assert!(
         store
-            .claim_task(&other, "no-workspace")
+            .claim_run(&other, "no-workspace")
             .await
             .unwrap()
             .is_none()
     );
-    let attempt = claim(&store, &owner, "first", &first.task_id).await;
+    let attempt = claim(&store, &owner, "first", &first.run_id).await;
     assert!(matches!(
-        store.claim_task(&owner, "first").await,
+        store.claim_run(&owner, "first").await,
         Err(StoreError::Conflict(_))
     ));
     assert_eq!(
@@ -159,8 +159,8 @@ async fn exercise(url: &str) {
     let expected = delivery(&attempt, BASE, HEAD);
     let reference = expected.delivery.clone().unwrap();
     let published = |store: &Store| {
-        let (store, task) = (store.clone(), first.task_id.clone());
-        async move { store.get_task(&task).await.unwrap().workspace_delivery }
+        let (store, run) = (store.clone(), first.run_id.clone());
+        async move { store.get_run(&run).await.unwrap().workspace_delivery }
     };
     assert_eq!(published(&store).await, None);
     assert!(matches!(
@@ -196,12 +196,12 @@ async fn exercise(url: &str) {
         Err(StoreError::Conflict(_))
     ));
     assert!(matches!(
-        store.finish_task(&owner, &finish(&attempt, None)).await,
+        store.finish_run(&owner, &finish(&attempt, None)).await,
         Err(StoreError::FailedPrecondition(_))
     ));
     let first_finish = finish(&attempt, Some(reference.clone()));
     assert!(matches!(
-        store.finish_task(&owner, &first_finish).await,
+        store.finish_run(&owner, &first_finish).await,
         Err(StoreError::FailedPrecondition(_))
     ));
     assert_eq!(
@@ -215,7 +215,7 @@ async fn exercise(url: &str) {
     let mut incomplete_finish = first_finish.clone();
     incomplete_finish.checkpoint_sha256 = Some("0".repeat(64));
     assert!(matches!(
-        store.finish_task(&owner, &incomplete_finish).await,
+        store.finish_run(&owner, &incomplete_finish).await,
         Err(StoreError::FailedPrecondition(_))
     ));
     assert_eq!(
@@ -233,10 +233,10 @@ async fn exercise(url: &str) {
             attempt_id: attempt.attempt_id.clone(),
         }
     );
-    let completed = store.finish_task(&owner, &first_finish).await.unwrap();
+    let completed = store.finish_run(&owner, &first_finish).await.unwrap();
     assert_eq!(completed.workspace_delivery.as_ref(), Some(&reference));
     assert_eq!(
-        store.finish_task(&owner, &first_finish).await.unwrap(),
+        store.finish_run(&owner, &first_finish).await.unwrap(),
         completed
     );
     assert_eq!(published(&store).await, Some(reference.clone()));
@@ -246,15 +246,15 @@ async fn exercise(url: &str) {
     // host mapping the same Workspace leaves it queued.
     assert!(
         store
-            .claim_task_with_workspaces(&other, "elsewhere", &[REPOSITORY.into()])
+            .claim_run_with_workspaces(&other, "elsewhere", &[REPOSITORY.into()])
             .await
             .unwrap()
             .is_none()
     );
-    let waiting = store.diagnose_task_placement(&later.task_id).await.unwrap();
+    let waiting = store.diagnose_run_placement(&later.run_id).await.unwrap();
     assert_eq!(waiting.requirement, "workspace-holder");
     assert!(waiting.summary.contains("primary"), "{}", waiting.summary);
-    let next = claim(&store, &owner, "continue", &later.task_id).await;
+    let next = claim(&store, &owner, "continue", &later.run_id).await;
     assert_eq!(
         store
             .get_workspace_continuation(&owner, &next)
@@ -271,16 +271,16 @@ async fn exercise(url: &str) {
         .commit_workspace_delivery(&owner, &change)
         .await
         .unwrap();
-    store.cancel_task(&later.task_id).await.unwrap();
+    store.cancel_run(&later.run_id).await.unwrap();
     let cancelled = store
-        .finish_task(&owner, &finish(&next, change.delivery))
+        .finish_run(&owner, &finish(&next, change.delivery))
         .await
         .unwrap();
-    assert_eq!(cancelled.state(), TaskState::Cancelled);
+    assert_eq!(cancelled.state(), RunState::Cancelled);
     assert!(cancelled.workspace_delivery.is_none());
 
     let after_cancel = submit(&store, "engineering").await.unwrap();
-    let next = claim(&store, &owner, "after-cancel", &after_cancel.task_id).await;
+    let next = claim(&store, &owner, "after-cancel", &after_cancel.run_id).await;
     assert_eq!(
         store
             .get_workspace_continuation(&owner, &next)
@@ -298,7 +298,7 @@ async fn exercise(url: &str) {
         .await
         .unwrap();
     store
-        .finish_task(&owner, &finish(&next, no_changes.delivery))
+        .finish_run(&owner, &finish(&next, no_changes.delivery))
         .await
         .unwrap();
 

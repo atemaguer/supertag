@@ -17,22 +17,22 @@ service Operator {
   // Binds an enrolled Worker Host to more Tags without enrolling it again, and returns its
   // bindings. A personal Tag runs only on hosts bound to it, even a host for every Tag.
   rpc BindHostTags(BindHostTagsRequest) returns (WorkerHostStatus);
-  // Removes Tags from a Worker Host's bindings. It claims no new Task of them; Task Attempts it
+  // Removes Tags from a Worker Host's bindings. It claims no new Run of them; Attempts it
   // already holds run to the end.
   rpc UnbindHostTags(UnbindHostTagsRequest) returns (WorkerHostStatus);
   rpc PutTag(PutTagRequest) returns (Tag);
   rpc ListTags(ListTagsRequest) returns (ListTagsResponse);
   // An operator, or a User's device for its User: then only on a Tag the User may talk to, in a
-  // new Session or one the User started, and the Task is the User's.
-  rpc SubmitTask(SubmitTaskRequest) returns (Task);
-  rpc GetTask(GetTaskRequest) returns (Task);
-  // The Tasks the caller may see, newest first, optionally of one Tag or Session.
-  rpc ListTasks(ListTasksRequest) returns (ListTasksResponse);
+  // new Session or one the User started, and the Run is the User's.
+  rpc SubmitRun(SubmitRunRequest) returns (Run);
+  rpc GetRun(GetRunRequest) returns (Run);
+  // The Runs the caller may see, newest first, optionally of one Tag or Session.
+  rpc ListRuns(ListRunsRequest) returns (ListRunsResponse);
   rpc GetSessionDelivery(GetSessionDeliveryRequest) returns (SessionDelivery);
   rpc ListNativeUsage(ListNativeUsageRequest) returns (ListNativeUsageResponse);
   rpc ListEvents(ListEventsRequest) returns (ListEventsResponse);
-  rpc CancelTask(CancelTaskRequest) returns (Task);
-  // Records a decision for an uncertain Task Attempt. An operator decides for any Task it sees;
+  rpc CancelRun(CancelRunRequest) returns (Run);
+  // Records a decision for an uncertain Attempt. An operator decides for any Run it sees;
   // a client only for its own conversation's turn once the host confirmed execution stopped.
   rpc ResolveAttempt(ResolveAttemptRequest) returns (AttemptResolution);
   rpc GetTag(GetTagRequest) returns (Tag);
@@ -69,7 +69,7 @@ service Conversations {
   rpc FollowConversation(FollowConversationRequest) returns (stream FollowConversationResponse);
 }
 
-// Operator-visible invalidation notices. Task event replay has its own cursor.
+// Operator-visible invalidation notices. Run event replay has its own cursor.
 service OperatorEvents {
   rpc Watch(WatchRequest) returns (stream WatchEvent);
 }
@@ -225,7 +225,7 @@ message ReconcileTagRelationshipsResponse {
 enum WatchKind {
   WATCH_KIND_UNSPECIFIED = 0;
   WATCH_KIND_TAG = 1;
-  WATCH_KIND_TASK = 2;
+  WATCH_KIND_RUN = 2;
   // A message in a conversation, or its principal marking the conversation read. The change's
   // tag_id names the conversation.
   WATCH_KIND_CONVERSATION_MESSAGE = 3;
@@ -297,7 +297,7 @@ service Projects {
 service Inbox {
   rpc ListItems(ListInboxItemsRequest) returns (ListInboxItemsResponse);
   rpc GetQuestion(GetQuestionRequest) returns (ProjectQuestion);
-  rpc AnswerQuestion(AnswerQuestionRequest) returns (Task);
+  rpc AnswerQuestion(AnswerQuestionRequest) returns (Run);
   rpc GetApproval(GetApprovalRequest) returns (Approval);
   rpc ListApprovals(ListApprovalsRequest) returns (ListApprovalsResponse);
   rpc DecideApproval(DecideApprovalRequest) returns (Approval);
@@ -308,17 +308,17 @@ enum InboxItemKind {
   INBOX_ITEM_KIND_QUESTION = 1;
   INBOX_ITEM_KIND_PROJECT_BUDGET = 2;
   INBOX_ITEM_KIND_PROJECT_LIMIT = 3;
-  INBOX_ITEM_KIND_TASK_ATTENTION = 4;
+  INBOX_ITEM_KIND_RUN_ATTENTION = 4;
   INBOX_ITEM_KIND_APPROVAL = 5;
   // Tags hit a wake limit: their messages waited for a later turn instead of waking the recipient.
   INBOX_ITEM_KIND_WAKE_LIMIT = 6;
-  // An operator halted a Team: its Tags, and those of every Team under it, start no Task Attempt
+  // An operator halted a Team: its Tags, and those of every Team under it, start no Attempt
   // until it is resumed. The key is `team_halt:TEAM_ID`.
   INBOX_ITEM_KIND_TEAM_HALT = 7;
   // A reusable Auth Key or an Operator Token expires within 7 days. The key is
   // `credential_expiry:auth_key:NAME` or `credential_expiry:operator_token:NAME`.
   INBOX_ITEM_KIND_CREDENTIAL_EXPIRY = 8;
-  // A queued Task needs an OAuth MCP server whose login lapsed on every Worker Host serving it.
+  // A queued Run needs an OAuth MCP server whose login lapsed on every Worker Host serving it.
   INBOX_ITEM_KIND_MCP_LOGIN = 1800;
 }
 
@@ -341,7 +341,7 @@ message InboxItem {
   string occurrence = 2;
   InboxItemKind kind = 3;
   string project_id = 4;
-  string task_id = 5;
+  string run_id = 5;
   optional string attempt_id = 6;
   bool operator_eligible = 7;
   int64 actionable_since_ms = 8;
@@ -351,7 +351,7 @@ message InboxItem {
   // Whether the operator heard about this item: through this operator's notify
   // destinations or, for a budget or limit item, the Project's notice thread.
   InboxNotification notification = 5300;
-  // For a TASK_ATTENTION item about an uncertain Task Attempt: what it blocks, what its Worker
+  // For a RUN_ATTENTION item about an uncertain Attempt: what it blocks, what its Worker
   // Host confirmed, and whether SuperTag settles it on its own.
   InboxUncertainAttempt uncertain_attempt = 5400;
   // For a TEAM_HALT item: the halted Team. Resume it with UpdateTeam, halted=false.
@@ -376,14 +376,14 @@ message InboxTeamHalt {
   int64 halted_at_ms = 3;
 }
 
-// An uncertain Task Attempt waiting for a decision. Its Session runs no later turn until then.
+// An uncertain Attempt waiting for a decision. Its Session runs no later turn until then.
 message InboxUncertainAttempt {
   string tag_id = 1;
   string session_id = 2;
-  // The Session's queued Tasks that wait for this decision.
-  uint32 blocked_tasks = 3;
-  // The Task execution report of the Attempt, as the caller may read it.
-  TaskExecutionReport execution_report = 4;
+  // The Session's queued Runs that wait for this decision.
+  uint32 blocked_runs = 3;
+  // The Run execution report of the Attempt, as the caller may read it.
+  RunExecutionReport execution_report = 4;
   // When SuperTag will settle it on its own, running it again when that cannot repeat anything:
   // its host confirmed it stopped and it recorded no effect a person must judge. Zero when a
   // person must decide.
@@ -439,7 +439,7 @@ enum ApprovalScope {
 
 message Approval {
   string approval_id = 1;
-  string task_id = 2;
+  string run_id = 2;
   string attempt_id = 3;
   string tag_id = 4;
   string session_id = 5;
@@ -459,7 +459,7 @@ message Approval {
   optional string reason = 16;
   optional int64 valid_until_ms = 17;
   optional int64 consumed_at_ms = 18;
-  optional string continuation_task_id = 19;
+  optional string continuation_run_id = 19;
   string resource = 20;
   string canonical_arguments_json = 21;
   optional string grant_approval_id = 22;
@@ -470,7 +470,7 @@ message GetApprovalRequest { string approval_id = 1; }
 
 message ListApprovalsRequest {
   string project_id = 1;
-  string task_id = 2;
+  string run_id = 2;
   ApprovalState state = 3;
   uint32 limit = 4;
   string cursor = 5;
@@ -511,22 +511,22 @@ message InboxQuestion {
   string recipient_user = 4;
 }
 
-message GetQuestionRequest { string task_id = 1; }
+message GetQuestionRequest { string run_id = 1; }
 
 message AnswerQuestionRequest {
-  string task_id = 1;
+  string run_id = 1;
   string operation_id = 2;
   string text = 3;
 }
 
 message ProjectQuestion {
-  string task_id = 1;
+  string run_id = 1;
   string attempt_id = 2;
   string project_id = 3;
   string text = 4;
   int64 asked_at_ms = 5;
   optional int64 published_at_ms = 6;
-  optional string answer_task_id = 7;
+  optional string answer_run_id = 7;
 }
 
 message AskQuestionRequest {
@@ -548,7 +548,7 @@ message AttemptCapabilities {
   // A Project owner report may request review of its own child delivery.
   bool may_request_commit_review = 8;
   // A root turn reads the Tag's other Sessions and its Projects
-  // (AttemptTagSessions); a Work Session's own Task reads only its own Session
+  // (AttemptTagSessions); a Work Session's own Run reads only its own Session
   // (`may_read_own_session`).
   bool may_read_tag_sessions = 9;
   // A person's `/goal <outcome>` message creates its Project in the Control
@@ -576,10 +576,10 @@ message AttemptCapabilities {
   // Linear webhook, started. Any other turn's changes become proposals the review merges or drops.
   bool memory_trusted = 17;
   // No person is waiting on this turn (a Schedule fire, a memory review, an inbox turn, or a
-  // Project notice), so it may finish quietly: FinishTaskRequest.quiet. A person's message is
+  // Project notice), so it may finish quietly: FinishRunRequest.quiet. A person's message is
   // always answered.
   bool may_stay_quiet = 18;
-  // A Work Session's own Task rereads its own Session's earlier turns with `read_session` and
+  // A Work Session's own Run rereads its own Session's earlier turns with `read_session` and
   // `read_turn` (AttemptTagSessions), and no other Session. Root turns have
   // `may_read_tag_sessions` instead.
   bool may_read_own_session = 19;
@@ -669,12 +669,12 @@ message WorkSession {
   string title = 2;
   string parent_tag_id = 3;
   string parent_session_id = 4;
-  string starter_task_id = 5;
+  string starter_run_id = 5;
   string tag_id = 6;
-  string latest_task_id = 7;
-  TaskState latest_task_state = 8;
-  optional string report_task_id = 9;
-  TaskState report_task_state = 10;
+  string latest_run_id = 7;
+  RunState latest_run_state = 8;
+  optional string report_run_id = 9;
+  RunState report_run_state = 10;
   optional string project_id = 11;
   WorkspaceDeliveryReference workspace_delivery = 12;
   uint64 created_order = 13;
@@ -683,21 +683,21 @@ message WorkSession {
   // `max_work_sessions`. Only an idle close is undone: continuing it reopens it.
   optional int64 closed_at_ms = 15;
   WorkSessionCloseReason close_reason = 16;
-  // True when this continuation was offered to the running Task Attempt.
+  // True when this continuation was offered to the running Attempt.
   // The queued child remains the fallback until the harness accepts the input.
   bool steering_offered = 17;
   // The newest running child, even when a steering fallback is already queued.
-  optional string running_task_id = 18;
+  optional string running_run_id = 18;
 }
 
 message WorkSessionQuestion {
   string work_session_id = 1;
-  string task_id = 2;
+  string run_id = 2;
   string attempt_id = 3;
   string text = 4;
   int64 asked_at_ms = 5;
   optional int64 published_at_ms = 6;
-  optional string answer_task_id = 7;
+  optional string answer_run_id = 7;
 }
 
 message StartWorkSessionRequest {
@@ -706,10 +706,10 @@ message StartWorkSessionRequest {
   string operation_id = 2;
   string title = 3;
   string instruction = 4;
-  // A Work Session always works in its parent Task's Workspace.
+  // A Work Session always works in its parent Run's Workspace.
   reserved 5;
   reserved "workspace_id";
-  // A Work Session always runs on its parent Task's Tag: another Tag's work is that Tag's to take,
+  // A Work Session always runs on its parent Run's Tag: another Tag's work is that Tag's to take,
   // through its inbox.
   reserved 6;
   reserved "target_tag_id";
@@ -720,8 +720,8 @@ message StartWorkSessionRequest {
 
 message GetWorkSessionRequest {
   string work_session_id = 1;
-  // Select the child Task and report from this turn of the Work Session.
-  optional string report_task_id = 2;
+  // Select the child Run and report from this turn of the Work Session.
+  optional string report_run_id = 2;
 }
 
 message ContinueWorkSessionRequest {
@@ -742,13 +742,13 @@ message AskWorkSessionQuestionRequest {
 message ListWorkSessionsRequest {
   string parent_tag_id = 1;
   string parent_session_id = 2;
-  optional string starter_task_id = 3;
+  optional string starter_run_id = 3;
   uint32 limit = 4;
   string cursor = 5;
   // Operators only, with no parent: closed Work Sessions whose Session's committed delivery a
   // local Workspace's `merge` has neither merged nor stopped on (RecordLocal), so `supertag up`
-  // can land those whose Task change it missed. Each one's `latest_task_id` and
-  // `workspace_delivery` are its delivering Task's.
+  // can land those whose Run change it missed. Each one's `latest_run_id` and
+  // `workspace_delivery` are its delivering Run's.
   bool unlanded = 6;
 }
 
@@ -808,7 +808,7 @@ message WakeSessionConflictRequest {
 
 enum SessionConflictWake {
   SESSION_CONFLICT_WAKE_UNSPECIFIED = 0;
-  // The Session takes a turn for the warning: `task_id`.
+  // The Session takes a turn for the warning: `run_id`.
   SESSION_CONFLICT_WAKE_STARTED = 1;
   // This warning already woke the Session. Nothing more happens for it.
   SESSION_CONFLICT_WAKE_ALREADY = 2;
@@ -825,7 +825,7 @@ enum SessionConflictWake {
 message WakeSessionConflictResponse {
   SessionConflictWake outcome = 1;
   // The turn started, with SESSION_CONFLICT_WAKE_STARTED.
-  string task_id = 2;
+  string run_id = 2;
 }
 
 service AttemptMailbox {
@@ -881,7 +881,7 @@ message MessageSessionResponse {
   // The pending, denied or expired approval of a sender whose Tag requires one for Mailbox sends.
   Approval approval = 3;
   // The turn the message runs as in the recipient Session.
-  string task_id = 4;
+  string run_id = 4;
 }
 
 message AskAttemptTagRequest {
@@ -930,12 +930,12 @@ message TagMessage {
   // Empty for an inbox Session's answer to one of its Tag's Projects, which `project_id`
   // names.
   string recipient_tag_id = 3;
-  string source_task_id = 4;
+  string source_run_id = 4;
   optional string workstream_post_id = 5;
   optional string project_id = 6;
   string text = 7;
   uint32 hops = 8;
-  optional string task_id = 9;
+  optional string run_id = 9;
   TagMessageState state = 10;
   int64 created_at_ms = 11;
   TagMessageOrigin origin = 12;
@@ -966,7 +966,7 @@ message CommitReviewResponse {
 message CommitReviewVerdict {
   CommitReviewDecision decision = 1;
   string summary = 2;
-  string task_id = 3;
+  string run_id = 3;
   int64 recorded_at_ms = 4;
 }
 
@@ -975,7 +975,7 @@ message CommitReview {
   string project_id = 2;
   string commit = 3;
   string workspace_id = 4;
-  string source_task_id = 5; // Successful child Task that published this commit.
+  string source_run_id = 5; // Successful child Run that published this commit.
   string requester_tag_id = 6;
   string reviewer_tag_id = 7;
   int64 requested_at_ms = 8;
@@ -1062,9 +1062,9 @@ message ReadMailboxRequest {
 service WorkerHost {
   rpc RegisterHost(RegisterHostRequest) returns (HostRecord);
   rpc ReportHost(ReportHostRequest) returns (WorkerHostStatus);
-  rpc ClaimTask(ClaimTaskRequest) returns (ClaimTaskResponse);
-  rpc StartTask(StartTaskRequest) returns (StartTaskResponse);
-  rpc InspectAttempt(InspectAttemptRequest) returns (Task);
+  rpc ClaimRun(ClaimRunRequest) returns (ClaimRunResponse);
+  rpc StartRun(StartRunRequest) returns (StartRunResponse);
+  rpc InspectAttempt(InspectAttemptRequest) returns (Run);
   rpc GetAttemptCapabilities(GetAttemptCapabilitiesRequest) returns (AttemptCapabilities);
   rpc GetAttemptHistory(GetAttemptHistoryRequest) returns (AttemptHistory);
   rpc GetContextPins(GetContextPinsRequest) returns (ContextResolutionManifest);
@@ -1072,13 +1072,13 @@ service WorkerHost {
   rpc RenewAttempt(InspectAttemptRequest) returns (AttemptAuthority);
   rpc GetAttemptResolution(InspectAttemptRequest) returns (GetAttemptResolutionResponse);
   rpc ReportAttemptUsage(ReportAttemptUsageRequest) returns (ReportAttemptUsageResponse);
-  rpc AppendEvent(AppendEventRequest) returns (TaskEvent);
+  rpc AppendEvent(AppendEventRequest) returns (RunEvent);
   // The text of the message the running Attempt's Tag is writing now, redacted, while it is
   // written. The Control Plane keeps it in memory only and shows it to the turn's conversation
   // until the message is recorded as an event.
-  rpc PublishText(PublishTaskTextRequest) returns (PublishTaskTextResponse);
+  rpc PublishText(PublishRunTextRequest) returns (PublishRunTextResponse);
   rpc AskQuestion(AskQuestionRequest) returns (ProjectQuestion);
-  rpc FinishTask(FinishTaskRequest) returns (Task);
+  rpc FinishRun(FinishRunRequest) returns (Run);
   // Stores one segment of a running Attempt's trace, or for TRACE_BACKEND_HOST records one the
   // host wrote. Idempotent by Attempt, name, and segment: the same bytes again succeed, other
   // bytes are refused with AlreadyExists. A TRACE_BACKEND_VOLUME segment is written under
@@ -1096,20 +1096,20 @@ service WorkerHost {
   // The restarted host of an interrupted Attempt proves every process it recorded for the
   // Attempt has stopped. Records a failed Attempt whose outcome stays unknown; never a retry.
   rpc ReclaimAttempt(ReclaimAttemptRequest) returns (AttemptResolution);
-  // Limits the Attempt's adapter confirmed it applies, for the Task execution report.
+  // Limits the Attempt's adapter confirmed it applies, for the Run execution report.
   rpc ReportAppliedLimits(ReportAppliedLimitsRequest) returns (ReportAppliedLimitsResponse);
-  // Why the host could not confirm the Attempt's cleanup, redacted by the host, for the Task
+  // Why the host could not confirm the Attempt's cleanup, redacted by the host, for the Run
   // execution report. The Attempt stays uncertain until the host or an operator resolves it.
   rpc ReportCleanupFailure(ReportCleanupFailureRequest) returns (ReportCleanupFailureResponse);
-  // The Attempt's egress proxy log, for the Task's network log. Each report replaces the last.
+  // The Attempt's egress proxy log, for the Run's network log. Each report replaces the last.
   rpc ReportNetworkLog(ReportNetworkLogRequest) returns (ReportNetworkLogResponse);
-  // The commit the running Attempt's host resolved for its Task's Workspace `base_ref`. The first
-  // resolution in a Session wins and is recorded on every unresolved Task of the Session; the
-  // returned Task carries the recorded commit.
-  rpc ResolveWorkspaceRef(ResolveWorkspaceRefRequest) returns (Task);
+  // The commit the running Attempt's host resolved for its Run's Workspace `base_ref`. The first
+  // resolution in a Session wins and is recorded on every unresolved Run of the Session; the
+  // returned Run carries the recorded commit.
+  rpc ResolveWorkspaceRef(ResolveWorkspaceRefRequest) returns (Run);
   // The running Attempt waits for the Worker Host holding its Session's last delivery, which is
   // not connected, or no longer waits. The Control Plane names that host from the delivery.
-  rpc ReportWaitingForHolder(ReportWaitingForHolderRequest) returns (Task);
+  rpc ReportWaitingForHolder(ReportWaitingForHolderRequest) returns (Run);
   // The Session checkpoint this Attempt may resume, and the Worker Host holding its bytes. The
   // Control Plane keeps only this metadata; the bytes stay with the host that wrote them.
   rpc GetCheckpoint(InspectAttemptRequest) returns (GetCheckpointResponse);
@@ -1140,8 +1140,8 @@ message ReportAttemptMilestoneRequest {
   reserved "attempt";
   AttemptMilestone milestone = 2;
   // With ATTEMPT_MILESTONE_HARNESS_FINISHED, when the harness finished the turn successfully and
-  // it waits for no approval: the turn's reply, as FinishTask will report it, with its `quiet`
-  // and `project_signal`. The Control Plane shows the reply at once as the running Task's
+  // it waits for no approval: the turn's reply, as FinishRun will report it, with its `quiet`
+  // and `project_signal`. The Control Plane shows the reply at once as the running Run's
   // result while the Worker Host finalizes, and keeps the quiet decision it makes now.
   optional string reply = 3;
   bool quiet = 4;
@@ -1206,7 +1206,7 @@ message ReportHostRequest {
   // entry is at most what one harness may run within it, and none exceeds the pool.
   repeated HostHarnessCapacity harnesses = 1500;
   // A random identifier of the machine and user the host runs as, from ~/.supertag/machine-id.
-  // A client presenting the same identifier is on that machine and may read its Task files there.
+  // A client presenting the same identifier is on that machine and may read its Run files there.
   string machine_id = 2100;
 }
 
@@ -1257,12 +1257,12 @@ message WorkerHostStatus {
   repeated HostHarnessCapacity harnesses = 1500;
   // Increases with every credential rotation, from 1.
   uint64 credential_revision = 3300;
-  // Task Attempts of this host that may have executed and need an operator's recovery
+  // Attempts of this host that may have executed and need an operator's recovery
   // decision: uncertain, or cancelled with execution cleanup not confirmed after the lease
   // lapsed. Each keeps a slot until it is resolved. At most 20 are listed, oldest first.
   repeated HostUncertainAttempt uncertain_attempts = 5400;
   uint32 total_uncertain_attempts = 5401;
-  // What this host's Task Attempts delivered, for crediting the people whose machines did the
+  // What this host's Attempts delivered, for crediting the people whose machines did the
   // work. Set by GetHost only; ListHosts leaves it empty.
   HostContribution contribution = 5500;
   // Whether the host runs every shared Tag. Personal Tags still run only where they are bound.
@@ -1274,18 +1274,18 @@ message WorkerHostStatus {
 }
 
 message HostContribution {
-  // Workspace deliveries this host made: one per finished Task Attempt with a Workspace.
+  // Workspace deliveries this host made: one per finished Attempt with a Workspace.
   uint64 deliveries = 1;
   // Of those, deliveries in Work Sessions.
   uint64 work_session_deliveries = 2;
-  // Deliveries whose Task's landing SuperTag completed, such as a merge or a pull request.
+  // Deliveries whose Run's landing SuperTag completed, such as a merge or a pull request.
   uint64 landed = 3;
   // When its latest delivery was committed, in milliseconds since the epoch.
   optional int64 last_delivered_at_ms = 4;
 }
 
 message HostUncertainAttempt {
-  string task_id = 1;
+  string run_id = 1;
   string attempt_id = 2;
   HarnessKind harness_kind = 3;
   // Why the Attempt is uncertain, in words.
@@ -1294,7 +1294,7 @@ message HostUncertainAttempt {
   int64 since_ms = 5;
   // The host reported that its execution stopped, so `confirmed_stopped` is not needed.
   bool cleanup_observed = 6;
-  // A cancelled Task can only be marked failed by recovery, never retried.
+  // A cancelled Run can only be marked failed by recovery, never retried.
   bool cancelled = 7;
 }
 
@@ -1336,7 +1336,7 @@ message UnbindHostTagsRequest {
   repeated string tag_ids = 3;
 }
 
-// Operator commands and durable history for input directed into a running Task.
+// Operator commands and durable history for input directed into a running Run.
 service LiveInputs {
   rpc QueueInput(QueueInputRequest) returns (LiveInput);
   rpc GetInput(GetInputRequest) returns (LiveInput);
@@ -1355,7 +1355,7 @@ service AttemptInputs {
 // provider request bodies cannot select it. See
 // docs/reference/connector-contract.md.
 service Connector {
-  rpc AcceptEvent(AcceptEventRequest) returns (Task);
+  rpc AcceptEvent(AcceptEventRequest) returns (Run);
   rpc AcceptSlackEvent(AcceptSlackEventRequest) returns (AcceptSlackEventResponse);
   rpc AcceptGithubEvent(AcceptGithubEventRequest) returns (AcceptGithubEventResponse);
   rpc AcceptLinearEvent(AcceptLinearEventRequest) returns (AcceptLinearEventResponse);
@@ -1412,10 +1412,10 @@ message BlobHolder {
 message HeldWorkspaceDelivery {
   WorkspaceDeliveryReference delivery = 1;
   BlobHolder holder = 2;
-  // The delivering Task's remote Workspace, absent for a local Workspace, and its Session branch.
+  // The delivering Run's remote Workspace, absent for a local Workspace, and its Session branch.
   Workspace workspace = 3;
   string session_branch = 4;
-  // The calling Worker Host runs this Task's Tag only for its Work Sessions: it may receive a
+  // The calling Worker Host runs this Run's Tag only for its Work Sessions: it may receive a
   // minted Workspace credential, such as a GitHub App token, never a stored token or SSH key.
   bool minted_credentials_only = 5;
 }
@@ -1423,11 +1423,11 @@ message HeldWorkspaceDelivery {
 // An adapter connects only to its supervising Worker Host. The launch pipe
 // provides its endpoint and an execution-scoped credential.
 service Harness {
-  rpc Attach(HarnessAttachRequest) returns (HarnessRun);
+  rpc Attach(HarnessAttachRequest) returns (HarnessAttempt);
   rpc ConfirmExecutionLimits(AppliedExecutionLimits) returns (ConfirmExecutionLimitsResponse);
   rpc TakeLiveInput(HarnessTakeLiveInputRequest) returns (TakeInputResponse);
   rpc SettleLiveInput(HarnessSettleLiveInputRequest) returns (LiveInput);
-  rpc Publish(HarnessPublishRequest) returns (TaskEvent);
+  rpc Publish(HarnessPublishRequest) returns (RunEvent);
   // Text of the message the harness is writing now, as it arrives. The Worker Host batches and
   // redacts it; the completed message is published as a MESSAGE event, which replaces it.
   rpc PublishText(HarnessPublishTextRequest) returns (HarnessPublishTextResponse);
@@ -1531,7 +1531,7 @@ service RemoteWorkspaceProvider {
   // record, then the summary, then each recorded file's bytes in record order.
   rpc CaptureCopy(RemoteWorkspaceCaptureCopyRequest) returns (stream RemoteWorkspaceCopyDownload);
   // Records the staged preparation sandbox as a prepared artifact, which later allocations start
-  // from. Only a sandbox allocated with `prepare` is snapshotted, never a Task sandbox.
+  // from. Only a sandbox allocated with `prepare` is snapshotted, never a Run sandbox.
   rpc Snapshot(RemoteWorkspaceSnapshotRequest) returns (RemoteWorkspaceSnapshot);
   // Deletes a prepared artifact; deleting one that is already gone succeeds.
   rpc RemoveArtifact(RemoteWorkspaceRemoveArtifactRequest) returns (RemoteWorkspaceRemoveArtifactResponse);
@@ -1597,7 +1597,7 @@ message RemoteWorkspaceProviderBootstrap {
 message RemoteWorkspaceOwner {
   string host_id = 1;
   uint64 host_generation = 2;
-  string task_id = 3;
+  string run_id = 3;
   string attempt_id = 4;
   string allocation_id = 5;
 }
@@ -1615,11 +1615,11 @@ message RemoteWorkspaceAllocateRequest {
   // A preparation sandbox: Stage takes a bundle of the trusted commit alone and runs the setup
   // lines, and Snapshot records the result. With `prepared_artifact`, preparation is warm.
   bool prepare = 3501;
-  // The Task's path scope, which the provider's file tools apply after resolving symlinks.
+  // The Run's path scope, which the provider's file tools apply after resolving symlinks.
   FileScope file_scope = 3600;
-  // Present only for a Task with a network scope on a provider that offers the relay.
+  // Present only for a Run with a network scope on a provider that offers the relay.
   optional RemoteWorkspaceEgress egress = 3700;
-  // A dependency cache the Task's commands may reuse across this Tag's Task Attempts on this
+  // A dependency cache the Run's commands may reuse across this Tag's Attempts on this
   // Workspace: a SHA-256 of the Worker Host, Workspace, and Tag, never their names. Empty for a
   // preparation sandbox. A provider that keeps no cache ignores it.
   string dependency_cache = 3800;
@@ -1648,8 +1648,8 @@ message RemoteWorkspaceAllocation {
   string sandbox_id = 1;
 }
 
-// Network for a Task with a network scope. The sandbox keeps the provider's no-network policy, DNS
-// included. A relay in the sandbox accepts the Task's clients on loopback and carries each
+// Network for a Run with a network scope. The sandbox keeps the provider's no-network policy, DNS
+// included. A relay in the sandbox accepts the Run's clients on loopback and carries each
 // connection over the provider's own exec stream to the provider helper, which connects it to the
 // Attempt's egress proxy on the Worker Host. No real secret is here.
 message RemoteWorkspaceEgress {
@@ -1698,7 +1698,7 @@ message RemoteWorkspaceStageResponse {
 }
 
 message RemoteWorkspaceCaptureRequest {
-  // Checkout paths returned even when the checkout's ignore rules match them, such as the Task
+  // Checkout paths returned even when the checkout's ignore rules match them, such as the Run
   // output directory. Every other ignored untracked path, and every `.git` entry, stays in the
   // sandbox. Workspace-relative, at most 64.
   repeated string keep = 1;
@@ -1820,7 +1820,7 @@ message HarnessStartWorkSessionRequest {
   string operation_id = 1;
   string title = 2;
   string instruction = 3;
-  // A Work Session always works in its parent Task's Workspace.
+  // A Work Session always works in its parent Run's Workspace.
   reserved 4;
   reserved "workspace_id";
   reserved 5;
@@ -1890,7 +1890,7 @@ enum LiveInputReceipt {
 }
 
 message QueueInputRequest {
-  string task_id = 1;
+  string run_id = 1;
   string operation_id = 2;
   string text = 3;
 }
@@ -1908,9 +1908,9 @@ message ResolveInputRequest {
 
 message LiveInput {
   string input_id = 1;
-  string task_id = 2;
+  string run_id = 2;
   string attempt_id = 3;
-  string follower_task_id = 4;
+  string follower_run_id = 4;
   string text = 5;
   LiveInputState state = 6;
   uint64 order = 7;
@@ -2018,22 +2018,22 @@ message HostRecord {
   string host_id = 1;
   uint64 generation = 2;
   bool revoked = 3;
-  // Where this host's Task Attempts send their data calls, when the deployment names one: a
+  // Where this host's Attempts send their data calls, when the deployment names one: a
   // Gateway URL (`https://`, `wss://` for the WebSocket tunnel, or loopback `http://` or `ws://`)
   // that forwards them to this Control Plane. Empty means the Control Plane the host registered
   // with. It grants nothing: the Control Plane checks each data call's Attempt credential.
   string data_endpoint = 4;
 }
 
-enum TaskState {
-  TASK_STATE_UNSPECIFIED = 0;
-  TASK_STATE_QUEUED = 1;
-  TASK_STATE_RUNNING = 2;
-  TASK_STATE_SUCCEEDED = 3;
-  TASK_STATE_FAILED = 4;
-  TASK_STATE_CANCELLED = 5;
-  TASK_STATE_CLAIMED = 6;
-  TASK_STATE_UNCERTAIN = 7;
+enum RunState {
+  RUN_STATE_UNSPECIFIED = 0;
+  RUN_STATE_QUEUED = 1;
+  RUN_STATE_RUNNING = 2;
+  RUN_STATE_SUCCEEDED = 3;
+  RUN_STATE_FAILED = 4;
+  RUN_STATE_CANCELLED = 5;
+  RUN_STATE_CLAIMED = 6;
+  RUN_STATE_UNCERTAIN = 7;
 }
 
 enum HarnessKind {
@@ -2069,11 +2069,11 @@ message PutTagRequest {
   // Whether the Tag keeps memory: its harness's own memory, which the Worker Host keeps, and a
   // daily review of its work. Omitted keeps the current value; a new Tag keeps memory.
   optional bool memory = 6800;
-  // At most how many of the Tag's Task Attempts start per period. Omitted keeps the current
+  // At most how many of the Tag's Attempts start per period. Omitted keeps the current
   // value; `starts` 0 removes the limit. A new Tag has none.
   optional StartRate start_rate = 7000;
   // The Volume that keeps the Tag's work beyond any one Worker Host: a copy of every capture of
-  // its Tasks, written by the capturing host directly. A capture fails when its copy cannot be
+  // its Runs, written by the capturing host directly. A capture fails when its copy cannot be
   // written. Omitted keeps the current value; empty removes it. A new Tag has none.
   optional string volume = 7100;
   // The Tag's Sponsor: the User accountable for it, who may decide its approval requests and
@@ -2100,8 +2100,8 @@ message PolicySetReferences {
   repeated string ids = 1;
 }
 
-// A cap on how often a Tag's Task Attempts start: at most `starts` in any `per_ms` window. A
-// Task over it stays queued until the window has room; a person's turn always starts, and
+// A cap on how often a Tag's Attempts start: at most `starts` in any `per_ms` window. A
+// Run over it stays queued until the window has room; a person's turn always starts, and
 // counts.
 message StartRate {
   // 1 to 10,000; 0 in PutTagRequest removes the limit.
@@ -2121,7 +2121,7 @@ message Tag {
   PolicyExecutionSettings execution = 8;
   string name = 9;
   optional int64 retired_at_ms = 10;
-  // Labels a bound Worker Host must carry to run this Tag's Tasks.
+  // Labels a bound Worker Host must carry to run this Tag's Runs.
   repeated string runs_on = 1400;
   // Whether this is the Control Plane's lead Tag: the default Tag `supertag init` creates, which
   // clients show first. At most one active Tag is the lead.
@@ -2141,7 +2141,7 @@ message Tag {
   StartRate start_rate = 7000;
   // The Volume that keeps the Tag's work (see PutTagRequest.volume); empty for none.
   string volume = 7100;
-  // How many of its Task Attempts started in the start rate's current window; read with GetTag.
+  // How many of its Attempts started in the start rate's current window; read with GetTag.
   uint32 starts_in_window = 7001;
   // What Worker Hosts hold of the Tag's harness-native memory, newest first; read with GetTag.
   repeated NativeMemoryStore native_memory = 7200;
@@ -2189,7 +2189,7 @@ message HarnessGap {
   string class = 2;
   // What asks for it, such as `Permission Sets ci-tokens` or `efforts`.
   string setting = 3;
-  // `refused` (the Tag's Tasks, or the actions the setting grants, do not run), `ignored` (they
+  // `refused` (the Tag's Runs, or the actions the setting grants, do not run), `ignored` (they
   // run without the setting), or `queued` (it takes effect later than asked).
   string effect = 4;
   // Why, in a sentence.
@@ -2303,19 +2303,19 @@ message AttentionSummary {
   uint32 window_days = 5;
 }
 
-message ListTasksRequest {
+message ListRunsRequest {
   string tag_id = 1;
   string session_id = 2;
-  // Most Tasks on one page: 20 when 0, at most 100.
+  // Most Runs on one page: 20 when 0, at most 100.
   uint32 limit = 3;
   // The cursor the previous page returned; empty for the first page.
   string cursor = 4;
 }
 
-message ListTasksResponse {
-  // A page holds fewer than `limit` Tasks when more would not fit in one response; `next_cursor`
+message ListRunsResponse {
+  // A page holds fewer than `limit` Runs when more would not fit in one response; `next_cursor`
   // then continues after the last one.
-  repeated Task tasks = 1;
+  repeated Run runs = 1;
   // Empty on the last page.
   string next_cursor = 2;
 }
@@ -2370,7 +2370,7 @@ message Conversation {
   uint64 read_order = 8;
   // Finished replies after `read_order`, without quiet turns.
   uint32 unread_count = 9;
-  // A Task of this conversation is queued or running.
+  // A Run of this conversation is queued or running.
   bool working = 10;
   // Set when the latest message is a Work Session's report turn, which has no caller message.
   optional string latest_work_session_report_id = 11;
@@ -2380,7 +2380,7 @@ message Conversation {
 }
 
 message ConversationMessage {
-  Task task = 1;
+  Run run = 1;
   LiveInput live_input = 3;
   // Set for a report turn in the conversation, which has no operator message.
   optional string work_session_report_id = 4;
@@ -2388,7 +2388,7 @@ message ConversationMessage {
   // while it ran, and its latest activity or plan event. Its last event is the turn's latest, so
   // a client follows a running turn with Operator.ListEvents after that sequence. Every event is
   // in Operator.ListEvents.
-  repeated TaskEvent events = 5;
+  repeated RunEvent events = 5;
   // Set when the turn's earliest messages were left out to keep the page within its size
   // limit. Operator.ListEvents reads them.
   bool events_truncated = 6;
@@ -2414,7 +2414,7 @@ message ListConversationsResponse {
 
 // Without `after`, a page of the conversation, newest first, before `cursor`. With `after` and
 // the `conversation_id` the client's copy came from, only what changed since: messages after
-// that order, and the current state of `refresh_task_ids`, the turns the copy holds unfinished.
+// that order, and the current state of `refresh_run_ids`, the turns the copy holds unfinished.
 message ListMessagesRequest {
   string tag_id = 1;
   uint32 limit = 3;
@@ -2422,7 +2422,7 @@ message ListMessagesRequest {
   uint64 after = 5;
   string conversation_id = 6;
   // At most 128.
-  repeated string refresh_task_ids = 7;
+  repeated string refresh_run_ids = 7;
 }
 
 message ListMessagesResponse {
@@ -2442,7 +2442,7 @@ message SendMessageRequest {
   string text = 3;
   string operation_id = 4;
   ExecutionLimits execution_limits = 5;
-  TaskOutputPolicy output_policy = 6;
+  RunOutputPolicy output_policy = 6;
 }
 
 // As ListMessagesRequest with `after`: the conversation the client's copy came from, the latest
@@ -2456,7 +2456,7 @@ message FollowConversationRequest {
   string conversation_id = 2;
   uint64 after = 3;
   // At most 128.
-  repeated string refresh_task_ids = 4;
+  repeated string refresh_run_ids = 4;
 }
 
 message FollowConversationResponse {
@@ -2473,12 +2473,12 @@ message FollowConversationResponse {
 }
 
 message TurnWait {
-  string task_id = 1;
+  string run_id = 1;
   string reason = 2;
 }
 
 message TurnText {
-  string task_id = 1;
+  string run_id = 1;
   // The turn's event the text follows; the message it becomes has a later sequence.
   uint64 after_sequence = 2;
   string text = 3;
@@ -2493,17 +2493,17 @@ message MarkConversationReadRequest {
 
 message GetMessageRequest {
   string tag_id = 1;
-  string task_id = 2;
+  string run_id = 2;
 }
 
-message SubmitTaskRequest {
+message SubmitRunRequest {
   string tag_id = 1;
   string session_id = 2;
   string operation_id = 3;
   string prompt = 4;
   ExecutionLimits execution_limits = 5;
-  TaskOutputPolicy output_policy = 6;
-  repeated TaskArtifactInputSelection input_artifacts = 7;
+  RunOutputPolicy output_policy = 6;
+  repeated RunArtifactInputSelection input_artifacts = 7;
 }
 
 message ReportedCostLimit {
@@ -2517,30 +2517,30 @@ message ExecutionLimits {
   optional uint64 max_native_agents = 3;
 }
 
-message Task {
-  string task_id = 1;
+message Run {
+  string run_id = 1;
   string tag_id = 2;
   string session_id = 3;
   string prompt = 4;
   string instructions = 5;
   repeated string allowed_actions = 6;
   uint64 tag_revision = 7;
-  TaskState state = 8;
+  RunState state = 8;
   optional string result = 9;
   optional string attempt_id = 10;
   WorkspaceSpec workspace = 11;
   WorkspaceDeliveryReference workspace_delivery = 12;
   HarnessKind harness_kind = 13;
   repeated ApprovalRule approval_rules = 14;
-  TaskPolicySnapshot policy_snapshot = 15;
+  RunPolicySnapshot policy_snapshot = 15;
   // Accepted once when work is queued. Subsequent usage changes later allocations.
   ExecutionLimits execution_limits = 16;
   ExecutionSelection execution_selection = 17;
   AttemptExecutionSelection attempt_execution = 18;
   repeated ArtifactSelection artifacts = 19;
-  // Optional output requirements frozen when the Task is accepted.
-  TaskOutputPolicy output_policy = 20;
-  repeated AcceptedTaskArtifactInput input_artifacts = 21;
+  // Optional output requirements frozen when the Run is accepted.
+  RunOutputPolicy output_policy = 20;
+  repeated AcceptedRunArtifactInput input_artifacts = 21;
   // The turn succeeded quietly: it found nothing that needs attention, so nothing was posted and
   // its conversation does not show it. Its result says why.
   bool quiet = 22;
@@ -2548,35 +2548,35 @@ message Task {
   // Limits the current Attempt's adapter confirmed it applies, and how; absent until it does.
   AppliedExecutionLimits applied_execution_limits = 5001;
   // What each Attempt's read-write Workspace copies wrote back to their Volumes. Set only by
-  // GetTask; the Control Plane records the summary, never the bytes.
+  // GetRun; the Control Plane records the summary, never the bytes.
   repeated AttemptWorkspaceMountWrites workspace_mount_writes = 5100;
   // What the current Attempt's durable records show about its limits and its cleanup. Set only
-  // by GetTask.
-  TaskExecutionReport execution_report = 5200;
-  // Each Attempt's network log from its Worker Host's egress proxy, for a Task with a network
-  // scope. Set only by GetTask.
+  // by GetRun.
+  RunExecutionReport execution_report = 5200;
+  // Each Attempt's network log from its Worker Host's egress proxy, for a Run with a network
+  // scope. Set only by GetRun.
   repeated AttemptNetworkLog network_logs = 5300;
   // The Worker Host holding the Session's last delivery, which the running Attempt waits for
   // before its harness starts: that host is not connected. Cleared when the Attempt goes on or
-  // a new Attempt claims the Task.
+  // a new Attempt claims the Run.
   optional string waiting_for_holder = 5400;
   // The accepted allowed_actions that the Tag's current Permission Sets no longer grant. Set
   // only by RenewAttempt: the Worker refuses these actions' native tool calls for the rest of
-  // the Attempt. Actions granted since acceptance never appear and never widen the Task.
+  // the Attempt. Actions granted since acceptance never appear and never widen the Run.
   repeated string revoked_actions = 5500;
-  // The trace of each Task Attempt that stored one, oldest first. Set only by GetTask.
-  repeated TaskTrace traces = 5600;
-  // When the Task was accepted. Unset for a Task accepted before the Control Plane kept the time.
+  // The trace of each Attempt that stored one, oldest first. Set only by GetRun.
+  repeated RunTrace traces = 5600;
+  // When the Run was accepted. Unset for a Run accepted before the Control Plane kept the time.
   optional int64 accepted_at_ms = 5700;
   // When a Worker Host first claimed it, and when its harness first started. Unset until then.
   optional int64 claimed_at_ms = 5701;
   optional int64 started_at_ms = 5702;
   // When it ended: when it succeeded, or when the host reported the end of its last Attempt.
-  // Unset while it runs, and for a Task cancelled before any Attempt.
+  // Unset while it runs, and for a Run cancelled before any Attempt.
   optional int64 finished_at_ms = 5703;
-  // Each Attempt, oldest first: when it ran and what it reported it cost. Set only by GetTask.
-  repeated TaskAttempt attempts = 5704;
-  // The Project context this turn reads. Set only on the Task a Worker Host is handed, for a
+  // Each Attempt, oldest first: when it ran and what it reported it cost. Set only by GetRun.
+  repeated Attempt attempts = 5704;
+  // The Project context this turn reads. Set only on the Run a Worker Host is handed, for a
   // turn of a Project's conversation or of a Work Session beneath it; absent outside a Project.
   ProjectContextGrant project_context = 8300;
 }
@@ -2588,13 +2588,13 @@ message ProjectContextGrant {
   // Whether what this turn changes there is kept: a turn of the Project's conversation that no
   // outside event started. Any other turn of the Project reads it.
   bool writable = 2;
-  // The Worker Host that holds the context, when it is not the one handed this Task: the turn
+  // The Worker Host that holds the context, when it is not the one handed this Run: the turn
   // is told the context is not on its machine. Empty when this host holds it or no host does yet.
   string held_on_host_id = 3;
 }
 
-// One Task Attempt: when it was claimed, started and ended, and the cost its harness reported.
-message TaskAttempt {
+// One Attempt: when it was claimed, started and ended, and the cost its harness reported.
+message Attempt {
   string attempt_id = 1;
   // Unset for an Attempt claimed before the Control Plane kept the time.
   optional int64 claimed_at_ms = 2;
@@ -2651,7 +2651,7 @@ enum AttemptCleanup {
   ATTEMPT_CLEANUP_UNKNOWN = 4;
 }
 
-message TaskExecutionReport {
+message RunExecutionReport {
   ExecutionLimitOutcome limit_outcome = 1;
   ExecutionThreshold max_reported_tokens = 2;
   ExecutionThreshold max_reported_cost = 3;
@@ -2666,7 +2666,7 @@ message TaskExecutionReport {
   // The host's redacted reasons when it could not confirm cleanup: at most 8, each at most 160
   // characters. Cleared when the host later confirms cleanup.
   repeated string cleanup_failure = 9;
-  // Why the Worker Host failed the Attempt, behind the Task's fixed result: the host's redacted
+  // Why the Worker Host failed the Attempt, behind the Run's fixed result: the host's redacted
   // reasons, at most 8, each at most 160 characters. Shown to operators only; empty for every
   // other caller and when the host gave none.
   repeated string failure_detail = 10;
@@ -2719,29 +2719,29 @@ message ReportNetworkLogRequest {
 
 message ReportNetworkLogResponse {}
 
-// Where a client can read a Task's files itself. The Control Plane returns locations only, never
+// Where a client can read a Run's files itself. The Control Plane returns locations only, never
 // file content: today a running Attempt's local checkout, when the caller is on the Worker Host's
 // own machine (contributing/client-file-access-design.md, slice 1).
-service TaskFiles {
-  rpc Locate(LocateTaskFilesRequest) returns (TaskFileLocations);
+service RunFiles {
+  rpc Locate(LocateRunFilesRequest) returns (RunFileLocations);
 }
 
-message LocateTaskFilesRequest {
-  string task_id = 1;
+message LocateRunFilesRequest {
+  string run_id = 1;
   // The caller's own ~/.supertag/machine-id; empty when it has none.
   string machine_id = 2;
 }
 
-message TaskFileLocations {
-  repeated TaskFileLocation locations = 1;
+message RunFileLocations {
+  repeated RunFileLocation locations = 1;
 }
 
-message TaskFileLocation {
+message RunFileLocation {
   // Stable for the Attempt: the client keeps one view per location.
   string id = 1;
   oneof kind {
     // An absolute directory on the caller's own machine, which it lists and reads itself.
-    TaskFilesLocalPath local_path = 2;
+    RunFilesLocalPath local_path = 2;
   }
   // The files can still change: the Attempt is running.
   bool live = 6;
@@ -2752,45 +2752,45 @@ message TaskFileLocation {
   string host_id = 8;
 }
 
-message TaskFilesLocalPath {
+message RunFilesLocalPath {
   string path = 1;
 }
 
 // A Worker Host says where a running Attempt's local checkout is, once it is prepared.
-service AttemptTaskFiles {
-  rpc ReportLocation(ReportTaskFilesLocationRequest) returns (ReportTaskFilesLocationResponse);
+service AttemptRunFiles {
+  rpc ReportLocation(ReportRunFilesLocationRequest) returns (ReportRunFilesLocationResponse);
 }
 
-message ReportTaskFilesLocationRequest {
+message ReportRunFilesLocationRequest {
   reserved 1;
   reserved "attempt";
   // The checkout's absolute path on the host.
   string local_path = 2;
 }
 
-message ReportTaskFilesLocationResponse {}
+message ReportRunFilesLocationResponse {}
 
 // A Tag's network logs for its Tag details view.
 service NetworkLogs {
-  // The Tag's newest Task Attempts with a network log, newest first. Operators only: a log names
-  // the origins and paths of other people's Tasks.
+  // The Tag's newest Attempts with a network log, newest first. Operators only: a log names
+  // the origins and paths of other people's Runs.
   rpc List(ListNetworkLogsRequest) returns (ListNetworkLogsResponse);
 }
 
 message ListNetworkLogsRequest {
   string tag_id = 1;
-  // At most this many Task Attempts; 0 means 20, and at most 100.
+  // At most this many Attempts; 0 means 20, and at most 100.
   uint32 limit = 2;
 }
 
-message TaskNetworkLog {
-  string task_id = 1;
+message RunNetworkLog {
+  string run_id = 1;
   string attempt_id = 2;
   NetworkLog log = 3;
 }
 
 message ListNetworkLogsResponse {
-  repeated TaskNetworkLog logs = 1;
+  repeated RunNetworkLog logs = 1;
 }
 
 message ResolveWorkspaceRefRequest {
@@ -2798,7 +2798,7 @@ message ResolveWorkspaceRefRequest {
   string base_commit = 2;
 }
 
-message TaskArtifactInputSelection {
+message RunArtifactInputSelection {
   string artifact_id = 1;
   repeated string paths = 2;
   bool require_accepted = 3;
@@ -2806,9 +2806,9 @@ message TaskArtifactInputSelection {
   reserved "publication_approval_id";
 }
 
-message AcceptedTaskArtifactInput {
+message AcceptedRunArtifactInput {
   string artifact_id = 1;
-  string source_task_id = 2;
+  string source_run_id = 2;
   string source_attempt_id = 3;
   repeated ArtifactInputFile files = 4;
   reserved 5;
@@ -2821,8 +2821,8 @@ message ArtifactInputFile {
   BlobReference blob = 2;
 }
 
-message AcceptedTaskArtifactInputs {
-  repeated AcceptedTaskArtifactInput inputs = 1;
+message AcceptedRunArtifactInputs {
+  repeated AcceptedRunArtifactInput inputs = 1;
 }
 
 message OutputPathPatterns {
@@ -2836,7 +2836,7 @@ enum OutputGitMode {
   OUTPUT_GIT_MODE_IGNORE = 3;
 }
 
-message TaskOutputPolicy {
+message RunOutputPolicy {
   optional string directory = 1;
   repeated string required = 2;
   // An omitted include selects the output directory. An empty include
@@ -2848,7 +2848,7 @@ message TaskOutputPolicy {
   optional uint64 max_bytes = 7;
 }
 
-// Exact files submitted as part of a successful Task result.
+// Exact files submitted as part of a successful Run result.
 message ArtifactSelection {
   string artifact_id = 1;
   repeated string paths = 2;
@@ -2868,11 +2868,11 @@ message HarnessExecutionProfile {
   repeated McpServerCapability mcp_servers = 5;
   reserved 6;
   reserved "shared_execution";
-  bool declared_task_outputs = 7;
-  bool task_artifact_inputs = 8;
+  bool declared_run_outputs = 7;
+  bool run_artifact_inputs = 8;
   repeated WorkspaceMountCapability workspace_mounts = 9;
   // OAuth MCP servers whose login lapsed on this host. They are advertised here instead of in
-  // `mcp_servers`, so Tasks that need them wait for `supertag mcp login NAME`.
+  // `mcp_servers`, so Runs that need them wait for `supertag mcp login NAME`.
   repeated string mcp_login_servers = 1800;
   // Names of the network credentials this host injects through its egress proxy. Only names;
   // the values never leave the host.
@@ -2882,7 +2882,7 @@ message HarnessExecutionProfile {
   bool network_sandbox = 1901;
   // With `remote_file_workspace`: the sandbox provider is an operator's own
   // (`--workspace-provider`), not Modal or local-vm. SuperTag has not verified that it keeps a
-  // network scope, so placement never gives it a Task with one.
+  // network scope, so placement never gives it a Run with one.
   bool unverified_workspace_provider = 2000;
   // This host's remote Workspace provider relays sandbox traffic to the Attempt's egress proxy,
   // so a remote lane can apply a network scope.
@@ -2892,8 +2892,8 @@ message HarnessExecutionProfile {
   // writes.
   repeated VolumeMapping volumes = 2100;
   // This Claude Code lane runs commands in Claude Code's own operating-system sandbox
-  // (`sandbox-commands`), confined to the Task's Workspace and path scope with no network beyond
-  // its web:fetch grant. It runs Tasks with commands:execute without `allow_unsandboxed_commands`,
+  // (`sandbox-commands`), confined to the Run's Workspace and path scope with no network beyond
+  // its web:fetch grant. It runs Runs with commands:execute without `allow_unsandboxed_commands`,
   // keeps their hidden paths from commands, and is preferred over an unsandboxed lane.
   bool command_sandbox = 2200;
   // The named harness capabilities this lane supports on this host, in name order: the built-in
@@ -2911,7 +2911,7 @@ message VolumeMapping {
 
 enum ModelSource {
   MODEL_SOURCE_UNSPECIFIED = 0;
-  MODEL_SOURCE_TASK = 1;
+  MODEL_SOURCE_RUN = 1;
   MODEL_SOURCE_HOST_DEFAULT = 2;
   MODEL_SOURCE_HARNESS_DEFAULT = 3;
 }
@@ -2925,14 +2925,14 @@ message AttemptExecutionSelection {
   reserved 6;
   reserved "shared_execution";
   repeated McpServerCapability mcp_servers = 7;
-  bool task_artifact_inputs = 8;
+  bool run_artifact_inputs = 8;
 }
 
 service AttemptMcpEffects {
   rpc Reserve(ReserveMcpEffectRequest) returns (ReserveMcpEffectResponse);
   rpc Settle(SettleMcpEffectRequest) returns (SettleMcpEffectResponse);
   // Records the Workspace MCP servers an Attempt resolved, before any of them starts. The first
-  // recorded digest of a Task binds every later Attempt of that Task.
+  // recorded digest of a Run binds every later Attempt of that Run.
   rpc RecordWorkspaceMcp(RecordWorkspaceMcpRequest) returns (RecordWorkspaceMcpResponse);
   // Asks approval for one native tool call whose runtime action its Permission Set marks
   // `approvalRequired`, through the same approval path as an MCP tool call.
@@ -2948,7 +2948,7 @@ message GateAttemptToolRequest {
   string subject = 5;
 }
 
-// The selected `.mcp.json` entries of a Task's Workspace as one Attempt resolved them.
+// The selected `.mcp.json` entries of a Run's Workspace as one Attempt resolved them.
 message WorkspaceMcpRecord {
   // `sha256:` and the hex digest of the selected entries as declared, with no value resolved.
   string digest = 1;
@@ -2991,8 +2991,8 @@ message SettleMcpEffectRequest {
 }
 message SettleMcpEffectResponse {}
 
-message GetTaskRequest {
-  string task_id = 1;
+message GetRunRequest {
+  string run_id = 1;
 }
 
 // Names one Session: by its ID, and by its Tag when more than one Tag has a Session with that ID.
@@ -3001,53 +3001,53 @@ message GetSessionDeliveryRequest {
   string tag_id = 2;
 }
 
-// The Session's latest accepted Workspace delivery and the Task that delivered it.
+// The Session's latest accepted Workspace delivery and the Run that delivered it.
 message SessionDelivery {
-  string task_id = 1;
+  string run_id = 1;
   string tag_id = 2;
   string session_id = 3;
   WorkspaceDeliveryReference delivery = 4;
 }
 
 message ListEventsRequest {
-  string task_id = 1;
+  string run_id = 1;
   uint64 after_sequence = 2;
   uint32 limit = 3;
 }
 
 message ListEventsResponse {
-  repeated TaskEvent events = 1;
+  repeated RunEvent events = 1;
 }
 
-message CancelTaskRequest {
-  string task_id = 1;
+message CancelRunRequest {
+  string run_id = 1;
 }
 
-message ClaimTaskRequest {
+message ClaimRunRequest {
   string operation_id = 1;
   repeated string workspace_ids = 2;
   HarnessKind harness_kind = 3;
   repeated ContextContract context_contracts = 4;
   HarnessExecutionProfile execution_profile = 5;
   repeated string gateway_workspace_ids = 6;
-  // How long the Control Plane may hold a claim that finds no Task, waiting for one; it answers
+  // How long the Control Plane may hold a claim that finds no Run, waiting for one; it answers
   // as soon as one can be claimed. Zero answers at once. The Control Plane holds a claim for at
   // most 8 seconds, and a host's claims beyond a few at once are answered at once.
   uint32 wait_ms = 7;
-  // The host checks out a Task's Workspace references; a Task that has any is claimed only by
+  // The host checks out a Run's Workspace references; a Run that has any is claimed only by
   // a host that does.
   bool workspace_references = 8;
 }
 
-message ClaimTaskResponse {
+message ClaimRunResponse {
   Assignment assignment = 1;
 }
 
 message Assignment {
-  Task task = 1;
+  Run run = 1;
   string attempt_id = 2;
   string lease_token = 3;
-  // Later messages from the same Session that this Attempt answers together with `task`,
+  // Later messages from the same Session that this Attempt answers together with `run`,
   // oldest first. The Worker Host renders them into the harness prompt.
   repeated JoinedMessage joined = 4;
   // The harness-native memory store this Attempt may use, if any.
@@ -3055,17 +3055,17 @@ message Assignment {
   // The Tag's Volume when it names one, as of the claim: where the host writes the Attempt's
   // captures and, for a file Volume, which of its own mappings it uses.
   AssignedVolume volume = 6;
-  // Set when an earlier Attempt of this Task was interrupted after its harness started and the
-  // Task was queued again. The Worker Host tells the harness in its prompt.
+  // Set when an earlier Attempt of this Run was interrupted after its harness started and the
+  // Run was queued again. The Worker Host tells the harness in its prompt.
   Redelivery redelivery = 7;
   // Where the organization keeps traces. The Worker ships the Attempt's trace directory there.
   // Unset by a Control Plane older than protocol 8.7, which keeps none.
   TraceStore trace_store = 8;
 }
 
-// What a redelivered Attempt is told about the Attempts of its Task that were interrupted.
+// What a redelivered Attempt is told about the Attempts of its Run that were interrupted.
 message Redelivery {
-  // How many earlier Attempts of this Task were interrupted and run again.
+  // How many earlier Attempts of this Run were interrupted and run again.
   uint32 interrupted_attempts = 1;
   // What those Attempts already said to the person, their message events, oldest first.
   repeated string already_said = 2;
@@ -3091,7 +3091,7 @@ message NativeMemoryStore {
   string digest = 8;
   int64 updated_at_ms = 9;
   // The turn that last reported it.
-  string task_id = 10;
+  string run_id = 10;
   // Set when this is the store on the Tag's Volume, which any host that reaches the Volume uses;
   // `host_id` is then empty and `digest` is the SHA-256 of the store's manifest.
   string volume_id = 11;
@@ -3146,27 +3146,27 @@ message AssignedVolume {
   uint64 revision = 3;
 }
 
-// A person's message joined into another Task's Attempt when that Attempt was claimed.
+// A person's message joined into another Run's Attempt when that Attempt was claimed.
 message JoinedMessage {
-  string task_id = 1;
+  string run_id = 1;
   string text = 2;
   int64 sent_at_ms = 3;
 }
 
-message StartTaskRequest {
-  string task_id = 1;
+message StartRunRequest {
+  string run_id = 1;
   string attempt_id = 2;
   string lease_token = 3;
 }
 
 // The started Attempt and its Attempt credential: a bearer secret (`stat_` and 64 hex digits)
-// for that Attempt's data calls. It names one Task Attempt, its lease, and the Worker Host
+// for that Attempt's data calls. It names one Attempt, its lease, and the Worker Host
 // generation that holds it, and works only while that lease is live: renewing the lease extends
 // it, and finishing, reclaiming, lease expiry, host revocation, or a new host generation ends
-// it. A repeated StartTask for the same Attempt returns a new credential and ends the previous
+// it. A repeated StartRun for the same Attempt returns a new credential and ends the previous
 // one.
-message StartTaskResponse {
-  Task task = 1;
+message StartRunResponse {
+  Run run = 1;
   string attempt_credential = 2;
 }
 
@@ -3176,13 +3176,13 @@ message GetAttemptHistoryRequest {}
 message GetContextPinsRequest {}
 
 message InspectAttemptRequest {
-  string task_id = 1;
+  string run_id = 1;
   string attempt_id = 2;
   string lease_token = 3;
 }
 
 message AttemptAuthority {
-  Task task = 1;
+  Run run = 1;
   uint64 valid_for_ms = 2;
 }
 
@@ -3193,7 +3193,7 @@ enum AttemptDecision {
 }
 
 message ResolveAttemptRequest {
-  string task_id = 1;
+  string run_id = 1;
   string attempt_id = 2;
   string operation_id = 3;
   AttemptDecision decision = 4;
@@ -3202,7 +3202,7 @@ message ResolveAttemptRequest {
 }
 
 message AttemptResolution {
-  string task_id = 1;
+  string run_id = 1;
   string attempt_id = 2;
   AttemptDecision decision = 3;
   // Set when an operator decided; see worker_host_id, client_id, and automatic for the others.
@@ -3256,7 +3256,7 @@ message NativeTokenUsage {
 }
 
 message ListNativeUsageRequest {
-  string task_id = 1;
+  string run_id = 1;
   string attempt_id = 2;
   uint64 after_sequence = 3;
   uint32 limit = 4;
@@ -3276,39 +3276,39 @@ message HarnessUsageRequest {
 
 message AppendEventRequest {
   reserved 1, 2, 3;
-  reserved "task_id", "attempt_id", "lease_token";
+  reserved "run_id", "attempt_id", "lease_token";
   uint64 sequence = 4;
   string text = 5;
-  TaskEventKind kind = 6;
+  RunEventKind kind = 6;
 }
 
-// What a Task event shows. Every event has a kind.
-enum TaskEventKind {
-  TASK_EVENT_KIND_UNSPECIFIED = 0;
+// What a Run event shows. Every event has a kind.
+enum RunEventKind {
+  RUN_EVENT_KIND_UNSPECIFIED = 0;
   // A message the Tag wrote to the person while its turn runs, such as the sentence saying
-  // what it is about to do. Clients show each as its own message; the Task's result is the last.
-  TASK_EVENT_KIND_MESSAGE = 1;
+  // what it is about to do. Clients show each as its own message; the Run's result is the last.
+  RUN_EVENT_KIND_MESSAGE = 1;
   // One line saying what the Tag is doing, such as a command it runs. Clients show the latest
   // in a status line, not as a message.
-  TASK_EVENT_KIND_ACTIVITY = 2;
+  RUN_EVENT_KIND_ACTIVITY = 2;
   // A plan or background progress, as `progress.updated` JSON with a summary and items.
-  TASK_EVENT_KIND_PROGRESS = 3;
+  RUN_EVENT_KIND_PROGRESS = 3;
   // One native tool call's policy decision, as JSON with `decision` (`allow`, `deny`, or
   // `pending`), `tool`, `action`, `reason`, the redacted `subject`, and any `approval_id`.
   // Clients don't show it as a message or status.
-  TASK_EVENT_KIND_TOOL_DECISION = 4;
+  RUN_EVENT_KIND_TOOL_DECISION = 4;
 }
 
-message TaskEvent {
+message RunEvent {
   uint64 sequence = 1;
   string text = 2;
-  TaskEventKind kind = 3;
+  RunEventKind kind = 3;
   // When the Control Plane recorded it. Unset for an event recorded before it kept the time.
   optional int64 recorded_at_ms = 4;
 }
 
-message FinishTaskRequest {
-  string task_id = 1;
+message FinishRunRequest {
+  string run_id = 1;
   string attempt_id = 2;
   string lease_token = 3;
   string result = 4;
@@ -3352,7 +3352,7 @@ message AdapterBootstrap {
 // One earlier finished turn of the Session: its request, its result, and the messages the Tag
 // wrote during it, each bounded. A turn without a native checkpoint starts from these.
 message AttemptHistoryEntry {
-  string task_id = 1;
+  string run_id = 1;
   string prompt = 2;
   optional string result = 3;
   repeated string messages = 4;
@@ -3386,12 +3386,12 @@ message SessionSummary {
   SessionSummaryReason reason = 2;
   // The harness and the turn that wrote it, and when. Unset when SuperTag built it.
   HarnessKind harness = 3;
-  string task_id = 4;
+  string run_id = 4;
   optional int64 written_at_ms = 5;
 }
 
-message HarnessRun {
-  Task task = 1;
+message HarnessAttempt {
+  Run run = 1;
   string attempt_id = 2;
   SessionCheckpoint checkpoint = 3;
   bool may_ask_project_question = 4;
@@ -3496,22 +3496,22 @@ message CommitCheckpointRequest {
 
 message WorkspaceSpec {
   string workspace_id = 1;
-  // The full commit Tasks start from. A Tag either pins it or names `base_ref`, never both; a
-  // Task of a Tag that names `base_ref` has it empty until its first Attempt resolves the branch.
+  // The full commit Runs start from. A Tag either pins it or names `base_ref`, never both; a
+  // Run of a Tag that names `base_ref` has it empty until its first Attempt resolves the branch.
   string base_commit = 2;
   // A remote Workspace's settings, set by admission from the catalog, never accepted from PutTag
   // input. Absent for a Workspace a Worker Host maps from a local repository.
   Workspace remote = 3;
   repeated WorkspaceCopyMount mounts = 4;
-  // Servers the Workspace's `.mcp.json` declares that its Tasks may use. Each Attempt reads them
-  // from a Worker-owned snapshot of `base_commit`, never from the Task worktree.
+  // Servers the Workspace's `.mcp.json` declares that its Runs may use. Each Attempt reads them
+  // from a Worker-owned snapshot of `base_commit`, never from the Run worktree.
   repeated string mcp_servers = 1800;
   // A local Workspace branch the Tag follows instead of a pinned commit. A Session's first
   // Attempt resolves it on its Worker Host through `ResolveWorkspaceRef`. Once the Session has
-  // delivered a commit, every later Task keeps that commit; until then each Task resolves it anew.
+  // delivered a commit, every later Run keeps that commit; until then each Run resolves it anew.
   string base_ref = 5;
-  // Set only on a merge follow-up Task: the target commit its Session must merge. The Worker
-  // Host starts the merge in the checkout, leaving conflict markers, and records the Task's
+  // Set only on a merge follow-up Run: the target commit its Session must merge. The Worker
+  // Host starts the merge in the checkout, leaving conflict markers, and records the Run's
   // commit with this commit as its second parent.
   string merge_commit = 6;
   // The Tag's name and SuperTag no-reply address that author the Session's commits, and the
@@ -3519,17 +3519,17 @@ message WorkspaceSpec {
   string author_name = 7;
   string author_email = 8;
   string co_author = 9;
-  // Other Workspaces the Task reads, each checked out read-only outside its checkout and never
+  // Other Workspaces the Run reads, each checked out read-only outside its checkout and never
   // delivered. Each is a cataloged remote Workspace or one its Worker Host maps. Set from the
   // Tag; admission copies each remote one from the catalog, and the Session pins its commit as
-  // it pins the Workspace's own. A Worker Host that does not read them never claims the Task.
+  // it pins the Workspace's own. A Worker Host that does not read them never claims the Run.
   repeated WorkspaceReference references = 8100;
 }
 
-// A Workspace a Task reads beside its own.
+// A Workspace a Run reads beside its own.
 message WorkspaceReference {
   string workspace_id = 1;
-  // The directory name the Task sees it under; empty uses `workspace_id`.
+  // The directory name the Run sees it under; empty uses `workspace_id`.
   string path = 2;
   // A local Workspace's branch; empty reads the branch its mapped repository has checked out.
   // A remote Workspace selects its branch on the Workspace instead.
@@ -3538,7 +3538,7 @@ message WorkspaceReference {
   // commit and its catalog settings as the Session pinned them.
   string base_commit = 4;
   Workspace remote = 5;
-  // Set only by the Worker Host, on the Task it gives its harness adapter: the absolute directory
+  // Set only by the Worker Host, on the Run it gives its harness adapter: the absolute directory
   // holding the reference's files, which the harness may read and never write.
   string destination = 6;
 }
@@ -3547,7 +3547,7 @@ message WorkspaceCopyMount {
   string volume_id = 1;
   string destination = 2;
   uint64 max_bytes = 3;
-  // Resolved and frozen by the Control Plane at Task admission.
+  // Resolved and frozen by the Control Plane at Run admission.
   WorkspaceVolume volume = 4;
   // The Worker Host writes changed and created files back to the Volume after a successful
   // Attempt. Requires `files:write`.
@@ -3614,18 +3614,18 @@ message AttemptWorkspaceMountWrites {
 message WorkspaceSourceBundle {
   Workspace workspace = 1;
   BlobReference bundle = 2;
-  // The commit the bundle holds: the Workspace's pinned commit, or the Task's merge commit.
+  // The commit the bundle holds: the Workspace's pinned commit, or the Run's merge commit.
   string commit = 3;
-  // The calling Worker Host runs this Task's Tag only for its Work Sessions: it may receive a
+  // The calling Worker Host runs this Run's Tag only for its Work Sessions: it may receive a
   // minted Workspace credential, such as a GitHub App token, never a stored token or SSH key.
   bool minted_credentials_only = 4;
 }
 
 message DownloadWorkspaceSourceRequest {
   InspectAttemptRequest attempt = 1;
-  // The Task's `merge_commit` instead of its base commit.
+  // The Run's `merge_commit` instead of its base commit.
   bool merge = 2;
-  // A remote Workspace reference of the Task, by Workspace ID, instead of its Workspace.
+  // A remote Workspace reference of the Run, by Workspace ID, instead of its Workspace.
   string reference = 3;
 }
 
@@ -3650,7 +3650,7 @@ enum WorkspaceGitPermission {
 
 message MintWorkspaceGitAccessRequest {
   InspectAttemptRequest attempt = 1;
-  // The Task's `merge_commit` instead of its base commit.
+  // The Run's `merge_commit` instead of its base commit.
   bool merge = 2;
   WorkspaceGitPermission permission = 3;
   // Instead of `attempt`, for PUSH: a landing the calling Worker Host has claimed, and its
@@ -3660,7 +3660,7 @@ message MintWorkspaceGitAccessRequest {
   // Instead of the Attempt's own source, for READ: the delivery of a review request this Attempt
   // reviews, read from its Session's branch.
   string review_id = 6;
-  // For READ with `attempt`: a remote Workspace reference of the Task, by Workspace ID, instead
+  // For READ with `attempt`: a remote Workspace reference of the Run, by Workspace ID, instead
   // of its Workspace.
   string reference = 7;
 }
@@ -3668,7 +3668,7 @@ message MintWorkspaceGitAccessRequest {
 // What a Worker Host needs to read one commit of a remote Workspace. The credential lives only in
 // the Worker Host's memory for the operation; it never reaches a harness or a sandbox.
 message WorkspaceGitGrant {
-  // The Workspace as the Task recorded it, and the commit this Attempt may read.
+  // The Workspace as the Run recorded it, and the commit this Attempt may read.
   Workspace workspace = 1;
   string commit = 2;
   // Absent for a remote that needs none, such as a `file://` repository.
@@ -3746,7 +3746,7 @@ message GetReviewArtifactRequest {
 message HarnessPublishRequest {
   uint64 sequence = 1;
   string text = 2;
-  TaskEventKind kind = 3;
+  RunEventKind kind = 3;
 }
 
 // More text of the message being written. `after_sequence` is the sequence of the last event the
@@ -3760,15 +3760,15 @@ message HarnessPublishTextResponse {}
 
 // The redacted text so far of the message an Attempt's Tag is writing after event
 // `after_sequence`. A later `revision` replaces an earlier one.
-message PublishTaskTextRequest {
+message PublishRunTextRequest {
   reserved 1, 2, 3;
-  reserved "task_id", "attempt_id", "lease_token";
+  reserved "run_id", "attempt_id", "lease_token";
   uint64 after_sequence = 4;
   uint64 revision = 5;
   string text = 6;
 }
 
-message PublishTaskTextResponse {}
+message PublishRunTextResponse {}
 
 message HarnessCompleteRequest {
   string result = 1;
@@ -3776,17 +3776,17 @@ message HarnessCompleteRequest {
   ProjectSignal project_signal = 3;
   SessionCheckpoint checkpoint = 4;
   repeated string waiting_approval_ids = 5;
-  // The turn called `stay_quiet`; see FinishTaskRequest.quiet.
+  // The turn called `stay_quiet`; see FinishRunRequest.quiet.
   bool quiet = 6;
 }
 
 message HarnessCompleteResponse {}
 
-// The trace of one Task Attempt: the harness's own session records (`raw/<file>.jsonl`) and
+// The trace of one Attempt: the harness's own session records (`raw/<file>.jsonl`) and
 // their normalized form (`trace.atif.json`, ATIF v1.8), each stored as ordered segments in the
 // organization's trace store. The Control Plane keeps this record for every store, and the
 // segments themselves only for the database store.
-message TaskTrace {
+message RunTrace {
   string attempt_id = 1;
   TraceBackend backend = 2;
   // TRACE_BACKEND_VOLUME: the Volume holding the objects.
@@ -3930,9 +3930,9 @@ message CreateProjectRequest {
   reserved "team_id";
   // Omit to capture the owner's current runtime grants. An empty selection grants none.
   RuntimeActions runtime_actions = 10;
-  // A surface Task whose thread gets the Project's limit notices and completion
+  // A surface Run whose thread gets the Project's limit notices and completion
   // report, in place of the thread it was started in or the deployment default.
-  optional string notification_task_id = 5300;
+  optional string notification_run_id = 5300;
   // Standing instructions for the Project's work; see Project.instructions.
   string instructions = 8200;
   // The Project's own Workspace; see Project.workspace. Only an operator sets it.
@@ -3949,7 +3949,7 @@ message Project {
   string session_id = 3;
   string outcome = 4;
   bool ongoing = 5;
-  string starting_task_id = 6;
+  string starting_run_id = 6;
   ProjectStatus status = 7;
   uint64 revision = 8;
   optional int64 deadline_ms = 9;
@@ -3968,8 +3968,8 @@ message Project {
   // The principal that created it, such as `operator:local` or
   // `client:alice-laptop`. Empty for a Project a surface thread started.
   string created_by = 4100;
-  // The surface Task an operator chose for the Project's notices.
-  optional string notification_task_id = 5300;
+  // The surface Run an operator chose for the Project's notices.
+  optional string notification_run_id = 5300;
   // Set while a working Project sits idle: when its owner's turn last ended with nothing
   // running and nothing asked. It stays working; only report_project changes its status from a
   // turn, and new work clears this.
@@ -3997,8 +3997,8 @@ message Project {
 // messages never count. Over a limit, notes wait for the recipient's next turn and questions and
 // blockers are delivered later; nothing is dropped.
 message TeamWakeLimits {
-  // Wakes between two Tags for one originating Task, both directions (default 3).
-  optional uint32 mutual_per_task = 1;
+  // Wakes between two Tags for one originating Run, both directions (default 3).
+  optional uint32 mutual_per_run = 1;
   // Tag-originated wakes of one Tag per hour (default 20).
   optional uint32 per_tag_per_hour = 2;
   // Tag-originated wakes in one Project per hour (default 60).
@@ -4017,7 +4017,7 @@ message Team {
   int64 updated_at_ms = 7;
   TeamWakeLimits wake_limits = 8;
   // When an operator halted the Team; unset while it runs. A halt reaches down the tree: the
-  // member Tags of a halted Team and of every Team under it start no Task Attempt, and their
+  // member Tags of a halted Team and of every Team under it start no Attempt, and their
   // open Projects stay paused until it resumes. A Team under a halted Team is stopped by it
   // and keeps its own `halted_at_ms` unset.
   optional int64 halted_at_ms = 9;
@@ -4088,8 +4088,8 @@ message UpdateTeamRequest {
   reserved "max_concurrency";
   // When present, replaces all three limits.
   TeamWakeLimits wake_limits = 7;
-  // True halts the Team: its Tags start no Task Attempt, their running Attempts are cancelled
-  // and their Tasks queued again, and its open Projects are paused. False resumes it, and
+  // True halts the Team: its Tags start no Attempt, their running Attempts are cancelled
+  // and their Runs queued again, and its open Projects are paused. False resumes it, and
   // unpauses only the Projects the halt paused.
   optional bool halted = 8;
   // When present, moves the Team under this one, by ID or name; empty moves it to the top.
@@ -4115,7 +4115,7 @@ message WorkstreamPost {
   string author_tag_id = 3;
   repeated string to_tag_ids = 4;
   string body = 5;
-  string source_task_id = 6;
+  string source_run_id = 6;
   uint64 sequence = 7;
   int64 created_at_ms = 8;
 }
@@ -4230,7 +4230,7 @@ message ReviewProjectRequest {
 }
 
 // Completes an open Project, including an ongoing one, with a required
-// assessment. Its open Tasks are cancelled.
+// assessment. Its open Runs are cancelled.
 message CompleteProjectRequest {
   string project_id = 1;
   string operation_id = 2;
@@ -4269,7 +4269,7 @@ message AcceptSlackEventRequest {
 }
 
 message AcceptSlackEventResponse {
-  Task task = 1;
+  Run run = 1;
 }
 
 enum GithubEventKind {
@@ -4284,7 +4284,7 @@ enum GithubEventAction {
   GITHUB_EVENT_ACTION_CREATED = 1;
   GITHUB_EVENT_ACTION_EDITED = 2;
   GITHUB_EVENT_ACTION_OPENED = 3;
-  // A pull request was merged. It carries no prompt and starts no Task: it closes the open Work
+  // A pull request was merged. It carries no prompt and starts no Run: it closes the open Work
   // Session whose GitHub delivery opened that pull request.
   GITHUB_EVENT_ACTION_MERGED = 4;
 }
@@ -4304,8 +4304,8 @@ message AcceptGithubEventRequest {
 }
 
 message AcceptGithubEventResponse {
-  // Absent for a merged pull request, which starts no Task.
-  Task task = 1;
+  // Absent for a merged pull request, which starts no Run.
+  Run run = 1;
 }
 
 enum LinearEventKind {
@@ -4334,7 +4334,7 @@ message AcceptLinearEventRequest {
 }
 
 message AcceptLinearEventResponse {
-  Task task = 1;
+  Run run = 1;
 }
 
 enum LarkDomain {
@@ -4359,7 +4359,7 @@ message AcceptLarkEventRequest {
 }
 
 message AcceptLarkEventResponse {
-  Task task = 1;
+  Run run = 1;
 }
 
 message AcceptMicrosoftTeamsActivityRequest {
@@ -4378,7 +4378,7 @@ message AcceptMicrosoftTeamsActivityRequest {
 }
 
 message AcceptMicrosoftTeamsActivityResponse {
-  Task task = 1;
+  Run run = 1;
 }
 
 message GetMicrosoftTeamsReplyRouteRequest {
@@ -4407,7 +4407,7 @@ enum ReplyState {
 
 message Reply {
   string reply_id = 1;
-  string task_id = 2;
+  string run_id = 2;
   string account_id = 3;
   ReplyDestination destination = 4;
   string text = 5;

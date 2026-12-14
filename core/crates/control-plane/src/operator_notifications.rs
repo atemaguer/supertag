@@ -226,7 +226,7 @@ async fn inbox_in(
             },
         )
         .await?;
-        // An uncertain Task Attempt SuperTag settles on its own in a minute is not worth a notice.
+        // An uncertain Attempt SuperTag settles on its own in a minute is not worth a notice.
         items.extend(page.items.into_iter().filter(|item| {
             item.uncertain_attempt
                 .as_ref()
@@ -293,7 +293,7 @@ fn valid_key(key: &str, provider: NotificationProvider) -> bool {
 
 /// Inbox items with what the outbox needs: a ledger key, a headline, and whether an approval
 /// blocks work. As in TypeScript, every approval the Inbox lists blocks: the Inbox lists one only
-/// while a Session waits on it, either running or ended waiting as the Session's latest Task.
+/// while a Session waits on it, either running or ended waiting as the Session's latest Run.
 async fn items_in(
     tx: &mut Transaction<'_, Any>,
     principal: &str,
@@ -417,11 +417,11 @@ pub(crate) async fn item_status_in(
     else {
         return Ok(status(InboxNotificationStatus::NotConfigured, ""));
     };
-    let notice = sqlx::query("SELECT r.reply_id, r.state FROM supertag_v2_project_notices n JOIN supertag_v2_replies r ON r.task_id=n.task_id WHERE n.project_id=$1 AND n.limit_key=$2 ORDER BY r.ready_order DESC LIMIT 1")
+    let notice = sqlx::query("SELECT r.reply_id, r.state FROM supertag_v2_project_notices n JOIN supertag_v2_replies r ON r.run_id=n.run_id WHERE n.project_id=$1 AND n.limit_key=$2 ORDER BY r.ready_order DESC LIMIT 1")
         .bind(&item.project_id).bind(limit_key).fetch_optional(&mut **tx).await?;
     let Some(notice) = notice else {
         let chosen: Option<String> = sqlx::query_scalar(
-            "SELECT notification_task_id FROM supertag_v2_projects WHERE project_id=$1",
+            "SELECT notification_run_id FROM supertag_v2_projects WHERE project_id=$1",
         )
         .bind(&item.project_id)
         .fetch_optional(&mut **tx)
@@ -662,7 +662,7 @@ fn headline(kind: InboxItemKind, item: &InboxItem, blocking: bool) -> (String, O
         },
         InboxItemKind::Question => (
             format!("Project {project} waits on your answer"),
-            Some(format!("supertag get question {}", item.task_id)),
+            Some(format!("supertag get question {}", item.run_id)),
         ),
         InboxItemKind::ProjectBudget => (
             "The Project budget is used up".into(),
@@ -680,11 +680,11 @@ fn headline(kind: InboxItemKind, item: &InboxItem, blocking: bool) -> (String, O
             ),
             Some("supertag get inbox-items --kind wake-limit".into()),
         ),
-        // A Task the Control Plane did not run again after its Worker was lost.
-        InboxItemKind::TaskAttention if item.key.starts_with("task_interrupted:") => (
+        // A Run the Control Plane did not run again after its Worker was lost.
+        InboxItemKind::RunAttention if item.key.starts_with("run_interrupted:") => (
             format!(
-                "Task {} was interrupted and not run again: {}",
-                item.task_id,
+                "Run {} was interrupted and not run again: {}",
+                item.run_id,
                 summary(
                     item.reason
                         .split(" because ")
@@ -693,18 +693,18 @@ fn headline(kind: InboxItemKind, item: &InboxItem, blocking: bool) -> (String, O
                         .unwrap_or(&item.reason)
                 )
             ),
-            Some(format!("supertag task events {}", item.task_id)),
+            Some(format!("supertag run events {}", item.run_id)),
         ),
-        InboxItemKind::TaskAttention => {
+        InboxItemKind::RunAttention => {
             let attempt = item.attempt_id.as_deref().unwrap_or("?");
             (
                 format!(
-                    "Task {} is uncertain: Attempt {attempt} may have executed, and only an operator on its Worker Host can recover it",
-                    item.task_id
+                    "Run {} is uncertain: Attempt {attempt} may have executed, and only an operator on its Worker Host can recover it",
+                    item.run_id
                 ),
                 Some(format!(
-                    "supertag task resolve-attempt {} {attempt} --decision retry --evidence TEXT --confirmed-stopped",
-                    item.task_id
+                    "supertag run resolve-attempt {} {attempt} --decision retry --evidence TEXT --confirmed-stopped",
+                    item.run_id
                 )),
             )
         }
@@ -712,8 +712,8 @@ fn headline(kind: InboxItemKind, item: &InboxItem, blocking: bool) -> (String, O
             let server = item.key.rsplit(':').next().unwrap_or("?");
             (
                 format!(
-                    "Task {} is held until MCP server {server} is logged in",
-                    item.task_id
+                    "Run {} is held until MCP server {server} is logged in",
+                    item.run_id
                 ),
                 Some(format!("supertag mcp login {server}")),
             )
@@ -986,11 +986,11 @@ mod tests {
     }
 
     #[test]
-    fn a_task_that_was_not_run_again_names_why() {
+    fn a_run_that_was_not_run_again_names_why() {
         let item = InboxItem {
-            key: "task_interrupted:t1".into(),
-            kind: InboxItemKind::TaskAttention as i32,
-            task_id: "t1".into(),
+            key: "run_interrupted:t1".into(),
+            kind: InboxItemKind::RunAttention as i32,
+            run_id: "t1".into(),
             attempt_id: Some("a1".into()),
             reason: crate::store::not_redelivered_notice(
                 "t1",
@@ -1000,11 +1000,11 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            headline(InboxItemKind::TaskAttention, &item, false),
+            headline(InboxItemKind::RunAttention, &item, false),
             (
-                "Task t1 was interrupted and not run again: it ran an action that needed approval"
+                "Run t1 was interrupted and not run again: it ran an action that needed approval"
                     .into(),
-                Some("supertag task events t1".into())
+                Some("supertag run events t1".into())
             )
         );
     }
@@ -1031,7 +1031,7 @@ mod tests {
         let item = InboxItem {
             key: "team_halt:release".into(),
             kind: InboxItemKind::TeamHalt as i32,
-            reason: "Team Release review is halted: its Tags and the Tags of every Team under it start no Task Attempt. Resume it with `supertag team resume release`.".into(),
+            reason: "Team Release review is halted: its Tags and the Tags of every Team under it start no Attempt. Resume it with `supertag team resume release`.".into(),
             ..Default::default()
         };
         assert_eq!(

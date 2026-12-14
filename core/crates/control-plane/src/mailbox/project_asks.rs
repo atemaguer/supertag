@@ -10,8 +10,8 @@
 use super::*;
 use crate::{messages::OperationScope, messages::wakes::WakeRequest};
 
-/// At most this many asks in one Task.
-const ASKS_PER_TASK: i64 = 3;
+/// At most this many asks in one Run.
+const ASKS_PER_RUN: i64 = 3;
 
 pub(super) fn untrusted(text: &str) -> String {
     text.replace('&', "&amp;")
@@ -102,25 +102,25 @@ pub(super) fn entry(project_id: &str, row: &AnyRow) -> Result<String> {
 async fn answer_message_in(tx: &mut Transaction<'_, Any>, message_id: &str) -> Result<TagMessage> {
     let row = sqlx::query(
         "SELECT m.*,
-                (SELECT k.answer_task_id FROM supertag_v2_project_asks k
-                 WHERE k.answer_message_id=m.message_id LIMIT 1) AS answer_task_id
+                (SELECT k.answer_run_id FROM supertag_v2_project_asks k
+                 WHERE k.answer_message_id=m.message_id LIMIT 1) AS answer_run_id
          FROM supertag_v2_messages m WHERE m.message_id=$1",
     )
     .bind(message_id)
     .fetch_optional(&mut **tx)
     .await?
     .ok_or_else(|| StoreError::NotFound("message was not found".into()))?;
-    let task_id: Option<String> = row.try_get("answer_task_id")?;
-    let state = match &task_id {
-        Some(task) => {
+    let run_id: Option<String> = row.try_get("answer_run_id")?;
+    let state = match &run_id {
+        Some(run) => {
             let state: i64 =
-                sqlx::query_scalar("SELECT state FROM supertag_v2_tasks WHERE task_id=$1")
-                    .bind(task)
+                sqlx::query_scalar("SELECT state FROM supertag_v2_runs WHERE run_id=$1")
+                    .bind(run)
                     .fetch_one(&mut **tx)
                     .await?;
-            match TaskState::try_from(state as i32) {
-                Ok(TaskState::Succeeded) => TagMessageState::Handled,
-                Ok(TaskState::Failed | TaskState::Cancelled) => TagMessageState::Failed,
+            match RunState::try_from(state as i32) {
+                Ok(RunState::Succeeded) => TagMessageState::Handled,
+                Ok(RunState::Failed | RunState::Cancelled) => TagMessageState::Failed,
                 _ => TagMessageState::Pending,
             }
         }
@@ -130,14 +130,14 @@ async fn answer_message_in(tx: &mut Transaction<'_, Any>, message_id: &str) -> R
         message_id: row.try_get("message_id")?,
         sender_tag_id: row.try_get("sender_id")?,
         recipient_tag_id: String::new(),
-        source_task_id: row
-            .try_get::<Option<String>, _>("source_task_id")?
+        source_run_id: row
+            .try_get::<Option<String>, _>("source_run_id")?
             .unwrap_or_default(),
         workstream_post_id: None,
         project_id: row.try_get("project_id")?,
         text: row.try_get("text")?,
         hops: row.try_get::<i64, _>("hops")? as u32,
-        task_id,
+        run_id,
         state: state as i32,
         created_at_ms: row.try_get("created_at_ms")?,
         origin: TagMessageOrigin::Direct as i32,
@@ -164,27 +164,26 @@ impl Store {
         let row = owned(
             &mut tx,
             host,
-            &attempt.task_id,
+            &attempt.run_id,
             &attempt.attempt_id,
             &attempt.lease_token,
         )
         .await?;
-        if row.try_get::<i64, _>("state")? != TaskState::Running as i64
-            || !lease_is_live(&row, now)?
+        if row.try_get::<i64, _>("state")? != RunState::Running as i64 || !lease_is_live(&row, now)?
         {
             return Err(StoreError::FailedPrecondition(
                 "asking the Tag requires a live running Attempt".into(),
             ));
         }
-        let task = crate::store::task_row(&row)?;
+        let run = crate::store::run_row(&row)?;
         // Every turn of a Project's owner Session may ask its Tag.
-        let project = crate::projects::owner_session_project_in(&mut tx, &task)
+        let project = crate::projects::owner_session_project_in(&mut tx, &run)
             .await?
             .ok_or(StoreError::PermissionDenied)?;
         if let Some((prior, message_id)) = messages::operation_in(
             &mut tx,
             OperationScope::Mailbox,
-            &task.task_id,
+            &run.run_id,
             &input.operation_id,
         )
         .await?
@@ -202,29 +201,29 @@ impl Store {
             });
         }
         let asked: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_project_asks WHERE task_id=$1")
-                .bind(&task.task_id)
+            sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_project_asks WHERE run_id=$1")
+                .bind(&run.run_id)
                 .fetch_one(&mut *tx)
                 .await?;
-        if asked >= ASKS_PER_TASK {
+        if asked >= ASKS_PER_RUN {
             return Err(StoreError::FailedPrecondition(
-                "this Task already asked its Tag three times; finish the turn and wait for the answer"
+                "this Run already asked its Tag three times; finish the turn and wait for the answer"
                     .into(),
             ));
         }
         let conversation =
-            messages::project_conversation_in(&mut tx, &task.tag_id, &project, now).await?;
+            messages::project_conversation_in(&mut tx, &run.tag_id, &project, now).await?;
         let stored = messages::insert_message_in(
             &mut tx,
             &messages::NewMessage {
                 conversation_id: &conversation,
-                sender: Member::Tag(&task.tag_id),
+                sender: Member::Tag(&run.tag_id),
                 text,
                 hops: 0,
-                source_task_id: Some(&task.task_id),
-                origin_task_id: Some(&task.task_id),
+                source_run_id: Some(&run.run_id),
+                origin_run_id: Some(&run.run_id),
                 project_id: Some(&project),
-                task_id: None,
+                run_id: None,
                 effect_digest: None,
                 addressees: &[],
                 now,
@@ -232,19 +231,19 @@ impl Store {
         )
         .await?;
         sqlx::query(
-            "INSERT INTO supertag_v2_project_asks (message_id,project_id,task_id,asked_at_ms)
+            "INSERT INTO supertag_v2_project_asks (message_id,project_id,run_id,asked_at_ms)
              VALUES ($1,$2,$3,$4)",
         )
         .bind(&stored.message_id)
         .bind(&project)
-        .bind(&task.task_id)
+        .bind(&run.run_id)
         .bind(now)
         .execute(&mut *tx)
         .await?;
         messages::record_operation_in(
             &mut tx,
             OperationScope::Mailbox,
-            &task.task_id,
+            &run.run_id,
             &input.operation_id,
             &digest,
             &stored.message_id,
@@ -252,17 +251,17 @@ impl Store {
         .await?;
         // The limits of the Tag's home Team, as for the messages its inbox Session sends, when
         // it has one.
-        let team = crate::tags::home_team_in(&mut tx, &task.tag_id).await?;
+        let team = crate::tags::home_team_in(&mut tx, &run.tag_id).await?;
         let team = team.as_deref();
         let outcome = wakes::wake_in(
             &mut tx,
             &WakeRequest {
-                tag_id: &task.tag_id,
+                tag_id: &run.tag_id,
                 conversation_id: &conversation,
-                sender_tag_id: &task.tag_id,
+                sender_tag_id: &run.tag_id,
                 seq: stored.seq,
                 hops: 0,
-                origin_task_id: Some(&task.task_id),
+                origin_run_id: Some(&run.run_id),
                 project_id: Some(&project),
                 team_id: team,
                 now,
@@ -303,22 +302,21 @@ impl Store {
         let row = owned(
             &mut tx,
             host,
-            &attempt.task_id,
+            &attempt.run_id,
             &attempt.attempt_id,
             &attempt.lease_token,
         )
         .await?;
-        if row.try_get::<i64, _>("state")? != TaskState::Running as i64
-            || !lease_is_live(&row, now)?
+        if row.try_get::<i64, _>("state")? != RunState::Running as i64 || !lease_is_live(&row, now)?
         {
             return Err(StoreError::FailedPrecondition(
                 "direct messaging requires a live running Attempt".into(),
             ));
         }
-        let task = crate::store::task_row(&row)?;
+        let run = crate::store::run_row(&row)?;
         // Only the Tag's inbox Session answers its Projects.
-        if !private_session(&task.session_id)
-            || crate::work_sessions::task_kind_in(&mut tx, &task.task_id)
+        if !private_session(&run.session_id)
+            || crate::work_sessions::run_kind_in(&mut tx, &run.run_id)
                 .await?
                 .is_some()
         {
@@ -327,7 +325,7 @@ impl Store {
         if let Some((prior, message_id)) = messages::operation_in(
             &mut tx,
             OperationScope::Mailbox,
-            &task.task_id,
+            &run.run_id,
             &input.operation_id,
         )
         .await?
@@ -352,7 +350,7 @@ impl Store {
                 .bind(project_id)
                 .fetch_optional(&mut *tx)
                 .await?;
-        if owner.as_deref() != Some(task.tag_id.as_str()) {
+        if owner.as_deref() != Some(run.tag_id.as_str()) {
             return Err(StoreError::NotFound(format!(
                 "this Tag owns no Project {project_id}"
             )));
@@ -363,18 +361,18 @@ impl Store {
             )));
         }
         let conversation =
-            messages::project_conversation_in(&mut tx, &task.tag_id, project_id, now).await?;
+            messages::project_conversation_in(&mut tx, &run.tag_id, project_id, now).await?;
         let stored = messages::insert_message_in(
             &mut tx,
             &messages::NewMessage {
                 conversation_id: &conversation,
-                sender: Member::Tag(&task.tag_id),
+                sender: Member::Tag(&run.tag_id),
                 text,
                 hops: 0,
-                source_task_id: Some(&task.task_id),
-                origin_task_id: Some(&task.task_id),
+                source_run_id: Some(&run.run_id),
+                origin_run_id: Some(&run.run_id),
                 project_id: Some(project_id),
-                task_id: None,
+                run_id: None,
                 effect_digest: None,
                 addressees: &[],
                 now,
@@ -385,7 +383,7 @@ impl Store {
             crate::projects::answer_turn_in(&mut tx, project_id, &stored.message_id, text, now)
                 .await?;
         sqlx::query(
-            "UPDATE supertag_v2_project_asks SET answer_message_id=$1,answer_task_id=$2,
+            "UPDATE supertag_v2_project_asks SET answer_message_id=$1,answer_run_id=$2,
                 answered_at_ms=$3
              WHERE project_id=$4 AND answered_at_ms IS NULL",
         )
@@ -398,7 +396,7 @@ impl Store {
         messages::record_operation_in(
             &mut tx,
             OperationScope::Mailbox,
-            &task.task_id,
+            &run.run_id,
             &input.operation_id,
             &digest,
             &stored.message_id,

@@ -2,7 +2,7 @@
 # requires-python = ">=3.10"
 # dependencies = ["grpcio==1.85.1", "protobuf==7.36.2"]
 # ///
-"""Exercise the same protobuf Task across the Python and TypeScript bindings."""
+"""Exercise the same protobuf Run across the Python and TypeScript bindings."""
 
 from __future__ import annotations
 
@@ -21,14 +21,14 @@ def main() -> None:
     importlib.import_module("supertag._runtime_v2.runtime_pb2_grpc")
     importlib.import_module("supertag._runtime_v2.policy_pb2_grpc")
 
-    task = wire.Task(
-        task_id="first-task",
+    run = wire.Run(
+        run_id="first-run",
         tag_id="builder",
         session_id="workspace",
         prompt="Fix the café example",
         allowed_actions=["read", "write"],
         tag_revision=9007199254740993,
-        state=wire.TASK_STATE_RUNNING,
+        state=wire.RUN_STATE_RUNNING,
         result="",
         policy_snapshot={
             "version": 1,
@@ -43,7 +43,7 @@ def main() -> None:
         execution_selection={"model": "fixture-model", "effort": "high"},
         attempt_execution={
             "selection": {"model": "fixture-model", "effort": "high"},
-            "model_source": wire.MODEL_SOURCE_TASK,
+            "model_source": wire.MODEL_SOURCE_RUN,
             "harness_kind": wire.HARNESS_KIND_CODEX,
             "effort_applied": True,
         },
@@ -51,19 +51,19 @@ def main() -> None:
     typescript_bytes = subprocess.run(
         ["pnpm", "exec", "tsx", str(REPO / "scripts/wire-roundtrip.mjs")],
         cwd=REPO,
-        input=task.SerializeToString(),
+        input=run.SerializeToString(),
         stdout=subprocess.PIPE,
         check=True,
     ).stdout
 
-    task.tag_revision += 1
-    task.attempt_id = "typescript-attempt"
-    task.state = wire.TASK_STATE_SUCCEEDED
-    task.result = "✓ verified"
-    actual = wire.Task.FromString(typescript_bytes)
-    if actual != task:
-        raise AssertionError(f"protobuf Task changed unexpectedly: {actual}")
-    print("Python and TypeScript preserved the Task, policy, limits, execution selection, and optional fields.")
+    run.tag_revision += 1
+    run.attempt_id = "typescript-attempt"
+    run.state = wire.RUN_STATE_SUCCEEDED
+    run.result = "✓ verified"
+    actual = wire.Run.FromString(typescript_bytes)
+    if actual != run:
+        raise AssertionError(f"protobuf Run changed unexpectedly: {actual}")
+    print("Python and TypeScript preserved the Run, policy, limits, execution selection, and optional fields.")
 
 
 if __name__ == "__main__":

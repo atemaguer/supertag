@@ -28,7 +28,7 @@ const record = {
     path: "feedback_squash.md",
     revision: 3,
   },
-  source_task_id: "task-1",
+  source_run_id: "run-1",
   content_hash: "abc",
   created_at: "2026-11-19T10:00:00Z",
   updated_at: "2026-11-19T11:00:00Z",

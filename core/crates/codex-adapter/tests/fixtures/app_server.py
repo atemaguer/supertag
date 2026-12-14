@@ -68,13 +68,13 @@ if root.joinpath("tag-sessions-mode").exists():
     coordination_tools.extend([
         # Out-of-range limits come back as tool errors; the turn goes on.
         ("list_sessions", {"limit": 50}),
-        ("read_turn", {"taskId": "earlier-task", "limit": 500}),
+        ("read_turn", {"runId": "earlier-run", "limit": 500}),
         ("list_sessions", {"limit": 5}),
         ("search_sessions", {"query": "release"}),
         ("read_session", {"sessionId": "conversation/earlier", "before": 9}),
-        ("read_turn", {"taskId": "earlier-task", "after": 2}),
-        ("read_trace", {"taskId": "earlier-task", "limit": 51}),
-        ("read_trace", {"taskId": "earlier-task", "after": 6, "limit": 1}),
+        ("read_turn", {"runId": "earlier-run", "after": 2}),
+        ("read_trace", {"runId": "earlier-run", "limit": 51}),
+        ("read_trace", {"runId": "earlier-run", "after": 6, "limit": 1}),
         ("search_traces", {"query": "lease \"renewal race\"", "harness": "claude-code", "since": "2026-12-01T00:00:00Z", "limit": 5}),
         ("list_projects", {}),
         ("read_project", {"projectId": "docs"}),

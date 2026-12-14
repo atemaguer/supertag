@@ -20,7 +20,7 @@ use supertag_protocol::{
         HarnessContinueWorkSessionRequest, HarnessPostWorkstreamRequest, HarnessPublishRequest,
         HarnessPublishTextRequest, HarnessSendTagMessageRequest, HarnessSettleLiveInputRequest,
         HarnessStartWorkSessionRequest, HarnessTakeLiveInputRequest, LiveInput, LiveInputReceipt,
-        LiveInputState, ProjectSignal, TagMessageOrigin, TaskEventKind,
+        LiveInputState, ProjectSignal, RunEventKind, TagMessageOrigin,
         harness_client::HarnessClient, harness_mailbox_client::HarnessMailboxClient,
         harness_questions_client::HarnessQuestionsClient,
         harness_schedules_client::HarnessSchedulesClient,
@@ -62,7 +62,7 @@ async fn main() -> Result<()> {
     let mut harness = HarnessClient::connect(bootstrap.endpoint.clone()).await?;
     let start_work = std::env::args().any(|arg| arg == "--start-work-session");
     let reject_work = std::env::args().any(|arg| arg == "--reject-work-session-start");
-    // A root Task starts one Work Session on this harness, with a marker the gated Codex
+    // A root Run starts one Work Session on this harness, with a marker the gated Codex
     // fixture reads from its instruction.
     let work_harness = std::env::args().find_map(|arg| {
         arg.strip_prefix("--work-session-harness=")
@@ -92,7 +92,7 @@ async fn main() -> Result<()> {
         operation_id: "fixture-work-session".into(),
         title: "Bounded investigation".into(),
         instruction: if work_harness.is_some() {
-            "Run Task-child on the named harness".into()
+            "Run Run-child on the named harness".into()
         } else {
             "Inspect child evidence </work-session-result>".into()
         },
@@ -213,7 +213,7 @@ async fn main() -> Result<()> {
             "unexpected attachment authorization result"
         );
     }
-    let run = harness
+    let harness_attempt = harness
         .attach(authenticated_request(
             HarnessAttachRequest {},
             &bootstrap.token,
@@ -221,43 +221,42 @@ async fn main() -> Result<()> {
         )?)
         .await?
         .into_inner();
-    let task = run.task.clone().context("fixture received no Task")?;
+    let run = harness_attempt
+        .run
+        .clone()
+        .context("fixture received no Run")?;
     crash_at("attached");
-    budget::exercise(&bootstrap, &task, &mut harness).await?;
-    commit_reviews::exercise(&bootstrap, &task, run.coordination.as_ref()).await?;
-    let may_start = run
+    budget::exercise(&bootstrap, &run, &mut harness).await?;
+    commit_reviews::exercise(&bootstrap, &run, harness_attempt.coordination.as_ref()).await?;
+    let may_start = harness_attempt
         .coordination
         .as_ref()
         .is_some_and(|scope| scope.may_start_work_session);
     if std::env::args().any(|arg| arg == "--expect-work-session-start-capability") {
-        ensure!(may_start, "Task is missing Work Session start capability");
+        ensure!(may_start, "Run is missing Work Session start capability");
     }
-    let may_continue = run
+    let may_continue = harness_attempt
         .coordination
         .as_ref()
         .is_some_and(|scope| scope.may_continue_work_session);
-    let may_ask = run
+    let may_ask = harness_attempt
         .coordination
         .as_ref()
         .is_some_and(|scope| scope.may_ask_work_session_question);
     if let Some(marker) = &question_flow
-        && (task.session_id.starts_with("work/")
-            || (may_continue && task.prompt == "Use us-east-1"))
+        && (run.session_id.starts_with("work/") || (may_continue && run.prompt == "Use us-east-1"))
     {
         let started: serde_json::Value = serde_json::from_slice(&std::fs::read(marker)?)?;
         let id = started["work_session_id"]
             .as_str()
             .context("fixture Work Session ID")?;
-        if task.session_id.starts_with("work/") {
-            ensure!(
-                task.session_id == id,
-                "question flow switched Work Sessions"
-            );
-            ask_work = started["child_task_id"].as_str() == Some(task.task_id.as_str());
+        if run.session_id.starts_with("work/") {
+            ensure!(run.session_id == id, "question flow switched Work Sessions");
+            ask_work = started["child_run_id"].as_str() == Some(run.run_id.as_str());
         } else {
             continue_work = Some(id.to_owned());
             continue_input.work_session_id = id.to_owned();
-            continue_input.message = task.prompt.clone();
+            continue_input.message = run.prompt.clone();
         }
     }
     if start_work
@@ -280,7 +279,7 @@ async fn main() -> Result<()> {
                 Code::PermissionDenied | Code::FailedPrecondition
             ));
         } else {
-            ensure!(may_start, "root Task is missing start authority");
+            ensure!(may_start, "root Run is missing start authority");
             let started = work
                 .start(authenticated_request(
                     work_input.clone(),
@@ -290,18 +289,18 @@ async fn main() -> Result<()> {
                 .await?
                 .into_inner();
             ensure!(
-                started.parent_tag_id == task.tag_id
-                    && started.parent_session_id == task.session_id
-                    && started.starter_task_id == task.task_id
-                    && started.tag_id == task.tag_id,
-                "Work Session provenance differs from the attached Task"
+                started.parent_tag_id == run.tag_id
+                    && started.parent_session_id == run.session_id
+                    && started.starter_run_id == run.run_id
+                    && started.tag_id == run.tag_id,
+                "Work Session provenance differs from the attached Run"
             );
             if let Some(marker) = &question_flow {
                 std::fs::write(
                     marker,
                     serde_json::to_vec(&serde_json::json!({
                         "work_session_id": started.work_session_id,
-                        "child_task_id": started.latest_task_id,
+                        "child_run_id": started.latest_run_id,
                     }))?,
                 )?;
             }
@@ -313,17 +312,17 @@ async fn main() -> Result<()> {
                 )?)
                 .await?
                 .into_inner();
-            // A replay names the same Work Session and child Task. It reads the Work Session as it
+            // A replay names the same Work Session and child Run. It reads the Work Session as it
             // is now, so the child's state may have moved on: another lane can claim it between
             // the two calls.
             ensure!(
                 replay.work_session_id == started.work_session_id
-                    && replay.latest_task_id == started.latest_task_id
+                    && replay.latest_run_id == started.latest_run_id
                     && replay.title == started.title
                     && replay.tag_id == started.tag_id
                     && replay.parent_tag_id == started.parent_tag_id
                     && replay.parent_session_id == started.parent_session_id
-                    && replay.starter_task_id == started.starter_task_id
+                    && replay.starter_run_id == started.starter_run_id
                     && replay.created_order == started.created_order,
                 "Work Session replay changed the receipt"
             );
@@ -361,9 +360,9 @@ async fn main() -> Result<()> {
                 partition_calls::done(base, "ask")?;
             }
             ensure!(
-                asked.work_session_id == task.session_id
-                    && asked.task_id == task.task_id
-                    && asked.attempt_id == run.attempt_id
+                asked.work_session_id == run.session_id
+                    && asked.run_id == run.run_id
+                    && asked.attempt_id == harness_attempt.attempt_id
                     && asked.text == question_input.text
                     && asked.published_at_ms.is_none()
             );
@@ -386,7 +385,7 @@ async fn main() -> Result<()> {
                     == Code::AlreadyExists
             );
             let mut recursive = continue_input.clone();
-            recursive.work_session_id = task.session_id.clone();
+            recursive.work_session_id = run.session_id.clone();
             let denied = work
                 .r#continue(authenticated_request(recursive, &bootstrap.token, None)?)
                 .await
@@ -418,9 +417,9 @@ async fn main() -> Result<()> {
             }
             ensure!(
                 continued.work_session_id == continue_input.work_session_id
-                    && continued.parent_tag_id == task.tag_id
-                    && continued.parent_session_id == task.session_id
-                    && continued.starter_task_id == task.task_id
+                    && continued.parent_tag_id == run.tag_id
+                    && continued.parent_session_id == run.session_id
+                    && continued.starter_run_id == run.run_id
             );
             let replay = work
                 .r#continue(authenticated_request(
@@ -470,8 +469,8 @@ async fn main() -> Result<()> {
         ensure!(!sent.duplicate && sent.approval.is_none());
         let message = sent.message.context("direct message receipt")?;
         ensure!(
-            message.source_task_id == task.task_id
-                && message.sender_tag_id == task.tag_id
+            message.source_run_id == run.run_id
+                && message.sender_tag_id == run.tag_id
                 && message.origin() == TagMessageOrigin::Direct
                 && message.workstream_post_id.is_none(),
             "message authority or private provenance differs"
@@ -519,7 +518,7 @@ async fn main() -> Result<()> {
         );
     }
     if std::env::args().any(|arg| arg == "--project-question")
-        && task.prompt.contains("Ask which branch to release")
+        && run.prompt.contains("Ask which branch to release")
     {
         let mut questions = HarnessQuestionsClient::connect(bootstrap.endpoint.clone()).await?;
         let input = HarnessAskQuestionRequest {
@@ -543,8 +542,8 @@ async fn main() -> Result<()> {
             .await?
             .into_inner();
         ensure!(
-            staged.task_id == task.task_id && staged.published_at_ms.is_none(),
-            "question was not staged for the attached Task"
+            staged.run_id == run.run_id && staged.published_at_ms.is_none(),
+            "question was not staged for the attached Run"
         );
         let replay = questions
             .ask_question(authenticated_request(input, &bootstrap.token, None)?)
@@ -575,7 +574,7 @@ async fn main() -> Result<()> {
             .into_inner();
         ensure!(pending.post.is_none(), "the approval request wrote a post");
         let approval = pending.approval.context("pending post had no approval")?;
-        ensure!(approval.task_id == task.task_id && approval.attempt_id == run.attempt_id);
+        ensure!(approval.run_id == run.run_id && approval.attempt_id == harness_attempt.attempt_id);
         let replay = workstreams
             .post(authenticated_request(input, &bootstrap.token, None)?)
             .await?
@@ -588,10 +587,10 @@ async fn main() -> Result<()> {
     let (first, kind) = match std::env::args()
         .find_map(|arg| arg.strip_prefix("--say-first=").map(str::to_owned))
     {
-        Some(text) => (text, TaskEventKind::Message),
+        Some(text) => (text, RunEventKind::Message),
         None => (
-            format!("{} started", run.attempt_id),
-            TaskEventKind::Activity,
+            format!("{} started", harness_attempt.attempt_id),
+            RunEventKind::Activity,
         ),
     };
     harness
@@ -609,12 +608,12 @@ async fn main() -> Result<()> {
 
     let mut result = format!(
         "{}: {} [{}]",
-        task.instructions,
-        task.prompt,
-        task.allowed_actions.join(",")
+        run.instructions,
+        run.prompt,
+        run.allowed_actions.join(",")
     );
     if journey::enabled() {
-        result = journey::exercise(&bootstrap, &run, &task).await?;
+        result = journey::exercise(&bootstrap, &harness_attempt, &run).await?;
     }
     if std::env::args().any(|arg| arg == "--report-environment") {
         // Names only: a fixture result must never carry a credential value.
@@ -627,12 +626,12 @@ async fn main() -> Result<()> {
     if work_flow {
         result = if may_start {
             "Started the investigation.".into()
-        } else if task.session_id.starts_with("work/") {
+        } else if run.session_id.starts_with("work/") {
             "Child evidence is ready.".into()
         } else {
             ensure!(
-                task.prompt.contains("Child evidence is ready."),
-                "the report Task did not receive the child result"
+                run.prompt.contains("Child evidence is ready."),
+                "the report Run did not receive the child result"
             );
             "The investigation finished.".into()
         };
@@ -647,47 +646,47 @@ async fn main() -> Result<()> {
             "Started the investigation.".into()
         } else if ask_work {
             "Waiting for the region before continuing.".into()
-        } else if task.session_id.starts_with("work/") {
+        } else if run.session_id.starts_with("work/") {
             ensure!(
-                task.prompt.contains("Use us-east-1"),
+                run.prompt.contains("Use us-east-1"),
                 "continued child did not receive the answer"
             );
             "Child checked the selected region.".into()
-        } else if task.prompt.contains("<work-session-question>") {
+        } else if run.prompt.contains("<work-session-question>") {
             "Which region should I inspect?".into()
         } else {
             ensure!(
-                task.prompt.contains("Child checked the selected region."),
+                run.prompt.contains("Child checked the selected region."),
                 "second report lost the continued child's result"
             );
             "Region us-east-1 is verified.".into()
         };
     }
-    coordination::start_parallel(&bootstrap, &task).await?;
-    if let Some(effects) = coordination::effects(&bootstrap, &task).await? {
+    coordination::start_parallel(&bootstrap, &run).await?;
+    if let Some(effects) = coordination::effects(&bootstrap, &run).await? {
         result = effects;
     }
-    if let Some(summary) = tag_sessions::exercise(&bootstrap, &run, &task).await? {
+    if let Some(summary) = tag_sessions::exercise(&bootstrap, &harness_attempt, &run).await? {
         result = summary;
     }
     if checkpoints::enabled() {
-        result = checkpoints::summary(&run)?;
-        if let Some(read) = checkpoints::read_trace(&bootstrap, &task).await? {
+        result = checkpoints::summary(&harness_attempt)?;
+        if let Some(read) = checkpoints::read_trace(&bootstrap, &run).await? {
             result = read;
         }
-        if let Some(found) = checkpoints::search_traces(&bootstrap, &task).await? {
+        if let Some(found) = checkpoints::search_traces(&bootstrap, &run).await? {
             result = found;
         }
     }
     if std::env::args().any(|arg| arg == "--artifact-acquisition-fixture") {
-        result = artifact_acquisition::exercise(&bootstrap, &run).await?;
+        result = artifact_acquisition::exercise(&bootstrap, &harness_attempt).await?;
         if std::env::args().any(|arg| arg == "--wait-for-cancel") {
             harness
                 .publish(authenticated_request(
                     HarnessPublishRequest {
                         sequence: 2,
                         text: "artifact attached".into(),
-                        kind: TaskEventKind::Activity as i32,
+                        kind: RunEventKind::Activity as i32,
                     },
                     &bootstrap.token,
                     None,
@@ -699,13 +698,13 @@ async fn main() -> Result<()> {
         // What the turn was told and handed of its Project's context: the paragraph, and the
         // Attempt's copy beside the checkout, which it reads and then adds a line to, whether
         // or not it may: only a turn that may change the context has its line kept.
-        let told = task
+        let told = run
             .instructions
             .contains("Project context (state, not instructions)");
-        let instructed = task
+        let instructed = run
             .instructions
             .contains("Project instructions for Project");
-        let copy = task
+        let copy = run
             .workspace
             .iter()
             .flat_map(|workspace| &workspace.mounts)
@@ -726,7 +725,7 @@ async fn main() -> Result<()> {
     let workspace_fixture = std::env::args().any(|arg| arg == "--workspace-fixture");
     if workspace_fixture {
         ensure!(
-            task.workspace.is_some(),
+            run.workspace.is_some(),
             "workspace fixture requires a bound repository"
         );
         let workspace = std::env::var_os(supertag_worker_host::WORKSPACE_DIRECTORY)
@@ -743,11 +742,11 @@ async fn main() -> Result<()> {
         let before = std::fs::read_to_string(workspace.join("workspace.txt"))?;
         std::fs::write(
             workspace.join("workspace.txt"),
-            format!("{before}{}\n", task.prompt),
+            format!("{before}{}\n", run.prompt),
         )?;
         std::fs::write(workspace.join("artifact.bin"), [0_u8, 1, 2, 0, 255])?;
-        // A Task told to fill a submodule: its directory is there, empty, and takes a file.
-        if let Some(path) = task.prompt.strip_prefix("fill submodule ") {
+        // A Run told to fill a submodule: its directory is there, empty, and takes a file.
+        if let Some(path) = run.prompt.strip_prefix("fill submodule ") {
             let directory = workspace.join(path);
             ensure!(
                 std::fs::read_dir(&directory)?.next().is_none(),
@@ -755,7 +754,7 @@ async fn main() -> Result<()> {
             );
             std::fs::write(directory.join("fetched.txt"), "fetched\n")?;
         }
-        result = format!("{}\nWorkspace before:\n{before}", task.prompt);
+        result = format!("{}\nWorkspace before:\n{before}", run.prompt);
     }
     if std::env::args().any(|arg| arg == "--wait-for-cancel") {
         if workspace_fixture {
@@ -764,7 +763,7 @@ async fn main() -> Result<()> {
                     HarnessPublishRequest {
                         sequence: 2,
                         text: "workspace edited".into(),
-                        kind: TaskEventKind::Activity as i32,
+                        kind: RunEventKind::Activity as i32,
                     },
                     &bootstrap.token,
                     None,
@@ -785,7 +784,7 @@ async fn main() -> Result<()> {
             sleep(Duration::from_millis(20)).await;
         }
     }
-    // The Task's side effect: one line per execution, so a test counts executions per Task.
+    // The Run's side effect: one line per execution, so a test counts executions per Run.
     if let Some(effects) = std::env::args().find_map(|arg| {
         arg.strip_prefix("--effects-log=")
             .map(std::path::PathBuf::from)
@@ -795,14 +794,14 @@ async fn main() -> Result<()> {
             .create(true)
             .append(true)
             .open(effects)?
-            .write_all(format!("{}\n", task.task_id).as_bytes())?;
+            .write_all(format!("{}\n", run.run_id).as_bytes())?;
     }
     if let Some(base) = std::env::args().find_map(|arg| {
         arg.strip_prefix("--partition-steps=")
             .map(std::path::PathBuf::from)
     }) {
         result.push('\n');
-        result.push_str(&partition_calls::exercise(&base, &bootstrap, &task, &mut harness).await?);
+        result.push_str(&partition_calls::exercise(&base, &bootstrap, &run, &mut harness).await?);
     }
     if take_live {
         let input = take_input(&mut harness, &bootstrap.token).await?;
@@ -828,8 +827,13 @@ async fn main() -> Result<()> {
         result.push_str(&input.text);
     }
     let mut sequence = 2;
-    if let Some(summary) =
-        memory_eval::exercise(&bootstrap, &run, &task, (&mut harness, &mut sequence)).await?
+    if let Some(summary) = memory_eval::exercise(
+        &bootstrap,
+        &harness_attempt,
+        &run,
+        (&mut harness, &mut sequence),
+    )
+    .await?
     {
         result = summary;
     }
@@ -847,7 +851,7 @@ async fn main() -> Result<()> {
                         },
                     })
                     .to_string(),
-                    kind: TaskEventKind::Progress as i32,
+                    kind: RunEventKind::Progress as i32,
                 },
                 &bootstrap.token,
                 None,
@@ -874,10 +878,10 @@ async fn main() -> Result<()> {
     }) {
         for (kind, text) in [
             (
-                TaskEventKind::Message,
-                format!("I'll check the fixture, then answer: {}", task.prompt),
+                RunEventKind::Message,
+                format!("I'll check the fixture, then answer: {}", run.prompt),
             ),
-            (TaskEventKind::Activity, "Running the fixture check".into()),
+            (RunEventKind::Activity, "Running the fixture check".into()),
         ] {
             harness
                 .publish(authenticated_request(
@@ -921,11 +925,11 @@ async fn main() -> Result<()> {
     // tool does, on a turn that may schedule. The woken turn does not schedule again.
     if let Some(at) =
         std::env::args().find_map(|arg| arg.strip_prefix("--schedule=").map(str::to_owned))
-        && run
+        && harness_attempt
             .coordination
             .as_ref()
             .is_some_and(|scope| scope.may_schedule)
-        && !task.prompt.starts_with("Scheduled wake-up.")
+        && !run.prompt.starts_with("Scheduled wake-up.")
     {
         let mut schedules = HarnessSchedulesClient::connect(bootstrap.endpoint.clone()).await?;
         let created = schedules
@@ -950,8 +954,8 @@ async fn main() -> Result<()> {
             .publish(authenticated_request(
                 HarnessPublishRequest {
                     sequence,
-                    text: format!("Noted: {}", task.prompt),
-                    kind: TaskEventKind::Message as i32,
+                    text: format!("Noted: {}", run.prompt),
+                    kind: RunEventKind::Message as i32,
                 },
                 &bootstrap.token,
                 None,
@@ -964,7 +968,7 @@ async fn main() -> Result<()> {
             HarnessPublishRequest {
                 sequence,
                 text: result.clone(),
-                kind: TaskEventKind::Message as i32,
+                kind: RunEventKind::Message as i32,
             },
             &bootstrap.token,
             None,
@@ -985,10 +989,10 @@ async fn main() -> Result<()> {
         Some(status)
             if succeeded
                 && waiting_approval_ids.is_empty()
-                && run
+                && harness_attempt
                     .coordination
                     .as_ref()
-                    .map_or(run.may_ask_project_question, |scope| {
+                    .map_or(harness_attempt.may_ask_project_question, |scope| {
                         scope.may_ask_project_question
                     }) =>
         {
@@ -1001,12 +1005,12 @@ async fn main() -> Result<()> {
     // no person is waiting on.
     let quiet = std::env::args().any(|arg| arg == "--stay-quiet")
         && succeeded
-        && run
+        && harness_attempt
             .coordination
             .as_ref()
             .is_some_and(|scope| scope.may_stay_quiet);
     if checkpoints::enabled() {
-        checkpoints::leave_trace(&task, &run.attempt_id, &bootstrap.token).await?;
+        checkpoints::leave_trace(&run, &harness_attempt.attempt_id, &bootstrap.token).await?;
     }
     harness
         .complete(authenticated_request(
@@ -1016,7 +1020,7 @@ async fn main() -> Result<()> {
                 quiet,
                 project_signal: project_signal as i32,
                 checkpoint: (succeeded && checkpoints::enabled())
-                    .then(|| checkpoints::checkpoint(&task)),
+                    .then(|| checkpoints::checkpoint(&run)),
                 waiting_approval_ids,
             },
             &bootstrap.token,

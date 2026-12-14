@@ -16,7 +16,7 @@ import {
 const here = dirname(fileURLToPath(import.meta.url));
 const secret = "provider-secret-private-fixture-123";
 const session = "ses_fixtureTrace";
-const attempt = { tagId: "tag", sessionId: "conversation", taskId: "task-1", attemptId: "a-1" };
+const attempt = { tagId: "tag", sessionId: "conversation", runId: "run-1", attemptId: "a-1" };
 
 const part = (id: string, messageID: string, fields: Record<string, unknown>) => ({
   id: `prt_${id}`,
@@ -170,7 +170,7 @@ it("turns an exported OpenCode Session into ATIF steps, without its secrets", ()
     expect(stored.extra.supertag).toEqual({
       tag_id: "tag",
       session_id: "conversation",
-      task_id: "task-1",
+      run_id: "run-1",
       attempt_id: "a-1",
     });
     // Both raw files hold OpenCode's own records, one per line; the export's without secrets.

@@ -45,7 +45,7 @@ async fn attempt_on(
     operation: &str,
     (volume, source): (&str, &str),
 ) -> InspectAttemptRequest {
-    let task = store
+    let run = store
         .send_message(
             OP,
             &SendMessageRequest {
@@ -57,17 +57,17 @@ async fn attempt_on(
         )
         .await
         .unwrap()
-        .task
+        .run
         .unwrap();
     // A Tag that keeps its captures on a file Volume is placed only on a host that maps it.
     assert!(
         store
-            .claim_task(host, &format!("{operation}-plain"))
+            .claim_run(host, &format!("{operation}-plain"))
             .await
             .unwrap()
             .is_none()
     );
-    let placement = store.diagnose_task_placement(&task.task_id).await.unwrap();
+    let placement = store.diagnose_run_placement(&run.run_id).await.unwrap();
     assert!(
         placement
             .required_labels
@@ -75,9 +75,9 @@ async fn attempt_on(
         "{placement:?}"
     );
     let assignment = store
-        .claim_task_waiting(
+        .claim_run_waiting(
             host,
-            &ClaimTaskRequest {
+            &ClaimRunRequest {
                 operation_id: operation.into(),
                 execution_profile: Some(HarnessExecutionProfile {
                     volumes: vec![VolumeMapping {
@@ -94,15 +94,15 @@ async fn attempt_on(
         .unwrap()
         .unwrap();
     let attempt = InspectAttemptRequest {
-        task_id: task.task_id.clone(),
+        run_id: run.run_id.clone(),
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     };
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: task.task_id,
+            &StartRunRequest {
+                run_id: run.run_id,
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -317,11 +317,11 @@ async fn exercise(url: &str) {
     ));
     store.reserve_checkpoint(&host, &reserve).await.unwrap();
     let grant = store.grant_volume_object(&host, &write).await.unwrap();
-    let task = store.get_task(&first.task_id).await.unwrap();
+    let run = store.get_run(&first.run_id).await.unwrap();
     let key = format!(
         "tags/{:x}/sessions/{:x}/checkpoint/{}.bin",
         sha2::Sha256::digest("keeper"),
-        sha2::Sha256::digest(task.session_id.as_bytes()),
+        sha2::Sha256::digest(run.session_id.as_bytes()),
         checkpoint.sha256
     );
     assert_eq!(grant.key, key);
@@ -351,10 +351,10 @@ async fn exercise(url: &str) {
     );
     store.commit_checkpoint(&host, &reserve).await.unwrap();
     store
-        .finish_task(
+        .finish_run(
             &host,
-            &FinishTaskRequest {
-                task_id: first.task_id.clone(),
+            &FinishRunRequest {
+                run_id: first.run_id.clone(),
                 attempt_id: first.attempt_id.clone(),
                 lease_token: first.lease_token.clone(),
                 result: "Kept".into(),
@@ -369,8 +369,8 @@ async fn exercise(url: &str) {
     // The Session's next turn reads the checkpoint back from the Volume.
     let next = attempt(&store, &host, "next").await;
     assert_eq!(
-        store.get_task(&next.task_id).await.unwrap().session_id,
-        task.session_id
+        store.get_run(&next.run_id).await.unwrap().session_id,
+        run.session_id
     );
     let read = store
         .grant_volume_object(&host, &grant_request(&next, VolumeAccess::Read))
@@ -460,10 +460,10 @@ async fn exercise(url: &str) {
     // garbage for a host that maps the file Volume to delete. The Control Plane deletes only S3
     // Volumes' objects.
     store
-        .finish_task(
+        .finish_run(
             &host,
-            &FinishTaskRequest {
-                task_id: next.task_id.clone(),
+            &FinishRunRequest {
+                run_id: next.run_id.clone(),
                 attempt_id: next.attempt_id.clone(),
                 lease_token: next.lease_token.clone(),
                 result: "Done".into(),
@@ -593,10 +593,10 @@ async fn retire_scratch(store: &Store, host: &supertag_control_plane::HostAuthor
         .unwrap();
     store.commit_checkpoint(host, &commit).await.unwrap();
     store
-        .finish_task(
+        .finish_run(
             host,
-            &FinishTaskRequest {
-                task_id: turn.task_id.clone(),
+            &FinishRunRequest {
+                run_id: turn.run_id.clone(),
                 attempt_id: turn.attempt_id.clone(),
                 lease_token: turn.lease_token.clone(),
                 result: "Kept".into(),
@@ -653,7 +653,7 @@ async fn retire_scratch(store: &Store, host: &supertag_control_plane::HostAuthor
         )
         .await
         .unwrap();
-    let task = store.get_task(&turn.task_id).await.unwrap();
+    let run = store.get_run(&turn.run_id).await.unwrap();
     let garbage = store.list_volume_garbage(host, &mapped).await.unwrap();
     assert_eq!(garbage.objects.len(), 1, "{garbage:?}");
     assert_eq!(
@@ -661,7 +661,7 @@ async fn retire_scratch(store: &Store, host: &supertag_control_plane::HostAuthor
         format!(
             "tags/{:x}/sessions/{:x}/checkpoint/{}.bin",
             sha2::Sha256::digest("keeper"),
-            sha2::Sha256::digest(task.session_id.as_bytes()),
+            sha2::Sha256::digest(run.session_id.as_bytes()),
             checkpoint.sha256
         )
     );

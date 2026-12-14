@@ -1,4 +1,4 @@
-//! The Attempt credential `StartTask` mints: it names one Attempt, its lease, and the host
+//! The Attempt credential `StartRun` mints: it names one Attempt, its lease, and the host
 //! generation holding it, and stops resolving when any of them ends.
 
 mod support;
@@ -12,9 +12,8 @@ use sha2::{Digest, Sha256};
 use sqlx::{Connection, Executor};
 use supertag_control_plane::{AttemptAccess, AttemptCall, HostAuthority, Store};
 use supertag_protocol::v2::{
-    AppendEventRequest, FinishTaskRequest, InspectAttemptRequest, NetworkLog,
-    ReclaimAttemptRequest, ReportNetworkLogRequest, StartTaskRequest, SubmitTaskRequest,
-    TaskEventKind,
+    AppendEventRequest, FinishRunRequest, InspectAttemptRequest, NetworkLog, ReclaimAttemptRequest,
+    ReportNetworkLogRequest, RunEventKind, StartRunRequest, SubmitRunRequest,
 };
 use uuid::Uuid;
 
@@ -29,25 +28,25 @@ struct Started {
 
 async fn start(store: &Store, host: &HostAuthority, lease: &InspectAttemptRequest) -> String {
     let started = store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: lease.task_id.clone(),
+            &StartRunRequest {
+                run_id: lease.run_id.clone(),
                 attempt_id: lease.attempt_id.clone(),
                 lease_token: lease.lease_token.clone(),
             },
         )
         .await
         .unwrap();
-    assert_eq!(started.task.unwrap().task_id, lease.task_id);
+    assert_eq!(started.run.unwrap().run_id, lease.run_id);
     started.attempt_credential
 }
 
 async fn started(store: &Store, host: &HostAuthority, operation: &str) -> Started {
     store
-        .submit_task(
+        .submit_run(
             "operator:alice",
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 tag_id: "worker".into(),
                 session_id: operation.into(),
                 operation_id: operation.into(),
@@ -57,9 +56,9 @@ async fn started(store: &Store, host: &HostAuthority, operation: &str) -> Starte
         )
         .await
         .unwrap();
-    let claim = store.claim_task(host, operation).await.unwrap().unwrap();
+    let claim = store.claim_run(host, operation).await.unwrap().unwrap();
     let lease = InspectAttemptRequest {
-        task_id: claim.task.unwrap().task_id,
+        run_id: claim.run.unwrap().run_id,
         attempt_id: claim.attempt_id,
         lease_token: claim.lease_token,
     };
@@ -114,14 +113,14 @@ async fn contract(url: &str) {
             &AppendEventRequest {
                 sequence: 1,
                 text: "Working on the first".into(),
-                kind: TaskEventKind::Message as i32,
+                kind: RunEventKind::Message as i32,
             },
         )
         .await
         .unwrap();
     assert_eq!(
         store
-            .list_events(&first.lease.task_id, 0, 10)
+            .list_events(&first.lease.run_id, 0, 10)
             .await
             .unwrap()
             .len(),
@@ -129,7 +128,7 @@ async fn contract(url: &str) {
     );
     assert!(
         store
-            .list_events(&second.lease.task_id, 0, 10)
+            .list_events(&second.lease.run_id, 0, 10)
             .await
             .unwrap()
             .is_empty()
@@ -153,10 +152,10 @@ async fn contract(url: &str) {
 
     // Finishing ends it.
     store
-        .finish_task(
+        .finish_run(
             &host,
-            &FinishTaskRequest {
-                task_id: first.lease.task_id.clone(),
+            &FinishRunRequest {
+                run_id: first.lease.run_id.clone(),
                 attempt_id: first.lease.attempt_id.clone(),
                 lease_token: first.lease.lease_token.clone(),
                 succeeded: true,
@@ -191,7 +190,7 @@ async fn contract(url: &str) {
             .await
             .is_some()
     );
-    store.cancel_task(&cancelled.lease.task_id).await.unwrap();
+    store.cancel_run(&cancelled.lease.run_id).await.unwrap();
     assert!(resolve(&store, &cancelled.credential).await.is_none());
     clock.store(BASE + 3 * LEASE, Ordering::SeqCst);
     let report = resolve_for(&store, &cancelled.credential, AttemptCall::Report)
@@ -208,7 +207,7 @@ async fn contract(url: &str) {
         .unwrap();
     assert_eq!(
         store
-            .get_task(&cancelled.lease.task_id)
+            .get_run(&cancelled.lease.run_id)
             .await
             .unwrap()
             .network_logs
@@ -216,10 +215,10 @@ async fn contract(url: &str) {
         1
     );
     store
-        .finish_task(
+        .finish_run(
             &host,
-            &FinishTaskRequest {
-                task_id: cancelled.lease.task_id.clone(),
+            &FinishRunRequest {
+                run_id: cancelled.lease.run_id.clone(),
                 attempt_id: cancelled.lease.attempt_id.clone(),
                 lease_token: cancelled.lease.lease_token.clone(),
                 succeeded: false,

@@ -1,5 +1,5 @@
 /**
- * The `local-vm` environment's Workspace provider: each Task runs in a container on the Worker
+ * The `local-vm` environment's Workspace provider: each Run executes in a container on the Worker
  * Host's own container runtime, which on macOS is a Linux virtual machine. The harness and its
  * keys stay on the host; file and command tools run in the container, with no network.
  */
@@ -18,7 +18,7 @@ import {
  * The image a Workspace runs when the operator names none: a pinned Debian base with the tools
  * a coding agent expects, and an unprivileged `user` with no sudo and no setuid or setgid program. Node and npm come from a pinned
  * official Node 22 image: Debian's npm 9 never exits after an install through an HTTPS proxy,
- * which is how a Task's commands reach the network here. It is built once per host, on the first
+ * which is how a Run's commands reach the network here. It is built once per host, on the first
  * allocation, for the host's own platform. Image names are fully qualified: Podman refuses a short
  * name it would have to resolve without a terminal.
  */
@@ -87,7 +87,7 @@ export function localVmOptions(environment: NodeJS.ProcessEnv = process.env): Lo
 }
 
 /**
- * Why a Podman host's Task Attempts fail to start. Under Podman a Task process keeps inheritable
+ * Why a Podman host's Attempts fail to start. Under Podman a Run process keeps inheritable
  * capabilities, can signal the egress relay, and reaches places Docker keeps from it, so local-vm
  * refuses it until its isolation suite passes there.
  */

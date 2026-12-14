@@ -29,7 +29,7 @@ message PreflightWorkspaceMountsRequest {}
 
 message RecordWorkspaceMountWritesRequest {
   reserved 1, 2, 3;
-  reserved "task_id", "attempt_id", "lease_token";
+  reserved "run_id", "attempt_id", "lease_token";
   repeated WorkspaceMountWrite writes = 4;
 }
 message RecordWorkspaceMountWritesResponse {}

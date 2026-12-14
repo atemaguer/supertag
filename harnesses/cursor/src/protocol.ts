@@ -205,7 +205,7 @@ export function mapCursorEvent(
     case "system":
       return [{ type: "progress.updated", progress: { summary: "Cursor started" } }];
     case "user":
-      return [{ type: "progress.updated", progress: { summary: "Cursor received the Task" } }];
+      return [{ type: "progress.updated", progress: { summary: "Cursor received the Run" } }];
     case "assistant": {
       const content = record(raw["message"])?.["content"];
       if (!Array.isArray(content)) return [];
@@ -272,7 +272,7 @@ export function mapCursorEvent(
             summary:
               typeof raw["text"] === "string"
                 ? raw["text"].slice(0, 240)
-                : `Cursor task ${String(raw["status"] ?? "updated")}`,
+                : `Cursor run ${String(raw["status"] ?? "updated")}`,
           },
         },
       ];
@@ -280,7 +280,7 @@ export function mapCursorEvent(
       // The headless SDK has no SuperTag approval callback. Refuse a request instead of
       // pretending it was approved. https://cursor.com/docs/sdk/typescript.md#stream-events
       throw new CursorProtocolError(
-        "Cursor requested interactive approval; this Task cannot grant it",
+        "Cursor requested interactive approval; this Run cannot grant it",
       );
     case "usage":
       return [{ type: "usage.updated", usage: cursorUsage(raw["usage"], model) }];

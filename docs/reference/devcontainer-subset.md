@@ -1,9 +1,9 @@
 # Devcontainer settings for remote workspaces
 
-A workspace is a repository that a [Task](glossary.md#task) can change on its own branch. A
+A workspace is a repository that a [Run](glossary.md#run) can change on its own branch. A
 [Worker Host](glossary.md#worker-host)'s [Worklet](glossary.md#worklet) prepares that
-repository for a Task. When a Worklet keeps Cursor Tasks' checkouts in a Modal or other remote sandbox,
-SuperTag reads a `devcontainer.json` from the Task's base commit to choose the sandbox's image and
+repository for a Run. When a Worklet keeps Cursor Runs' checkouts in a Modal or other remote sandbox,
+SuperTag reads a `devcontainer.json` from the Run's base commit to choose the sandbox's image and
 setup. Use this when the repository needs a specific image or setup steps. Local workspaces ignore
 the file and use the workspace's `setup` command instead; a remote workspace cannot use `setup`.
 
@@ -37,7 +37,7 @@ For example, a repository can put this at `.devcontainer/devcontainer.json`:
 }
 ```
 
-The Worklet runs those commands in a remote preparation sandbox and saves the result. Each Task
+The Worklet runs those commands in a remote preparation sandbox and saves the result. Each Run
 starts in a separate sandbox created from that prepared result, or from the image alone when the file
 has no lifecycle commands. See the [workspace guide](../guides/workspaces.md)
 for repository and delivery setup.

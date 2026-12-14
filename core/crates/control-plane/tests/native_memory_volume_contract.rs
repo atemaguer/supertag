@@ -15,7 +15,7 @@ async fn turn(
     store: &Store,
     host: &HostAuthority,
 ) -> (InspectAttemptRequest, Option<NativeMemoryGrant>) {
-    let task = store
+    let run = store
         .send_message(
             OP,
             &SendMessageRequest {
@@ -27,12 +27,12 @@ async fn turn(
         )
         .await
         .unwrap()
-        .task
+        .run
         .unwrap();
     let assignment = store
-        .claim_task_waiting(
+        .claim_run_waiting(
             host,
-            &ClaimTaskRequest {
+            &ClaimRunRequest {
                 operation_id: Uuid::new_v4().to_string(),
                 harness_kind: HarnessKind::Codex.into(),
                 execution_profile: Some(HarnessExecutionProfile {
@@ -49,17 +49,17 @@ async fn turn(
         .await
         .unwrap()
         .expect("a host that maps the Volume takes the turn");
-    assert_eq!(assignment.task.as_ref().unwrap().task_id, task.task_id);
+    assert_eq!(assignment.run.as_ref().unwrap().run_id, run.run_id);
     let attempt = InspectAttemptRequest {
-        task_id: task.task_id,
+        run_id: run.run_id,
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     };
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -71,10 +71,10 @@ async fn turn(
 
 async fn finish(store: &Store, host: &HostAuthority, attempt: &InspectAttemptRequest) {
     store
-        .finish_task(
+        .finish_run(
             host,
-            &FinishTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &FinishRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
                 result: "Done".into(),

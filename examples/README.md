@@ -17,7 +17,7 @@ walks through `engineering-org` step by step.
 
 Each example has two files:
 
-- **`organization.yaml`** declares the Tags and what they need: **Permission Sets** (what Tasks
+- **`organization.yaml`** declares the Tags and what they need: **Permission Sets** (what Runs
   may do), **Roles** (responsibilities with instructions, models, and efforts), and, where Tags
   work together, a **Team**. Applying it starts nothing.
 - **`projects.yaml`** declares the outcomes and responsibilities the Tags own: **Projects**
@@ -65,14 +65,14 @@ can't change once it exists; create a new Project instead.
   learned under each. Give a responsibility its own Tag only when it needs different permissions,
   as `support` does in `reliability`. See
   [Maintain an ongoing responsibility](../docs/guides/ongoing-responsibilities.md).
-- **Instructions.** Each Role's `instructions` apply to every Task its Tags run. Name your
+- **Instructions.** Each Role's `instructions` apply to every Run its Tags run. Name your
   repository's checks, conventions, and anything a Tag must never do.
 - **Models and effort.** A Role's `execution` sets the harness and the allowed `models` and
   `efforts`, the first of each being the default; a Tag's own `execution` overrides it, as `web`
   and `api` do in `multiplayer`. See
   [execution settings](../docs/reference/resource-model.md#execution-settings).
 - **Permissions.** Remove `commands:execute` for Tags that should only read and edit. Narrow
-  `web:fetch` to the origins each Tag needs, and let the host add credentials the Tasks never
+  `web:fetch` to the origins each Tag needs, and let the host add credentials the Runs never
   see; see [network scopes](../docs/reference/iam.md#network-scopes). A Claude Code host runs
   commands only with `allow-unsandboxed-commands`, as your user; to run them in a container
   instead, see [local-vm containers](../docs/reference/supertag-yaml.md#local-vm-containers). Codex runs

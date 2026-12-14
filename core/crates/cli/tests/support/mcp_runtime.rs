@@ -67,7 +67,7 @@ database_tests! {
     workspace_mcp_runs_the_base_commit_server_from_its_snapshot;
     #[tokio::test]
     #[ignore = "requires SUPERTAG_RUST_TEST_NODE and a built Claude Code language adapter"]
-    oauth_mcp_refreshes_withholds_and_holds_tasks_after_a_lapse;
+    oauth_mcp_refreshes_withholds_and_holds_runs_after_a_lapse;
 }
 
 async fn workspace_mcp_runs_the_base_commit_server_from_its_snapshot(
@@ -151,9 +151,9 @@ async fn exercise_workspace_mcp(directory: &Path, database: &str) -> Result<()> 
         ])
         .await?;
     grant(&services, directory, "repository", &["local/read_env"]).await?;
-    let task = services
+    let run = services
         .operator(&[
-            "task",
+            "run",
             "submit",
             "--tag",
             "repository",
@@ -163,10 +163,10 @@ async fn exercise_workspace_mcp(directory: &Path, database: &str) -> Result<()> 
         ])
         .await?;
     assert_eq!(
-        task["workspace"]["mcp_servers"],
+        run["workspace"]["mcp_servers"],
         serde_json::json!(["local"])
     );
-    let task_id = task["task_id"].as_str().context("Task ID")?;
+    let run_id = run["run_id"].as_str().context("Run ID")?;
     let state = directory.join("host");
     let mut host = services.worker("claude-code", &state, Path::new(&node), &entry);
     host.arg("--claude-path")
@@ -179,13 +179,13 @@ async fn exercise_workspace_mcp(directory: &Path, database: &str) -> Result<()> 
         .env("SUPERTAG_MCP_LOG", &log)
         .env("UNREFERENCED_HOST_SECRET", "never-reaches-the-server");
     success(host).await?;
-    let completed = services.operator(&["get", "task", task_id]).await?;
-    assert_eq!(completed["state"], "TASK_STATE_SUCCEEDED", "{completed}");
+    let completed = services.operator(&["get", "run", run_id]).await?;
+    assert_eq!(completed["state"], "RUN_STATE_SUCCEEDED", "{completed}");
     let served = completed["result"]
         .as_str()
         .and_then(|result| result.strip_prefix("workspace MCP served from "))
         .context("Workspace MCP result")?;
-    // The snapshot is the Worker Host's own, outside the Task worktree, and is gone now.
+    // The snapshot is the Worker Host's own, outside the Run worktree, and is gone now.
     let state = state.canonicalize()?;
     let served = Path::new(served);
     assert!(served.starts_with(&state), "{}", served.display());
@@ -214,7 +214,7 @@ async fn exercise_workspace_mcp(directory: &Path, database: &str) -> Result<()> 
     services.stop().await
 }
 
-async fn oauth_mcp_refreshes_withholds_and_holds_tasks_after_a_lapse(
+async fn oauth_mcp_refreshes_withholds_and_holds_runs_after_a_lapse(
     database: String,
 ) -> Result<()> {
     let directory = tempfile::tempdir()?;
@@ -232,7 +232,7 @@ fn write_login(store: &Path, login: &Value) -> Result<()> {
 /// An OAuth server refuses the stored access token: the Worker Host refreshes once, resends,
 /// and withholds a result that echoes the login's refresh token. When the authorization server
 /// later refuses the refresh, the login lapses: the Attempt fails naming the login command,
-/// the host stops offering the server, a Project Task that needs it waits with an
+/// the host stops offering the server, a Project Run that needs it waits with an
 /// `mcp_login` Inbox item, and a new login releases it.
 async fn exercise_oauth_mcp(directory: &Path, database: &str) -> Result<()> {
     let node =
@@ -329,9 +329,9 @@ async fn exercise_oauth_mcp(directory: &Path, database: &str) -> Result<()> {
             .env("SUPERTAG_STATE_DIR", &supertag_state)
             .env("ANTHROPIC_API_KEY", "fixture-provider-key");
     };
-    let task = services
+    let run = services
         .operator(&[
-            "task",
+            "run",
             "submit",
             "--tag",
             "mcp-reader",
@@ -340,7 +340,7 @@ async fn exercise_oauth_mcp(directory: &Path, database: &str) -> Result<()> {
             "scoped-http-mcp",
         ])
         .await?;
-    let task_id = task["task_id"].as_str().context("Task ID")?;
+    let run_id = run["run_id"].as_str().context("Run ID")?;
     let mut host = services.worker(
         "claude-code",
         &directory.join("oauth-host"),
@@ -349,8 +349,8 @@ async fn exercise_oauth_mcp(directory: &Path, database: &str) -> Result<()> {
     );
     configure(&mut host);
     success(host).await?;
-    let completed = services.operator(&["get", "task", task_id]).await?;
-    assert_eq!(completed["state"], "TASK_STATE_SUCCEEDED", "{completed}");
+    let completed = services.operator(&["get", "run", run_id]).await?;
+    assert_eq!(completed["state"], "RUN_STATE_SUCCEEDED", "{completed}");
     // The fixture asserts each mirrored result, which echoes the refresh token, was withheld.
     assert_eq!(completed["result"], "fixture used one scoped MCP tool");
     let entries = std::fs::read_to_string(&journal)?
@@ -380,7 +380,7 @@ async fn exercise_oauth_mcp(directory: &Path, database: &str) -> Result<()> {
     assert_eq!(stored["accessToken"], "access-1");
 
     // A host that keeps running establishes the server's session once, when it starts, and
-    // a first Task uses it.
+    // a first Run uses it.
     let mut serving = services.serving_worker(
         "claude-code",
         &directory.join("serving-host"),
@@ -391,7 +391,7 @@ async fn exercise_oauth_mcp(directory: &Path, database: &str) -> Result<()> {
     let mut serving = serving.stderr(Stdio::null()).spawn()?;
     let sharing = services
         .operator(&[
-            "task",
+            "run",
             "submit",
             "--tag",
             "mcp-reader",
@@ -400,15 +400,15 @@ async fn exercise_oauth_mcp(directory: &Path, database: &str) -> Result<()> {
             "scoped-http-mcp",
         ])
         .await?;
-    let sharing_id = sharing["task_id"].as_str().context("Task ID")?;
-    super::wait_for_state(&services, sharing_id, "TASK_STATE_SUCCEEDED").await?;
+    let sharing_id = sharing["run_id"].as_str().context("Run ID")?;
+    super::wait_for_state(&services, sharing_id, "RUN_STATE_SUCCEEDED").await?;
     // The authorization server now refuses the grant, and the access token has expired. The
-    // next Task Attempt reads the login again for the session the host already holds.
+    // next Attempt reads the login again for the session the host already holds.
     std::fs::write(format!("{}.refuse", journal.display()), "")?;
     write_login(&logins, &login("refresh-2", "access-1", now - 1))?;
     let lapsing = services
         .operator(&[
-            "task",
+            "run",
             "submit",
             "--tag",
             "mcp-reader",
@@ -417,8 +417,8 @@ async fn exercise_oauth_mcp(directory: &Path, database: &str) -> Result<()> {
             "scoped-http-mcp",
         ])
         .await?;
-    let lapsing_id = lapsing["task_id"].as_str().context("Task ID")?;
-    let failed = super::wait_for_state(&services, lapsing_id, "TASK_STATE_FAILED").await?;
+    let lapsing_id = lapsing["run_id"].as_str().context("Run ID")?;
+    let failed = super::wait_for_state(&services, lapsing_id, "RUN_STATE_FAILED").await?;
     assert!(
         failed["result"]
             .as_str()
@@ -436,7 +436,7 @@ async fn exercise_oauth_mcp(directory: &Path, database: &str) -> Result<()> {
         "{listed}"
     );
 
-    // A Project Task that needs the server waits on this host, and the Inbox says why.
+    // A Project Run that needs the server waits on this host, and the Inbox says why.
     let project = services
         .operator(&[
             "project",
@@ -449,9 +449,9 @@ async fn exercise_oauth_mcp(directory: &Path, database: &str) -> Result<()> {
             "Answer from the catalog",
         ])
         .await?;
-    let held = project["starting_task_id"]
+    let held = project["starting_run_id"]
         .as_str()
-        .context("Project Task")?
+        .context("Project Run")?
         .to_owned();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
     let item = loop {
@@ -460,7 +460,7 @@ async fn exercise_oauth_mcp(directory: &Path, database: &str) -> Result<()> {
             .await?;
         if let Some(item) = inbox["items"]
             .as_array()
-            .and_then(|items| items.iter().find(|item| item["task_id"] == held.as_str()))
+            .and_then(|items| items.iter().find(|item| item["run_id"] == held.as_str()))
         {
             break item.clone();
         }
@@ -478,21 +478,21 @@ async fn exercise_oauth_mcp(directory: &Path, database: &str) -> Result<()> {
             .is_some_and(|reason| reason.contains("supertag mcp login catalog")),
         "{item}"
     );
-    let status = services.operator(&["get", "task", &held]).await?;
-    assert_eq!(status["state"], "TASK_STATE_QUEUED", "{status}");
+    let status = services.operator(&["get", "run", &held]).await?;
+    assert_eq!(status["state"], "RUN_STATE_QUEUED", "{status}");
 
-    // A new login, as `supertag mcp login catalog` writes, releases the Task on the same host.
+    // A new login, as `supertag mcp login catalog` writes, releases the Run on the same host.
     std::fs::remove_file(format!("{}.refuse", journal.display()))?;
     write_login(&logins, &login("relogin-1", "expired-access", now - 1))?;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
     loop {
-        let status = services.operator(&["get", "task", &held]).await?;
-        if status["state"] != "TASK_STATE_QUEUED" {
+        let status = services.operator(&["get", "run", &held]).await?;
+        if status["state"] != "RUN_STATE_QUEUED" {
             break;
         }
         ensure!(
             tokio::time::Instant::now() < deadline,
-            "the Task stayed held after a new login: {status}"
+            "the Run stayed held after a new login: {status}"
         );
         tokio::time::sleep(Duration::from_millis(250)).await;
     }

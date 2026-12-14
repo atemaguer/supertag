@@ -27,7 +27,7 @@ API_KEY = "fixture-provider-key"
 
 
 class Harness:
-    def __init__(self, attached: pb.HarnessRun) -> None:
+    def __init__(self, attached: pb.HarnessAttempt) -> None:
         self.attached = attached
         self.events: list[pb.HarnessPublishRequest] = []
         self.usage: list[pb.HarnessUsageRequest] = []
@@ -49,9 +49,9 @@ class Harness:
             response_serializer=lambda response: response.SerializeToString(),
         )
 
-    def publish(self, request: pb.HarnessPublishRequest) -> pb.TaskEvent:
+    def publish(self, request: pb.HarnessPublishRequest) -> pb.RunEvent:
         self.events.append(request)
-        return pb.TaskEvent(sequence=request.sequence, text=request.text)
+        return pb.RunEvent(sequence=request.sequence, text=request.text)
 
     def report_usage(self, request: pb.HarnessUsageRequest) -> pb.ReportAttemptUsageResponse:
         self.usage.append(request)
@@ -97,19 +97,19 @@ def attach(
     session: str = "session",
     attempt: str = "attempt-1",
     prompt: str = "First request",
-) -> pb.HarnessRun:
-    task = pb.Task(
-        task_id=f"task-for-{attempt}",
+) -> pb.HarnessAttempt:
+    run = pb.Run(
+        run_id=f"run-for-{attempt}",
         tag_id="engineering",
         session_id=session,
         attempt_id=attempt,
-        state=pb.TASK_STATE_RUNNING,
+        state=pb.RUN_STATE_RUNNING,
         allowed_actions=actions or [],
         instructions="Be precise",
         prompt=prompt,
         workspace=pb.WorkspaceSpec(workspace_id="repo", base_commit="a" * 40),
     )
-    return pb.HarnessRun(task=task, attempt_id=attempt, checkpoint=checkpoint)
+    return pb.HarnessAttempt(run=run, attempt_id=attempt, checkpoint=checkpoint)
 
 
 async def test_real_sdk_tool_usage_redaction_and_portable_session(
@@ -120,7 +120,7 @@ async def test_real_sdk_tool_usage_redaction_and_portable_session(
     model = FixtureModel(secret=API_KEY, read_path="evidence.txt")
     provider = FixtureProvider(model)
     first = Harness(attach(actions=["files:read"]))
-    first.attached.task.policy_snapshot.execution.models.append("accepted-role-model")
+    first.attached.run.policy_snapshot.execution.models.append("accepted-role-model")
     async with first.serve() as bootstrap:
         await run_adapter(
             bootstrap, workspace=tmp_path, model="requested-model", model_provider=provider
@@ -134,7 +134,7 @@ async def test_real_sdk_tool_usage_redaction_and_portable_session(
     assert result.result == f"{FIRST_RESULT} [REDACTED]"
     assert [event.sequence for event in first.events] == list(range(1, len(first.events) + 1))
     assert "".join(event.text for event in first.events) == result.result
-    assert {event.kind for event in first.events} == {pb.TASK_EVENT_KIND_MESSAGE}
+    assert {event.kind for event in first.events} == {pb.RUN_EVENT_KIND_MESSAGE}
     assert result.checkpoint.harness == HARNESS
     assert API_KEY.encode() not in result.checkpoint.payload
     assert TOKEN.encode() not in result.checkpoint.payload
@@ -164,16 +164,16 @@ async def test_real_sdk_tool_usage_redaction_and_portable_session(
     async with foreign.serve() as bootstrap:
         await run_adapter(bootstrap, workspace=tmp_path, model_provider=provider)
     assert not foreign.completions[0].succeeded
-    assert "checkpoint does not match this Task" in foreign.completions[0].result
+    assert "checkpoint does not match this Run" in foreign.completions[0].result
     assert provider.model.requests == []
 
 
 async def test_adapter_refuses_unsupported_actions_and_invalid_checkpoint(tmp_path: Path) -> None:
     provider = FixtureProvider()
     budgeted = attach()
-    budgeted.task.execution_limits.max_reported_tokens = 100
+    budgeted.run.execution_limits.max_reported_tokens = 100
     requires_context = attach(actions=["files:read"])
-    requires_context.task.policy_snapshot.context_sets.add(set_id="project-knowledge").items.add(
+    requires_context.run.policy_snapshot.context_sets.add(set_id="project-knowledge").items.add(
         item_key="runbook", type="example/runbook", version=1, required=True, config_json="{}"
     )
     for attached, expected in (
@@ -235,10 +235,10 @@ async def test_real_sdk_artifact_tools_verify_receipts_and_redact_untrusted_byte
         blob={"sha256": hashlib.sha256(payload).hexdigest(), "byte_length": len(payload)},
     )
     producer = ap.ArtifactProducer(
-        task_id=attached.task.task_id,
+        run_id=attached.run.run_id,
         attempt_id=attached.attempt_id,
-        tag_id=attached.task.tag_id,
-        session_id=attached.task.session_id,
+        tag_id=attached.run.tag_id,
+        session_id=attached.run.session_id,
     )
     summary = ap.ArtifactSummary(
         artifact_id="artifact-1",
@@ -256,7 +256,7 @@ async def test_real_sdk_artifact_tools_verify_receipts_and_redact_untrusted_byte
             acquisition_id="acquisition",
             operation_id=request.operation_id,
             artifact_id=request.artifact_id,
-            task_id=attached.task.task_id,
+            run_id=attached.run.run_id,
             attempt_id=attached.attempt_id,
             delivery=delivery,
             state=ap.ARTIFACT_ACQUISITION_STATE_DELIVERED,

@@ -19,7 +19,7 @@ use serde_json::Value;
 use supertag_protocol::{
     authenticated_request,
     v2::{
-        AcceptSlackEventRequest, SubmitTaskRequest, connector_client::ConnectorClient,
+        AcceptSlackEventRequest, SubmitRunRequest, connector_client::ConnectorClient,
         operator_client::OperatorClient,
     },
 };
@@ -33,8 +33,8 @@ use uuid::Uuid;
 const BINARY: &str = env!("CARGO_BIN_EXE_supertag");
 const ADAPTER: &str = env!("CARGO_BIN_EXE_supertag-fixture-adapter");
 const WAIT: Duration = Duration::from_secs(30);
-/// More Tasks than one page of any list API returns.
-const TASKS: usize = 120;
+/// More Runs than one page of any list API returns.
+const RUNS: usize = 120;
 
 fn binary(args: &[&str]) -> Command {
     let mut command = reaped(Command::new(BINARY));
@@ -104,14 +104,14 @@ async fn metrics_count_every_record_beyond_list_pages(database: String) -> Resul
 
     let empty = metrics().await?;
     assert_eq!(empty["tags"], 0, "{empty}");
-    assert_eq!(empty["tasks"]["total"], 0, "{empty}");
+    assert_eq!(empty["runs"]["total"], 0, "{empty}");
     assert_eq!(empty["usage"]["attempts"], 0, "{empty}");
     assert!(empty["usage"]["reported_tokens"].is_null(), "{empty}");
     assert_eq!(empty["mailbox"]["pending"], 0, "{empty}");
     assert!(empty["mailbox"]["oldest_pending_at"].is_null(), "{empty}");
     assert_eq!(empty["reply_delivery"]["backlog"], 0, "{empty}");
     assert!(empty["scheduling"]["oldest_queued_at"].is_null(), "{empty}");
-    assert_eq!(empty["scheduling"]["placed_tasks"], 0, "{empty}");
+    assert_eq!(empty["scheduling"]["placed_runs"], 0, "{empty}");
     assert_eq!(
         empty["recovery"],
         serde_json::json!({
@@ -135,10 +135,10 @@ async fn metrics_count_every_record_beyond_list_pages(database: String) -> Resul
     }
     let mut client = OperatorClient::new(protocol::dial(public.clone()).await?);
     let mut submitted = vec![];
-    for index in 0..TASKS {
-        let task = client
-            .submit_task(authenticated_request(
-                SubmitTaskRequest {
+    for index in 0..RUNS {
+        let run = client
+            .submit_run(authenticated_request(
+                SubmitRunRequest {
                     tag_id: "reviewer".into(),
                     session_id: format!("session-{}", index % 3),
                     operation_id: format!("submit-{index}"),
@@ -150,12 +150,12 @@ async fn metrics_count_every_record_beyond_list_pages(database: String) -> Resul
             )?)
             .await?
             .into_inner();
-        submitted.push(task.task_id);
+        submitted.push(run.run_id);
     }
     output(operator(&[
-        "task",
+        "run",
         "cancel",
-        submitted.last().context("no Task")?,
+        submitted.last().context("no Run")?,
     ]))
     .await?;
     let mut worker = binary(&[
@@ -173,33 +173,29 @@ async fn metrics_count_every_record_beyond_list_pages(database: String) -> Resul
     let status = timeout(WAIT, worker.status()).await??;
     ensure!(status.success(), "Worker Host exited with {status}");
 
-    // `get tasks` lists them newest first, a page at a time, and by Session.
+    // `get runs` lists them newest first, a page at a time, and by Session.
     let page: serde_json::Value =
-        serde_json::from_str(&output(operator(&["get", "tasks", "--limit", "50"])).await?)?;
-    let listed = page["tasks"].as_array().context("tasks")?;
+        serde_json::from_str(&output(operator(&["get", "runs", "--limit", "50"])).await?)?;
+    let listed = page["runs"].as_array().context("runs")?;
     assert_eq!(listed.len(), 50, "{page}");
-    assert_eq!(
-        listed[0]["task_id"],
-        submitted[TASKS - 1].as_str(),
-        "{page}"
-    );
+    assert_eq!(listed[0]["run_id"], submitted[RUNS - 1].as_str(), "{page}");
     let cursor = page["next_cursor"].as_str().context("cursor")?.to_owned();
     ensure!(!cursor.is_empty(), "{page}");
     let next: serde_json::Value = serde_json::from_str(
         &output(operator(&[
-            "get", "tasks", "--limit", "50", "--cursor", &cursor,
+            "get", "runs", "--limit", "50", "--cursor", &cursor,
         ]))
         .await?,
     )?;
     assert_eq!(
-        next["tasks"][0]["task_id"],
-        submitted[TASKS - 51].as_str(),
+        next["runs"][0]["run_id"],
+        submitted[RUNS - 51].as_str(),
         "{next}"
     );
     let session: serde_json::Value = serde_json::from_str(
         &output(operator(&[
             "get",
-            "tasks",
+            "runs",
             "--session",
             "session-0",
             "--limit",
@@ -207,22 +203,22 @@ async fn metrics_count_every_record_beyond_list_pages(database: String) -> Resul
         ]))
         .await?,
     )?;
-    let in_session = session["tasks"].as_array().context("tasks")?;
-    assert_eq!(in_session.len(), TASKS.div_ceil(3), "{session}");
+    let in_session = session["runs"].as_array().context("runs")?;
+    assert_eq!(in_session.len(), RUNS.div_ceil(3), "{session}");
     ensure!(
         in_session
             .iter()
-            .all(|task| task["session_id"] == "session-0"),
+            .all(|run| run["session_id"] == "session-0"),
         "{session}"
     );
     let snapshot = metrics().await?;
     assert_eq!(snapshot["tags"], 2, "{snapshot}");
     assert_eq!(snapshot["sessions"], 3, "{snapshot}");
     assert_eq!(
-        snapshot["tasks"],
+        snapshot["runs"],
         serde_json::json!({
-            "total": TASKS,
-            "queued": TASKS - 2,
+            "total": RUNS,
+            "queued": RUNS - 2,
             "claimed": 0,
             "running": 0,
             "uncertain": 0,
@@ -232,9 +228,9 @@ async fn metrics_count_every_record_beyond_list_pages(database: String) -> Resul
         }),
         "{snapshot}"
     );
-    assert_eq!(snapshot["scheduling"]["queued"], TASKS - 2, "{snapshot}");
-    // The run Task was claimed once and started once; queued Tasks keep their acceptance time.
-    assert_eq!(snapshot["scheduling"]["placed_tasks"], 1, "{snapshot}");
+    assert_eq!(snapshot["scheduling"]["queued"], RUNS - 2, "{snapshot}");
+    // The run Run was claimed once and started once; queued Runs keep their acceptance time.
+    assert_eq!(snapshot["scheduling"]["placed_runs"], 1, "{snapshot}");
     assert_eq!(snapshot["scheduling"]["started_attempts"], 1, "{snapshot}");
     for field in [
         "average_queue_wait_ms",
@@ -291,7 +287,7 @@ async fn metrics_count_every_record_beyond_list_pages(database: String) -> Resul
         (0..=elapsed / 1_000 + 1).contains(&field("oldest_queued_age_seconds")),
         "{snapshot}"
     );
-    // The queued Tasks wait behind nothing: no Session has an unfinished Task.
+    // The queued Runs wait behind nothing: no Session has an unfinished Run.
     assert_eq!(snapshot["recovery"]["blocked_sessions"], 0, "{snapshot}");
     assert_eq!(snapshot["recovery"]["awaiting_decision"], 0, "{snapshot}");
     let hosts = snapshot["scheduling"]["worker_hosts"]
@@ -322,15 +318,15 @@ async fn metrics_count_every_record_beyond_list_pages(database: String) -> Resul
     let text = output(operator(&["metrics"])).await?;
     ensure!(
         text.contains(&format!(
-            "Tasks {TASKS}: {} queued, 0 claimed, 0 running, 0 uncertain, 1 succeeded, 0 failed, 1 cancelled",
-            TASKS - 2
+            "Runs {RUNS}: {} queued, 0 claimed, 0 running, 0 uncertain, 1 succeeded, 0 failed, 1 cancelled",
+            RUNS - 2
         )),
         "{text}"
     );
     ensure!(text.contains("Queue: 1 placed, waited "), "{text}");
     ensure!(
         text.contains(
-            "Recovery: 0 Attempts await a decision, 0 cancelled Attempts await cleanup; 0 resolved as failed, 0 retried; 0 Sessions wait behind an unfinished Task; 0 live inputs have an unknown delivery"
+            "Recovery: 0 Attempts await a decision, 0 cancelled Attempts await cleanup; 0 resolved as failed, 0 retried; 0 Sessions wait behind an unfinished Run; 0 live inputs have an unknown delivery"
         ),
         "{text}"
     );

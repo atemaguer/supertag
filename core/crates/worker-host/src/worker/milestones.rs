@@ -86,7 +86,7 @@ pub(crate) fn send_milestone(
     }
 }
 
-/// Sends `input` in the background; the task answers whether the Control Plane acknowledged it.
+/// Sends `input` in the background; the run answers whether the Control Plane acknowledged it.
 fn spawn_report(
     host: &AttemptClient,
     token: &str,

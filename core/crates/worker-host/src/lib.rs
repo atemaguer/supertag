@@ -1,5 +1,5 @@
 //! A Worker Host: the Worklet (`worklet/`), the per-host program that registers, claims, holds
-//! leases, and recovers, and the Worker (`worker/`), which runs one Task Attempt.
+//! leases, and recovers, and the Worker (`worker/`), which runs one Attempt.
 
 mod artifact_inputs;
 mod artifact_snapshots;
@@ -47,15 +47,15 @@ use prost::Message;
 use supertag_protocol::{
     HOST_GENERATION_HEADER, authenticated_request, negotiation,
     v2::{
-        InspectAttemptRequest, Task, attempt_artifacts_client::AttemptArtifactsClient,
+        InspectAttemptRequest, Run, attempt_artifacts_client::AttemptArtifactsClient,
         attempt_changed_paths_client::AttemptChangedPathsClient,
         attempt_effects_client::AttemptEffectsClient, attempt_inputs_client::AttemptInputsClient,
         attempt_mailbox_client::AttemptMailboxClient,
         attempt_mcp_effects_client::AttemptMcpEffectsClient,
         attempt_memory_client::AttemptMemoryClient,
+        attempt_run_files_client::AttemptRunFilesClient,
         attempt_schedules_client::AttemptSchedulesClient,
         attempt_tag_sessions_client::AttemptTagSessionsClient,
-        attempt_task_files_client::AttemptTaskFilesClient,
         attempt_work_sessions_client::AttemptWorkSessionsClient,
         attempt_workspace_mounts_client::AttemptWorkspaceMountsClient,
         attempt_workstreams_client::AttemptWorkstreamsClient, worker_host_client::WorkerHostClient,
@@ -112,7 +112,7 @@ pub(crate) type RegisteredHost = WorkerHostClient<InterceptedService<Channel, Ho
 pub(crate) type RegisteredInputs = AttemptInputsClient<InterceptedService<Channel, HostHeaders>>;
 /// The Attempt-scoped data clients a Worker's harness bridge and setup relay its calls through:
 /// the data half of `WorkerHost`, Mailbox, Workstreams, Memory, Tag and Work Sessions,
-/// Schedules, Effects, Task files, artifact captures and acquisition, and Workspace mounts. The
+/// Schedules, Effects, Run files, artifact captures and acquisition, and Workspace mounts. The
 /// Worker builds them on its own channel to its data endpoint; they hold no credential, and
 /// every call carries the Attempt credential. The host's own storage is `HostStorage`.
 #[derive(Clone)]
@@ -128,28 +128,28 @@ pub(crate) struct AttemptClients {
     memory: AttemptMemoryClient<InterceptedService<Channel, HostHeaders>>,
     mcp_effects: AttemptMcpEffectsClient<InterceptedService<Channel, HostHeaders>>,
     changed_paths: AttemptChangedPathsClient<InterceptedService<Channel, HostHeaders>>,
-    task_files: AttemptTaskFilesClient<InterceptedService<Channel, HostHeaders>>,
+    run_files: AttemptRunFilesClient<InterceptedService<Channel, HostHeaders>>,
     effects: AttemptEffectsClient<InterceptedService<Channel, HostHeaders>>,
 }
 
 impl Attempt {
     fn inspect(&self) -> InspectAttemptRequest {
         InspectAttemptRequest {
-            task_id: self.task_id.clone(),
+            run_id: self.run_id.clone(),
             attempt_id: self.attempt_id.clone(),
             lease_token: self.lease_token.clone(),
         }
     }
 }
 
-fn ensure_attempt(task: &Task, attempt: &Attempt) -> Result<()> {
+fn ensure_attempt(run: &Run, attempt: &Attempt) -> Result<()> {
     ensure!(
-        task.task_id == attempt.task_id
-            && task.attempt_id.as_deref() == Some(attempt.attempt_id.as_str()),
-        "Control Plane returned a different Task Attempt"
+        run.run_id == attempt.run_id
+            && run.attempt_id.as_deref() == Some(attempt.attempt_id.as_str()),
+        "Control Plane returned a different Attempt"
     );
     ensure!(
-        task.attempt_execution.as_ref().map(Message::encode_to_vec) == attempt.execution_selection,
+        run.attempt_execution.as_ref().map(Message::encode_to_vec) == attempt.execution_selection,
         "Control Plane returned a different Attempt execution selection"
     );
     Ok(())

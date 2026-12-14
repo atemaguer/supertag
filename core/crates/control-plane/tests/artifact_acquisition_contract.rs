@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 const OP: &str = "operator:artifact-reader";
 
-async fn message(store: &Store, operator: &str, operation: &str) -> Task {
+async fn message(store: &Store, operator: &str, operation: &str) -> Run {
     store
         .send_message(
             operator,
@@ -21,21 +21,21 @@ async fn message(store: &Store, operator: &str, operation: &str) -> Task {
         )
         .await
         .unwrap()
-        .task
+        .run
         .unwrap()
 }
 async fn claim(store: &Store, host: &HostAuthority, operation: &str) -> InspectAttemptRequest {
-    let assignment = store.claim_task(host, operation).await.unwrap().unwrap();
+    let assignment = store.claim_run(host, operation).await.unwrap().unwrap();
     let attempt = InspectAttemptRequest {
-        task_id: assignment.task.unwrap().task_id,
+        run_id: assignment.run.unwrap().run_id,
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     };
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -46,10 +46,10 @@ async fn claim(store: &Store, host: &HostAuthority, operation: &str) -> InspectA
 }
 async fn finish(store: &Store, host: &HostAuthority, attempt: &InspectAttemptRequest) {
     store
-        .finish_task(
+        .finish_run(
             host,
-            &FinishTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &FinishRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
                 succeeded: true,
@@ -119,13 +119,13 @@ async fn session_contract(url: &str) {
     support::hold_artifacts(&store, &intruder).await;
     let source = message(&store, OP, "source").await;
     let producing = claim(&store, &host, "source").await;
-    assert_eq!(source.task_id, producing.task_id);
+    assert_eq!(source.run_id, producing.run_id);
     let artifact = commit(&store, &host, &producing, &capture("source")).await;
     let id = artifact.summary.as_ref().unwrap().artifact_id.clone();
     finish(&store, &host, &producing).await;
     let consuming = message(&store, OP, "consumer").await;
     let attempt = claim(&store, &host, "consumer").await;
-    assert_eq!(attempt.task_id, consuming.task_id);
+    assert_eq!(attempt.run_id, consuming.run_id);
     let inspect = InspectAttemptArtifactRequest {
         artifact_id: id.clone(),
     };
@@ -372,7 +372,7 @@ async fn session_contract(url: &str) {
     // Another conversation, so another Session.
     let unrelated = message(&store, "operator:unrelated", "unrelated").await;
     let other = claim(&store, &host, "unrelated").await;
-    assert_eq!(other.task_id, unrelated.task_id);
+    assert_eq!(other.run_id, unrelated.run_id);
     assert!(matches!(
         store
             .inspect_attempt_artifact(
@@ -400,7 +400,7 @@ async fn session_contract(url: &str) {
     finish(&store, &host, &other).await;
     let private = message(&store, "operator:other", "private").await;
     let other = claim(&store, &host, "private").await;
-    assert_eq!(other.task_id, private.task_id);
+    assert_eq!(other.run_id, private.run_id);
     assert!(matches!(
         store
             .inspect_attempt_artifact(
@@ -437,7 +437,7 @@ async fn project_contract(url: &str) {
         .await
         .unwrap();
     let owner = claim(&store, &host, "owner").await;
-    assert_eq!(owner.task_id, project.starting_task_id);
+    assert_eq!(owner.run_id, project.starting_run_id);
     let artifact = commit(&store, &host, &owner, &capture("project-source")).await;
     let child = store
         .start_work_session(
@@ -453,7 +453,7 @@ async fn project_contract(url: &str) {
         .unwrap();
     // The Work Session runs on the owner's Tag and reads the Project's evidence.
     let reviewer = claim(&store, &host, "reviewer").await;
-    assert_eq!(reviewer.task_id, child.latest_task_id);
+    assert_eq!(reviewer.run_id, child.latest_run_id);
     let visible = store
         .inspect_attempt_artifact(
             &supertag_control_plane::AttemptAccess::new(&host, &reviewer),
@@ -510,7 +510,7 @@ async fn upgrade_contract(url: &str) {
                 summary: None,
             }),
             producer: Some(ArtifactProducer {
-                task_id: "archived-task".into(),
+                run_id: "archived-run".into(),
                 attempt_id: "archived-attempt".into(),
                 tag_id: "archived-writer".into(),
                 session_id: "archived-session".into(),

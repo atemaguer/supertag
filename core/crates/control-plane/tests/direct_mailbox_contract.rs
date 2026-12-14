@@ -37,11 +37,11 @@ fn grant(
         granted,
     }
 }
-async fn ordinary(store: &Store, tag: &str) -> Task {
+async fn ordinary(store: &Store, tag: &str) -> Run {
     store
-        .submit_task(
+        .submit_run(
             OPERATOR,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 output_policy: None,
                 execution_limits: None,
                 tag_id: tag.into(),
@@ -56,14 +56,14 @@ async fn ordinary(store: &Store, tag: &str) -> Task {
 }
 async fn claim(store: &Store, host: &HostAuthority, tag: &str) -> InspectAttemptRequest {
     let assignment = store
-        .claim_task(host, &Uuid::new_v4().to_string())
+        .claim_run(host, &Uuid::new_v4().to_string())
         .await
         .unwrap()
-        .expect("queued task");
-    let task = assignment.task.unwrap();
-    assert_eq!(task.tag_id, tag);
+        .expect("queued run");
+    let run = assignment.run.unwrap();
+    assert_eq!(run.tag_id, tag);
     InspectAttemptRequest {
-        task_id: task.task_id,
+        run_id: run.run_id,
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     }
@@ -79,19 +79,19 @@ async fn claim_inbox(
     store.sweep_mailbox().await.unwrap();
     claim(store, host, tag).await
 }
-async fn start(store: &Store, host: &HostAuthority, attempt: &InspectAttemptRequest) -> Task {
+async fn start(store: &Store, host: &HostAuthority, attempt: &InspectAttemptRequest) -> Run {
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
         )
         .await
         .unwrap()
-        .task
+        .run
         .unwrap()
 }
 async fn finish(
@@ -101,10 +101,10 @@ async fn finish(
     waiting: Vec<String>,
 ) {
     store
-        .finish_task(
+        .finish_run(
             host,
-            &FinishTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &FinishRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
                 succeeded: true,
@@ -326,7 +326,7 @@ async fn submit_direct_messages(
     assert!(message.workstream_post_id.is_none());
     assert_eq!(message.sender_tag_id, "alpha");
     assert_eq!(message.recipient_tag_id, "beta");
-    assert_eq!(message.source_task_id, source.task_id);
+    assert_eq!(message.source_run_id, source.run_id);
     assert_eq!(message.hops, 0);
     assert_eq!(message.text, first.text.trim());
     assert!(message.project_id.is_none());
@@ -393,7 +393,7 @@ async fn submit_direct_messages(
         .post
         .unwrap();
     assert_eq!(
-        store.get_task(&inbox.task_id).await.unwrap().prompt,
+        store.get_run(&inbox.run_id).await.unwrap().prompt,
         bound.prompt
     );
     PendingDelivery {
@@ -664,7 +664,7 @@ async fn verify_cross_attempt_replay(
     receiver: &HostAuthority,
     clock: &AtomicI64,
 ) {
-    // A confirmed retry gets a new Attempt, but replays the Task's exact send
+    // A confirmed retry gets a new Attempt, but replays the Run's exact send
     // receipt instead of duplicating a message accepted before execution stopped.
     ordinary(store, "alpha").await;
     let before_retry = claim(store, sender, "alpha").await;
@@ -681,14 +681,14 @@ async fn verify_cross_attempt_replay(
     clock.fetch_add(30_001, Ordering::SeqCst);
     store.sweep_expired_attempts().await.unwrap();
     assert_eq!(
-        store.get_task(&before_retry.task_id).await.unwrap().state(),
-        TaskState::Uncertain
+        store.get_run(&before_retry.run_id).await.unwrap().state(),
+        RunState::Uncertain
     );
     store
         .resolve_attempt(
             OPERATOR,
             &ResolveAttemptRequest {
-                task_id: before_retry.task_id.clone(),
+                run_id: before_retry.run_id.clone(),
                 attempt_id: before_retry.attempt_id.clone(),
                 operation_id: "confirmed-retry".into(),
                 decision: AttemptDecision::Retry.into(),
@@ -699,7 +699,7 @@ async fn verify_cross_attempt_replay(
         .await
         .unwrap();
     let after_retry = claim(store, sender, "alpha").await;
-    assert_eq!(before_retry.task_id, after_retry.task_id);
+    assert_eq!(before_retry.run_id, after_retry.run_id);
     assert_ne!(before_retry.attempt_id, after_retry.attempt_id);
     start(store, sender, &after_retry).await;
     let replay = store
@@ -776,8 +776,8 @@ async fn verify_approved_message(store: &Store, sender: &HostAuthority) -> Inspe
         .unwrap();
     let continuation = claim(store, sender, "alpha").await;
     assert_eq!(
-        decided.continuation_task_id.as_deref(),
-        Some(continuation.task_id.as_str())
+        decided.continuation_run_id.as_deref(),
+        Some(continuation.run_id.as_str())
     );
     start(store, sender, &continuation).await;
     let retry = send("retry-direct", "beta", "Private approved message");
@@ -924,7 +924,7 @@ async fn verify_denial_and_quota(
 
 async fn verify_hop_limit(store: &Store, sender: &HostAuthority, clock: &AtomicI64) {
     // Each new inbox message inherits the bound chain, including approval turns. The chain wakes
-    // alpha and beta five times for one originating Task, past the default mutual wake limit, so
+    // alpha and beta five times for one originating Run, past the default mutual wake limit, so
     // the Team raises it.
     let team = store.get_team(OPERATOR, "team").await.unwrap();
     store
@@ -935,7 +935,7 @@ async fn verify_hop_limit(store: &Store, sender: &HostAuthority, clock: &AtomicI
                 team: "team".into(),
                 expected_revision: team.revision,
                 wake_limits: Some(TeamWakeLimits {
-                    mutual_per_task: Some(10),
+                    mutual_per_run: Some(10),
                     ..Default::default()
                 }),
                 ..Default::default()

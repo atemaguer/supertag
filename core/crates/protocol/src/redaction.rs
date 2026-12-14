@@ -1,4 +1,4 @@
-//! The shared secret-redaction rules for text a harness produces: Task events, results, questions,
+//! The shared secret-redaction rules for text a harness produces: Run events, results, questions,
 //! Workstream posts, and Mailbox messages.
 //!
 //! Ported from `harnesses/sdk/src/redaction.ts`. Two kinds of secret are hidden:

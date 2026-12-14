@@ -18,7 +18,7 @@ async fn say(
     host: &HostAuthority,
     principal: &str,
 ) -> (InspectAttemptRequest, Option<NativeMemoryGrant>) {
-    let task = store
+    let run = store
         .send_message(
             principal,
             &SendMessageRequest {
@@ -30,24 +30,24 @@ async fn say(
         )
         .await
         .unwrap()
-        .task
+        .run
         .unwrap();
     let assignment = store
-        .claim_task(host, &Uuid::new_v4().to_string())
+        .claim_run(host, &Uuid::new_v4().to_string())
         .await
         .unwrap()
-        .expect("expected Task");
-    assert_eq!(assignment.task.as_ref().unwrap().task_id, task.task_id);
+        .expect("expected Run");
+    assert_eq!(assignment.run.as_ref().unwrap().run_id, run.run_id);
     let attempt = InspectAttemptRequest {
-        task_id: task.task_id.clone(),
+        run_id: run.run_id.clone(),
         attempt_id: assignment.attempt_id.clone(),
         lease_token: assignment.lease_token.clone(),
     };
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -59,10 +59,10 @@ async fn say(
 
 async fn finish(store: &Store, host: &HostAuthority, attempt: &InspectAttemptRequest) {
     store
-        .finish_task(
+        .finish_run(
             host,
-            &FinishTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &FinishRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
                 succeeded: true,
@@ -130,7 +130,7 @@ async fn contract(url: &str) {
     );
     assert_eq!(seen[0].host_id, "memory-host");
     assert_eq!(seen[0].harness, "custom");
-    assert_eq!(seen[0].task_id, alice.task_id);
+    assert_eq!(seen[0].run_id, alice.run_id);
     assert_eq!(
         store.native_memory_stores(BOB, TAG).await.unwrap()[0].revision,
         3

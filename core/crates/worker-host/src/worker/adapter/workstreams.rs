@@ -31,14 +31,13 @@ impl Bridge {
 
     fn record_pending(
         &self,
-        state: &mut super::RunState,
+        state: &mut super::AttemptState,
         approval: Option<&Approval>,
     ) -> Result<(), Status> {
         if let Some(approval) = approval
             && approval.state() == ApprovalState::Pending
         {
-            if approval.task_id != self.task_id()
-                || approval.attempt_id != self.assignment.attempt_id
+            if approval.run_id != self.run_id() || approval.attempt_id != self.assignment.attempt_id
             {
                 return Err(Status::data_loss(
                     "approval response belongs to a different Attempt",

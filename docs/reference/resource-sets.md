@@ -2,11 +2,11 @@
 
 A **Resource Set** is a shared limit on work. For example, two [Tags](glossary.md#tag),
 the AI actors that do the work, can share three execution slots and a daily token budget.
-Use one when separate [Tasks](glossary.md#task), each a single turn of work, compete for
+Use one when separate [Runs](glossary.md#run), each a single turn of work, compete for
 the same capacity.
 
 The [Control Plane](glossary.md#control-plane) schedules work. It checks every applicable limit
-before granting a [Task Attempt](glossary.md#task-attempt), one execution or retry of a Task.
+before granting an [Attempt](glossary.md#attempt), one execution or retry of a Run.
 It can enforce how many attempts it grants. **Spend and token limits control new starts based
 on reservations and reports. An external provider can still bill more.**
 
@@ -57,12 +57,12 @@ supertag apply -f limits.yaml
 supertag get resource-set
 supertag describe resource-set engineering
 supertag resource-set usage engineering
-supertag placement explain TASK_ID
+supertag placement explain RUN_ID
 ```
 
-A Task waits in the queue if any limit lacks room. The placement explanation names the
+A Run waits in the queue if any limit lacks room. The placement explanation names the
 blocking set, how much is available and how much the next claim needs. For example, if
-a 15-cent pool has spent 6 cents, a Task that needs 10 cents waits even though 9 cents
+a 15-cent pool has spent 6 cents, a Run that needs 10 cents waits even though 9 cents
 remain. Other eligible work can still start.
 A slot becomes available on release. A budget needs enough room for a whole reservation.
 Wait for settlement or a reset, or raise the limit and apply the manifest again.
@@ -85,7 +85,7 @@ Wait for settlement or a reset, or raise the limit and apply the manifest again.
   queued. The claim keeps the rules and revision it took. Editing membership never moves old
   charges. A newly attached set covers subsequent claims. Accepted permissions stay unchanged.
 - A person's request also counts and must fit. The Tag's [start rate](scheduling-and-recovery.md#start-rates),
-  [Project](glossary.md#project) budget and individual Task limits still apply independently.
+  [Project](glossary.md#project) budget and individual Run limits still apply independently.
 
 ## Limits and units
 
@@ -151,8 +151,8 @@ Use `PutTagRequest.resource_sets`, `Role.resource_sets` and `UpdateTeamRequest.r
 with an `ids` list, or `CreateTeamRequest.resource_set_ids` when creating a Team.
 `GetResourceUsage` accepts a stable `set_id`, `limit` and `cursor`. It returns current
 `balances` and a page of `entries` newest first. Each entry records the rule,
-revision, Tag, Task and time (`recorded_at_ms`). A successful claim names its Task Attempt.
-The first time a rule revision blocks a Task, `blocked_by` records the balance that held
+revision, Tag, Run and time (`recorded_at_ms`). A successful claim names its Attempt.
+The first time a rule revision blocks a Run, `blocked_by` records the balance that held
 it back. Repeated polls add no more entries for that wait. A wait consumes nothing.
 Use `next_cursor` with `supertag resource-set usage SET_ID --cursor CURSOR` to continue.
 

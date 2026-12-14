@@ -2,10 +2,10 @@
 
 The `supertag` command sets up this machine, runs SuperTag's services, and directs the work of
 your Tags, the persistent, proactive, multiplayer AI actors with their own identities, responsibilities, permissions, and work histories. This page is
-a tour by task. Every command and flag is listed in the [CLI reference](../reference/cli.md).
+a tour by run. Every command and flag is listed in the [CLI reference](../reference/cli.md).
 
 Terms used here: the **Control Plane** stores your organization and schedules its work. A
-**Worker Host** is a machine or sandbox that runs that work. A **Task** is one turn of a Tag's
+**Worker Host** is a machine or sandbox that runs that work. A **Run** is one turn of a Tag's
 work in a **Session**, one thread of work. A **Project** is an outcome a Tag owns until it is
 met. See the [glossary](../reference/glossary.md) for other terms.
 
@@ -54,8 +54,8 @@ and asks for their names; for OpenCode it also asks for a model (see
   and following the branch checked out when `init` ran; and
 - a `host` service named after this machine, which maps the repository as a Workspace, runs
   every harness `init` found signed in, the lead's first, so Tags you create later can use any
-  of them, and runs up to three Task Attempts at once across those harnesses (`concurrency: 3`),
-  so one stuck Task does not hold every Tag.
+  of them, and runs up to three Attempts at once across those harnesses (`concurrency: 3`),
+  so one stuck Run does not hold every Tag.
 
 Codex sandboxes its own commands. A Claude Code lead runs its commands in Claude Code's own
 sandbox wherever that sandbox can start (macOS, or Linux with bubblewrap and socat) and the
@@ -66,8 +66,8 @@ Where it can't, `init` says why. Cursor and OpenCode have no sandbox of their ow
 and for Claude Code without its sandbox, `init` asks how the lead may run commands, defaulting to
 not at all:
 
-- With Docker running, it offers to run the harness's Tasks in containers on it (`environment:
-  local-vm`), defaulting to no. The first Task then builds the container image, which takes a few
+- With Docker running, it offers to run the harness's Runs in containers on it (`environment:
+  local-vm`), defaulting to no. The first Run then builds the container image, which takes a few
   minutes. See [local-vm containers](../reference/supertag-yaml.md#local-vm-containers).
 - It asks whether to let the harness run commands without a sandbox, defaulting to no. A yes
   prints what that allows and becomes the host's `allow-unsandboxed-commands`. See
@@ -76,7 +76,7 @@ not at all:
   this default. To change it later, see [Let the lead run commands](#let-the-lead-run-commands).
 
 `init` doesn't offer containers for Codex, which runs commands in its own operating-system
-sandbox. To run a Codex host's Tasks in containers anyway, add `environment: local-vm` to its
+sandbox. To run a Codex host's Runs in containers anyway, add `environment: local-vm` to its
 service in supertag.yaml and run `supertag up`. Each image then gets the host's Codex version;
 see [local-vm containers](../reference/supertag-yaml.md#local-vm-containers).
 
@@ -102,10 +102,10 @@ the lead's commands, which it always may on Codex. It also grants `web:fetch` on
 Cursor, which has no tool for reading web pages, and `init` says so: the lead can read web pages, and its commands can reach the network. Web pages
 can carry instructions, so for a lead that handles secrets, remove `web:fetch` from
 `supertag.yaml` and run `supertag up`. Current Codex models also need it: they run commands only in
-Codex code mode, which SuperTag starts only for Tasks that may also fetch from the web. To keep a
+Codex code mode, which SuperTag starts only for Runs that may also fetch from the web. To keep a
 Codex lead offline, also select a Codex model that is not code-mode-only; see
 [Codex commands and models](requirements.md#codex-commands-and-models). A lead whose commands run in
-local-vm containers gets no `web:fetch`: the containers have no network, and run no Task that may
+local-vm containers gets no `web:fetch`: the containers have no network, and run no Run that may
 fetch from any site. A `web:fetch` with a
 [network scope](../reference/iam.md#network-scopes) lets its commands reach the sites it names.
 
@@ -146,20 +146,20 @@ A script or app can run `init` without a terminal:
 | --- | --- |
 | `supertag up` | Starts the services in `supertag.yaml` in the background and returns when they are ready |
 | `supertag up --foreground` | Runs them in this terminal, with their logs, until you interrupt it |
-| `supertag down` | Drains this machine's Worker Hosts through their Worklets, waits for running Task Attempts, and stops every service |
-| `supertag down --force` | Stops without waiting for running Task Attempts |
+| `supertag down` | Drains this machine's Worker Hosts through their Worklets, waits for running Attempts, and stops every service |
+| `supertag down --force` | Stops without waiting for running Attempts |
 | `supertag ps` | Lists this machine's services and their state, and under each Worker Host its running Workers |
 | `supertag logs -f` | Follows the service logs; name `control-plane`, `gateway`, or a host to narrow them |
 | `supertag config` | Prints the resolved `supertag.yaml`, or every problem in it |
 | `supertag status` | Shows Worker Hosts, Tags with the Workspace each works in and its folder on this machine, unfinished Projects, reusable Auth Keys and Operator Tokens that expire within 7 days, and the operator inbox |
 | `supertag version` | Prints this CLI's version and the version of the running services |
-| `supertag update` | Installs the latest release and restarts the local services on it when no Task Attempt is running |
+| `supertag update` | Installs the latest release and restarts the local services on it when no Attempt is running |
 
 Run `supertag up` again after editing `supertag.yaml`. It starts hosts you added and stops hosts
 you removed, and leaves unchanged services running. A host whose settings changed is drained and
-restarts once its running Task Attempts finish, and a changed `concurrency` applies without a
+restarts once its running Attempts finish, and a changed `concurrency` applies without a
 restart. A change to the Control Plane, the Gateway or a file-wide setting such as `env_file`
-restarts every service once no Task Attempt runs. `up` says what it started, what it waits for,
+restarts every service once no Attempt runs. `up` says what it started, what it waits for,
 and what it restarted. `--force` stops and restarts at once, without waiting. After you install a
 new CLI, `supertag up` restarts services that run another build with the new one.
 `supertag update` installs the new CLI and does this for you; see [Upgrade](install.md#upgrade).
@@ -216,7 +216,7 @@ A Tag keeps the harness it was created with, so `lead` can't switch from Claude 
 To try another harness, create a second Tag on it, for example with **+** in the desktop app,
 whose New Tag form offers every harness this machine's Worker Hosts run. Its **Web access**
 switch, on by default, grants the new Tag `web:fetch`. It starts off for a harness whose hosts run
-Tasks only in sandboxes without network, and stays off for Cursor. `init` gives the host
+Runs only in sandboxes without network, and stays off for Cursor. `init` gives the host
 every harness it found signed in. Run `supertag init` again to add one you signed in to later:
 on a machine that is already set up, it offers, defaulting to yes, to add each signed-in harness
 the host does not run yet. To do it by hand, add the harness to the host's `harnesses` in
@@ -263,7 +263,7 @@ supertag up
 `supertag up` creates provisioned resources only when they are missing, so the older
 `local-tools` entry under `provision` in `supertag.yaml` doesn't take the grant away; add
 `commands:execute` there too to keep the file in step. Granting `commands:execute` without a
-place to run the commands makes every Task of the lead wait, with `unsandboxed-commands` in
+place to run the commands makes every Run of the lead wait, with `unsandboxed-commands` in
 `supertag placement explain`.
 
 ## Talk to a Tag
@@ -271,8 +271,8 @@ place to run the commands makes every Task of the lead wait, with `unsandboxed-c
 `supertag message TAG TEXT` sends to your conversation with a Tag and prints its reply.
 The Tag works in its Workspace wherever you run the command; from a folder of another git
 repository, the command first says on standard error where the Tag works.
-`supertag task submit` sends a turn in a Session you name, which `task events`, `task input`, and
-`task cancel` follow and steer. See
+`supertag run submit` sends a turn in a Session you name, which `run events`, `run input`, and
+`run cancel` follow and steer. See
 [Talk to a Tag from your terminal](../guides/talk-to-a-tag.md) and its
 [Send messages from scripts](../guides/talk-to-a-tag.md#send-messages-from-scripts). The desktop
 app gives your conversations a window of their own.
@@ -296,7 +296,7 @@ name, or a URL with the Operator Token in `SUPERTAG_OPERATOR_TOKEN`), else to th
 `--gateway`, when SuperTag is set up on this machine but its services are stopped, it starts them
 with `supertag up` first, as the desktop app does; when they run an older release, it offers to
 restart them with this one (`supertag down`, then `supertag up`), which interrupts their running
-Tasks; and when SuperTag is not set up, it says to run `supertag init`. The CLI
+Runs; and when SuperTag is not set up, it says to run `supertag init`. The CLI
 passes it no credential. Outside a terminal, plain `supertag` prints the help instead; when the
 terminal UI isn't installed, the help ends with a line that says so.
 
@@ -320,21 +320,21 @@ prints one in readable text:
 
 ```sh
 supertag get tag
-supertag get task --tag lead
+supertag get run --tag lead
 supertag describe project flaky-tests
 supertag get host
 supertag watch project flaky-tests
 ```
 
-`get task` without an ID lists the Tasks you may see, newest first, 20 at a time; `--tag` and `--session`
+`get run` without an ID lists the Runs you may see, newest first, 20 at a time; `--tag` and `--session`
 narrow it, and `--cursor` with the `next_cursor` it returns reads the next page. A page holds
-fewer than `--limit` Tasks when more would not fit in one response, and still names the next
-page. Each Task carries `accepted_at_ms`, `claimed_at_ms`, `started_at_ms`, and `finished_at_ms`;
-`get task ID` adds each Task Attempt under `attempts`, with its times and `reported_cost`.
+fewer than `--limit` Runs when more would not fit in one response, and still names the next
+page. Each Run carries `accepted_at_ms`, `claimed_at_ms`, `started_at_ms`, and `finished_at_ms`;
+`get run ID` adds each Attempt under `attempts`, with its times and `reported_cost`.
 
 `watch` streams change notices and reconnects from its last resume token. `watch project ID`
-follows one Project as a timeline until it closes. `supertag metrics` prints counts of Tasks,
-usage, Worker Host capacity, backlogs, and how long recent Task Attempts took from start to a ready
+follows one Project as a timeline until it closes. `supertag metrics` prints counts of Runs,
+usage, Worker Host capacity, backlogs, and how long recent Attempts took from start to a ready
 Workspace, an attached harness, and the harness's first event, and from the harness finishing to
 the result being reported. With a Worker Host running on this machine, it also prints how each
 Tag's memory is used there: memories, turns that loaded memory and how much, reads of memory
@@ -381,21 +381,21 @@ and [Define and complete a Project](../guides/projects.md).
 ```sh
 supertag get inbox-item
 supertag watch inbox-item
-supertag question answer TASK_ID "Use the staging database."
+supertag question answer RUN_ID "Use the staging database."
 supertag approval approve APPROVAL_ID
 supertag approval deny APPROVAL_ID --reason "Not before the release freeze."
 supertag project review flaky-tests approve
 ```
 
 `watch inbox-item` prints each item once as it appears, until you stop it.
-`question answer TASK_ID -` reads the answer from standard input, which keeps a long or sensitive
+`question answer RUN_ID -` reads the answer from standard input, which keeps a long or sensitive
 answer out of the shell history and the process list. See
 [Respond to a Project](../guides/project-decisions.md).
 
 ## Bring delivered work into your repository
 
-A Task that changes a Workspace delivers its commits as the branch `supertag/session/HASH`, one
-branch per Session. The Worklet that ran the Task writes it into the repository its host maps for a
+A Run that changes a Workspace delivers its commits as the branch `supertag/session/HASH`, one
+branch per Session. The Worklet that ran the Run writes it into the repository its host maps for a
 local Workspace, or pushes it to a remote Workspace's git server, where you `git fetch` it. See [Work in a repository with Workspaces](../guides/workspaces.md).
 
 ## Spend and audit

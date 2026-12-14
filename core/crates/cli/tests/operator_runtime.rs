@@ -96,7 +96,7 @@ database_tests! {
     #[tokio::test]
     retirement_removes_tag_from_roster_and_preserves_identity;
     #[tokio::test]
-    conversation_scope_survives_api_forwards_and_task_reads;
+    conversation_scope_survives_api_forwards_and_run_reads;
     #[tokio::test]
     watch_replays_private_conversations_after_services_restart;
     #[tokio::test]
@@ -198,7 +198,7 @@ async fn captured_artifact_survives_control_plane_restart_with_private_metadata(
             None,
         )?)
         .await?;
-    let task = conversations_client::ConversationsClient::new(alice.clone())
+    let run = conversations_client::ConversationsClient::new(alice.clone())
         .send_message(authenticated_request(
             SendMessageRequest {
                 tag_id: "producer".into(),
@@ -211,8 +211,8 @@ async fn captured_artifact_survives_control_plane_restart_with_private_metadata(
         )?)
         .await?
         .into_inner()
-        .task
-        .context("Task missing")?;
+        .run
+        .context("Run missing")?;
     let mut host = worker_host_client::WorkerHostClient::new(alice.clone());
     let generation = host
         .register_host(authenticated_request(
@@ -226,8 +226,8 @@ async fn captured_artifact_survives_control_plane_restart_with_private_metadata(
         .into_inner()
         .generation;
     let assignment = host
-        .claim_task(artifact_host_request(
-            ClaimTaskRequest {
+        .claim_run(artifact_host_request(
+            ClaimRunRequest {
                 operation_id: "claim".into(),
                 ..Default::default()
             },
@@ -239,14 +239,14 @@ async fn captured_artifact_survives_control_plane_restart_with_private_metadata(
         .assignment
         .context("Attempt missing")?;
     let attempt = InspectAttemptRequest {
-        task_id: task.task_id.clone(),
+        run_id: run.run_id.clone(),
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     };
     let credential = host
-        .start_task(artifact_host_request(
-            StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+        .start_run(artifact_host_request(
+            StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -299,7 +299,7 @@ async fn captured_artifact_survives_control_plane_restart_with_private_metadata(
         .unwrap_err();
     assert_eq!(error.code(), Code::PermissionDenied);
     let list = ListCapturedArtifactsRequest {
-        task_id: task.task_id.clone(),
+        run_id: run.run_id.clone(),
         ..Default::default()
     };
     assert!(
@@ -444,7 +444,7 @@ fn artifact_host_request<T>(input: T, token: &str, generation: u64) -> Result<to
     Ok(request)
 }
 
-async fn conversation_scope_survives_api_forwards_and_task_reads(database: String) -> Result<()> {
+async fn conversation_scope_survives_api_forwards_and_run_reads(database: String) -> Result<()> {
     let directory = tempfile::tempdir()?;
     let secret = supertag_protocol::new_secret(supertag_protocol::CREDENTIAL_SECRET_PREFIX);
     let alice_token = Uuid::new_v4().to_string();
@@ -498,14 +498,14 @@ async fn conversation_scope_survives_api_forwards_and_task_reads(database: Strin
         .send_message(authenticated_request(alice_message, &alice_token, None)?)
         .await?
         .into_inner()
-        .task
-        .context("Alice's Task missing")?;
+        .run
+        .context("Alice's Run missing")?;
     let received = bob_conversations
         .send_message(authenticated_request(bob_message, &bob_token, None)?)
         .await?
         .into_inner()
-        .task
-        .context("Bob's Task missing")?;
+        .run
+        .context("Bob's Run missing")?;
     assert_ne!(sent.session_id, received.session_id);
 
     let mut host = command(&[
@@ -520,9 +520,9 @@ async fn conversation_scope_survives_api_forwards_and_task_reads(database: Strin
         .arg(directory.path().join("host"))
         .env("SUPERTAG_HOST_TOKEN", &host_token);
     assert!(timeout(WAIT, host.status()).await??.success());
-    let task_id = sent.task_id;
+    let run_id = sent.run_id;
     let events = ListEventsRequest {
-        task_id: task_id.clone(),
+        run_id: run_id.clone(),
         ..Default::default()
     };
     let owned = alice_operator
@@ -563,9 +563,9 @@ async fn conversation_scope_survives_api_forwards_and_task_reads(database: Strin
     );
     assert_eq!(
         bob_operator
-            .get_task(authenticated_request(
-                GetTaskRequest {
-                    task_id: task_id.clone()
+            .get_run(authenticated_request(
+                GetRunRequest {
+                    run_id: run_id.clone()
                 },
                 &bob_token,
                 Some("operator:alice")
@@ -577,9 +577,9 @@ async fn conversation_scope_survives_api_forwards_and_task_reads(database: Strin
     );
     assert_eq!(
         bob_operator
-            .cancel_task(authenticated_request(
-                CancelTaskRequest {
-                    task_id: task_id.clone()
+            .cancel_run(authenticated_request(
+                CancelRunRequest {
+                    run_id: run_id.clone()
                 },
                 &bob_token,
                 None
@@ -593,7 +593,7 @@ async fn conversation_scope_survives_api_forwards_and_task_reads(database: Strin
         bob_operator
             .list_events(authenticated_request(
                 ListEventsRequest {
-                    task_id,
+                    run_id,
                     ..Default::default()
                 },
                 &bob_token,
@@ -617,8 +617,8 @@ async fn conversation_scope_survives_api_forwards_and_task_reads(database: Strin
         .into_inner();
     assert_eq!(history.messages.len(), 1);
     assert_eq!(
-        history.messages[0].task.as_ref().unwrap().task_id,
-        received.task_id
+        history.messages[0].run.as_ref().unwrap().run_id,
+        received.run_id
     );
     control.kill().await?;
     Ok(())
@@ -670,8 +670,8 @@ async fn a_followed_conversation_streams_redacted_reply_text_before_the_answer(
         )?)
         .await?
         .into_inner()
-        .task
-        .context("sent message has no Task")?;
+        .run
+        .context("sent message has no Run")?;
     let full = "Streaming the answer with [REDACTED] in it, done. ";
     let mut texts = Vec::new();
     let result = loop {
@@ -679,7 +679,7 @@ async fn a_followed_conversation_streams_redacted_reply_text_before_the_answer(
             .await??
             .context("the follow ended")?;
         for text in response.texts {
-            ensure!(text.task_id == sent.task_id);
+            ensure!(text.run_id == sent.run_id);
             texts.push(text.text);
         }
         let finished = response
@@ -688,11 +688,11 @@ async fn a_followed_conversation_streams_redacted_reply_text_before_the_answer(
             .flat_map(|page| page.messages)
             .find_map(|message| {
                 message
-                    .task
-                    .filter(|task| task.task_id == sent.task_id && task.result.is_some())
+                    .run
+                    .filter(|run| run.run_id == sent.run_id && run.result.is_some())
             });
-        if let Some(task) = finished {
-            break task.result.unwrap_or_default();
+        if let Some(run) = finished {
+            break run.result.unwrap_or_default();
         }
     };
     ensure!(result.contains("Stream it"), "{result}");
@@ -828,35 +828,35 @@ async fn watch_replays_private_conversations_after_services_restart(
         .send_message(authenticated_request(send("Alice"), &alice_token, None)?)
         .await?
         .into_inner()
-        .task
-        .context("Alice Task")?;
+        .run
+        .context("Alice Run")?;
     let private_b = b
         .send_message(authenticated_request(send("Bob"), &bob_token, None)?)
         .await?
         .into_inner()
-        .task
-        .context("Bob Task")?;
+        .run
+        .context("Bob Run")?;
     a.send_message(authenticated_request(send("Alice"), &alice_token, None)?)
         .await?;
     tags.put_tag(authenticated_request(put("finished"), &alice_token, None)?)
         .await?;
 
-    let check = |changes: Vec<WatchChange>, own: &Task, other: &Task| {
+    let check = |changes: Vec<WatchChange>, own: &Run, other: &Run| {
         assert!(
             changes
                 .iter()
-                .all(|change| change.id != other.task_id && change.session_id != other.session_id)
+                .all(|change| change.id != other.run_id && change.session_id != other.session_id)
         );
         assert_eq!(
             changes
                 .iter()
-                .filter(|change| change.id == own.task_id
+                .filter(|change| change.id == own.run_id
                     && change.kind() == WatchKind::ConversationMessage)
                 .count(),
             1
         );
-        assert!(changes.iter().any(|change| change.kind() == WatchKind::Task
-            && change.id == own.task_id
+        assert!(changes.iter().any(|change| change.kind() == WatchKind::Run
+            && change.id == own.run_id
             && change.session_id == own.session_id));
     };
     check(until_tag(&mut alice_watch).await?, &private_a, &private_b);

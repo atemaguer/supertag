@@ -141,8 +141,8 @@ for another check.
 
 At each check-in the agent reads the Project, its pending questions, and its spend before it
 sends anything. If the Project asks whether the docs may reorder existing setup steps, the
-agreed scope permits that, so the agent quotes the question and answers the Task that asked. To
-reply yourself, run `supertag question answer TASK_ID -` and type the answer.
+agreed scope permits that, so the agent quotes the question and answers the Run that asked. To
+reply yourself, run `supertag question answer RUN_ID -` and type the answer.
 
 If the Project asks to change application configuration or spend more, the agent presents
 the question, relevant evidence, and its recommendation to you. It waits for your decision.

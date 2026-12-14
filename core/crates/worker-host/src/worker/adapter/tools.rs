@@ -1,11 +1,11 @@
 //! The per-call check of a harness's native tools, such as a shell command or a file write.
 //!
 //! A harness adapter asks before each native tool call (`HarnessMcp.CheckTool`). Most calls are
-//! decided here, from the Task's authorization snapshot and whether a halt, a revocation, or a
+//! decided here, from the Run's authorization snapshot and whether a halt, a revocation, or a
 //! lost lease has ended the Attempt since, and which actions a Permission Set change has
 //! removed. Only an action whose Permission Set requires approval asks the Control Plane, on
 //! the approval path MCP tool calls use, and fails closed when it can't be reached. Every
-//! decision is recorded as the Task's `TOOL_DECISION` event, with its subject redacted.
+//! decision is recorded as the Run's `TOOL_DECISION` event, with its subject redacted.
 
 use std::{collections::BTreeSet, time::Duration};
 
@@ -13,7 +13,7 @@ use supertag_protocol::{
     authenticated_request,
     v2::{
         AppendEventRequest, ApprovalState, CheckHarnessToolRequest, CheckHarnessToolResponse,
-        GateAttemptToolRequest, HarnessToolDecision, RequestApprovalResponse, Task, TaskEventKind,
+        GateAttemptToolRequest, HarnessToolDecision, RequestApprovalResponse, Run, RunEventKind,
     },
 };
 use tonic::{Request, Response, Status};
@@ -25,8 +25,8 @@ const GATE_TIMEOUT: Duration = Duration::from_secs(5);
 /// The longest subject an audit record keeps, in characters.
 const SUBJECT_CHARACTERS: usize = 2_000;
 
-/// What this Worker learned mid-Task that narrows its native tool calls: why the Attempt's
-/// authority ended, once it has, and the actions a Permission Set change removed since the Task
+/// What this Worker learned mid-Run that narrows its native tool calls: why the Attempt's
+/// authority ended, once it has, and the actions a Permission Set change removed since the Run
 /// was accepted. Both only grow: a later grant never restores a revoked action.
 #[derive(Default)]
 pub(super) struct ToolAuthority {
@@ -49,8 +49,8 @@ pub(super) enum Local {
     Gate,
 }
 
-/// Decides a call from the Task's snapshot and mid-Task state, with no network round trip.
-pub(super) fn decide(task: &Task, authority: &ToolAuthority, action: &str) -> Local {
+/// Decides a call from the Run's snapshot and mid-Run state, with no network round trip.
+pub(super) fn decide(run: &Run, authority: &ToolAuthority, action: &str) -> Local {
     if let Some(reason) = &authority.ended {
         return Local::Decided(Decision::Deny(format!(
             "the Attempt's authority ended ({reason})"
@@ -64,9 +64,9 @@ pub(super) fn decide(task: &Task, authority: &ToolAuthority, action: &str) -> Lo
             "{action} is not a native tool action"
         )));
     }
-    if !task.allowed_actions.iter().any(|a| a == action) {
+    if !run.allowed_actions.iter().any(|a| a == action) {
         return Local::Decided(Decision::Deny(format!(
-            "the Task's permissions do not allow {action}"
+            "the Run's permissions do not allow {action}"
         )));
     }
     if authority.revoked.contains(action) {
@@ -74,7 +74,7 @@ pub(super) fn decide(task: &Task, authority: &ToolAuthority, action: &str) -> Lo
             "Permission Set changed; {action} is no longer granted"
         )));
     }
-    if task.approval_rules.iter().any(|rule| rule.action == action) {
+    if run.approval_rules.iter().any(|rule| rule.action == action) {
         Local::Gate
     } else {
         Local::Decided(Decision::Allow)
@@ -84,7 +84,7 @@ pub(super) fn decide(task: &Task, authority: &ToolAuthority, action: &str) -> Lo
 /// The decision a Control Plane answer means. Any failure to reach it denies the call.
 pub(super) fn gated(
     answer: Result<RequestApprovalResponse, Status>,
-    task_id: &str,
+    run_id: &str,
     attempt_id: &str,
 ) -> Decision {
     let answer = match answer {
@@ -104,7 +104,7 @@ pub(super) fn gated(
     };
     match approval.state() {
         ApprovalState::Pending
-            if approval.task_id == task_id && approval.attempt_id == attempt_id =>
+            if approval.run_id == run_id && approval.attempt_id == attempt_id =>
         {
             Decision::Pending(approval.approval_id)
         }
@@ -173,7 +173,7 @@ impl Bridge {
                 "a tool check needs a tool, an arguments digest, and an event sequence",
             ));
         }
-        let task = self.assignment.task.as_ref().expect("validated assignment");
+        let run = self.assignment.run.as_ref().expect("validated assignment");
         let decision = if !input.refusal.is_empty() {
             Decision::Deny(input.refusal.clone())
         } else if self.state.lock().await.outcome.is_some() {
@@ -184,7 +184,7 @@ impl Bridge {
                 status.message()
             ))
         } else {
-            let local = decide(task, &self.tool_authority.lock().unwrap(), &input.action);
+            let local = decide(run, &self.tool_authority.lock().unwrap(), &input.action);
             match local {
                 Local::Decided(decision) => decision,
                 Local::Gate => self.gate_tool(&input).await,
@@ -234,10 +234,10 @@ impl Bridge {
             effects.gate_tool(request).await.map(Response::into_inner)
         }
         .await;
-        gated(answer, self.task_id(), &self.assignment.attempt_id)
+        gated(answer, self.run_id(), &self.assignment.attempt_id)
     }
 
-    /// Appends the decision as the Task's event at the sequence the harness reserved. A Control
+    /// Appends the decision as the Run's event at the sequence the harness reserved. A Control
     /// Plane older than the `TOOL_DECISION` kind records it as an activity line.
     async fn record_decision(
         &self,
@@ -246,9 +246,9 @@ impl Bridge {
     ) -> Result<(), Status> {
         let record = audit_record(input, decision, |text| self.redact(text));
         let (text, kind) = if self.protocol_minor >= supertag_protocol::native_tools::MINOR {
-            (record, TaskEventKind::ToolDecision)
+            (record, RunEventKind::ToolDecision)
         } else {
-            (format!("Tool decision {record}"), TaskEventKind::Activity)
+            (format!("Tool decision {record}"), RunEventKind::Activity)
         };
         let append = AppendEventRequest {
             sequence: input.event_sequence,
@@ -271,9 +271,9 @@ mod tests {
         v2::{Approval, ApprovalRule, ApprovalScope},
     };
 
-    fn task(actions: &[&str], gated: &[&str]) -> Task {
-        Task {
-            task_id: "task".into(),
+    fn run(actions: &[&str], gated: &[&str]) -> Run {
+        Run {
+            run_id: "run".into(),
             allowed_actions: actions.iter().map(|a| (*a).to_owned()).collect(),
             approval_rules: gated
                 .iter()
@@ -289,7 +289,7 @@ mod tests {
     fn approval(state: ApprovalState, scope: ApprovalScope) -> Approval {
         Approval {
             approval_id: "approval-1".into(),
-            task_id: "task".into(),
+            run_id: "run".into(),
             attempt_id: "attempt".into(),
             state: state as i32,
             scope: scope as i32,
@@ -299,95 +299,95 @@ mod tests {
 
     #[test]
     fn an_allowed_action_is_allowed_without_asking() {
-        let task = task(&["commands:execute", "files:read"], &[]);
+        let run = run(&["commands:execute", "files:read"], &[]);
         assert_eq!(
-            decide(&task, &ToolAuthority::default(), "commands:execute"),
+            decide(&run, &ToolAuthority::default(), "commands:execute"),
             Local::Decided(Decision::Allow)
         );
     }
 
     #[test]
     fn an_action_the_snapshot_lacks_is_denied() {
-        let task = task(&["files:read"], &[]);
+        let run = run(&["files:read"], &[]);
         assert_eq!(
-            decide(&task, &ToolAuthority::default(), "files:write"),
+            decide(&run, &ToolAuthority::default(), "files:write"),
             Local::Decided(Decision::Deny(
-                "the Task's permissions do not allow files:write".into()
+                "the Run's permissions do not allow files:write".into()
             ))
         );
         assert!(matches!(
-            decide(&task, &ToolAuthority::default(), "mcp:slack/post"),
+            decide(&run, &ToolAuthority::default(), "mcp:slack/post"),
             Local::Decided(Decision::Deny(_))
         ));
     }
 
-    /// The Tag's own memory is readable and writable whatever the Task's permissions, as the
+    /// The Tag's own memory is readable and writable whatever the Run's permissions, as the
     /// harness's hook already allows; the call is still decided, so it is recorded.
     #[test]
     fn a_call_in_the_tags_memory_is_allowed_whatever_the_permissions() {
-        let task = task(&[], &[]);
+        let run = run(&[], &[]);
         assert_eq!(
             decide(
-                &task,
+                &run,
                 &ToolAuthority::default(),
                 supertag_protocol::native_tools::MEMORY
             ),
             Local::Decided(Decision::Allow)
         );
         let ended = ToolAuthority {
-            ended: Some("Control Plane ended the Task Attempt".into()),
+            ended: Some("Control Plane ended the Attempt".into()),
             ..Default::default()
         };
         assert!(matches!(
-            decide(&task, &ended, supertag_protocol::native_tools::MEMORY),
+            decide(&run, &ended, supertag_protocol::native_tools::MEMORY),
             Local::Decided(Decision::Deny(_))
         ));
     }
 
     #[test]
     fn a_halt_or_revocation_denies_every_later_call() {
-        let task = task(&["commands:execute"], &[]);
+        let run = run(&["commands:execute"], &[]);
         let authority = ToolAuthority {
-            ended: Some("Control Plane ended the Task Attempt".into()),
+            ended: Some("Control Plane ended the Attempt".into()),
             ..Default::default()
         };
         assert_eq!(
-            decide(&task, &authority, "commands:execute"),
+            decide(&run, &authority, "commands:execute"),
             Local::Decided(Decision::Deny(
-                "the Attempt's authority ended (Control Plane ended the Task Attempt)".into()
+                "the Attempt's authority ended (Control Plane ended the Attempt)".into()
             ))
         );
     }
 
     #[test]
     fn a_permission_set_change_denies_the_actions_it_removed() {
-        let task = task(&["commands:execute", "files:read"], &["commands:execute"]);
+        let run = run(&["commands:execute", "files:read"], &["commands:execute"]);
         let authority = ToolAuthority {
             revoked: ["commands:execute".to_owned(), "web:fetch".to_owned()].into(),
             ..Default::default()
         };
         assert_eq!(
-            decide(&task, &authority, "commands:execute"),
+            decide(&run, &authority, "commands:execute"),
             Local::Decided(Decision::Deny(
                 "Permission Set changed; commands:execute is no longer granted".into()
             ))
         );
         assert_eq!(
-            decide(&task, &authority, "files:read"),
+            decide(&run, &authority, "files:read"),
             Local::Decided(Decision::Allow)
         );
         // A revoked set lists what was removed; it never grants what the snapshot lacks.
         assert!(matches!(
-            decide(&task, &authority, "web:fetch"),
+            decide(&run, &authority, "web:fetch"),
             Local::Decided(Decision::Deny(reason)) if reason.contains("do not allow")
         ));
     }
 
     #[test]
     fn an_action_that_requires_approval_asks_the_control_plane() {
-        let task = task(&["commands:execute"], &["commands:execute"]);
+        let run = run(&["commands:execute"], &["commands:execute"]);
         assert_eq!(
-            decide(&task, &ToolAuthority::default(), "commands:execute"),
+            decide(&run, &ToolAuthority::default(), "commands:execute"),
             Local::Gate
         );
     }
@@ -400,7 +400,7 @@ mod tests {
                 granted: false,
             };
             assert_eq!(
-                gated(Ok(answer), "task", "attempt"),
+                gated(Ok(answer), "run", "attempt"),
                 Decision::Pending("approval-1".into())
             );
         }
@@ -409,7 +409,7 @@ mod tests {
             granted: false,
         };
         assert!(matches!(
-            gated(Ok(other), "task", "other-attempt"),
+            gated(Ok(other), "run", "other-attempt"),
             Decision::Deny(_)
         ));
     }
@@ -421,7 +421,7 @@ mod tests {
                 approval: Some(approval(ApprovalState::Approved, scope)),
                 granted: true,
             };
-            assert_eq!(gated(Ok(answer), "task", "attempt"), Decision::Allow);
+            assert_eq!(gated(Ok(answer), "run", "attempt"), Decision::Allow);
         }
         // A once approval already used is not granted again.
         let used = RequestApprovalResponse {
@@ -429,7 +429,7 @@ mod tests {
             granted: false,
         };
         assert!(matches!(
-            gated(Ok(used), "task", "attempt"),
+            gated(Ok(used), "run", "attempt"),
             Decision::Deny(_)
         ));
         let denied = RequestApprovalResponse {
@@ -437,7 +437,7 @@ mod tests {
             granted: false,
         };
         assert_eq!(
-            gated(Ok(denied), "task", "attempt"),
+            gated(Ok(denied), "run", "attempt"),
             Decision::Deny("the approval was denied".into())
         );
     }
@@ -450,7 +450,7 @@ mod tests {
             Status::unimplemented("old Control Plane"),
         ] {
             assert!(matches!(
-                gated(Err(status), "task", "attempt"),
+                gated(Err(status), "run", "attempt"),
                 Decision::Deny(reason) if reason.contains("Control Plane was unreachable")
             ));
         }

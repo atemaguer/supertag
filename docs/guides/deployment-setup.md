@@ -140,7 +140,7 @@ own CA, and `SUPERTAG_CLIENT_CERT_FILE` and `SUPERTAG_CLIENT_KEY_FILE` when the 
 requires client certificates.
 
 Verification checks gRPC health, that anonymous calls and an invalid Worker Host credential are
-refused, and that the operator token works. It registers no Worker Host and runs no Task.
+refused, and that the operator token works. It registers no Worker Host and runs no Run.
 
 ## Check that it worked
 

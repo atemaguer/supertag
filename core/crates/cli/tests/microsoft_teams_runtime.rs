@@ -30,8 +30,8 @@ use serde_json::{Value, json};
 use supertag_protocol::{
     authenticated_request,
     v2::{
-        AcceptMicrosoftTeamsActivityRequest, GetTaskRequest, PutTagRequest, ReplyState, Task,
-        TaskState, connector_client::ConnectorClient, operator_client::OperatorClient,
+        AcceptMicrosoftTeamsActivityRequest, GetRunRequest, PutTagRequest, ReplyState, Run,
+        RunState, connector_client::ConnectorClient, operator_client::OperatorClient,
     },
 };
 use tokio::{
@@ -210,9 +210,9 @@ impl Drop for Process {
     }
 }
 
-async fn task_count(database: &str) -> Result<i64> {
+async fn run_count(database: &str) -> Result<i64> {
     let mut connection = database::connect(database).await?;
-    Ok(sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_tasks")
+    Ok(sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_runs")
         .fetch_one(&mut connection)
         .await?)
 }
@@ -260,7 +260,7 @@ async fn execute(
     credentials: &Credentials,
     directory: &Path,
     public: &str,
-    task: &Task,
+    run: &Run,
 ) -> Result<()> {
     let mut command = credentials.command(&[
         "worklet",
@@ -276,22 +276,22 @@ async fn execute(
         .success()
         .await?;
     let completed = OperatorClient::new(protocol::dial(public.to_owned()).await?)
-        .get_task(credentials.operator(GetTaskRequest {
-            task_id: task.task_id.clone(),
+        .get_run(credentials.operator(GetRunRequest {
+            run_id: run.run_id.clone(),
         })?)
         .await?
         .into_inner();
-    assert_eq!(completed.state(), TaskState::Succeeded);
+    assert_eq!(completed.state(), RunState::Succeeded);
     Ok(())
 }
-async fn settled(database: &str, task: &Task, expected: ReplyState) -> Result<Option<String>> {
+async fn settled(database: &str, run: &Run, expected: ReplyState) -> Result<Option<String>> {
     let mut connection = database::connect(database).await?;
     let deadline = Instant::now() + WAIT;
     loop {
         let row: Option<(i64, Option<String>)> = sqlx::query_as(
-            "SELECT state,provider_receipt FROM supertag_v2_replies WHERE task_id=$1",
+            "SELECT state,provider_receipt FROM supertag_v2_replies WHERE run_id=$1",
         )
-        .bind(&task.task_id)
+        .bind(&run.run_id)
         .fetch_optional(&mut connection)
         .await?;
         if let Some((state, receipt)) = row
@@ -498,7 +498,7 @@ async fn send(endpoint: &str, body: &Value, token: &str) -> Result<reqwest::Stat
         .await?
         .status())
 }
-async fn receipt(private: &str, credentials: &Credentials, id: &str) -> Result<Task> {
+async fn receipt(private: &str, credentials: &Credentials, id: &str) -> Result<Run> {
     receipt_text(private, credentials, id, "inspect").await
 }
 async fn receipt_text(
@@ -506,7 +506,7 @@ async fn receipt_text(
     credentials: &Credentials,
     id: &str,
     prompt: &str,
-) -> Result<Task> {
+) -> Result<Run> {
     ConnectorClient::new(protocol::dial(private.to_owned()).await?)
         .accept_microsoft_teams_activity(credentials.connector(
             AcceptMicrosoftTeamsActivityRequest {
@@ -526,7 +526,7 @@ async fn receipt_text(
         )?)
         .await?
         .into_inner()
-        .task
+        .run
         .context("Microsoft activity missing")
 }
 async fn microsoft_signed_activity_and_threaded_reply_survive_split_process_restarts(
@@ -581,7 +581,7 @@ async fn microsoft_signed_activity_and_threaded_reply_survive_split_process_rest
         };
         assert_eq!(signed(&web, &ignored, claims(), "first").await?, 200);
     }
-    assert_eq!(task_count(&database).await?, 0);
+    assert_eq!(run_count(&database).await?, 0);
     cp.stop().await?;
     assert_eq!(signed(&web, &body, claims(), "first").await?, 503);
     let (mut cp, _) = control(&credentials, dir.path(), &database, Some(&private)).await?;
@@ -594,13 +594,13 @@ async fn microsoft_signed_activity_and_threaded_reply_survive_split_process_rest
     assert_eq!(a?, 200);
     assert_eq!(b?, 200);
     second.stop().await?;
-    let task = receipt(&private, &credentials, "1741000000001").await?;
-    assert_eq!(task_count(&database).await?, 1);
+    let run = receipt(&private, &credentials, "1741000000001").await?;
+    assert_eq!(run_count(&database).await?, 1);
     let mut conflict = body.clone();
     conflict["text"] = "<at>SuperTag</at> changed".into();
     // A redelivery with other content can never be admitted, so it is acknowledged unadmitted.
     assert_eq!(signed(&web, &conflict, claims(), "first").await?, 200);
-    assert_eq!(task_count(&database).await?, 1);
+    assert_eq!(run_count(&database).await?, 1);
     // Unknown kid triggers bounded key rotation refresh, not disabled verification.
     *mock.kid.lock().await = "rotated".into();
     assert_eq!(signed(&web, &body, claims(), "rotated").await?, 200);
@@ -608,7 +608,7 @@ async fn microsoft_signed_activity_and_threaded_reply_survive_split_process_rest
     let cached_fetches = mock.key_fetches.load(Ordering::SeqCst);
     assert_eq!(signed(&web, &body, claims(), "untrusted-kid").await?, 401);
     assert_eq!(mock.key_fetches.load(Ordering::SeqCst), cached_fetches);
-    execute(&credentials, dir.path(), &public, &task).await?;
+    execute(&credentials, dir.path(), &public, &run).await?;
     mock.wait_for(1).await?;
     cp.stop().await?;
     mock.responses.add_permits(1);
@@ -618,7 +618,7 @@ async fn microsoft_signed_activity_and_threaded_reply_survive_split_process_rest
     let (mut restarted, public, web) =
         gateway(&credentials, dir.path(), &private, "first", &mock).await?;
     assert_eq!(
-        settled(&database, &task, ReplyState::Delivered)
+        settled(&database, &run, ReplyState::Delivered)
             .await?
             .as_deref(),
         Some("1741000000099")
@@ -628,11 +628,11 @@ async fn microsoft_signed_activity_and_threaded_reply_survive_split_process_rest
     let follow = payload("1741000000002");
     assert_eq!(signed(&web, &follow, claims(), "rotated").await?, 200);
     let next = receipt(&private, &credentials, "1741000000002").await?;
-    assert_eq!(next.session_id, task.session_id);
+    assert_eq!(next.session_id, run.session_id);
     mock.responses.add_permits(1);
     execute(&credentials, dir.path(), &public, &next).await?;
     settled(&database, &next, ReplyState::Delivered).await?;
-    assert_eq!(task_count(&database).await?, 2);
+    assert_eq!(run_count(&database).await?, 2);
     assert_eq!(mock.requests.lock().await.len(), 2);
     assert_eq!(mock.tokens.load(Ordering::SeqCst), 2);
     // Three quick messages in the thread: one run answers them together with one reply.
@@ -649,7 +649,7 @@ async fn microsoft_signed_activity_and_threaded_reply_survive_split_process_rest
     mock.responses.add_permits(1);
     execute(&credentials, dir.path(), &public, &first).await?;
     settled(&database, &first, ReplyState::Delivered).await?;
-    assert_eq!(task_count(&database).await?, 5);
+    assert_eq!(run_count(&database).await?, 5);
     let requests = mock.requests.lock().await;
     assert_eq!(requests.len(), 3, "one reply answers the three messages");
     let reply = requests[2].to_string();
@@ -677,20 +677,17 @@ async fn microsoft_interrupted_post_is_uncertain_without_duplicate_reply(
     put_tag(&public, &credentials).await?;
     let body = payload("1741000000001");
     assert_eq!(signed(&web, &body, claims(), "first").await?, 200);
-    let task = receipt(&private, &credentials, "1741000000001").await?;
-    execute(&credentials, dir.path(), &public, &task).await?;
+    let run = receipt(&private, &credentials, "1741000000001").await?;
+    execute(&credentials, dir.path(), &public, &run).await?;
     mock.wait_for(1).await?;
     saved_stage(dir.path(), &["gateway"], "sending").await?;
     gateway_process.crash()?;
     let (mut restarted, _, web) =
         gateway(&credentials, dir.path(), &private, "gateway", &mock).await?;
-    assert_eq!(
-        settled(&database, &task, ReplyState::Uncertain).await?,
-        None
-    );
+    assert_eq!(settled(&database, &run, ReplyState::Uncertain).await?, None);
     mock.responses.add_permits(1);
     assert_eq!(signed(&web, &body, claims(), "first").await?, 200);
-    assert_eq!(task_count(&database).await?, 1);
+    assert_eq!(run_count(&database).await?, 1);
     assert_eq!(mock.requests.lock().await.len(), 1);
     restarted.stop().await?;
     cp.stop().await?;

@@ -3,8 +3,8 @@ use std::time::Duration;
 use anyhow::{Context, Result, ensure};
 use supertag_protocol::{
     output_policy::REQUIRED_OUTPUT_MISSING,
-    task_artifact_inputs::input_root,
-    v2::{HostRecord, RemoteWorkspaceEnvironment, Task},
+    run_artifact_inputs::input_root,
+    v2::{HostRecord, RemoteWorkspaceEnvironment, Run},
 };
 use supertag_workspaces::{TransferArtifact, devcontainer::RemoteDevcontainer};
 use tokio::time::Instant;
@@ -16,8 +16,8 @@ use crate::{
     AttemptClients,
     worker::adapter::artifact_acquisition::AcquisitionClient,
     worker::remote_provider::{ProviderAuthority, ProviderConfig, RemoteProvider, Start},
-    worker::task_artifact_inputs::RemoteInputs,
-    worker::task_outputs::PendingOutputs,
+    worker::run_artifact_inputs::RemoteInputs,
+    worker::run_outputs::PendingOutputs,
     worklet::HostStorage,
     worklet::journal::{Attempt, AttemptJournal, RemoteSandboxState},
     worklet::workspaces::{PreparedWorkspace, Workspaces},
@@ -27,7 +27,7 @@ use crate::{
 /// Runtime actions a remote Workspace cannot carry: each would run on the Worker Host.
 pub(crate) const REMOTE_REFUSED_ACTIONS: [&str; 3] = ["web:fetch", "web:search", "browser:use"];
 
-/// The relay's loopback port in the sandbox, where Task clients connect (the SDK's
+/// The relay's loopback port in the sandbox, where Run clients connect (the SDK's
 /// `EGRESS_CLIENT_PORT`).
 const EGRESS_CLIENT_PORT: u16 = 3128;
 
@@ -78,7 +78,7 @@ pub(crate) fn validate_time_limit(
 pub(crate) const CAPTURE_FAILED: &str = "Remote Workspace output could not be captured safely";
 pub(crate) const COPY_CAPTURE_FAILED: &str =
     "Remote Workspace Volume copies could not be captured safely";
-pub(crate) const OUTPUTS_FAILED: &str = "Task output files could not be captured safely";
+pub(crate) const OUTPUTS_FAILED: &str = "Run output files could not be captured safely";
 
 /// When a Harness that starts before its sandbox must stop: the sandbox's lifetime less its
 /// cleanup margin, counted from now. The sandbox is allocated later, so this is never later than
@@ -110,7 +110,7 @@ fn sandbox_margin(mounted: Option<&Mounted>) -> Duration {
     SANDBOX_CLEANUP_MARGIN.saturating_add(copy_capture_margin(read_write))
 }
 
-/// What the Harness reads about its Task artifact inputs and Workspace copies in a remote
+/// What the Harness reads about its Run artifact inputs and Workspace copies in a remote
 /// sandbox: paths only, so it can start before the sandbox is prepared.
 pub(crate) fn launch_instructions(
     inputs: &RemoteInputs,
@@ -126,10 +126,10 @@ pub(crate) fn launch_instructions(
     Ok(instructions)
 }
 
-/// Downloads a Task's artifact inputs for its remote sandbox, which stages them later.
+/// Downloads a Run's artifact inputs for its remote sandbox, which stages them later.
 pub(crate) async fn download_inputs(
     attempt: &Attempt,
-    task: &Task,
+    run: &Run,
     (coordination, storage, token): (&AttemptClients, &HostStorage, &str),
     cancel: &CancellationToken,
 ) -> Result<RemoteInputs, Status> {
@@ -139,14 +139,14 @@ pub(crate) async fn download_inputs(
         token,
         attempt: attempt.inspect(),
     };
-    RemoteInputs::download(&acquisition, task, cancel).await
+    RemoteInputs::download(&acquisition, run, cancel).await
 }
 
 pub(crate) async fn prepare(
     options: &Settings<'_>,
     journal: AttemptJournal<'_>,
     workspaces: &Workspaces,
-    (attempt, workspace, task): (&Attempt, &PreparedWorkspace, &Task),
+    (attempt, workspace, run): (&Attempt, &PreparedWorkspace, &Run),
     (mcp_commit, environment, mounted, downloaded): (
         Option<&str>,
         Option<RemoteDevcontainer>,
@@ -169,14 +169,14 @@ pub(crate) async fn prepare(
         .context("remote Workspace provider is unavailable")?;
     // A remote sandbox carries files and commands only. A web or browser action would run on
     // this host, outside the sandbox, so it is refused rather than dropped.
-    if let Some(action) = task.allowed_actions.iter().find(|action| {
+    if let Some(action) = run.allowed_actions.iter().find(|action| {
         REMOTE_REFUSED_ACTIONS.contains(&action.as_str())
                 // A scoped web:fetch reaches the web through the sandbox's relay, never this host:
-                // only on a relaying host, and only for a Task whose commands use it.
+                // only on a relaying host, and only for a Run whose commands use it.
                 && !(action.as_str() == "web:fetch"
                     && egress.is_some()
                     && options.execution_profile.remote_egress_relay
-                    && task
+                    && run
                         .allowed_actions
                         .iter()
                         .any(|action| action == "commands:execute"))
@@ -185,7 +185,7 @@ pub(crate) async fn prepare(
     }
     // Commands run in the sandbox; the provider seals it before Capture. Coordination actions
     // stay with the Harness and never reach the provider.
-    let allowed_actions = task
+    let allowed_actions = run
         .allowed_actions
         .iter()
         .filter(|action| {
@@ -206,9 +206,9 @@ pub(crate) async fn prepare(
     // Inputs downloaded before a Harness that started first are staged here, not fetched again.
     let inputs = match downloaded {
         Some(inputs) => inputs,
-        None => RemoteInputs::download(&acquisition, task, cancel).await?,
+        None => RemoteInputs::download(&acquisition, run, cancel).await?,
     };
-    // A devcontainer with lifecycle commands starts the Task's sandbox from a prepared artifact:
+    // A devcontainer with lifecycle commands starts the Run's sandbox from a prepared artifact:
     // its image, trusted checkout, and setup are already there.
     let prepared = match environment
         .as_ref()
@@ -271,17 +271,17 @@ pub(crate) async fn prepare(
         .then(|| {
             dependency_cache_key(
                 &registration.host_id,
-                task.workspace
+                run.workspace
                     .as_ref()
                     .map_or("", |workspace| workspace.workspace_id.as_str()),
-                &task.tag_id,
+                &run.tag_id,
             )
         });
     let restart = Restart {
         allowed_actions,
         egress,
         dependency_cache,
-        file_scope: supertag_protocol::file_scope::of_task(task).cloned(),
+        file_scope: supertag_protocol::file_scope::of_run(run).cloned(),
         environment,
         start,
         setup,
@@ -457,7 +457,7 @@ pub(crate) async fn capture(
     let directory = journal
         .remote_scratch()
         .map_err(|error| crate::failures::noted(Status::internal(CAPTURE_FAILED), &error))?;
-    // The Task output directory returns even when the checkout's ignore rules match it.
+    // The Run output directory returns even when the checkout's ignore rules match it.
     let keep = outputs
         .as_ref()
         .map(|outputs| vec![outputs.directory.clone()])
@@ -559,7 +559,7 @@ pub(crate) async fn ensure_stopped(
     };
     let owner = record.owner();
     ensure!(
-        owner.task_id == attempt.task_id && owner.attempt_id == attempt.attempt_id,
+        owner.run_id == attempt.run_id && owner.attempt_id == attempt.attempt_id,
         "sandbox allocation belongs to another Attempt"
     );
     if matches!(record.state, RemoteSandboxState::Stopped { .. }) {
@@ -639,7 +639,7 @@ mod tests {
     }
 }
 
-/// The dependency cache a Tag's Task Attempts on a Workspace share on this Worker Host: a digest,
+/// The dependency cache a Tag's Attempts on a Workspace share on this Worker Host: a digest,
 /// so the provider never learns the names. Another Tag, even on the same Workspace, gets another
 /// cache, so a Tag with weaker permissions cannot plant packages another Tag later installs.
 pub(crate) fn dependency_cache_key(host_id: &str, workspace_id: &str, tag_id: &str) -> String {

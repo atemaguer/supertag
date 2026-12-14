@@ -21,11 +21,11 @@ async fn open(url: &str, clock: &Arc<AtomicI64>) -> Store {
         .with_execution_clock(move || clock.load(Ordering::SeqCst))
 }
 
-async fn submit(store: &Store, tag: &str, session: &str, operation: &str) -> Task {
+async fn submit(store: &Store, tag: &str, session: &str, operation: &str) -> Run {
     store
-        .submit_task(
+        .submit_run(
             OPERATOR,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 output_policy: None,
                 execution_limits: None,
                 tag_id: tag.into(),
@@ -39,23 +39,23 @@ async fn submit(store: &Store, tag: &str, session: &str, operation: &str) -> Tas
         .unwrap()
 }
 
-async fn claim_start(store: &Store, host: &HostAuthority, task_id: &str) -> InspectAttemptRequest {
+async fn claim_start(store: &Store, host: &HostAuthority, run_id: &str) -> InspectAttemptRequest {
     let claim = store
-        .claim_task(host, &Uuid::new_v4().to_string())
+        .claim_run(host, &Uuid::new_v4().to_string())
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(claim.task.unwrap().task_id, task_id);
+    assert_eq!(claim.run.unwrap().run_id, run_id);
     let attempt = InspectAttemptRequest {
-        task_id: task_id.into(),
+        run_id: run_id.into(),
         attempt_id: claim.attempt_id,
         lease_token: claim.lease_token,
     };
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -65,12 +65,12 @@ async fn claim_start(store: &Store, host: &HostAuthority, task_id: &str) -> Insp
     attempt
 }
 
-async fn finish(store: &Store, host: &HostAuthority, attempt: &InspectAttemptRequest) -> Task {
+async fn finish(store: &Store, host: &HostAuthority, attempt: &InspectAttemptRequest) -> Run {
     store
-        .finish_task(
+        .finish_run(
             host,
-            &FinishTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &FinishRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
                 result: "Done".into(),
@@ -82,9 +82,9 @@ async fn finish(store: &Store, host: &HostAuthority, attempt: &InspectAttemptReq
         .unwrap()
 }
 
-fn queue(task: &Task, operation: &str) -> QueueInputRequest {
+fn queue(run: &Run, operation: &str) -> QueueInputRequest {
     QueueInputRequest {
-        task_id: task.task_id.clone(),
+        run_id: run.run_id.clone(),
         operation_id: operation.into(),
         text: format!("Continue with {operation}"),
     }
@@ -104,7 +104,7 @@ async fn ordered_receipts(store: &Store, host: &HostAuthority, other: &HostAutho
         store.queue_input(OPERATOR, &request).await,
         Err(StoreError::FailedPrecondition(_))
     ));
-    let attempt = claim_start(store, host, &target.task_id).await;
+    let attempt = claim_start(store, host, &target.run_id).await;
     let (one, replay) = tokio::join!(
         store.queue_input(OPERATOR, &request),
         store.queue_input(OPERATOR, &request)
@@ -177,8 +177,8 @@ async fn ordered_receipts(store: &Store, host: &HostAuthority, other: &HostAutho
             .unwrap(),
         first
     );
-    let follower = store.get_task(&one.follower_task_id).await.unwrap();
-    assert_eq!(follower.state(), TaskState::Succeeded);
+    let follower = store.get_run(&one.follower_run_id).await.unwrap();
+    assert_eq!(follower.state(), RunState::Succeeded);
     assert!(follower.attempt_id.is_none());
 
     let returned = store
@@ -227,26 +227,22 @@ async fn ordered_receipts(store: &Store, host: &HostAuthority, other: &HostAutho
         withdrawn
     );
 
-    // Inputs the finished Attempt never took fall back to their queued Tasks, and the next
+    // Inputs the finished Attempt never took fall back to their queued Runs, and the next
     // claim answers them together: the first runs, and the later ones join it.
-    let fallback = claim_start(store, host, &one.follower_task_id).await;
+    let fallback = claim_start(store, host, &one.follower_run_id).await;
     finish(store, host, &fallback).await;
     for input in [&two, &three] {
         let joined = store.get_input(&input.input_id).await.unwrap();
         assert_eq!(joined.state(), LiveInputState::Accepted);
-        assert_eq!(joined.task_id, one.follower_task_id);
+        assert_eq!(joined.run_id, one.follower_run_id);
         assert_eq!(
-            store
-                .get_task(&input.follower_task_id)
-                .await
-                .unwrap()
-                .state(),
-            TaskState::Succeeded
+            store.get_run(&input.follower_run_id).await.unwrap().state(),
+            RunState::Succeeded
         );
     }
 
     let active = submit(store, "reviewer", "ordinary-first", "ordinary-active").await;
-    let attempt = claim_start(store, host, &active.task_id).await;
+    let attempt = claim_start(store, host, &active.run_id).await;
     let ordinary = submit(store, "reviewer", "ordinary-first", "ordinary-queued").await;
     let pending = store
         .queue_input(OPERATOR, &queue(&active, "must-not-overtake"))
@@ -260,13 +256,13 @@ async fn ordered_receipts(store: &Store, host: &HostAuthority, other: &HostAutho
             .is_none()
     );
     finish(store, host, &attempt).await;
-    let attempt = claim_start(store, host, &ordinary.task_id).await;
+    let attempt = claim_start(store, host, &ordinary.run_id).await;
     finish(store, host, &attempt).await;
-    let attempt = claim_start(store, host, &pending.follower_task_id).await;
+    let attempt = claim_start(store, host, &pending.follower_run_id).await;
     finish(store, host, &attempt).await;
 
     let target = submit(store, "reviewer", "rejected", "reject-target").await;
-    let attempt = claim_start(store, host, &target.task_id).await;
+    let attempt = claim_start(store, host, &target.run_id).await;
     let input = store
         .queue_input(OPERATOR, &queue(&target, "rejected-input"))
         .await
@@ -296,13 +292,13 @@ async fn ordered_receipts(store: &Store, host: &HostAuthority, other: &HostAutho
         rejected
     );
     finish(store, host, &attempt).await;
-    let attempt = claim_start(store, host, &input.follower_task_id).await;
+    let attempt = claim_start(store, host, &input.follower_run_id).await;
     finish(store, host, &attempt).await;
 }
 
 async fn uncertain_delivery(url: &str, store: Store, clock: &Arc<AtomicI64>, host: &HostAuthority) {
     let target = submit(&store, "reviewer", "uncertain", "ambiguous-target").await;
-    let attempt = claim_start(&store, host, &target.task_id).await;
+    let attempt = claim_start(&store, host, &target.run_id).await;
     let input = store
         .queue_input(OPERATOR, &queue(&target, "lost-ack"))
         .await
@@ -319,14 +315,14 @@ async fn uncertain_delivery(url: &str, store: Store, clock: &Arc<AtomicI64>, hos
     let queued = submit(&store, "reviewer", "uncertain", "blocked-later").await;
     let other = submit(&store, "other-tag", "uncertain", "independent-tag").await;
     assert_eq!(
-        store.cancel_task(&target.task_id).await.unwrap().state(),
-        TaskState::Cancelled
+        store.cancel_run(&target.run_id).await.unwrap().state(),
+        RunState::Cancelled
     );
     assert_eq!(
         finish(&store, host, &attempt).await.state(),
-        TaskState::Cancelled
+        RunState::Cancelled
     );
-    let other_attempt = claim_start(&store, host, &other.task_id).await;
+    let other_attempt = claim_start(&store, host, &other.run_id).await;
     assert!(matches!(
         store
             .settle_input(
@@ -353,7 +349,7 @@ async fn uncertain_delivery(url: &str, store: Store, clock: &Arc<AtomicI64>, hos
     );
     assert!(
         store
-            .claim_task(host, "waiting-for-recovery")
+            .claim_run(host, "waiting-for-recovery")
             .await
             .unwrap()
             .is_none()
@@ -406,13 +402,13 @@ async fn uncertain_delivery(url: &str, store: Store, clock: &Arc<AtomicI64>, hos
             .await,
         Err(StoreError::FailedPrecondition(_))
     ));
-    let fallback = claim_start(&store, host, &input.follower_task_id).await;
+    let fallback = claim_start(&store, host, &input.follower_run_id).await;
     finish(&store, host, &fallback).await;
-    let next = claim_start(&store, host, &queued.task_id).await;
+    let next = claim_start(&store, host, &queued.run_id).await;
     finish(&store, host, &next).await;
 
     let target = submit(&store, "reviewer", "in-flight", "receipt-after-finish").await;
-    let attempt = claim_start(&store, host, &target.task_id).await;
+    let attempt = claim_start(&store, host, &target.run_id).await;
     let input = store
         .queue_input(OPERATOR, &queue(&target, "late-but-live-ack"))
         .await
@@ -436,7 +432,7 @@ async fn uncertain_delivery(url: &str, store: Store, clock: &Arc<AtomicI64>, hos
     );
 
     let target = submit(&store, "reviewer", "unread", "unread-target").await;
-    let attempt = claim_start(&store, host, &target.task_id).await;
+    let attempt = claim_start(&store, host, &target.run_id).await;
     let input = store
         .queue_input(OPERATOR, &queue(&target, "unread-native"))
         .await
@@ -469,11 +465,11 @@ async fn uncertain_delivery(url: &str, store: Store, clock: &Arc<AtomicI64>, hos
         LiveInputState::Withdrawn,
     );
     finish(&store, host, &attempt).await;
-    let fallback = claim_start(&store, host, &input.follower_task_id).await;
+    let fallback = claim_start(&store, host, &input.follower_run_id).await;
     finish(&store, host, &fallback).await;
 
     let target = submit(&store, "reviewer", "fenced", "fenced-target").await;
-    let attempt = claim_start(&store, host, &target.task_id).await;
+    let attempt = claim_start(&store, host, &target.run_id).await;
     let input = store
         .queue_input(OPERATOR, &queue(&target, "fenced-input"))
         .await
@@ -512,7 +508,7 @@ async fn uncertain_delivery(url: &str, store: Store, clock: &Arc<AtomicI64>, hos
         .resolve_attempt(
             OPERATOR,
             &ResolveAttemptRequest {
-                task_id: target.task_id,
+                run_id: target.run_id,
                 attempt_id: attempt.attempt_id,
                 operation_id: "recover-fenced-attempt".into(),
                 decision: AttemptDecision::Failed.into(),
@@ -537,12 +533,8 @@ async fn uncertain_delivery(url: &str, store: Store, clock: &Arc<AtomicI64>, hos
         .unwrap();
     assert_eq!(failed.state(), LiveInputState::Failed);
     assert_eq!(
-        store
-            .get_task(&input.follower_task_id)
-            .await
-            .unwrap()
-            .state(),
-        TaskState::Failed
+        store.get_run(&input.follower_run_id).await.unwrap().state(),
+        RunState::Failed
     );
     store.close().await;
 }
@@ -577,7 +569,7 @@ async fn policy_fence(url: &str, store: &Store, host: &HostAuthority) {
     };
     store.put_tag_spec(policy.clone()).await.unwrap();
     let active = submit(store, "reviewer", "policy-fence", "active-policy").await;
-    let attempt = claim_start(store, host, &active.task_id).await;
+    let attempt = claim_start(store, host, &active.run_id).await;
     let request = queue(&active, "identical-policy");
     let mut narrower = policy.clone();
     narrower
@@ -590,7 +582,7 @@ async fn policy_fence(url: &str, store: &Store, host: &HostAuthority) {
     reordered.approval_rules[0].operator_ids.reverse();
     assert!(store.put_tag_spec(reordered).await.unwrap().revision > active.tag_revision);
     let input = store.queue_input(OPERATOR, &request).await.unwrap();
-    // A subsequent edit does not rewrite either Task's accepted policy.
+    // A subsequent edit does not rewrite either Run's accepted policy.
     store.put_tag_spec(narrower.clone()).await.unwrap();
     assert_eq!(
         store
@@ -639,13 +631,13 @@ async fn policy_fence(url: &str, store: &Store, host: &HostAuthority) {
     // Simulate an old persisted Pending row created before the admission fence.
     let legacy = submit(store, "reviewer", "policy-fence", "legacy-queued-policy").await;
     let mut db = sqlx::AnyConnection::connect(url).await.unwrap();
-    sqlx::query("UPDATE supertag_v2_session_inputs SET kind=2,offer_task_id=$2,offer_attempt_id=$3,offer_state=$4 WHERE admitted_task_id=$1")
-        .bind(&legacy.task_id).bind(&active.task_id).bind(&attempt.attempt_id)
+    sqlx::query("UPDATE supertag_v2_session_inputs SET kind=2,offer_run_id=$2,offer_attempt_id=$3,offer_state=$4 WHERE admitted_run_id=$1")
+        .bind(&legacy.run_id).bind(&active.run_id).bind(&attempt.attempt_id)
         .bind(LiveInputState::Pending as i64).execute(&mut db).await.unwrap();
     let input_id: String = sqlx::query_scalar(
-        "SELECT input_id FROM supertag_v2_session_inputs WHERE admitted_task_id=$1",
+        "SELECT input_id FROM supertag_v2_session_inputs WHERE admitted_run_id=$1",
     )
-    .bind(&legacy.task_id)
+    .bind(&legacy.run_id)
     .fetch_one(&mut db)
     .await
     .unwrap();
@@ -662,11 +654,11 @@ async fn policy_fence(url: &str, store: &Store, host: &HostAuthority) {
         LiveInputState::Rejected
     );
     finish(store, host, &attempt).await;
-    let attempt = claim_start(store, host, &legacy.task_id).await;
+    let attempt = claim_start(store, host, &legacy.run_id).await;
     finish(store, host, &attempt).await;
     assert!(
         store
-            .claim_task(host, "no-rolled-back-inputs")
+            .claim_run(host, "no-rolled-back-inputs")
             .await
             .unwrap()
             .is_none()
@@ -684,15 +676,15 @@ async fn policy_fence(url: &str, store: &Store, host: &HostAuthority) {
         .send_message(OPERATOR, &send)
         .await
         .unwrap()
-        .task
+        .run
         .unwrap();
-    let attempt = claim_start(store, host, &first.task_id).await;
+    let attempt = claim_start(store, host, &first.run_id).await;
     store.put_tag_spec(narrower).await.unwrap();
     send.operation_id = "private-follower".into();
     send.text = "Review without editing".into();
     let queued = store.send_message(OPERATOR, &send).await.unwrap();
     assert!(queued.live_input.is_none());
-    assert_eq!(queued.task.as_ref().unwrap().state(), TaskState::Queued);
+    assert_eq!(queued.run.as_ref().unwrap().state(), RunState::Queued);
     assert!(
         store
             .take_input(&supertag_control_plane::AttemptAccess::new(host, &attempt))
@@ -702,17 +694,17 @@ async fn policy_fence(url: &str, store: &Store, host: &HostAuthority) {
     );
 
     // Even when the live Attempt's old policy is current again, the replay
-    // returns the original Task and never turns it into live input.
+    // returns the original Run and never turns it into live input.
     store.put_tag_spec(policy).await.unwrap();
     assert_eq!(store.send_message(OPERATOR, &send).await.unwrap(), queued);
     finish(store, host, &attempt).await;
-    let task_id = queued.task.unwrap().task_id;
-    let attempt = claim_start(store, host, &task_id).await;
+    let run_id = queued.run.unwrap().run_id;
+    let attempt = claim_start(store, host, &run_id).await;
     let admitted = store
-        .get_message(OPERATOR, "reviewer", &task_id)
+        .get_message(OPERATOR, "reviewer", &run_id)
         .await
         .unwrap()
-        .task
+        .run
         .unwrap();
     assert!(
         !admitted

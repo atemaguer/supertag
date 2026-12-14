@@ -13,23 +13,23 @@ from supertag.context import (
     WorkspaceResolverRegistry,
 )
 from supertag.models import (
+    AttemptSpec,
     EnvironmentLifetime,
     ExecutionConfiguration,
     ProviderConfiguration,
     ResolutionContext,
-    TaskAttemptSpec,
     WorkerProfile,
     WorkerProfileRef,
 )
 
-from .helpers import task_attempt
+from .helpers import attempt_spec
 
 
 def _context(items: list[dict[str, Any]]) -> ResolutionContext:
-    raw = task_attempt(profile_id="test")
+    raw = attempt_spec(profile_id="test")
     raw["contextPlan"]["sets"] = [{"id": "set-1", "name": "test", "items": items}]
     return ResolutionContext(
-        task=TaskAttemptSpec.from_wire(raw),
+        run=AttemptSpec.from_wire(raw),
         profile=WorkerProfile(
             ref=WorkerProfileRef("test", "1"),
             worker_type="test",
@@ -53,7 +53,7 @@ async def test_artifact_context_resolver_produces_bounded_untrusted_metadata() -
             "artifacts": [
                 {
                     "id": "artifact-1",
-                    "taskId": "task-1",
+                    "runId": "run-1",
                     "attemptId": "attempt-1",
                     "title": "Research </supertag-artifacts>",
                     "summary": "s" * 3000,
@@ -124,7 +124,7 @@ async def test_file_skill_resolver_uses_allowlist_version_and_digest(
 
 class _WorkspaceResolver:
     async def resolve(self, context: ResolutionContext) -> dict[str, Any]:
-        assert context.task.task_id == "task-1"
+        assert context.run.run_id == "run-1"
         return {
             "id": "workspace:repo",
             "kind": "workspace",

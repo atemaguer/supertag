@@ -1,8 +1,8 @@
 //! A turn's reply is shown as soon as its harness finishes: the Worker Host reports it with the
-//! harness-finished milestone, and the still-running Task's result is that reply while the host
+//! harness-finished milestone, and the still-running Run's result is that reply while the host
 //! captures and delivers the Workspace. A failed finalization keeps the reply in the
 //! conversation, beside the error, and the quiet decision made at harness done is never
-//! reversed by FinishTask.
+//! reversed by FinishRun.
 mod support;
 
 use std::sync::{
@@ -22,20 +22,20 @@ const NOW: i64 = 1_900_000_000_000;
 
 async fn next(store: &Store, host: &HostAuthority) -> InspectAttemptRequest {
     let claim = store
-        .claim_task(host, &Uuid::new_v4().to_string())
+        .claim_run(host, &Uuid::new_v4().to_string())
         .await
         .unwrap()
-        .expect("a queued Task");
+        .expect("a queued Run");
     let identity = InspectAttemptRequest {
-        task_id: claim.task.unwrap().task_id,
+        run_id: claim.run.unwrap().run_id,
         attempt_id: claim.attempt_id,
         lease_token: claim.lease_token,
     };
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: identity.task_id.clone(),
+            &StartRunRequest {
+                run_id: identity.run_id.clone(),
                 attempt_id: identity.attempt_id.clone(),
                 lease_token: identity.lease_token.clone(),
             },
@@ -67,7 +67,7 @@ async fn wrote(store: &Store, host: &HostAuthority, turn: &InspectAttemptRequest
             &supertag_control_plane::AttemptAccess::new(
                 host,
                 &supertag_protocol::v2::InspectAttemptRequest {
-                    task_id: turn.task_id.clone(),
+                    run_id: turn.run_id.clone(),
                     attempt_id: turn.attempt_id.clone(),
                     lease_token: turn.lease_token.clone(),
                 },
@@ -75,7 +75,7 @@ async fn wrote(store: &Store, host: &HostAuthority, turn: &InspectAttemptRequest
             &AppendEventRequest {
                 sequence: 1,
                 text: text.into(),
-                kind: TaskEventKind::Message as i32,
+                kind: RunEventKind::Message as i32,
             },
         )
         .await
@@ -96,9 +96,9 @@ fn finish(
     result: &str,
     succeeded: bool,
     quiet: bool,
-) -> FinishTaskRequest {
-    FinishTaskRequest {
-        task_id: turn.task_id.clone(),
+) -> FinishRunRequest {
+    FinishRunRequest {
+        run_id: turn.run_id.clone(),
         attempt_id: turn.attempt_id.clone(),
         lease_token: turn.lease_token.clone(),
         result: result.into(),
@@ -109,7 +109,7 @@ fn finish(
 }
 
 /// What the person's conversation shows of a turn: its state, result, and the Tag's messages.
-async fn shown(store: &Store, task_id: &str) -> Option<(TaskState, Option<String>, Vec<String>)> {
+async fn shown(store: &Store, run_id: &str) -> Option<(RunState, Option<String>, Vec<String>)> {
     store
         .list_messages(
             ALICE,
@@ -123,12 +123,12 @@ async fn shown(store: &Store, task_id: &str) -> Option<(TaskState, Option<String
         .unwrap()
         .messages
         .into_iter()
-        .find(|message| message.task.as_ref().unwrap().task_id == task_id)
+        .find(|message| message.run.as_ref().unwrap().run_id == run_id)
         .map(|message| {
-            let task = message.task.unwrap();
+            let run = message.run.unwrap();
             (
-                task.state(),
-                task.result,
+                run.state(),
+                run.result,
                 message.events.into_iter().map(|event| event.text).collect(),
             )
         })
@@ -153,7 +153,7 @@ async fn contract(url: String) {
         .await
         .unwrap();
 
-    // The reply shows when the harness finishes, while the Task still runs and finalizes.
+    // The reply shows when the harness finishes, while the Run still runs and finalizes.
     say(&store, "Hello").await;
     let turn = next(&store, &host).await;
     wrote(&store, &host, &turn, "Hi there").await;
@@ -165,17 +165,17 @@ async fn contract(url: String) {
         .await
         .unwrap();
     assert_eq!(
-        shown(&store, &turn.task_id).await,
+        shown(&store, &turn.run_id).await,
         Some((
-            TaskState::Running,
+            RunState::Running,
             Some("Hi there".into()),
             vec!["Hi there".into()]
         ))
     );
-    let task = store.get_task(&turn.task_id).await.unwrap();
+    let run = store.get_run(&turn.run_id).await.unwrap();
     assert_eq!(
-        (task.state(), task.result.as_deref()),
-        (TaskState::Running, Some("Hi there"))
+        (run.state(), run.result.as_deref()),
+        (RunState::Running, Some("Hi there"))
     );
     // The conversation list shows the reply too, unread and no longer working.
     let listed = store
@@ -199,12 +199,7 @@ async fn contract(url: String) {
         .await
         .unwrap();
     assert_eq!(
-        store
-            .get_task(&turn.task_id)
-            .await
-            .unwrap()
-            .result
-            .as_deref(),
+        store.get_run(&turn.run_id).await.unwrap().result.as_deref(),
         Some("Hi there")
     );
     let mut misplaced = harness_finished(Some("Early"), false);
@@ -219,12 +214,12 @@ async fn contract(url: String) {
             .is_err()
     );
     let finished = store
-        .finish_task(&host, &finish(&turn, "Hi there", true, false))
+        .finish_run(&host, &finish(&turn, "Hi there", true, false))
         .await
         .unwrap();
     assert_eq!(
         (finished.state(), finished.result.as_deref(), finished.quiet),
-        (TaskState::Succeeded, Some("Hi there"), false)
+        (RunState::Succeeded, Some("Hi there"), false)
     );
 
     // A finalization that fails after the reply showed keeps the Tag's message in the
@@ -240,7 +235,7 @@ async fn contract(url: String) {
         .await
         .unwrap();
     store
-        .finish_task(
+        .finish_run(
             &host,
             &finish(
                 &turn,
@@ -252,15 +247,15 @@ async fn contract(url: String) {
         .await
         .unwrap();
     assert_eq!(
-        shown(&store, &turn.task_id).await,
+        shown(&store, &turn.run_id).await,
         Some((
-            TaskState::Failed,
+            RunState::Failed,
             Some("Workspace delivery could not be committed".into()),
             vec!["Done, delivering".into()]
         ))
     );
 
-    // A person's turn always posts, even when the harness asks to stay quiet, and FinishTask
+    // A person's turn always posts, even when the harness asks to stay quiet, and FinishRun
     // keeps that decision.
     say(&store, "Anything?").await;
     let turn = next(&store, &host).await;
@@ -272,11 +267,11 @@ async fn contract(url: String) {
         .await
         .unwrap();
     let finished = store
-        .finish_task(&host, &finish(&turn, "Nothing new", true, true))
+        .finish_run(&host, &finish(&turn, "Nothing new", true, true))
         .await
         .unwrap();
     assert!(!finished.quiet);
-    assert!(shown(&store, &turn.task_id).await.is_some());
+    assert!(shown(&store, &turn.run_id).await.is_some());
 
     // A turn no person waits on, which may stay quiet or be held, shows its reply only when it
     // finishes: nothing early, and a quiet finish never posts.
@@ -305,14 +300,14 @@ async fn contract(url: String) {
         )
         .await
         .unwrap();
-    let task = store.get_task(&turn.task_id).await.unwrap();
-    assert_eq!((task.state(), task.result), (TaskState::Running, None));
+    let run = store.get_run(&turn.run_id).await.unwrap();
+    assert_eq!((run.state(), run.result), (RunState::Running, None));
     let finished = store
-        .finish_task(&host, &finish(&turn, "All green", true, true))
+        .finish_run(&host, &finish(&turn, "All green", true, true))
         .await
         .unwrap();
     assert!(finished.quiet);
-    assert!(shown(&store, &turn.task_id).await.is_none());
+    assert!(shown(&store, &turn.run_id).await.is_none());
 
     // A turn that reports no reply, such as one that failed, shows nothing early.
     say(&store, "Try again").await;
@@ -324,8 +319,8 @@ async fn contract(url: String) {
         )
         .await
         .unwrap();
-    let task = store.get_task(&turn.task_id).await.unwrap();
-    assert_eq!((task.state(), task.result), (TaskState::Running, None));
+    let run = store.get_run(&turn.run_id).await.unwrap();
+    assert_eq!((run.state(), run.result), (RunState::Running, None));
     store.close().await;
 }
 
@@ -356,7 +351,7 @@ async fn acknowledge(store: &Store, operation: &str, receipt: &str) {
         .settle_reply_progress(
             CONNECTOR,
             &SettleReplyProgressRequest {
-                task_id: update.task_id,
+                run_id: update.run_id,
                 lease_token: claimed.lease_token,
                 state: ReplyState::Delivered.into(),
                 provider_receipt: Some(receipt.into()),
@@ -386,7 +381,7 @@ async fn delivered(store: &Store, operation: &str) -> Option<Reply> {
 }
 
 /// A surface thread gets a person's turn's reply when its harness finishes, replacing the
-/// acknowledgement; FinishTask sends no second reply, and a failure to deliver the turn's changes
+/// acknowledgement; FinishRun sends no second reply, and a failure to deliver the turn's changes
 /// follows the reply as a message of its own.
 async fn surface(url: String) {
     let clock = Arc::new(AtomicI64::new(NOW));
@@ -425,7 +420,7 @@ async fn surface(url: String) {
         let reply = delivered(&store, &format!("{event}-reply"))
             .await
             .expect("the reply goes out when the harness finishes");
-        assert_eq!(reply.task_id, turn.task_id);
+        assert_eq!(reply.run_id, turn.run_id);
         assert_eq!(reply.text, "Fixed it.");
         assert_eq!(reply.replace_provider_receipt.as_deref(), Some(ack));
         let result = if succeeded {
@@ -434,7 +429,7 @@ async fn surface(url: String) {
             "Workspace delivery could not be committed"
         };
         store
-            .finish_task(&host, &finish(&turn, result, succeeded, false))
+            .finish_run(&host, &finish(&turn, result, succeeded, false))
             .await
             .unwrap();
         clock.fetch_add(

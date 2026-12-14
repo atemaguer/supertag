@@ -22,7 +22,7 @@ from supertag import (
 )
 from supertag.openai_agents import OpenAIAgentsStreamEvent
 
-from .helpers import task_attempt
+from .helpers import attempt_spec
 
 
 class FakeRun:
@@ -101,7 +101,7 @@ class GitHubToolProvider:
 
 
 def agents_attempt(**options: Any) -> dict[str, Any]:
-    return task_attempt(profile_id="openai-agents", **options)
+    return attempt_spec(profile_id="openai-agents", **options)
 
 
 @pytest.mark.asyncio
@@ -130,7 +130,7 @@ async def test_agents_worker_streams_and_resumes_session_items(tmp_path: Path) -
     session_state = first[6]["sessionState"]
 
     follow_up = agents_attempt(session_state=session_state)
-    follow_up["taskId"] = "task-2"
+    follow_up["runId"] = "run-2"
     follow_up["attemptId"] = "attempt-2"
     second = [event async for event in worker.execute(follow_up, CancellationToken())]
 
@@ -142,7 +142,7 @@ async def test_agents_worker_streams_and_resumes_session_items(tmp_path: Path) -
 
 
 @pytest.mark.asyncio
-async def test_agents_run_is_cancelled_with_the_task(tmp_path: Path) -> None:
+async def test_agents_run_is_cancelled_with_the_run(tmp_path: Path) -> None:
     started = asyncio.Event()
     runner = FakeRunner(started=started)
     worker = OpenAIAgentsWorker(OpenAIAgentsHarness(tmp_path, runner=runner))
@@ -150,12 +150,12 @@ async def test_agents_run_is_cancelled_with_the_task(tmp_path: Path) -> None:
 
     collector = asyncio.create_task(_collect(worker.execute(agents_attempt(), cancellation)))
     await asyncio.wait_for(started.wait(), 1)
-    cancellation.cancel("Control Plane cancelled the Task")
+    cancellation.cancel("Control Plane cancelled the Run")
     events = await asyncio.wait_for(collector, 1)
 
     assert runner.runs[0].cancelled
     assert events[-1]["type"] == "execution.failed"
-    assert events[-1]["error"]["name"] == "TaskCancelledError"
+    assert events[-1]["error"]["name"] == "RunCancelledError"
 
 
 @pytest.mark.asyncio
@@ -186,7 +186,7 @@ async def test_agents_session_state_cannot_cross_session_boundary(tmp_path: Path
         event["sessionState"] for event in first if event["type"] == "session.updated"
     )
     second_attempt = agents_attempt(session_state=session_state)
-    second_attempt["taskId"] = "task-2"
+    second_attempt["runId"] = "run-2"
     second_attempt["attemptId"] = "attempt-2"
     second_attempt["session"]["id"] = "different-session"
 
@@ -215,7 +215,7 @@ async def test_official_agents_adapter_uses_the_installed_sdk(
     captured: dict[str, Any] = {}
 
     class InstalledSdkResult:
-        final_output = "The installed OpenAI Agents SDK completed the Task."
+        final_output = "The installed OpenAI Agents SDK completed the Run."
 
         async def stream_events(self) -> AsyncIterator[Any]:
             yield SimpleNamespace(

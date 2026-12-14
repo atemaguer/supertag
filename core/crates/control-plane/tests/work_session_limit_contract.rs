@@ -17,11 +17,11 @@ use uuid::Uuid;
 const OP: &str = "operator:alice";
 const NOW: i64 = 1_893_456_000_000;
 
-async fn submit(store: &Store, tag: &str, session: &str) -> Task {
+async fn submit(store: &Store, tag: &str, session: &str) -> Run {
     store
-        .submit_task(
+        .submit_run(
             OP,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 tag_id: tag.into(),
                 session_id: session.into(),
                 operation_id: Uuid::new_v4().to_string(),
@@ -35,22 +35,22 @@ async fn submit(store: &Store, tag: &str, session: &str) -> Task {
 
 async fn run(store: &Store, host: &HostAuthority, expected: &str) -> InspectAttemptRequest {
     let assignment = store
-        .claim_task(host, &Uuid::new_v4().to_string())
+        .claim_run(host, &Uuid::new_v4().to_string())
         .await
         .unwrap()
         .unwrap();
-    let task = assignment.task.unwrap();
-    assert_eq!(task.task_id, expected);
+    let run = assignment.run.unwrap();
+    assert_eq!(run.run_id, expected);
     let attempt = InspectAttemptRequest {
-        task_id: task.task_id,
+        run_id: run.run_id,
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     };
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -129,8 +129,8 @@ async fn contract(url: String) {
     // Two conversations of one Tag share its limit.
     let first = submit(&store, "lead", "first").await;
     let second = submit(&store, "lead", "second").await;
-    let a = run(&store, &host, &first.task_id).await;
-    let b = run(&store, &host, &second.task_id).await;
+    let a = run(&store, &host, &first.run_id).await;
+    let b = run(&store, &host, &second.run_id).await;
     let capabilities = store
         .attempt_capabilities(&supertag_control_plane::AttemptAccess::new(&host, &a))
         .await
@@ -319,7 +319,7 @@ async fn contract(url: String) {
     // Closing a Project closes its Work Sessions. Closing a Work Session leaves its queued
     // turn; cancel them so the Project's turn is claimed next.
     for work in [&one, &two, &three] {
-        store.cancel_task(&work.latest_task_id).await.unwrap();
+        store.cancel_run(&work.latest_run_id).await.unwrap();
     }
     let project = store
         .create_project(
@@ -334,7 +334,7 @@ async fn contract(url: String) {
         )
         .await
         .unwrap();
-    let owner = run(&store, &host, &project.starting_task_id).await;
+    let owner = run(&store, &host, &project.starting_run_id).await;
     let delegated = store
         .start_work_session(
             &supertag_control_plane::AttemptAccess::new(&host, &owner),
@@ -364,10 +364,10 @@ async fn contract(url: String) {
 
 async fn finish(store: &Store, host: &HostAuthority, attempt: &InspectAttemptRequest) {
     store
-        .finish_task(
+        .finish_run(
             host,
-            &FinishTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &FinishRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
                 succeeded: true,
@@ -379,10 +379,10 @@ async fn finish(store: &Store, host: &HostAuthority, attempt: &InspectAttemptReq
         .unwrap();
 }
 
-/// Claims, starts and finishes every queued Task, the turns and their reports.
+/// Claims, starts and finishes every queued Run, the turns and their reports.
 async fn drain(store: &Store, host: &HostAuthority) {
     while let Some(assignment) = store
-        .claim_task(host, &Uuid::new_v4().to_string())
+        .claim_run(host, &Uuid::new_v4().to_string())
         .await
         .unwrap()
     {
@@ -391,17 +391,17 @@ async fn drain(store: &Store, host: &HostAuthority) {
 }
 
 async fn run_claimed(store: &Store, host: &HostAuthority, assignment: Assignment) {
-    let task = assignment.task.unwrap();
+    let run = assignment.run.unwrap();
     let attempt = InspectAttemptRequest {
-        task_id: task.task_id,
+        run_id: run.run_id,
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     };
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -433,9 +433,9 @@ async fn reopen_and_idle(url: String) {
         .send_message(OP, &say("Draft it"))
         .await
         .unwrap()
-        .task
+        .run
         .unwrap();
-    let a = run(&store, &host, &first.task_id).await;
+    let a = run(&store, &host, &first.run_id).await;
     let x = store
         .start_work_session(
             &supertag_control_plane::AttemptAccess::new(&host, &a),
@@ -484,9 +484,9 @@ async fn reopen_and_idle(url: String) {
         .send_message(OP, &say("Another part"))
         .await
         .unwrap()
-        .task
+        .run
         .unwrap();
-    let b = run(&store, &host, &second.task_id).await;
+    let b = run(&store, &host, &second.run_id).await;
     let y = store
         .start_work_session(
             &supertag_control_plane::AttemptAccess::new(&host, &b),

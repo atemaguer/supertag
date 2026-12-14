@@ -1,5 +1,5 @@
 //! Copies for a remote Workspace. The Worker Host stages each copy on the host
-//! exactly as for a local Task, with its Volume credential, then uploads the
+//! exactly as for a local Run, with its Volume credential, then uploads the
 //! staged files into the sandbox beside the checkout; no key enters the
 //! sandbox. After a successful Attempt, a read-write copy's changed and created
 //! files come back into the host copy, and the provider's listing is journaled,

@@ -1102,7 +1102,7 @@ button:disabled {
   --dot-lift: -3px;
 }
 /* Why a queued turn has not started. It names a command to run, so it wraps and can be copied. */
-.task-wait {
+.run-wait {
   max-width: var(--bubble-max);
   margin: 5px 0 0;
   padding: 0 6px;
@@ -1257,7 +1257,7 @@ button:disabled {
   gap: 8px;
   padding-left: 4px;
 }
-/* "Worked for 2m 14s" under a reply: one muted line that opens the turn's Task activity. */
+/* "Worked for 2m 14s" under a reply: one muted line that opens the turn's Run activity. */
 .worked-for {
   display: inline-flex;
   align-items: center;
@@ -1336,7 +1336,7 @@ button:disabled {
   color: var(--muted);
   font-size: 11px;
 }
-.task-status {
+.run-status {
   height: auto;
   gap: 6px;
   padding: 3px 7px;
@@ -1347,8 +1347,8 @@ button:disabled {
   font-weight: 560;
   line-height: 1.2;
 }
-.task-status:hover,
-.task-status[aria-expanded="true"] {
+.run-status:hover,
+.run-status[aria-expanded="true"] {
   background: var(--hover);
   color: var(--text);
 }
@@ -1358,28 +1358,28 @@ button:disabled {
   border-radius: 50%;
   background: #89838e;
 }
-.task-status[data-state="succeeded"] .status-dot {
+.run-status[data-state="succeeded"] .status-dot {
   background: var(--mint);
 }
-.task-status[data-state="running"] .status-dot,
-.task-status[data-state="claimed"] .status-dot {
+.run-status[data-state="running"] .status-dot,
+.run-status[data-state="claimed"] .status-dot {
   background: #efd4a0;
 }
-.task-status[data-state="failed"] .status-dot,
-.task-status[data-state="uncertain"] .status-dot {
+.run-status[data-state="failed"] .status-dot,
+.run-status[data-state="uncertain"] .status-dot {
   background: #ffb7a9;
 }
 /* A settled turn's notice: a warning or an error stands out from the muted text. */
-.task-status[data-tone="warning"] {
+.run-status[data-tone="warning"] {
   color: #efd4a0;
 }
-.task-status[data-tone="warning"] .status-dot {
+.run-status[data-tone="warning"] .status-dot {
   background: #efd4a0;
 }
-.task-status[data-tone="error"] {
+.run-status[data-tone="error"] {
   color: #ffb7a9;
 }
-.task-status[data-tone="error"] .status-dot {
+.run-status[data-tone="error"] .status-dot {
   background: #ffb7a9;
 }
 /* The composer: one rounded pill floating over the bottom of the conversation, which scrolls
@@ -1857,16 +1857,16 @@ button.identity-pill[aria-expanded="true"] {
   font-size: 12px;
   line-height: 1.5;
 }
-.task-files {
+.run-files {
   margin-top: 20px;
 }
-.task-file-list {
+.run-file-list {
   margin: 8px 0 0;
   padding: 0;
   list-style: none;
 }
-.task-file,
-.task-file-up {
+.run-file,
+.run-file-up {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -1881,35 +1881,35 @@ button.identity-pill[aria-expanded="true"] {
   text-align: left;
   cursor: pointer;
 }
-.task-file:hover:not(:disabled),
-.task-file-up:hover {
+.run-file:hover:not(:disabled),
+.run-file-up:hover {
   background: var(--panel);
 }
-.task-file:disabled {
+.run-file:disabled {
   color: var(--muted);
   cursor: default;
 }
-.task-file-name {
+.run-file-name {
   flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.task-file small {
+.run-file small {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
-.task-file-up {
+.run-file-up {
   color: var(--muted);
 }
-.task-file-bar {
+.run-file-bar {
   display: flex;
   align-items: center;
   gap: 4px;
   margin-top: 8px;
 }
-.task-file-path {
+.run-file-path {
   flex: 1;
   min-width: 0;
   overflow: hidden;
@@ -1917,7 +1917,7 @@ button.identity-pill[aria-expanded="true"] {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.task-file-text {
+.run-file-text {
   max-height: 420px;
   margin: 6px 0 0;
   padding: 10px;
@@ -2554,7 +2554,7 @@ button.identity-pill[aria-expanded="true"] {
   font-size: 12px;
 }
 
-/* A finished Task's branch, with commands to copy. */
+/* A finished Run's branch, with commands to copy. */
 .branch-hint {
   display: grid;
   gap: 6px;

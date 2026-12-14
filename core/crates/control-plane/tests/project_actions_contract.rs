@@ -22,11 +22,11 @@ fn create(id: &str, selected: Option<RuntimeActions>) -> CreateProjectRequest {
         ..Default::default()
     }
 }
-async fn turn(store: &Store, project: &Project, operation: &str) -> Task {
+async fn turn(store: &Store, project: &Project, operation: &str) -> Run {
     store
-        .submit_task(
+        .submit_run(
             OP,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 output_policy: None,
                 execution_limits: None,
                 tag_id: project.owner_tag_id.clone(),
@@ -57,7 +57,7 @@ async fn contract(url: String) {
     assert_eq!(
         granted(&legacy),
         ["files:read"],
-        "migration must use accepted starting-Task authority, not the broader current Tag"
+        "migration must use accepted starting-Run authority, not the broader current Tag"
     );
     assert_eq!(
         turn(&store, &legacy, "legacy-after-upgrade")
@@ -139,13 +139,13 @@ async fn contract(url: String) {
         granted(&default),
         ["commands:execute", "files:read", "files:write"]
     );
-    let original_task = store.get_task(&default.starting_task_id).await.unwrap();
+    let original_run = store.get_run(&default.starting_run_id).await.unwrap();
     assert_eq!(
-        original_task.allowed_actions,
+        original_run.allowed_actions,
         ["files:read", "files:write"],
         "a semantic approval-gated grant is not unrestricted native authority"
     );
-    let authority = original_task
+    let authority = original_run
         .policy_snapshot
         .as_ref()
         .unwrap()
@@ -169,7 +169,7 @@ async fn contract(url: String) {
     assert!(granted(&empty).is_empty());
     assert!(
         store
-            .get_task(&empty.starting_task_id)
+            .get_run(&empty.starting_run_id)
             .await
             .unwrap()
             .allowed_actions
@@ -188,7 +188,7 @@ async fn contract(url: String) {
     assert_eq!(granted(&narrow), ["files:write"]);
     assert_eq!(
         store
-            .get_task(&narrow.starting_task_id)
+            .get_run(&narrow.starting_run_id)
             .await
             .unwrap()
             .allowed_actions,
@@ -314,10 +314,10 @@ async fn contract(url: String) {
         ["files:read", "web:search"]
     );
     assert_eq!(
-        store.get_task(&original_task.task_id).await.unwrap(),
-        original_task
+        store.get_run(&original_run.run_id).await.unwrap(),
+        original_run
     );
-    assert_eq!(store.get_task(&frozen.task_id).await.unwrap(), frozen);
+    assert_eq!(store.get_run(&frozen.run_id).await.unwrap(), frozen);
     let mut stale = update.clone();
     stale.operation_id = "stale-update".into();
     assert!(matches!(
@@ -389,9 +389,9 @@ async fn contract(url: String) {
     assert_eq!(paused_update.status, paused.status);
     assert!(
         store
-            .submit_task(
+            .submit_run(
                 OP,
-                &SubmitTaskRequest {
+                &SubmitRunRequest {
                     output_policy: None,
                     execution_limits: None,
                     tag_id: "owner".into(),
@@ -514,7 +514,7 @@ async fn previous_schema(url: &str) {
         "INSERT INTO supertag_v2_tags (tag_id,instructions,allowed_actions,revision)
          VALUES ('legacy-owner','Broader current identity','[\"files:read\",\"files:write\"]',2);
          INSERT INTO supertag_v2_tasks (task_id,tag_id,session_id,prompt,instructions,allowed_actions,tag_revision,state,accepted_order)
-         VALUES ('legacy-start','legacy-owner','legacy-session','Original task','Original identity','[\"files:read\"]',1,3,1);
+         VALUES ('legacy-start','legacy-owner','legacy-session','Original run','Original identity','[\"files:read\"]',1,3,1);
          INSERT INTO supertag_v2_objectives (objective_id,owner_tag_id,session_id,outcome,ongoing,status,revision,starting_task_id,limit_state,created_at_ms,updated_at_ms)
          VALUES ('legacy','legacy-owner','legacy-session','Keep accepted authority',1,1,1,'legacy-start','{}',1893456000000,1893456000000);
          INSERT INTO supertag_v2_objective_sessions (tag_id,session_id,objective_id)

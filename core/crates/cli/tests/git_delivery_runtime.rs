@@ -1,7 +1,7 @@
 //! A remote Workspace end to end, through real processes: a local smart-HTTP git server that
 //! requires a token, a Control Plane running git delivery with a Workspace Credential from its
 //! credential vault, a Worker Host that receives the source relayed (it holds no credential and no
-//! clone), and the CLI. A delivered Task lands as the Session's branch on the server.
+//! clone), and the CLI. A delivered Run lands as the Session's branch on the server.
 #[path = "support/children.rs"]
 mod children;
 #[path = "../../../test-support/executables.rs"]
@@ -352,8 +352,8 @@ async fn a_remote_workspace_lands_through_git_delivery(database: String) -> Resu
         .env("SUPERTAG_WORKSPACE_TOKEN", "ambient-must-not-reach-adapter");
     let mut host = holding_host::serve(host).await?;
 
-    let task = json(cli(&[
-        "task",
+    let run = json(cli(&[
+        "run",
         "submit",
         "--tag",
         "builder",
@@ -362,17 +362,17 @@ async fn a_remote_workspace_lands_through_git_delivery(database: String) -> Resu
         "first",
     ]))
     .await?;
-    let task_id = field(&task, "task_id")?.to_owned();
-    let task = wait_for(&cli, &["get", "task", &task_id], |task| {
+    let run_id = field(&run, "run_id")?.to_owned();
+    let run = wait_for(&cli, &["get", "run", &run_id], |run| {
         matches!(
-            task["state"].as_str(),
-            Some("TASK_STATE_SUCCEEDED" | "TASK_STATE_FAILED")
+            run["state"].as_str(),
+            Some("RUN_STATE_SUCCEEDED" | "RUN_STATE_FAILED")
         )
     })
     .await?;
-    ensure!(task["state"] == "TASK_STATE_SUCCEEDED", "{task}");
-    assert_eq!(task["workspace"]["base_commit"], base.as_str());
-    let head = field(&task["workspace_delivery"], "head_commit")?.to_owned();
+    ensure!(run["state"] == "RUN_STATE_SUCCEEDED", "{run}");
+    assert_eq!(run["workspace"]["base_commit"], base.as_str());
+    let head = field(&run["workspace_delivery"], "head_commit")?.to_owned();
 
     // Git delivery lands the Session's branch on the server, fast-forward only.
     let landings = wait_for(
@@ -416,7 +416,7 @@ async fn a_remote_workspace_lands_through_git_delivery(database: String) -> Resu
         .args(["--remote-workspace", "handbook"]);
     let mut fresh = holding_host::serve(fresh).await?;
     let second = json(cli(&[
-        "task",
+        "run",
         "submit",
         "--tag",
         "builder",
@@ -425,15 +425,15 @@ async fn a_remote_workspace_lands_through_git_delivery(database: String) -> Resu
         "second",
     ]))
     .await?;
-    let second_id = field(&second, "task_id")?.to_owned();
-    let second = wait_for(&cli, &["get", "task", &second_id], |task| {
+    let second_id = field(&second, "run_id")?.to_owned();
+    let second = wait_for(&cli, &["get", "run", &second_id], |run| {
         matches!(
-            task["state"].as_str(),
-            Some("TASK_STATE_SUCCEEDED" | "TASK_STATE_FAILED")
+            run["state"].as_str(),
+            Some("RUN_STATE_SUCCEEDED" | "RUN_STATE_FAILED")
         )
     })
     .await?;
-    ensure!(second["state"] == "TASK_STATE_SUCCEEDED", "{second}");
+    ensure!(second["state"] == "RUN_STATE_SUCCEEDED", "{second}");
     assert_eq!(second["workspace_delivery"]["start_commit"], head.as_str());
     assert_eq!(second["result"], "second\nWorkspace before:\nbase\nfirst\n");
 
@@ -843,15 +843,15 @@ async fn a_review_workspace_opens_a_pull_request_that_closes_its_work_session(
             .args(["--remote-workspace", "app"]);
         host
     };
-    // Runs `--once` hosts until `task` succeeds: a remote Workspace's Task is claimable once git
+    // Runs `--once` hosts until `run` succeeds: a remote Workspace's Run is claimable once git
     // delivery pinned its Session's source.
-    let run_until = |state: &str, mode: &str, task: Value| {
+    let run_until = |state: &str, mode: &str, run: Value| {
         let state = state.to_owned();
         let mode = mode.to_owned();
         let host = &host;
         let cli = &cli;
         async move {
-            let task = field(&task, "task_id")?.to_owned();
+            let run = field(&run, "run_id")?.to_owned();
             timeout(WAIT, async {
                 loop {
                     let output = host(&state, &mode, true).output().await?;
@@ -860,22 +860,22 @@ async fn a_review_workspace_opens_a_pull_request_that_closes_its_work_session(
                         "{}",
                         String::from_utf8_lossy(&output.stderr)
                     );
-                    let current = json(cli(&["get", "task", &task])).await?;
+                    let current = json(cli(&["get", "run", &run])).await?;
                     match current["state"].as_str() {
-                        Some("TASK_STATE_SUCCEEDED") => return Ok(()),
-                        Some("TASK_STATE_QUEUED") => sleep(Duration::from_millis(250)).await,
+                        Some("RUN_STATE_SUCCEEDED") => return Ok(()),
+                        Some("RUN_STATE_QUEUED") => sleep(Duration::from_millis(250)).await,
                         _ => anyhow::bail!("{current}"),
                     }
                 }
             })
             .await
-            .context("the Task never ran")?
+            .context("the Run never ran")?
         }
     };
 
-    // A conversation turn starts a Work Session; a holding host runs its Task, which commits.
+    // A conversation turn starts a Work Session; a holding host runs its Run, which commits.
     let root = json(cli(&[
-        "task",
+        "run",
         "submit",
         "--tag",
         "builder",
@@ -934,12 +934,12 @@ async fn a_review_workspace_opens_a_pull_request_that_closes_its_work_session(
 
     // The Work Session's report runs; then a later turn continues the Work Session.
     wait_for(&cli, &["get", "session", &work], |session| {
-        session["report_task_state"] == "TASK_STATE_SUCCEEDED"
+        session["report_run_state"] == "RUN_STATE_SUCCEEDED"
     })
     .await?;
     holding.kill().await?;
     let next = json(cli(&[
-        "task",
+        "run",
         "submit",
         "--tag",
         "builder",
@@ -958,7 +958,7 @@ async fn a_review_workspace_opens_a_pull_request_that_closes_its_work_session(
         .await
         .context("the second holding host")?;
 
-    // The second Task updates the same pull request: one creation, its description updated.
+    // The second Run updates the same pull request: one creation, its description updated.
     let second = landed(2).await?;
     let second = &second["landings"][0];
     ensure!(second["landed_commit"] != head.as_str(), "{second}");

@@ -2,15 +2,15 @@
 use crate::AttemptAccess;
 use crate::{
     Store, StoreError,
-    store::{Result, invalid, lease_is_live, owned, task_in},
+    store::{Result, invalid, lease_is_live, owned, run_in},
 };
 use prost::Message;
 use sqlx::{Any, Row, Transaction, any::AnyRow};
 use std::collections::{BTreeMap, BTreeSet};
 use supertag_protocol::v2::*;
 
-pub(crate) fn task_supported(task: &Task, contracts: &[ContextContract]) -> bool {
-    task.policy_snapshot.as_ref().is_none_or(|snapshot| {
+pub(crate) fn run_supported(run: &Run, contracts: &[ContextContract]) -> bool {
+    run.policy_snapshot.as_ref().is_none_or(|snapshot| {
         snapshot.context_sets.iter().all(|set| {
             set.items.iter().all(|item| {
                 crate::artifact_context::resolved(item)
@@ -32,13 +32,13 @@ impl Store {
         let row = owned(
             &mut tx,
             host,
-            &attempt.task_id,
+            &attempt.run_id,
             &attempt.attempt_id,
             &attempt.lease_token,
         )
         .await?;
         running(&row, self.execution_now_ms())?;
-        let manifest = manifest_in(&mut tx, &attempt.task_id)
+        let manifest = manifest_in(&mut tx, &attempt.run_id)
             .await?
             .unwrap_or_default();
         tx.commit().await?;
@@ -68,39 +68,39 @@ impl Store {
         let row = owned(
             &mut tx,
             host,
-            &attempt.task_id,
+            &attempt.run_id,
             &attempt.attempt_id,
             &attempt.lease_token,
         )
         .await?;
-        let task = task_in(&mut tx, &attempt.task_id).await?;
-        validate(&task, &manifest)?;
-        if let Some(prior) = manifest_in(&mut tx, &attempt.task_id).await? {
+        let run = run_in(&mut tx, &attempt.run_id).await?;
+        validate(&run, &manifest)?;
+        if let Some(prior) = manifest_in(&mut tx, &attempt.run_id).await? {
             if prior != manifest {
                 return Err(StoreError::Conflict(
-                    "Task context was already resolved differently".into(),
+                    "Run context was already resolved differently".into(),
                 ));
             }
             let receipt: Option<String> = sqlx::query_scalar(
-                "SELECT task_id FROM supertag_v2_attempt_context_resolutions WHERE attempt_id=$1",
+                "SELECT run_id FROM supertag_v2_attempt_context_resolutions WHERE attempt_id=$1",
             )
             .bind(&attempt.attempt_id)
             .fetch_optional(&mut *tx)
             .await?;
-            if receipt.as_deref() == Some(&attempt.task_id) {
+            if receipt.as_deref() == Some(&attempt.run_id) {
                 tx.commit().await?;
                 return Ok(prior);
             }
         }
         running(&row, self.execution_now_ms())?;
-        sqlx::query("INSERT INTO supertag_v2_context_resolutions (task_id,first_attempt_id,manifest) VALUES ($1,$2,$3) ON CONFLICT(task_id) DO NOTHING").bind(&attempt.task_id).bind(&attempt.attempt_id).bind(manifest.encode_to_vec()).execute(&mut *tx).await?;
-        sqlx::query("INSERT INTO supertag_v2_attempt_context_resolutions (attempt_id,task_id) VALUES ($1,$2)").bind(&attempt.attempt_id).bind(&attempt.task_id).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO supertag_v2_context_resolutions (run_id,first_attempt_id,manifest) VALUES ($1,$2,$3) ON CONFLICT(run_id) DO NOTHING").bind(&attempt.run_id).bind(&attempt.attempt_id).bind(manifest.encode_to_vec()).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO supertag_v2_attempt_context_resolutions (attempt_id,run_id) VALUES ($1,$2)").bind(&attempt.attempt_id).bind(&attempt.run_id).execute(&mut *tx).await?;
         tx.commit().await?;
         Ok(manifest)
     }
 }
 fn running(row: &AnyRow, now: i64) -> Result<()> {
-    if row.try_get::<i64, _>("state")? != TaskState::Running as i64 || !lease_is_live(row, now)? {
+    if row.try_get::<i64, _>("state")? != RunState::Running as i64 || !lease_is_live(row, now)? {
         return Err(StoreError::FailedPrecondition(
             "context resolution requires a live running Attempt".into(),
         ));
@@ -109,11 +109,11 @@ fn running(row: &AnyRow, now: i64) -> Result<()> {
 }
 async fn manifest_in(
     tx: &mut Transaction<'_, Any>,
-    task: &str,
+    run: &str,
 ) -> Result<Option<ContextResolutionManifest>> {
     let bytes: Option<Vec<u8>> =
-        sqlx::query_scalar("SELECT manifest FROM supertag_v2_context_resolutions WHERE task_id=$1")
-            .bind(task)
+        sqlx::query_scalar("SELECT manifest FROM supertag_v2_context_resolutions WHERE run_id=$1")
+            .bind(run)
             .fetch_optional(&mut **tx)
             .await?;
     bytes
@@ -124,10 +124,10 @@ async fn manifest_in(
         })
         .transpose()
 }
-/// The `reference` of a Skill Context Item that loads every Skill available to the Task.
+/// The `reference` of a Skill Context Item that loads every Skill available to the Run.
 pub(crate) const WILDCARD: &str = "*";
-/// The omission a `*` item records when its Task has no Skill to load.
-const NO_SKILLS: &str = "No Skills are available to this Task";
+/// The omission a `*` item records when its Run has no Skill to load.
+const NO_SKILLS: &str = "No Skills are available to this Run";
 const MAX_SKIPPED: usize = 128;
 
 /// Whether a Skill Context Item's configuration names every available Skill.
@@ -139,9 +139,9 @@ fn bounded(value: &str) -> bool {
     value.chars().count() <= 256 && !value.chars().any(char::is_control)
 }
 
-fn validate(task: &Task, manifest: &ContextResolutionManifest) -> Result<()> {
+fn validate(run: &Run, manifest: &ContextResolutionManifest) -> Result<()> {
     let mut items = BTreeMap::new();
-    if let Some(snapshot) = &task.policy_snapshot {
+    if let Some(snapshot) = &run.policy_snapshot {
         for set in &snapshot.context_sets {
             for item in &set.items {
                 if crate::artifact_context::resolved(item) {

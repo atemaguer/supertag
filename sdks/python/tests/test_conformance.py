@@ -13,6 +13,7 @@ from supertag.conformance import (
     validate_harness_events,
 )
 from supertag.models import (
+    AttemptSpec,
     CancellationToken,
     Capability,
     EnvironmentLifetime,
@@ -20,7 +21,6 @@ from supertag.models import (
     HarnessCapabilities,
     ProviderConfiguration,
     ResolutionContext,
-    TaskAttemptSpec,
     WorkerProfile,
     WorkerProfileRef,
 )
@@ -35,7 +35,7 @@ from supertag.tools import (
     ToolOperation,
 )
 
-from .helpers import task_attempt
+from .helpers import attempt_spec
 
 TOOL_CALL = {"id": "call-1"}
 
@@ -208,7 +208,7 @@ class Invoker:
 @pytest.mark.asyncio
 async def test_adapter_and_invoker_conformance() -> None:
     context = ResolutionContext(
-        TaskAttemptSpec.from_wire(task_attempt(profile_id="runtime")),
+        AttemptSpec.from_wire(attempt_spec(profile_id="runtime")),
         WorkerProfile(
             ref=WorkerProfileRef("runtime", "1"),
             worker_type="runtime",

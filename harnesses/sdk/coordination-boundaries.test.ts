@@ -5,10 +5,10 @@ import type { harnessClient } from "./src/rust-harness/client.js";
 import { registerCoordinationTools } from "./src/rust-harness/coordination.js";
 import { startCoordinationHttp } from "./src/rust-harness/coordination-http.js";
 import {
-  type HarnessRun,
-  HarnessRunSchema,
+  type HarnessAttempt,
+  HarnessAttemptSchema,
+  RunState,
   TagMessageOrigin,
-  TaskState,
 } from "./src/rust-harness/gen/supertag/runtime/v2/runtime_pb.js";
 
 type Handler = (
@@ -21,7 +21,7 @@ type Handler = (
 
 /** The tools a turn with these capabilities registers, and the requests its calls send. */
 function register(
-  coordination: Partial<NonNullable<HarnessRun["coordination"]>>,
+  coordination: Partial<NonNullable<HarnessAttempt["coordination"]>>,
   extra: Record<string, unknown> = {},
   callBudgetMs?: number,
   conflictWarnings = false,
@@ -47,7 +47,7 @@ function register(
           messageId: "answer-1",
           senderTagId: "lead",
           recipientTagId: "",
-          sourceTaskId: "task",
+          sourceRunId: "run",
           projectId: input.recipientProjectId,
           text: input.text,
           origin: TagMessageOrigin.DIRECT,
@@ -64,12 +64,12 @@ function register(
     server as never,
     clients,
     {
-      task: { taskId: "task", tagId: "lead", sessionId: "session" } as HarnessRun["task"],
+      run: { runId: "run", tagId: "lead", sessionId: "session" } as HarnessAttempt["run"],
       mayAskProjectQuestion: coordination.mayAskProjectQuestion ?? false,
-      coordination: coordination as HarnessRun["coordination"],
+      coordination: coordination as HarnessAttempt["coordination"],
     },
     {
-      taskId: "task",
+      runId: "run",
       tagId: "lead",
       attemptId: "attempt",
       secrets: [],
@@ -178,19 +178,19 @@ it("offers message_session only to a turn a conflict names a Session to, or that
       if (input.session === "guarded/work/x")
         return {
           messageId: "",
-          taskId: "",
+          runId: "",
           duplicate: false,
           approval: {
             approvalId: "approval-1",
             action: "mailbox:send",
             resource: "guarded",
             state: 1,
-            taskId: "task",
+            runId: "run",
             attemptId: "attempt",
             tagId: "lead",
           },
         };
-      return { messageId: "message-1", taskId: "turn-1", duplicate: false };
+      return { messageId: "message-1", runId: "turn-1", duplicate: false };
     },
   };
   // A Work Session's turn that a recorded conflict gives one address: it gets the tool, and
@@ -216,7 +216,7 @@ it("offers message_session only to a turn a conflict names a Session to, or that
   expect(JSON.parse(delivered?.content[0]?.text ?? "{}")).toMatchObject({
     status: "sent",
     messageId: "message-1",
-    taskId: "turn-1",
+    runId: "turn-1",
   });
   expect(JSON.parse(delivered?.content[0]?.text ?? "{}").next).toContain(
     "It answers only if it has something this Session needs",
@@ -253,7 +253,7 @@ it("gives Cursor and OpenCode message_session through the loopback server they s
     typeof harnessClient
   >;
   const scope = {
-    taskId: "task",
+    runId: "run",
     tagId: "lead",
     attemptId: "attempt",
     secrets: [],
@@ -261,8 +261,8 @@ it("gives Cursor and OpenCode message_session through the loopback server they s
     active: () => true,
   };
   const run = (coordination: Record<string, boolean>) =>
-    create(HarnessRunSchema, {
-      task: { taskId: "task", tagId: "lead", sessionId: "work/1" },
+    create(HarnessAttemptSchema, {
+      run: { runId: "run", tagId: "lead", sessionId: "work/1" },
       attemptId: "attempt",
       coordination,
     });
@@ -297,12 +297,12 @@ it("gives Cursor and OpenCode message_session through the loopback server they s
 const workSession = {
   workSessionId: "work/1ed2c531-904a-419e-b7af-332f10537ba2",
   title: "Build it",
-  starterTaskId: "task",
+  starterRunId: "run",
   parentTagId: "lead",
   parentSessionId: "session",
   tagId: "lead",
-  latestTaskId: "child-task",
-  latestTaskState: TaskState.QUEUED,
+  latestRunId: "child-run",
+  latestRunState: RunState.QUEUED,
   createdOrder: 1n,
 };
 
@@ -382,7 +382,7 @@ it("retries a call whose outcome is unknown with the same operation ID", async (
   expect(JSON.parse(accepted?.content[0]?.text ?? "{}")).toEqual({
     status: "accepted",
     workSessionId: workSession.workSessionId,
-    taskId: "child-task",
+    runId: "child-run",
   });
   // Every try, in both calls, sent one operation ID, so the server returns the first result.
   expect(new Set(operations).size).toBe(1);

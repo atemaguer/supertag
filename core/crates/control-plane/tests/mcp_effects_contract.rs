@@ -112,11 +112,11 @@ fn profile(binding: char) -> HarnessExecutionProfile {
     }
 }
 
-async fn submit(store: &Store, session: &str) -> Task {
+async fn submit(store: &Store, session: &str) -> Run {
     store
-        .submit_task(
+        .submit_run(
             OPERATOR,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 tag_id: TAG.into(),
                 session_id: session.into(),
                 operation_id: format!("submit-{session}"),
@@ -130,7 +130,7 @@ async fn submit(store: &Store, session: &str) -> Task {
 
 async fn start(store: &Store, host: &HostAuthority, provider: char) -> InspectAttemptRequest {
     let assignment = store
-        .claim_task_with_profile(
+        .claim_run_with_profile(
             host,
             &Uuid::new_v4().to_string(),
             &[],
@@ -142,15 +142,15 @@ async fn start(store: &Store, host: &HostAuthority, provider: char) -> InspectAt
         .unwrap()
         .unwrap();
     let attempt = InspectAttemptRequest {
-        task_id: assignment.task.unwrap().task_id,
+        run_id: assignment.run.unwrap().run_id,
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     };
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -203,10 +203,10 @@ async fn finish(
     approvals: Vec<String>,
 ) {
     store
-        .finish_task(
+        .finish_run(
             host,
-            &FinishTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &FinishRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
                 succeeded: true,
@@ -220,9 +220,9 @@ async fn finish(
 }
 
 async fn approved_effect(store: &Store, host: &HostAuthority) {
-    let task = submit(store, "approval-continuation").await;
+    let run = submit(store, "approval-continuation").await;
     let first = start(store, host, 'a').await;
-    assert_eq!(first.task_id, task.task_id);
+    assert_eq!(first.run_id, run.run_id);
     let ambiguous = request(
         "ambiguous",
         r#"{"owner":"acme","repo":"api","repository":"web"}"#,
@@ -279,7 +279,7 @@ async fn approved_effect(store: &Store, host: &HostAuthority) {
     decide(store, OPERATOR, &approval, true).await.unwrap();
 
     let resumed = start(store, host, 'a').await;
-    assert_ne!(resumed.task_id, first.task_id);
+    assert_ne!(resumed.run_id, first.run_id);
     let changed = request(
         "changed",
         r#"{"owner":"acme","repo":"api","title":"Different"}"#,
@@ -427,7 +427,7 @@ async fn project_effect(store: &Store, host: &HostAuthority) {
         .await
         .unwrap();
     let first = start(store, host, 'a').await;
-    let turn = store.get_task(&first.task_id).await.unwrap();
+    let turn = store.get_run(&first.run_id).await.unwrap();
     assert_eq!(turn.session_id, project.session_id);
     let access = supertag_control_plane::AttemptAccess::new(host, &first);
     let pending = store
@@ -444,16 +444,16 @@ async fn project_effect(store: &Store, host: &HostAuthority) {
     // wake, and the decision still continues the waiting turn.
     let message = submit(store, &project.session_id).await;
     let later = start(store, host, 'a').await;
-    assert_eq!(later.task_id, message.task_id);
+    assert_eq!(later.run_id, message.run_id);
     finish(store, host, &later, vec![]).await;
     let waiting = store.get_project(OPERATOR, "release-goal").await.unwrap();
     assert!(waiting.idle_since_ms.is_none(), "{waiting:?}");
     decide(store, OPERATOR, &approval, true).await.unwrap();
 
     let resumed = start(store, host, 'a').await;
-    assert_ne!(resumed.task_id, first.task_id);
-    assert_ne!(resumed.task_id, message.task_id);
-    let continuation = store.get_task(&resumed.task_id).await.unwrap();
+    assert_ne!(resumed.run_id, first.run_id);
+    assert_ne!(resumed.run_id, message.run_id);
+    let continuation = store.get_run(&resumed.run_id).await.unwrap();
     assert_eq!(continuation.session_id, project.session_id);
     let access = supertag_control_plane::AttemptAccess::new(host, &resumed);
     let reserved = store
@@ -573,9 +573,9 @@ async fn contract(url: &str) {
 async fn lost_dispatch_after_restart(url: &str) {
     let store = Store::open(url).await.unwrap();
     let host = support::register_host(&store, "mcp-recovery-host").await;
-    let task = submit(&store, "uncertain-after-restart").await;
+    let run = submit(&store, "uncertain-after-restart").await;
     let attempt = start(&store, &host, 'a').await;
-    assert_eq!(task.task_id, attempt.task_id);
+    assert_eq!(run.run_id, attempt.run_id);
     let call = request("lost-response", ARGUMENTS);
     let pending = store
         .reserve_mcp_effect(
@@ -637,12 +637,12 @@ async fn lost_dispatch_after_restart(url: &str) {
         )
         .await
         .unwrap();
-    let next_task = store
-        .submit_task(
+    let next_run = store
+        .submit_run(
             OPERATOR,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 tag_id: TAG.into(),
-                session_id: task.session_id,
+                session_id: run.session_id,
                 operation_id: "new-turn-after-restart".into(),
                 prompt: "Continue".into(),
                 ..Default::default()
@@ -651,7 +651,7 @@ async fn lost_dispatch_after_restart(url: &str) {
         .await
         .unwrap();
     let next = start(&store, &host, 'a').await;
-    assert_eq!(next.task_id, next_task.task_id);
+    assert_eq!(next.run_id, next_run.run_id);
     let mut retry = request("new-attempt", REORDERED);
     retry.tool_schema_sha256 = "d".repeat(64);
     let repeat = store

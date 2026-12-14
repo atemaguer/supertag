@@ -17,7 +17,7 @@ pub mod git_outputs;
 pub mod git_remote;
 pub mod harness;
 pub mod output_policy;
-pub mod task_artifact_inputs;
+pub mod run_artifact_inputs;
 pub mod terminal_text;
 pub mod traces;
 mod workspace_tools;
@@ -40,11 +40,11 @@ pub const FILE_DESCRIPTOR_SET: &[u8] =
 /// do not open a longer turn with a message on their own: Claude Code, Cursor and OpenCode, not
 /// Codex. The sentence it asks for reaches the person at once as its own message, before the work.
 pub const TURN_GUIDANCE: &str = "When a turn will take more than a moment, open it with one short sentence saying what you are about to do, as its own message, then do it. Answer a quick question directly.";
-/// What SuperTag tells a Tag whose Task may not fetch from the web, so it names the missing
+/// What SuperTag tells a Tag whose Run may not fetch from the web, so it names the missing
 /// permission instead of refusing vaguely. State, not instructions: it grants nothing.
 pub const NO_WEB_ACCESS: &str = "This Tag has no web access: its Permission Sets do not grant web:fetch, so it cannot read web pages and its commands cannot reach the network. That is its configuration, not an outage; an operator can grant web:fetch.";
 
-/// [`NO_WEB_ACCESS`] when a Task's allowed actions lack `web:fetch`, for its turn's context.
+/// [`NO_WEB_ACCESS`] when a Run's allowed actions lack `web:fetch`, for its turn's context.
 pub fn web_access_note(allowed_actions: &[String]) -> Option<&'static str> {
     (!allowed_actions
         .iter()
@@ -172,19 +172,19 @@ impl<'a> TriggerSecret<'a> {
 pub const MEMORY_REVIEW_SESSION_PREFIX: &str = "memory:";
 
 pub const CODEX_EXEC_SOCKET: &str = "SUPERTAG_CODEX_EXEC_SOCKET";
-/// How a provider's stdio-server call ends once it confirmed the Task's sandbox gone (the SDK's
+/// How a provider's stdio-server call ends once it confirmed the Run's sandbox gone (the SDK's
 /// `SANDBOX_GONE`).
-pub const SANDBOX_GONE: &str = "the Task's sandbox no longer exists";
+pub const SANDBOX_GONE: &str = "the Run's sandbox no longer exists";
 /// How a Worker Host says its Attempt cannot continue its Session yet: the Session's last delivery
 /// is not where it can read it. It then reports that it waits for the host holding it.
 pub const WAITS_FOR_HOLDER: &str = "waits for the Worker Host holding this Session's last delivery";
 
 /// Why an Attempt waits before its harness starts: the Worker Host holding its Session's last
 /// delivery has not pushed it to the remote Workspace, or holds a local Workspace's Session, which
-/// continues only there. Shown by `describe task`, `placement explain`, and clients.
+/// continues only there. Shown by `describe run`, `placement explain`, and clients.
 pub fn waiting_for_holder(holder: &str) -> String {
     format!(
-        "Waiting for Worker Host {holder}, which holds this Session's last delivery: a local Workspace's Session continues only on that host, and a remote Workspace's once that host has pushed the Session's branch; start that host, or cancel the Task"
+        "Waiting for Worker Host {holder}, which holds this Session's last delivery: a local Workspace's Session continues only on that host, and a remote Workspace's once that host has pushed the Session's branch; start that host, or cancel the Run"
     )
 }
 pub const MAX_CHECKPOINT_BYTES: usize = 16 * 1024 * 1024;
@@ -208,7 +208,7 @@ pub const OPERATOR_TOKEN_SECRET_PREFIX: &str = "stop_";
 pub const AUTH_KEY_SECRET_PREFIX: &str = "stak_";
 /// Every enrolled credential (host, Gateway or client) starts with this prefix.
 pub const CREDENTIAL_SECRET_PREFIX: &str = "stcr_";
-/// Every Attempt credential, which `WorkerHost.StartTask` returns for one Task Attempt's data
+/// Every Attempt credential, which `WorkerHost.StartRun` returns for one Attempt's data
 /// calls, starts with this prefix.
 pub const ATTEMPT_CREDENTIAL_SECRET_PREFIX: &str = "stat_";
 /// The internal principal of a call made with an Attempt credential: this prefix and the

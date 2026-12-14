@@ -72,7 +72,7 @@ async function proxy(reply: string) {
   return { seen, port: (server.address() as { port: number }).port };
 }
 
-it("carries a Task client's connection to the egress proxy and back over the relay's stdio", async () => {
+it("carries a Run client's connection to the egress proxy and back over the relay's stdio", async () => {
   const upstream = await proxy("HTTP/1.1 200 Connection established\r\n\r\n");
   const { port } = await relay(upstream.port);
   const client = connect(port, "127.0.0.1");

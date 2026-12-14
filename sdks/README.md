@@ -30,5 +30,5 @@ Generation uses the repository's Buf version and the Python generators pinned in
 writes each language's bindings into the package that ships them: `supertag._runtime_v2` in the
 Python SDK, and the Worker SDK's `harnesses/sdk/src/rust-harness/gen`, which `supertag-ai` bundles.
 The check regenerates every language into a temporary directory and compares the generated files.
-The round trip passes a Task with optional fields, Unicode, repeated values, and a revision above
+The round trip passes a Run with optional fields, Unicode, repeated values, and a revision above
 JavaScript's safe integer range from Python to TypeScript and back.

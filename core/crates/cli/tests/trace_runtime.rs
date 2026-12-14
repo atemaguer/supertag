@@ -1,12 +1,12 @@
-//! A Task Attempt's trace, through separate Control Plane and Worker Host processes. The adapter
+//! An Attempt's trace, through separate Control Plane and Worker Host processes. The adapter
 //! leaves its harness's records and the normalized trace in the Attempt's trace directory; the
 //! Worker ships them while the turn runs and when it ends, with credentials hidden and long
-//! texts cut; and an operator prints them with `supertag task trace`. A turn keeps its trace
+//! texts cut; and an operator prints them with `supertag run trace`. A turn keeps its trace
 //! when its checkpoint is too big to keep, and its harness's records when its adapter dies. A
 //! later turn of the same Tag reads an earlier turn's trace by step range, as `read_trace` does,
 //! from the Worker Host it runs on. The Worker also sends the Control Plane the search index
 //! entries of the stored trace, whichever store holds it: an operator finds a step with
-//! `supertag task search`, and a later turn finds it as `search_traces` does and reads it.
+//! `supertag run search`, and a later turn finds it as `search_traces` does and reads it.
 #![cfg(feature = "test-fixtures")]
 
 #[path = "../../../test-support/prerequisites.rs"]
@@ -108,12 +108,12 @@ impl Deployment {
     }
 
     /// Runs the Tag's next turn on the Worker Host in `state`, which ships trace records every
-    /// 200 milliseconds, and returns the Task as it ended.
-    async fn turn(&mut self, state: &Path, prompt: &str) -> Result<Task> {
-        let task = self
+    /// 200 milliseconds, and returns the Run as it ended.
+    async fn turn(&mut self, state: &Path, prompt: &str) -> Result<Run> {
+        let run = self
             .client
-            .submit_task(authenticated_request(
-                SubmitTaskRequest {
+            .submit_run(authenticated_request(
+                SubmitRunRequest {
                     tag_id: "keeper".into(),
                     session_id: "long-running".into(),
                     operation_id: Uuid::new_v4().to_string(),
@@ -143,25 +143,23 @@ impl Deployment {
             .output(),
         )
         .await??;
-        let task = self
+        let run = self
             .client
-            .get_task(authenticated_request(
-                GetTaskRequest {
-                    task_id: task.task_id,
-                },
+            .get_run(authenticated_request(
+                GetRunRequest { run_id: run.run_id },
                 &self.operator_token,
                 None,
             )?)
             .await?
             .into_inner();
         ensure!(
-            matches!(task.state(), TaskState::Succeeded | TaskState::Failed),
+            matches!(run.state(), RunState::Succeeded | RunState::Failed),
             "{:?} did not end: {:?}\n{}",
-            task.prompt,
-            task.state(),
+            run.prompt,
+            run.state(),
             String::from_utf8_lossy(&output.stderr)
         );
-        Ok(task)
+        Ok(run)
     }
 
     /// An operator's `supertag` command against this Control Plane.
@@ -186,8 +184,8 @@ impl Deployment {
 
 /// What the fixture adapter's turn leaves, as an operator reads it back: the same on every
 /// store.
-async fn assert_trace(deployment: &Deployment, task: &Task, extra: &[&str]) -> Result<()> {
-    let mut args = vec!["task", "trace", task.task_id.as_str()];
+async fn assert_trace(deployment: &Deployment, run: &Run, extra: &[&str]) -> Result<()> {
+    let mut args = vec!["run", "trace", run.run_id.as_str()];
     args.extend(extra);
     let trace: Value = serde_json::from_str(&deployment.printed(&args).await?)?;
     assert_eq!(supertag_protocol::atif::validate(&trace), Ok(2));
@@ -196,11 +194,11 @@ async fn assert_trace(deployment: &Deployment, task: &Task, extra: &[&str]) -> R
         json!({
             "tag_id": "keeper",
             "session_id": "long-running",
-            "task_id": task.task_id,
-            "attempt_id": task.attempt_id(),
+            "run_id": run.run_id,
+            "attempt_id": run.attempt_id(),
         })
     );
-    assert_eq!(trace["steps"][0]["message"], task.prompt);
+    assert_eq!(trace["steps"][0]["message"], run.prompt);
     // Credentials are hidden before anything leaves the host: a URL's password by its shape,
     // and the adapter's own credential by its value.
     let step = &trace["steps"][1];
@@ -237,7 +235,7 @@ async fn assert_trace(deployment: &Deployment, task: &Task, extra: &[&str]) -> R
         .map(serde_json::from_str)
         .collect::<std::result::Result<_, _>>()?;
     assert_eq!(records.len(), 2, "{}", &raw[..raw.len().min(400)]);
-    assert_eq!(records[0], json!({"type": "request", "text": task.prompt}));
+    assert_eq!(records[0], json!({"type": "request", "text": run.prompt}));
     assert_eq!(
         records[1]["command"],
         "git clone https://[REDACTED]@example.test/notes.git"
@@ -248,13 +246,13 @@ async fn assert_trace(deployment: &Deployment, task: &Task, extra: &[&str]) -> R
 }
 
 /// What a later turn of the Tag on the Worker Host in `state` gets from `read_trace` for
-/// `asked` (`TASK [AFTER [LIMIT]]`), with what `read_turn` said of the turn's trace.
+/// `asked` (`RUN [AFTER [LIMIT]]`), with what `read_turn` said of the turn's trace.
 async fn read_trace(deployment: &mut Deployment, state: &Path, asked: &str) -> Result<Value> {
     let reading = deployment
         .turn(state, &format!("read trace {asked}"))
         .await?;
     ensure!(
-        reading.state() == TaskState::Succeeded,
+        reading.state() == RunState::Succeeded,
         "{:?}",
         reading.result
     );
@@ -263,12 +261,12 @@ async fn read_trace(deployment: &mut Deployment, state: &Path, asked: &str) -> R
 
 /// A Tag reads the fixture adapter's turn back by step range: the same steps an operator
 /// prints, bounded.
-async fn assert_read_trace(deployment: &mut Deployment, state: &Path, task: &Task) -> Result<()> {
-    let page = read_trace(deployment, state, &task.task_id).await?;
+async fn assert_read_trace(deployment: &mut Deployment, state: &Path, run: &Run) -> Result<()> {
+    let page = read_trace(deployment, state, &run.run_id).await?;
     // `read_turn` says the turn has a trace and how many steps.
     assert_eq!(
         page["turn"],
-        json!({"attemptId": task.attempt_id(), "normalized": true, "stepCount": 2})
+        json!({"attemptId": run.attempt_id(), "normalized": true, "stepCount": 2})
     );
     let read = &page["read"];
     assert_eq!(
@@ -279,7 +277,7 @@ async fn assert_read_trace(deployment: &mut Deployment, state: &Path, task: &Tas
             &read["stepCount"]
         ),
         (
-            &json!(task.attempt_id()),
+            &json!(run.attempt_id()),
             &json!(""),
             &json!("ATIF-v1.8"),
             &json!(2)
@@ -292,7 +290,7 @@ async fn assert_read_trace(deployment: &mut Deployment, state: &Path, task: &Tas
     );
     let steps = read["steps"].as_array().context("steps")?;
     assert_eq!(steps.len(), 2);
-    assert_eq!(steps[0]["message"], task.prompt);
+    assert_eq!(steps[0]["message"], run.prompt);
     assert_eq!(
         steps[1]["tool_calls"][0]["arguments"]["command"],
         "git clone https://[REDACTED]@example.test/notes.git"
@@ -313,7 +311,7 @@ async fn assert_read_trace(deployment: &mut Deployment, state: &Path, task: &Tas
         json!(["Step 2: tool output cut; read more of it with after 1 and limit 1."])
     );
     // Read alone, the step keeps 64,000 characters of it. A range is the steps after a number.
-    let alone = read_trace(deployment, state, &format!("{} 1 1", task.task_id)).await?;
+    let alone = read_trace(deployment, state, &format!("{} 1 1", run.run_id)).await?;
     let steps = alone["read"]["steps"].as_array().context("one step")?;
     assert_eq!((steps.len(), &steps[0]["step_id"]), (1, &json!(2)));
     let output = &steps[0]["observation"]["results"][0]["content"];
@@ -328,26 +326,26 @@ async fn assert_read_trace(deployment: &mut Deployment, state: &Path, task: &Tas
         alone["read"]["cuts"],
         json!(["Step 2: tool output cut; read_trace returns no more of it."])
     );
-    let first = read_trace(deployment, state, &format!("{} 0 1", task.task_id)).await?;
+    let first = read_trace(deployment, state, &format!("{} 0 1", run.run_id)).await?;
     assert_eq!(first["read"]["nextAfter"], 1);
     assert_eq!(first["read"]["steps"][0]["step_id"], 1);
     Ok(())
 }
 
-/// The trace of the fixture adapter's turn `task` is found by what it holds after redaction,
+/// The trace of the fixture adapter's turn `run` is found by what it holds after redaction,
 /// by an operator and then by a later turn of the Tag on the Worker Host in `state`, which
 /// reads the step it found. `words` are in the turn's prompt and in no other turn's.
 async fn assert_search(
     deployment: &mut Deployment,
     state: &Path,
-    task: &Task,
+    run: &Run,
     words: &str,
 ) -> Result<()> {
     let search = |query: &str| {
         let (deployment, query) = (&*deployment, query.to_owned());
         async move {
             let printed = deployment
-                .printed(&["task", "search", &query, "--tag", "keeper"])
+                .printed(&["run", "search", &query, "--tag", "keeper"])
                 .await?;
             anyhow::Ok(serde_json::from_str::<Value>(&printed)?)
         }
@@ -362,8 +360,8 @@ async fn assert_search(
         json!({
             "tag_id": "keeper",
             "session_id": "long-running",
-            "task_id": task.task_id,
-            "attempt_id": task.attempt_id(),
+            "run_id": run.run_id,
+            "attempt_id": run.attempt_id(),
             "trajectory_id": null,
             "step": 2,
             "source": "agent",
@@ -382,7 +380,7 @@ async fn assert_search(
     assert!(
         snippet.starts_with(&format!(
             "Noted: {} The notes are in the repository. shell {{\"command\":\"git clone https://[REDACTED]@example.test/notes.git\"}} token [REDACTED]",
-            task.prompt
+            run.prompt
         )) && snippet.len() <= 240,
         "{snippet}"
     );
@@ -398,14 +396,14 @@ async fn assert_search(
         let found = search(query).await?;
         let found = found["hits"].as_array().context("hits")?;
         assert_eq!(
-            found.iter().any(|hit| hit["task_id"] == task.task_id),
+            found.iter().any(|hit| hit["run_id"] == run.run_id),
             finds,
             "{query}: {found:?}"
         );
     }
     let narrowed = deployment
         .printed(&[
-            "task",
+            "run",
             "search",
             words,
             "--session",
@@ -420,14 +418,14 @@ async fn assert_search(
         serde_json::from_str::<Value>(&narrowed)?,
         json!({"hits": [], "next_before": null})
     );
-    let refused = deployment.cli(&["task", "search", "* ( ) :"]).await?;
+    let refused = deployment.cli(&["run", "search", "* ( ) :"]).await?;
     assert!(
         !refused.status.success()
             && String::from_utf8_lossy(&refused.stderr).contains("at least one word")
     );
     let described: Value = serde_json::from_str(
         &deployment
-            .printed(&["describe", "task", &task.task_id, "--output", "json"])
+            .printed(&["describe", "run", &run.run_id, "--output", "json"])
             .await?,
     )?;
     assert_eq!(
@@ -444,7 +442,7 @@ async fn assert_search(
         .turn(state, &format!("search traces {words}"))
         .await?;
     ensure!(
-        searching.state() == TaskState::Succeeded,
+        searching.state() == RunState::Succeeded,
         "{:?}",
         searching.result
     );
@@ -455,19 +453,19 @@ async fn assert_search(
             .as_array()
             .context("hits")?
             .iter()
-            .map(|hit| (hit["taskId"].as_str(), hit["step"].as_u64()))
+            .map(|hit| (hit["runId"].as_str(), hit["step"].as_u64()))
             .collect::<Vec<_>>(),
         [
-            (Some(task.task_id.as_str()), Some(2)),
-            (Some(task.task_id.as_str()), Some(1)),
+            (Some(run.run_id.as_str()), Some(2)),
+            (Some(run.run_id.as_str()), Some(1)),
         ],
         "{found}"
     );
-    assert_eq!(found["hits"][0]["attemptId"], task.attempt_id());
+    assert_eq!(found["hits"][0]["attemptId"], run.attempt_id());
     let steps = found["read"]["steps"].as_array().context("the step read")?;
     assert_eq!(steps.len(), 1, "{found}");
     assert_eq!(steps[0]["step_id"], 2);
-    assert_eq!(steps[0]["message"], format!("Noted: {}", task.prompt));
+    assert_eq!(steps[0]["message"], format!("Noted: {}", run.prompt));
     assert_eq!(
         steps[0]["tool_calls"][0]["arguments"]["command"],
         "git clone https://[REDACTED]@example.test/notes.git"
@@ -490,7 +488,7 @@ async fn a_turn_keeps_its_trace_whatever_became_of_its_checkpoint_or_its_adapter
     // The adapter pauses between two records: the Worker ships the first while the turn runs,
     // so the raw file has more than one segment, each numbered in order.
     let slow = deployment.turn(&host, "plan the release slowly").await?;
-    assert_eq!(slow.state(), TaskState::Succeeded, "{:?}", slow.result);
+    assert_eq!(slow.state(), RunState::Succeeded, "{:?}", slow.result);
     let [trace] = slow.traces.as_slice() else {
         panic!("one trace: {:?}", slow.traces)
     };
@@ -510,10 +508,10 @@ async fn a_turn_keeps_its_trace_whatever_became_of_its_checkpoint_or_its_adapter
     assert!(raw.len() >= 2, "{:?}", trace.objects);
     assert_eq!(raw, (0..raw.len() as u32).collect::<Vec<_>>());
     assert_trace(&deployment, &slow, &[]).await?;
-    // `describe task` shows where the trace is and how much, never its content.
+    // `describe run` shows where the trace is and how much, never its content.
     let described: Value = serde_json::from_str(
         &deployment
-            .printed(&["describe", "task", &slow.task_id, "--output", "json"])
+            .printed(&["describe", "run", &slow.run_id, "--output", "json"])
             .await?,
     )?;
     let shown = &described["traces"][0];
@@ -531,7 +529,7 @@ async fn a_turn_keeps_its_trace_whatever_became_of_its_checkpoint_or_its_adapter
     // A later turn of the Tag reads it by step range, from the database store.
     assert_read_trace(&mut deployment, &host, &slow).await?;
     // A turn that is not the Tag's to see, as one that does not exist, has no trace to read.
-    let unknown = read_trace(&mut deployment, &host, "no-such-task").await?;
+    let unknown = read_trace(&mut deployment, &host, "no-such-run").await?;
     assert_eq!(
         (&unknown["turn"], &unknown["read"]["refused"]),
         (&Value::Null, &json!("Turn not found or not visible"))
@@ -539,7 +537,7 @@ async fn a_turn_keeps_its_trace_whatever_became_of_its_checkpoint_or_its_adapter
 
     // A turn whose checkpoint is too big to keep still stores its trace.
     let oversized = deployment.turn(&host, "draft the oversized notes").await?;
-    assert_eq!(oversized.state(), TaskState::Succeeded);
+    assert_eq!(oversized.state(), RunState::Succeeded);
     let next = deployment.turn(&host, "what were we doing?").await?;
     let summary: Value = serde_json::from_str(next.result())?;
     assert_eq!(summary["resumed"], Value::Null, "{summary}");
@@ -548,7 +546,7 @@ async fn a_turn_keeps_its_trace_whatever_became_of_its_checkpoint_or_its_adapter
     // An adapter that dies mid-turn fails the turn, and its harness's records are stored all
     // the same: the Worker ships the directory whatever the outcome.
     let crashed = deployment.turn(&host, "crash before the end").await?;
-    assert_eq!(crashed.state(), TaskState::Failed, "{:?}", crashed.result);
+    assert_eq!(crashed.state(), RunState::Failed, "{:?}", crashed.result);
     let [trace] = crashed.traces.as_slice() else {
         panic!("one trace: {:?}", crashed.traces)
     };
@@ -559,7 +557,7 @@ async fn a_turn_keeps_its_trace_whatever_became_of_its_checkpoint_or_its_adapter
             .iter()
             .all(|object| object.name == "raw/fixture.jsonl")
     );
-    let refused = deployment.cli(&["task", "trace", &crashed.task_id]).await?;
+    let refused = deployment.cli(&["run", "trace", &crashed.run_id]).await?;
     let stderr = String::from_utf8_lossy(&refused.stderr);
     assert!(
         !refused.status.success()
@@ -568,7 +566,7 @@ async fn a_turn_keeps_its_trace_whatever_became_of_its_checkpoint_or_its_adapter
         "{stderr}"
     );
     let raw = deployment
-        .printed(&["task", "trace", &crashed.task_id, "--raw"])
+        .printed(&["run", "trace", &crashed.run_id, "--raw"])
         .await?;
     assert_eq!(raw.lines().count(), 2);
     assert!(
@@ -578,7 +576,7 @@ async fn a_turn_keeps_its_trace_whatever_became_of_its_checkpoint_or_its_adapter
     );
     // A Tag is told the trace has no normalized form: the harness's own records are not parsed
     // for it.
-    let unparsed = read_trace(&mut deployment, &host, &crashed.task_id).await?;
+    let unparsed = read_trace(&mut deployment, &host, &crashed.run_id).await?;
     assert_eq!(
         unparsed["turn"],
         json!({"attemptId": crashed.attempt_id(), "normalized": false, "stepCount": 0})
@@ -591,9 +589,9 @@ async fn a_turn_keeps_its_trace_whatever_became_of_its_checkpoint_or_its_adapter
         "{unparsed}"
     );
     // Each Attempt has its own trace: none is replaced by a later turn's.
-    for task in [&slow, &oversized, &next] {
+    for run in [&slow, &oversized, &next] {
         let listed = deployment
-            .printed(&["describe", "task", &task.task_id, "--output", "json"])
+            .printed(&["describe", "run", &run.run_id, "--output", "json"])
             .await?;
         assert_eq!(
             serde_json::from_str::<Value>(&listed)?["traces"]
@@ -615,10 +613,10 @@ async fn traces_kept_on_the_worker_host_are_read_where_the_host_is() -> Result<(
         directory.path().join("store.db").display()
     );
     let mut deployment = Deployment::start(&database, "host").await?;
-    let task = deployment.turn(&host, "plan the release").await?;
-    assert_eq!(task.state(), TaskState::Succeeded, "{:?}", task.result);
-    let [trace] = task.traces.as_slice() else {
-        panic!("one trace: {:?}", task.traces)
+    let run = deployment.turn(&host, "plan the release").await?;
+    assert_eq!(run.state(), RunState::Succeeded, "{:?}", run.result);
+    let [trace] = run.traces.as_slice() else {
+        panic!("one trace: {:?}", run.traces)
     };
     assert_eq!(trace.backend(), TraceBackend::Host);
     assert!(!trace.holder_host_id.is_empty());
@@ -641,18 +639,18 @@ async fn traces_kept_on_the_worker_host_are_read_where_the_host_is() -> Result<(
     let storage = host.join("artifacts");
     assert_trace(
         &deployment,
-        &task,
+        &run,
         &["--host-storage", storage.to_str().context("storage path")?],
     )
     .await?;
     // The Control Plane never saw the trace, and its index finds it all the same: the Worker
     // sent the entries.
-    assert_search(&mut deployment, &host, &task, "plan the release").await?;
+    assert_search(&mut deployment, &host, &run, "plan the release").await?;
     // A later turn of the Tag on the holder host reads it; on another Worker Host it is told
     // which host holds the trace, and that it cannot be read from there.
-    assert_read_trace(&mut deployment, &host, &task).await?;
+    assert_read_trace(&mut deployment, &host, &run).await?;
     let other = directory.path().join("other-host");
-    let away = read_trace(&mut deployment, &other, &task.task_id).await?;
+    let away = read_trace(&mut deployment, &other, &run.run_id).await?;
     assert_eq!(away["turn"]["stepCount"], 2);
     assert_eq!(away["read"]["steps"], json!([]));
     assert_eq!(
@@ -663,7 +661,7 @@ async fn traces_kept_on_the_worker_host_are_read_where_the_host_is() -> Result<(
         )
     );
     // Elsewhere, the command says which host holds it.
-    let elsewhere = deployment.cli(&["task", "trace", &task.task_id]).await?;
+    let elsewhere = deployment.cli(&["run", "trace", &run.run_id]).await?;
     let stderr = String::from_utf8_lossy(&elsewhere.stderr);
     assert!(
         !elsewhere.status.success()

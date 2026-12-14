@@ -120,7 +120,7 @@ type OpenCodeAction = "allow" | "deny";
 type OpenCodeRule = OpenCodeAction | Readonly<Record<string, OpenCodeAction>>;
 
 /**
- * A Workspace Volume copy the Worker Host staged outside the Task worktree: a canonical
+ * A Workspace Volume copy the Worker Host staged outside the Run worktree: a canonical
  * directory without wildcard characters, so its OpenCode permission patterns match it exactly.
  */
 export interface OpenCodeCopy {
@@ -128,7 +128,7 @@ export interface OpenCodeCopy {
   readonly readWrite: boolean;
 }
 
-/** The Task's admitted Skills, staged in `root`, and the names OpenCode loads them as. */
+/** The Run's admitted Skills, staged in `root`, and the names OpenCode loads them as. */
 export interface OpenCodeSkills {
   readonly root: string;
   readonly names: readonly string[];
@@ -146,7 +146,7 @@ export interface OpenCodeSkills {
 const GIT_NAMES = [".git", ".gIt", ".giT", ".gIT", ".Git", ".GiT", ".GIt", ".GIT"];
 
 /**
- * A Task's path scope for OpenCode: Workspace entries (`write`, `readOnly`, `hidden`) as the
+ * A Run's path scope for OpenCode: Workspace entries (`write`, `readOnly`, `hidden`) as the
  * Control Plane composed them, and the outside directories the adapter already expanded and
  * canonicalized.
  */
@@ -156,7 +156,7 @@ export interface OpenCodeScope {
   readonly hidden: readonly string[];
   readonly outsideWrite: readonly string[];
   readonly outsideRead: readonly string[];
-  /** The Task Attempt's output directory, worktree-relative; writable under any scope. */
+  /** The Attempt's output directory, worktree-relative; writable under any scope. */
   readonly outputDirectory?: string | undefined;
 }
 
@@ -227,9 +227,9 @@ export function openCodePatterns(entry: string, fold: boolean): string[] {
 }
 
 /**
- * OpenCode's permissions for a Task: its allowed actions, Workspace Volume copies, and path scope,
+ * OpenCode's permissions for a Run: its allowed actions, Workspace Volume copies, and path scope,
  * and `memory`, the Tag's memory folder the Worker Host keeps outside the worktree, which OpenCode
- * may always read and edit, whatever the Task's file actions. The folder must be a canonical
+ * may always read and edit, whatever the Run's file actions. The folder must be a canonical
  * directory without wildcard characters, so its patterns name exactly that directory.
  */
 export function openCodePermissions(
@@ -328,7 +328,7 @@ export function openCodePermissions(
     bash: allow("commands:execute"),
     webfetch: allow("web:fetch"),
     websearch: allow("web:search"),
-    task: "deny",
+    run: "deny",
     // Only the Worker Host's copies and the scope's directories are reachable outside the
     // worktree.
     external_directory: external.length
@@ -362,7 +362,7 @@ export function openCodeConfigurationEnvironment(
   scope?: OpenCodeScope,
   /** The Tag's memory folder, which OpenCode may always read and edit. */
   memory?: string,
-  /** The Task's admitted Skills, the only ones OpenCode may load; their files are read-only. */
+  /** The Run's admitted Skills, the only ones OpenCode may load; their files are read-only. */
   skills?: OpenCodeSkills,
 ): Readonly<Record<string, string>> {
   if (skills && (!isAbsolute(skills.root) || /[*?\p{Cc}]/u.test(skills.root)))
@@ -382,7 +382,7 @@ export function openCodeConfigurationEnvironment(
   };
   const permission: Record<string, unknown> = {
     ...admittedPermission,
-    task: { "*": "deny", general: "allow", explore: "allow" },
+    run: { "*": "deny", general: "allow", explore: "allow" },
   };
   const mcp: Record<string, unknown> = Object.create(null);
   const childToolDenials: Record<string, "deny"> = {};
@@ -408,7 +408,7 @@ export function openCodeConfigurationEnvironment(
     ...(tools.some(({ audience }) => audience === "manager")
       ? { bash: "deny", webfetch: "deny", websearch: "deny" }
       : {}),
-    task: "deny",
+    run: "deny",
   };
   const config = {
     $schema: "https://opencode.ai/config.json",
@@ -445,7 +445,7 @@ export function openCodeConfigurationEnvironment(
     OPENCODE_DISABLE_CLAUDE_CODE: "true",
     // No Skills from the home directory or the worktree's `.claude` and `.agents`.
     OPENCODE_DISABLE_EXTERNAL_SKILLS: "true",
-    // The Task worktree may contain untrusted OpenCode configuration and plugins.
+    // The Run worktree may contain untrusted OpenCode configuration and plugins.
     OPENCODE_DISABLE_PROJECT_CONFIG: "true",
     OPENCODE_DISABLE_LSP_DOWNLOAD: "true",
   };
@@ -453,7 +453,7 @@ export function openCodeConfigurationEnvironment(
 
 /**
  * OpenCode in a remote Workspace, such as a local-vm container: every built-in tool is off,
- * because each would run on the Worker Host, and the Task's tools are the MCP servers in `tools`,
+ * because each would run on the Worker Host, and the Run's tools are the MCP servers in `tools`,
  * the Workspace's among them. No subagent runs.
  */
 export function openCodeRemoteConfigurationEnvironment(

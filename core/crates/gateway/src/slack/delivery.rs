@@ -622,7 +622,7 @@ mod tests {
     fn reply(text: &str, card: Option<ReplyResultCard>, replace: Option<&str>) -> Reply {
         Reply {
             reply_id: "reply".into(),
-            task_id: "task".into(),
+            run_id: "run".into(),
             account_id: "slack-fixture".into(),
             destination: Some(ReplyDestination {
                 conversation_id: "CCHANNEL1".into(),
@@ -789,7 +789,7 @@ mod tests {
 
     fn progress(receipt: Option<&str>) -> supertag_protocol::v2::ReplyProgressUpdate {
         supertag_protocol::v2::ReplyProgressUpdate {
-            task_id: "task".into(),
+            run_id: "run".into(),
             account_id: "slack-fixture".into(),
             destination: Some(ReplyDestination {
                 conversation_id: "CCHANNEL1".into(),
@@ -981,7 +981,7 @@ mod tests {
             "fixture-gateway-token".into(),
         )?;
         let target = Claim {
-            reply_id: "task".into(),
+            reply_id: "run".into(),
             lease_token: "lease".into(),
         };
         for entry in [

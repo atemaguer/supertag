@@ -94,6 +94,7 @@ export {
   type RemoteWorkspaceHttpServer,
   startRemoteWorkspaceHttp,
 } from "./remote-workspace-http.js";
+export { type RunMcpHttpServer, startRunMcpHttp } from "./run-mcp-http.js";
 export {
   copySkill,
   MAX_DELIVERED_SKILLS,
@@ -104,7 +105,6 @@ export {
   skillDirectory,
   skillFrontmatter,
 } from "./skills.js";
-export { startTaskMcpHttp, type TaskMcpHttpServer } from "./task-mcp-http.js";
 export {
   ATIF_SCHEMA_VERSION,
   appendRawRecords,

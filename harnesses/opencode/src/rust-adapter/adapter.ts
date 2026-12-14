@@ -8,14 +8,17 @@ import {
   fileScopeOf,
   fileScopeRefusal,
   genericRecorder,
+  type HarnessAttempt,
   type HarnessCompleteRequest,
-  type HarnessRun,
   harnessClient,
   masccFromEnvironment,
   masccSession,
   memoryContext,
   memoryFolder,
   type RecapSource,
+  type Run,
+  RunEventKind,
+  RunState,
   receipt,
   redact,
   resolveOutsideDirectories,
@@ -25,9 +28,6 @@ import {
   spawnOwnedProcess,
   workspaceCopies as stagedCopies,
   startRemoteWorkspaceHttp,
-  type Task,
-  TaskEventKind,
-  TaskState,
   TRACE_DIRECTORY,
   TURN_GUIDANCE,
   tagPortfolio,
@@ -85,27 +85,25 @@ export interface AdapterOptions {
 
 class SafeOpenCodeFailure extends Error {}
 
-function activeTask(run: HarnessRun) {
-  const task = run.task;
+function activeRun(harnessAttempt: HarnessAttempt) {
+  const run = harnessAttempt.run;
   if (
-    !task?.taskId ||
-    !task.tagId ||
-    task.state !== TaskState.RUNNING ||
-    !run.attemptId ||
-    task.attemptId !== run.attemptId
+    !run?.runId ||
+    !run.tagId ||
+    run.state !== RunState.RUNNING ||
+    !harnessAttempt.attemptId ||
+    run.attemptId !== harnessAttempt.attemptId
   )
     throw new Error("Harness did not return the active owned Attempt");
-  return task;
+  return run;
 }
 
-export function taskModel(run: HarnessRun, configuration: AdapterOptions) {
-  const task = activeTask(run);
-  const model = task.attemptExecution
-    ? task.attemptExecution.selection?.model
-    : configuration.model;
-  const range = task.policySnapshot?.execution?.models ?? [];
-  const acceptedModel = task.executionSelection?.model;
-  const invalidModel = task.attemptExecution
+export function runModel(harnessAttempt: HarnessAttempt, configuration: AdapterOptions) {
+  const run = activeRun(harnessAttempt);
+  const model = run.attemptExecution ? run.attemptExecution.selection?.model : configuration.model;
+  const range = run.policySnapshot?.execution?.models ?? [];
+  const acceptedModel = run.executionSelection?.model;
+  const invalidModel = run.attemptExecution
     ? acceptedModel !== undefined && model !== acceptedModel
     : model !== undefined && range.length > 0 && !range.includes(model);
   if (!model || !/^[^\s/]+\/[^\s]+$/u.test(model) || invalidModel)
@@ -113,9 +111,9 @@ export function taskModel(run: HarnessRun, configuration: AdapterOptions) {
   if (!Number.isSafeInteger(configuration.timeoutMs) || configuration.timeoutMs <= 0)
     throw new SafeOpenCodeFailure("OpenCode Worker Host has an invalid execution timeout.");
   // In a remote Workspace, such as a local-vm container, commands run in the sandbox.
-  const remote = run.remoteWorkspace;
+  const remote = harnessAttempt.remoteWorkspace;
   if (
-    task.allowedActions.includes("commands:execute") &&
+    run.allowedActions.includes("commands:execute") &&
     !remote &&
     !configuration.allowUnsandboxedCommands
   )
@@ -123,13 +121,13 @@ export function taskModel(run: HarnessRun, configuration: AdapterOptions) {
       "OpenCode commands require the Worker Host's explicit unsandboxed opt-in. Native execution did not start.",
     );
   // Web tools would run on the Worker Host and its network; placement keeps them off remote lanes.
-  if (remote && task.allowedActions.some((action) => action.startsWith("web:")))
+  if (remote && run.allowedActions.some((action) => action.startsWith("web:")))
     throw new SafeOpenCodeFailure(
       "A remote Workspace cannot carry web actions yet. Native execution did not start.",
     );
-  const refusal = fileScopeRefusal(task, remote ? "opencode-remote" : "opencode");
+  const refusal = fileScopeRefusal(run, remote ? "opencode-remote" : "opencode");
   if (refusal) throw new SafeOpenCodeFailure(`${refusal}. Native execution did not start.`);
-  const limits = task.executionLimits;
+  const limits = run.executionLimits;
   if (
     limits?.maxReportedTokens !== undefined ||
     limits?.maxReportedCost !== undefined ||
@@ -140,22 +138,22 @@ export function taskModel(run: HarnessRun, configuration: AdapterOptions) {
     );
   let skills: SelectedSkill[];
   try {
-    skills = selectSkills(task, run.resolvedSkills);
+    skills = selectSkills(run, harnessAttempt.resolvedSkills);
   } catch {
     throw new SafeOpenCodeFailure(
       "OpenCode could not verify a required Context Item or delivered Skill. Native execution did not start.",
     );
   }
   // In a remote Workspace OpenCode runs no built-in tool, its Skill tool among them, so it loads
-  // no Skill there: it leaves out the optional ones, and refuses a Task that requires one.
+  // no Skill there: it leaves out the optional ones, and refuses a Run that requires one.
   if (remote) {
-    if (task.policySnapshot?.contextSets.some((set) => set.items.some((item) => item.required)))
+    if (run.policySnapshot?.contextSets.some((set) => set.items.some((item) => item.required)))
       throw new SafeOpenCodeFailure(
         "OpenCode cannot load a required Skill in a remote Workspace. Native execution did not start.",
       );
     skills = [];
   }
-  return { task, model, skills };
+  return { run, model, skills };
 }
 
 async function metadata(path: string) {
@@ -279,7 +277,7 @@ async function canIgnoreProjectConfig(executable: string, scratch: string, signa
 }
 
 export async function nativeRequest(
-  task: Task,
+  run: Run,
   model: string,
   configuration: AdapterOptions,
   recap: RecapSource = { history: [] },
@@ -293,7 +291,7 @@ export async function nativeRequest(
   remote = false,
   /** The Tag's memory folder ([`openCodeMemory`]), which OpenCode may always read and edit. */
   memory?: string,
-  /** The Task's delivered Skills ([`taskModel`]). */
+  /** The Run's delivered Skills ([`runModel`]). */
   selectedSkills: readonly SelectedSkill[] = [],
 ) {
   const environment = configuration.environment ?? process.env;
@@ -312,8 +310,8 @@ export async function nativeRequest(
   const workspace = await realpath(workspacePath);
   if (!(await lstat(workspace)).isDirectory()) throw new Error("OpenCode Workspace is missing");
   // A remote Workspace's Volume copies live in its sandbox, beside the checkout.
-  const copies = remote ? [] : await workspaceCopies(task);
-  const fileScope = fileScopeOf(task);
+  const copies = remote ? [] : await workspaceCopies(run);
+  const fileScope = fileScopeOf(run);
   const rules = new FileScopeRules(fileScope);
   if (!(await verifyWorkspaceLinks(workspace, signal, rules)))
     throw new SafeOpenCodeFailure(
@@ -397,20 +395,20 @@ export async function nativeRequest(
     Boolean(value),
   );
   const prompt = [
-    redact(task.instructions, secrets),
+    redact(run.instructions, secrets),
     TURN_GUIDANCE,
-    webAccessNote(task.allowedActions),
+    webAccessNote(run.allowedActions),
     redact(context, secrets),
-    sessionRecap(recap, task.sessionId, secrets, reread),
-    redact(task.prompt, secrets),
-    ...(task.workspace
+    sessionRecap(recap, run.sessionId, secrets, reread),
+    redact(run.prompt, secrets),
+    ...(run.workspace
       ? [
-          "Work in this Task's assigned Git worktree. SuperTag delivers Workspace changes after the Attempt as one new commit that replaces any commits made here, so do not quote their IDs. Do not push, rewrite history, or change other branches.",
+          "Work in this Run's assigned Git worktree. SuperTag delivers Workspace changes after the Attempt as one new commit that replaces any commits made here, so do not quote their IDs. Do not push, rewrite history, or change other branches.",
         ]
       : []),
     ...(remote
       ? [
-          "The Task workspace is in a sandbox. Use the workspace tools, with paths relative to the workspace, for every file and command.",
+          "The Run workspace is in a sandbox. Use the workspace tools, with paths relative to the workspace, for every file and command.",
         ]
       : []),
   ]
@@ -459,7 +457,7 @@ export async function nativeRequest(
             : withProviderBaseUrl(
                 openCodeConfigurationEnvironment(
                   model,
-                  task.allowedActions,
+                  run.allowedActions,
                   tools,
                   true,
                   copies,
@@ -482,9 +480,9 @@ export async function nativeRequest(
  * canonical directory that holds no OpenCode wildcard, so its permission patterns name exactly
  * that directory.
  */
-async function workspaceCopies(task: Task): Promise<OpenCodeCopy[]> {
+async function workspaceCopies(run: Run): Promise<OpenCodeCopy[]> {
   const copies: OpenCodeCopy[] = [];
-  for (const { destination, readWrite } of stagedCopies(task.workspace)) {
+  for (const { destination, readWrite } of stagedCopies(run.workspace)) {
     if (
       !isAbsolute(destination) ||
       /[*?\p{Cc}]/u.test(destination) ||
@@ -557,8 +555,8 @@ export async function runAdapter(
 ) {
   const bridge = harnessClient(bootstrap.endpoint, bootstrap.token);
   const { client, options } = bridge;
-  const run = await receipt(() => client.attach({}, options()));
-  const task = activeTask(run);
+  const harnessAttempt = await receipt(() => client.attach({}, options()));
+  const run = activeRun(harnessAttempt);
   let outcome: Pick<HarnessCompleteRequest, "succeeded" | "result" | "waitingApprovalIds"> &
     Partial<Pick<HarnessCompleteRequest, "projectSignal">>;
   let active = true;
@@ -567,7 +565,7 @@ export async function runAdapter(
   let finishMascc: (() => void) | undefined;
   // Values a failure reason must not carry; filled as the run learns them.
   const secrets: string[] = [bootstrap.token];
-  // Where the Worker asked for this Task Attempt's trace, if it keeps one, and what the trace
+  // Where the Worker asked for this Attempt's trace, if it keeps one, and what the trace
   // is made from once OpenCode has stopped.
   const traceDirectory = (configuration.environment ?? process.env)[TRACE_DIRECTORY] || undefined;
   const traced: {
@@ -576,18 +574,18 @@ export async function runAdapter(
     export?: (sessionId: string, signal: AbortSignal) => Promise<string>;
   } = {};
   try {
-    const { model, skills } = taskModel(run, configuration);
+    const { model, skills } = runModel(harnessAttempt, configuration);
     traced.model = model;
     const cancellation = AbortSignal.any([signal, AbortSignal.timeout(configuration.timeoutMs)]);
     cancellation.throwIfAborted();
     const memory = await openCodeMemory(
       configuration.environment ?? process.env,
-      run.remoteWorkspace,
+      harnessAttempt.remoteWorkspace,
     );
     // A checkout its Worklet attached to the operator's mascc: mascc hears of the turn's start,
     // whose answer joins the prompt, and of each tool call OpenCode reports as ended.
     const environment = configuration.environment ?? process.env;
-    const mascc = run.remoteWorkspace ? undefined : masccFromEnvironment(environment);
+    const mascc = harnessAttempt.remoteWorkspace ? undefined : masccFromEnvironment(environment);
     const recorder =
       mascc &&
       genericRecorder(
@@ -600,7 +598,7 @@ export async function runAdapter(
     finishMascc = recorder?.finish;
     // mascc keeps what it holds for the Session from one turn to the next.
     const reported = {
-      session: mascc ? masccSession(mascc) : run.attemptId,
+      session: mascc ? masccSession(mascc) : harnessAttempt.attemptId,
       cwd: environment["SUPERTAG_WORKSPACE_DIRECTORY"] ?? "",
     };
     const warnings = recorder
@@ -611,22 +609,24 @@ export async function runAdapter(
       : [];
     const observer = recorder && openCodeObserver(recorder, reported);
     const native = await nativeRequest(
-      task,
+      run,
       model,
       configuration,
-      run,
+      harnessAttempt,
       [bootstrap.token],
       cancellation,
       [
-        memoryContext(run, memory ? "opencode" : undefined),
+        memoryContext(harnessAttempt, memory ? "opencode" : undefined),
         memory?.context,
-        tagPortfolio(run),
+        tagPortfolio(harnessAttempt),
         ...warnings,
       ]
         .filter(Boolean)
         .join("\n\n"),
-      (run.coordination?.mayReadTagSessions || run.coordination?.mayReadOwnSession) ?? false,
-      run.remoteWorkspace,
+      (harnessAttempt.coordination?.mayReadTagSessions ||
+        harnessAttempt.coordination?.mayReadOwnSession) ??
+        false,
+      harnessAttempt.remoteWorkspace,
       memory?.directory,
       skills,
     );
@@ -634,11 +634,11 @@ export async function runAdapter(
     traced.export = native.exportSession;
     const coordination = await startCoordination(
       bridge,
-      run,
+      harnessAttempt,
       {
-        taskId: task.taskId,
-        tagId: task.tagId,
-        attemptId: run.attemptId,
+        runId: run.runId,
+        tagId: run.tagId,
+        attemptId: harnessAttempt.attemptId,
         secrets,
         signal: cancellation,
         active: () => active,
@@ -648,8 +648,8 @@ export async function runAdapter(
     let workspace: Awaited<ReturnType<typeof startRemoteWorkspaceHttp>> | undefined;
     try {
       secrets.push(...coordinationSecrets(coordination.tools));
-      workspace = run.remoteWorkspace
-        ? await startRemoteWorkspaceHttp(bridge, task.allowedActions, cancellation)
+      workspace = harnessAttempt.remoteWorkspace
+        ? await startRemoteWorkspaceHttp(bridge, run.allowedActions, cancellation)
         : undefined;
       secrets.push(...(workspace?.secrets ?? []));
       const request = native.forTools([
@@ -715,7 +715,7 @@ export async function runAdapter(
           const current = ++sequence;
           await receipt(() =>
             client.publish(
-              { sequence: current, text: line, kind: TaskEventKind.ACTIVITY },
+              { sequence: current, text: line, kind: RunEventKind.ACTIVITY },
               options(),
             ),
           );
@@ -733,7 +733,7 @@ export async function runAdapter(
           cancellation.throwIfAborted();
           const current = ++sequence;
           await receipt(() =>
-            client.publish({ sequence: current, text, kind: TaskEventKind.MESSAGE }, options()),
+            client.publish({ sequence: current, text, kind: RunEventKind.MESSAGE }, options()),
           );
         }
       }
@@ -779,10 +779,10 @@ export async function runAdapter(
     try {
       leaveTrace(traceDirectory, snapshot, {
         attempt: {
-          tagId: task.tagId,
-          sessionId: task.sessionId,
-          taskId: task.taskId,
-          attemptId: run.attemptId,
+          tagId: run.tagId,
+          sessionId: run.sessionId,
+          runId: run.runId,
+          attemptId: harnessAttempt.attemptId,
         },
         ...(traced.model ? { model: traced.model } : {}),
         redact: (value) => redactCredentialShapes(redact(value, secrets)),

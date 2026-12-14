@@ -1,5 +1,5 @@
 //! One live Claude Code turn (operator-approved, Haiku, capped): Claude Code's own sandbox with
-//! the settings the Claude Code adapter gives a Task with a network scope sends commands' traffic
+//! the settings the Claude Code adapter gives a Run with a network scope sends commands' traffic
 //! only to the Worker Host's egress proxy. Prints what happened; a person judges. Needs
 //! SUPERTAG_LIVE_CLAUDE_SANDBOX=1, a signed-in `claude` on PATH, and spends one Haiku turn.
 

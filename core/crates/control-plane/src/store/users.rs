@@ -254,7 +254,7 @@ impl Store {
             tx.commit().await?;
         }
         // No new device or host joins once the keys are revoked; then each host is fenced, so
-        // its running Task Attempts stop, in its own transaction.
+        // its running Attempts stop, in its own transaction.
         let now = self.execution_now_ms();
         {
             let (mut tx, _) = self.write().await?;
@@ -313,7 +313,7 @@ impl Store {
         crate::tags::follow_sponsors_in(&mut tx, None).await?;
         if let Some(heir) = heir {
             // The questions their Tags still wait on go to whoever took the Tags over.
-            sqlx::query("UPDATE supertag_v2_project_questions SET recipient_user=$1 WHERE recipient_user=$2 AND answer_task_id IS NULL")
+            sqlx::query("UPDATE supertag_v2_project_questions SET recipient_user=$1 WHERE recipient_user=$2 AND answer_run_id IS NULL")
                 .bind(heir)
                 .bind(&input.name)
                 .execute(&mut *tx)

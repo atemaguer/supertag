@@ -15,44 +15,44 @@ fn limits(tokens: u64, cost: u64) -> ExecutionLimits {
         max_native_agents: Some(2),
     }
 }
-async fn run(s: &Store, h: &HostAuthority, id: &str) -> InspectAttemptRequest {
+async fn start_attempt(s: &Store, h: &HostAuthority, id: &str) -> InspectAttemptRequest {
     loop {
         let c = s
-            .claim_task(h, &Uuid::new_v4().to_string())
+            .claim_run(h, &Uuid::new_v4().to_string())
             .await
             .unwrap()
             .unwrap();
-        let task = c.task.unwrap();
+        let run = c.run.unwrap();
         let a = InspectAttemptRequest {
-            task_id: task.task_id.clone(),
+            run_id: run.run_id.clone(),
             attempt_id: c.attempt_id,
             lease_token: c.lease_token,
         };
-        s.start_task(
+        s.start_run(
             h,
-            &StartTaskRequest {
-                task_id: a.task_id.clone(),
+            &StartRunRequest {
+                run_id: a.run_id.clone(),
                 attempt_id: a.attempt_id.clone(),
                 lease_token: a.lease_token.clone(),
             },
         )
         .await
         .unwrap();
-        if task.task_id == id {
+        if run.run_id == id {
             return a;
         }
         assert!(
-            task.prompt.contains("Provider-reported spend reached"),
-            "unexpected claim: {task:?}; wanted {id}"
+            run.prompt.contains("Provider-reported spend reached"),
+            "unexpected claim: {run:?}; wanted {id}"
         );
         finish(s, h, &a).await;
     }
 }
 async fn finish(s: &Store, h: &HostAuthority, a: &InspectAttemptRequest) {
-    s.finish_task(
+    s.finish_run(
         h,
-        &FinishTaskRequest {
-            task_id: a.task_id.clone(),
+        &FinishRunRequest {
+            run_id: a.run_id.clone(),
             attempt_id: a.attempt_id.clone(),
             lease_token: a.lease_token.clone(),
             succeeded: true,
@@ -98,8 +98,8 @@ async fn usage(
     .await
     .unwrap();
 }
-async fn task(s: &Store, id: &str) -> Task {
-    s.get_task(id).await.unwrap()
+async fn run(s: &Store, id: &str) -> Run {
+    s.get_run(id).await.unwrap()
 }
 async fn ordinary(url: &str) {
     let s = Store::open(url).await.unwrap().with_execution_clock(|| NOW);
@@ -110,9 +110,9 @@ async fn ordinary(url: &str) {
     // Native-agent ceilings also bound SuperTag's parallel child tools.
     for maximum in [0, 1] {
         let p = s
-            .submit_task(
+            .submit_run(
                 OP,
-                &SubmitTaskRequest {
+                &SubmitRunRequest {
                     output_policy: None,
                     tag_id: "lead".into(),
                     session_id: format!("agents-{maximum}"),
@@ -127,7 +127,7 @@ async fn ordinary(url: &str) {
             )
             .await
             .unwrap();
-        let a = run(&s, &h, &p.task_id).await;
+        let a = start_attempt(&s, &h, &p.run_id).await;
         let request = start("one");
         let child = if maximum == 1 {
             let child = s
@@ -160,19 +160,19 @@ async fn ordinary(url: &str) {
         ));
         finish(&s, &h, &a).await;
         if let Some(child) = child {
-            let a = run(&s, &h, &child.latest_task_id).await;
+            let a = start_attempt(&s, &h, &child.latest_run_id).await;
             finish(&s, &h, &a).await;
             let report = s
                 .get_work_session(OP, &child.work_session_id)
                 .await
                 .unwrap()
-                .report_task_id
+                .report_run_id
                 .unwrap();
-            let a = run(&s, &h, &report).await;
+            let a = start_attempt(&s, &h, &report).await;
             finish(&s, &h, &a).await;
         }
     }
-    let req = SubmitTaskRequest {
+    let req = SubmitRunRequest {
         output_policy: None,
         tag_id: "lead".into(),
         session_id: "parent".into(),
@@ -181,8 +181,8 @@ async fn ordinary(url: &str) {
         execution_limits: Some(limits(10_000, 500)),
         input_artifacts: vec![],
     };
-    let p = s.submit_task(OP, &req).await.unwrap();
-    let a = run(&s, &h, &p.task_id).await;
+    let p = s.submit_run(OP, &req).await.unwrap();
+    let a = start_attempt(&s, &h, &p.run_id).await;
     usage(&s, &h, &a, 1, 1000, Some(50)).await;
     usage(&s, &h, &a, 2, 2000, None).await;
     let first_req = start("first");
@@ -201,11 +201,11 @@ async fn ordinary(url: &str) {
         .await
         .unwrap();
     assert_eq!(
-        task(&s, &one.latest_task_id).await.execution_limits,
+        run(&s, &one.latest_run_id).await.execution_limits,
         Some(limits(8000, 450))
     );
     assert_eq!(
-        task(&s, &two.latest_task_id).await.execution_limits,
+        run(&s, &two.latest_run_id).await.execution_limits,
         Some(limits(8000, 450)),
         "running allocations reserve no budget"
     );
@@ -221,47 +221,47 @@ async fn ordinary(url: &str) {
         "exact receipt is immutable after spend"
     );
     assert_eq!(
-        s.submit_task(OP, &req).await.unwrap().execution_limits,
+        s.submit_run(OP, &req).await.unwrap().execution_limits,
         Some(limits(10_000, 500))
     );
     let mut changed = req.clone();
     changed.execution_limits = Some(limits(9999, 500));
     assert!(matches!(
-        s.submit_task(OP, &changed).await,
+        s.submit_run(OP, &changed).await,
         Err(StoreError::Conflict(_))
     ));
     finish(&s, &h, &a).await;
-    let c1 = run(&s, &h, &one.latest_task_id).await;
+    let c1 = start_attempt(&s, &h, &one.latest_run_id).await;
     usage(&s, &h, &c1, 1, 7000, Some(375)).await;
     finish(&s, &h, &c1).await;
-    let c2 = run(&s, &h, &two.latest_task_id).await;
+    let c2 = start_attempt(&s, &h, &two.latest_run_id).await;
     finish(&s, &h, &c2).await;
     let report = s
         .get_work_session(OP, &one.work_session_id)
         .await
         .unwrap()
-        .report_task_id
+        .report_run_id
         .unwrap();
     assert_eq!(
-        task(&s, &report).await.execution_limits,
+        run(&s, &report).await.execution_limits,
         Some(limits(10_000, 500)),
         "conversation reports keep starter limits outside pool"
     );
-    let r = run(&s, &h, &report).await;
+    let r = start_attempt(&s, &h, &report).await;
     usage(&s, &h, &r, 1, 9000, Some(400)).await;
     finish(&s, &h, &r).await;
     let report2 = s
         .get_work_session(OP, &two.work_session_id)
         .await
         .unwrap()
-        .report_task_id
+        .report_run_id
         .unwrap();
-    let r = run(&s, &h, &report2).await;
+    let r = start_attempt(&s, &h, &report2).await;
     finish(&s, &h, &r).await;
     let zero = s
-        .submit_task(
+        .submit_run(
             OP,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 operation_id: "no-children".into(),
                 execution_limits: Some(ExecutionLimits {
                     max_native_agents: Some(0),
@@ -272,7 +272,7 @@ async fn ordinary(url: &str) {
         )
         .await
         .unwrap();
-    let zero = run(&s, &h, &zero.task_id).await;
+    let zero = start_attempt(&s, &h, &zero.run_id).await;
     assert!(matches!(
         s.continue_work_session(
             &supertag_control_plane::AttemptAccess::new(&h, &zero),
@@ -287,9 +287,9 @@ async fn ordinary(url: &str) {
     ));
     finish(&s, &h, &zero).await;
     let next = s
-        .submit_task(
+        .submit_run(
             OP,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 operation_id: "later".into(),
                 execution_limits: Some(ExecutionLimits {
                     max_native_agents: Some(1),
@@ -300,7 +300,7 @@ async fn ordinary(url: &str) {
         )
         .await
         .unwrap();
-    let n = run(&s, &h, &next.task_id).await;
+    let n = start_attempt(&s, &h, &next.run_id).await;
     usage(&s, &h, &n, 1, 500, Some(25)).await;
     let continued = s
         .continue_work_session(
@@ -314,7 +314,7 @@ async fn ordinary(url: &str) {
         .await
         .unwrap();
     assert_eq!(
-        task(&s, &continued.latest_task_id).await.execution_limits,
+        run(&s, &continued.latest_run_id).await.execution_limits,
         Some(ExecutionLimits {
             max_native_agents: Some(1),
             ..limits(2500, 175)
@@ -333,10 +333,10 @@ async fn ordinary(url: &str) {
         "Start and Continue share the one-child bound"
     );
     finish(&s, &h, &n).await;
-    let frozen = task(&s, &continued.latest_task_id).await;
+    let frozen = run(&s, &continued.latest_run_id).await;
     s.close().await;
     let reopened = Store::open(url).await.unwrap();
-    assert_eq!(task(&reopened, &frozen.task_id).await, frozen);
+    assert_eq!(run(&reopened, &frozen.run_id).await, frozen);
     reopened.close().await;
 }
 async fn project(url: &str) {
@@ -346,16 +346,16 @@ async fn project(url: &str) {
         .unwrap();
     let h = support::register_host(&s, "project-budget").await;
     // Finish the previous scenario's child and its report before claiming this Project.
-    while let Some(c) = s.claim_task(&h, &Uuid::new_v4().to_string()).await.unwrap() {
+    while let Some(c) = s.claim_run(&h, &Uuid::new_v4().to_string()).await.unwrap() {
         let a = InspectAttemptRequest {
-            task_id: c.task.unwrap().task_id,
+            run_id: c.run.unwrap().run_id,
             attempt_id: c.attempt_id,
             lease_token: c.lease_token,
         };
-        s.start_task(
+        s.start_run(
             &h,
-            &StartTaskRequest {
-                task_id: a.task_id.clone(),
+            &StartRunRequest {
+                run_id: a.run_id.clone(),
                 attempt_id: a.attempt_id.clone(),
                 lease_token: a.lease_token.clone(),
             },
@@ -381,7 +381,7 @@ async fn project(url: &str) {
         .await
         .unwrap();
     assert_eq!(
-        task(&s, &o.starting_task_id)
+        run(&s, &o.starting_run_id)
             .await
             .execution_limits
             .as_ref()
@@ -392,7 +392,7 @@ async fn project(url: &str) {
             .amount_minor,
         1000
     );
-    let a = run(&s, &h, &o.starting_task_id).await;
+    let a = start_attempt(&s, &h, &o.starting_run_id).await;
     let one = s
         .start_work_session(
             &supertag_control_plane::AttemptAccess::new(&h, &a),
@@ -401,17 +401,17 @@ async fn project(url: &str) {
         .await
         .unwrap();
     finish(&s, &h, &a).await;
-    let c = run(&s, &h, &one.latest_task_id).await;
+    let c = start_attempt(&s, &h, &one.latest_run_id).await;
     usage(&s, &h, &c, 1, 10, Some(600)).await;
     finish(&s, &h, &c).await;
     let report = s
         .get_work_session(OP, &one.work_session_id)
         .await
         .unwrap()
-        .report_task_id
+        .report_run_id
         .unwrap();
     assert_eq!(
-        task(&s, &report)
+        run(&s, &report)
             .await
             .execution_limits
             .unwrap()
@@ -420,7 +420,7 @@ async fn project(url: &str) {
             .amount_minor,
         400
     );
-    let r = run(&s, &h, &report).await;
+    let r = start_attempt(&s, &h, &report).await;
     let two = s
         .start_work_session(
             &supertag_control_plane::AttemptAccess::new(&h, &r),
@@ -429,7 +429,7 @@ async fn project(url: &str) {
         .await
         .unwrap();
     assert_eq!(
-        task(&s, &two.latest_task_id)
+        run(&s, &two.latest_run_id)
             .await
             .execution_limits
             .unwrap()
@@ -439,17 +439,17 @@ async fn project(url: &str) {
         400
     );
     finish(&s, &h, &r).await;
-    let c = run(&s, &h, &two.latest_task_id).await;
+    let c = start_attempt(&s, &h, &two.latest_run_id).await;
     usage(&s, &h, &c, 1, 10, Some(380)).await;
     finish(&s, &h, &c).await;
     let report = s
         .get_work_session(OP, &two.work_session_id)
         .await
         .unwrap()
-        .report_task_id
+        .report_run_id
         .unwrap();
     assert_eq!(
-        task(&s, &report)
+        run(&s, &report)
             .await
             .execution_limits
             .unwrap()
@@ -458,7 +458,7 @@ async fn project(url: &str) {
             .amount_minor,
         20
     );
-    let r = run(&s, &h, &report).await;
+    let r = start_attempt(&s, &h, &report).await;
     assert!(matches!(
         s.start_work_session(
             &supertag_control_plane::AttemptAccess::new(&h, &r),
@@ -470,9 +470,9 @@ async fn project(url: &str) {
     usage(&s, &h, &r, 1, 10, Some(30)).await;
     finish(&s, &h, &r).await;
     assert!(matches!(
-        s.submit_task(
+        s.submit_run(
             OP,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 tag_id: "owner".into(),
                 session_id: o.session_id.clone(),
                 operation_id: "too-small".into(),
@@ -496,9 +496,9 @@ async fn project(url: &str) {
     .await
     .unwrap();
     let next = s
-        .submit_task(
+        .submit_run(
             OP,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 tag_id: "owner".into(),
                 session_id: o.session_id,
                 operation_id: "allowed".into(),
@@ -547,23 +547,23 @@ async fn unenforced_cost(url: &str) {
         )
         .await
         .unwrap();
-    assert_eq!(task(&s, &o.starting_task_id).await.execution_limits, None);
+    assert_eq!(run(&s, &o.starting_run_id).await.execution_limits, None);
     let claim = s
-        .claim_task_for_host(&h, "codex-claim", &[], HarnessKind::Codex)
+        .claim_run_for_host(&h, "codex-claim", &[], HarnessKind::Codex)
         .await
         .unwrap()
         .expect("a Codex lane claims a turn under a currency budget");
-    let task_row = claim.task.unwrap();
-    assert_eq!(task_row.task_id, o.starting_task_id);
+    let run_row = claim.run.unwrap();
+    assert_eq!(run_row.run_id, o.starting_run_id);
     let a = InspectAttemptRequest {
-        task_id: task_row.task_id,
+        run_id: run_row.run_id,
         attempt_id: claim.attempt_id,
         lease_token: claim.lease_token,
     };
-    s.start_task(
+    s.start_run(
         &h,
-        &StartTaskRequest {
-            task_id: a.task_id.clone(),
+        &StartRunRequest {
+            run_id: a.run_id.clone(),
             attempt_id: a.attempt_id.clone(),
             lease_token: a.lease_token.clone(),
         },
@@ -584,9 +584,9 @@ async fn unenforced_cost(url: &str) {
     .unwrap();
     finish(&s, &h, &a).await;
     assert!(matches!(
-        s.submit_task(
+        s.submit_run(
             OP,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 tag_id: "codex-owner".into(),
                 session_id: o.session_id,
                 operation_id: "after-spend".into(),

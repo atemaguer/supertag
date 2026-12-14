@@ -8,7 +8,7 @@
 //!
 //! The reasons noted during an Attempt also become its failure detail: when the Attempt fails,
 //! the host sends them with its fixed result, and the Control Plane shows them to operators only,
-//! in the Task execution report. A Worker process runs one Attempt, and each slot of the Worklet's
+//! in the Run execution report. A Worker process runs one Attempt, and each slot of the Worklet's
 //! pool keeps its own reasons, so the reasons noted since the Attempt began are that Attempt's.
 //! Errors from serving other hosts are logged without being recorded.
 use std::{
@@ -57,7 +57,7 @@ fn recorded() -> &'static Mutex<Vec<String>> {
 }
 
 tokio::task_local! {
-    /// The reasons noted for the Attempt of the Worklet pool slot this task runs.
+    /// The reasons noted for the Attempt of the Worklet pool slot this run runs.
     static SLOT: std::cell::RefCell<Vec<String>>;
 }
 
@@ -136,7 +136,7 @@ pub(crate) fn note(what: &str, error: &dyn Display) {
     });
 }
 
-/// What a failed Task's result says after `what`, the fixed sentence for the step that failed:
+/// What a failed Run's result says after `what`, the fixed sentence for the step that failed:
 /// the cause of `error` as far as it is safe to show whoever asked (see
 /// `supertag_workspaces::failure_cause`), with this host's credentials hidden, and where the full
 /// reason is. The Worklet does not know the name `supertag logs` lists it under, so the command
@@ -213,9 +213,9 @@ mod tests {
         let error = anyhow::anyhow!("`git ls-tree` output exceeds its 256 MiB size limit").context(
             "list stcr_shown-failure-secret in /Users/someone/.supertag/hosts/laptop/state",
         );
-        let shown = shown("Task workspace could not be prepared safely", &error);
+        let shown = shown("Run workspace could not be prepared safely", &error);
         assert!(
-            shown.starts_with("Task workspace could not be prepared safely: list "),
+            shown.starts_with("Run workspace could not be prepared safely: list "),
             "{shown}"
         );
         assert!(
@@ -227,8 +227,8 @@ mod tests {
         assert!(!shown.contains("stcr_shown-failure-secret"), "{shown}");
         assert!(!shown.contains("/Users/someone"), "{shown}");
         assert_eq!(
-            shown_cause("Task workspace could not be prepared safely", " "),
-            "Task workspace could not be prepared safely. Run `supertag logs` on its Worker Host to see why."
+            shown_cause("Run workspace could not be prepared safely", " "),
+            "Run workspace could not be prepared safely. Run `supertag logs` on its Worker Host to see why."
         );
     }
 

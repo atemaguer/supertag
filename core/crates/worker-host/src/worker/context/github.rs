@@ -1,5 +1,5 @@
 //! Skills from a GitHub-hosted catalog: selected Skill trees fetched from an exact commit into a
-//! Worker Host cache, so a retry resolves the commit and digest its Task first pinned.
+//! Worker Host cache, so a retry resolves the commit and digest its Run first pinned.
 use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 use std::{
@@ -24,7 +24,7 @@ pub(super) struct GithubCatalog {
     repository: String,
     /// The directory that holds one directory per Skill.
     path: String,
-    /// The branch, tag, or commit a new Task pins.
+    /// The branch, tag, or commit a new Run pins.
     revision: String,
     pub(super) skills: Vec<String>,
     #[serde(skip)]
@@ -77,12 +77,12 @@ impl GithubCatalog {
         self
     }
 
-    /// Names this catalog's source; Skills with one key are pinned to one commit per Task.
+    /// Names this catalog's source; Skills with one key are pinned to one commit per Run.
     pub(super) fn key(&self) -> String {
         super::hex_digest(format!("{}\0{}\0{}", self.url, self.repository, self.path).as_bytes())
     }
 
-    /// The Skill's cached tree and its commit: `pinned` when a Task already pinned one,
+    /// The Skill's cached tree and its commit: `pinned` when a Run already pinned one,
     /// otherwise the catalog revision as it is now.
     pub(super) fn pin(
         &self,
@@ -139,7 +139,7 @@ impl GithubCatalog {
             ensure!(!cancel.is_cancelled(), "context preparation cancelled");
             if pinned.is_some() {
                 bail!(
-                    "GitHub Skill catalog {} at {revision}: pinned contents for Skill {skill} are not available on this Worker Host; restore the commit in the repository, re-run the Task on the original host, or start a new Task to re-pin",
+                    "GitHub Skill catalog {} at {revision}: pinned contents for Skill {skill} are not available on this Worker Host; restore the commit in the repository, re-run the Run on the original host, or start a new Run to re-pin",
                     self.repository
                 );
             }
@@ -162,7 +162,7 @@ impl GithubCatalog {
             self.repository
         );
         // Every Skill of the catalog is taken from this one commit, as TypeScript pins a
-        // catalog, so a Task's Skills from one catalog never mix commits.
+        // catalog, so a Run's Skills from one catalog never mix commits.
         for name in &self.skills {
             if !repository.join(&commit).join(name).is_dir() {
                 self.extract(work.path(), &git_dir, &repository, &commit, name, cancel)?;
@@ -252,7 +252,7 @@ impl GithubCatalog {
             }
             fs::write(&destination, content)?;
             // The package digest includes file modes. Git records only regular and executable
-            // blobs; set both explicitly so the host umask cannot change a Task's pin.
+            // blobs; set both explicitly so the host umask cannot change a Run's pin.
             fs::set_permissions(&destination, fs::Permissions::from_mode(mode))?;
         }
         ensure!(

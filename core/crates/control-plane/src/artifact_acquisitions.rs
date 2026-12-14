@@ -3,7 +3,7 @@ use crate::AttemptAccess;
 use crate::{
     HostAuthority, Store, StoreError,
     policy::decode,
-    store::{Result, invalid, name, owned, task_row},
+    store::{Result, invalid, name, owned, run_row},
 };
 use prost::Message;
 use sha2::{Digest, Sha256};
@@ -24,7 +24,7 @@ async fn owner_in(
     owned(
         tx,
         host,
-        &input.task_id,
+        &input.run_id,
         &input.attempt_id,
         &input.lease_token,
     )
@@ -44,7 +44,7 @@ pub(crate) async fn visible_in(
     if let Some(capture) = crate::artifact_context::capture_in(tx, consumer, id).await? {
         return Ok(capture);
     }
-    let row=sqlx::query("SELECT c.payload FROM supertag_v2_artifact_captures c JOIN supertag_v2_task_audience source ON source.task_id=c.task_id JOIN supertag_v2_task_audience current ON current.task_id=$1 WHERE c.artifact_id=$2 AND c.committed_order IS NOT NULL AND (source.owner='' OR source.owner=current.owner) AND ((source.tag_id=current.tag_id AND source.session_id=current.session_id) OR (current.project_id<>'' AND source.project_id=current.project_id))")
+    let row=sqlx::query("SELECT c.payload FROM supertag_v2_artifact_captures c JOIN supertag_v2_run_audience source ON source.run_id=c.run_id JOIN supertag_v2_run_audience current ON current.run_id=$1 WHERE c.artifact_id=$2 AND c.committed_order IS NOT NULL AND (source.owner='' OR source.owner=current.owner) AND ((source.tag_id=current.tag_id AND source.session_id=current.session_id) OR (current.project_id<>'' AND source.project_id=current.project_id))")
         .bind(consumer).bind(id).fetch_optional(&mut **tx).await?.ok_or_else(missing)?;
     decode(&row.try_get::<Vec<u8>, _>("payload")?)
 }
@@ -71,9 +71,9 @@ pub(crate) async fn operator_lineage_in(
 ) -> Result<()> {
     let mut visible = Vec::new();
     for input in std::mem::take(&mut artifact.inputs) {
-        let source:Option<String>=sqlx::query_scalar("SELECT task_id FROM supertag_v2_artifact_captures WHERE artifact_id=$1 AND committed_order IS NOT NULL").bind(&input.artifact_id).fetch_optional(&mut **tx).await?;
+        let source:Option<String>=sqlx::query_scalar("SELECT run_id FROM supertag_v2_artifact_captures WHERE artifact_id=$1 AND committed_order IS NOT NULL").bind(&input.artifact_id).fetch_optional(&mut **tx).await?;
         if let Some(source) = source
-            && crate::conversations::task_access_in(tx, principal, &source).await?
+            && crate::conversations::run_access_in(tx, principal, &source).await?
         {
             visible.push(input)
         }
@@ -119,8 +119,8 @@ impl Store {
         let mut tx = self.pool.begin().await?;
         let row = owner_in(&mut tx, host, identity).await?;
         crate::artifact_captures::running(&row, self.execution_now_ms())?;
-        let artifact = visible_in(&mut tx, &identity.task_id, &input.artifact_id).await?;
-        filtered_in(&mut tx, &identity.task_id, artifact).await
+        let artifact = visible_in(&mut tx, &identity.run_id, &input.artifact_id).await?;
+        filtered_in(&mut tx, &identity.run_id, artifact).await
     }
     pub async fn find_attempt_artifacts(
         &self,
@@ -147,8 +147,8 @@ impl Store {
         let mut scanned = 0;
         let mut bytes = 0;
         loop {
-            let rows=sqlx::query("SELECT c.payload,c.committed_order FROM supertag_v2_artifact_captures c JOIN supertag_v2_task_audience source ON source.task_id=c.task_id JOIN supertag_v2_task_audience current ON current.task_id=$1 WHERE c.committed_order IS NOT NULL AND ($2=0 OR c.committed_order<$2) AND ($3='' OR c.task_id=$3) AND (((source.owner='' OR source.owner=current.owner) AND ((source.tag_id=current.tag_id AND source.session_id=current.session_id) OR (current.project_id<>'' AND source.project_id=current.project_id))) OR EXISTS (SELECT 1 FROM supertag_v2_artifact_context_grants g WHERE g.task_id=current.task_id AND g.artifact_id=c.artifact_id)) ORDER BY c.committed_order DESC LIMIT 8")
-                .bind(&identity.task_id).bind(before).bind(&input.task_id).fetch_all(&mut *tx).await?;
+            let rows=sqlx::query("SELECT c.payload,c.committed_order FROM supertag_v2_artifact_captures c JOIN supertag_v2_run_audience source ON source.run_id=c.run_id JOIN supertag_v2_run_audience current ON current.run_id=$1 WHERE c.committed_order IS NOT NULL AND ($2=0 OR c.committed_order<$2) AND ($3='' OR c.run_id=$3) AND (((source.owner='' OR source.owner=current.owner) AND ((source.tag_id=current.tag_id AND source.session_id=current.session_id) OR (current.project_id<>'' AND source.project_id=current.project_id))) OR EXISTS (SELECT 1 FROM supertag_v2_artifact_context_grants g WHERE g.run_id=current.run_id AND g.artifact_id=c.artifact_id)) ORDER BY c.committed_order DESC LIMIT 8")
+                .bind(&identity.run_id).bind(before).bind(&input.run_id).fetch_all(&mut *tx).await?;
             if rows.is_empty() {
                 return Ok(ListCapturedArtifactsResponse {
                     artifacts,
@@ -238,33 +238,33 @@ impl Store {
         }
         let now = self.execution_now_ms();
         crate::artifact_captures::running(&row, now)?;
-        let task = task_row(&row)?;
+        let run = run_row(&row)?;
         let preselected = input
             .operation_id
-            .starts_with(supertag_protocol::task_artifact_inputs::OPERATION_PREFIX);
+            .starts_with(supertag_protocol::run_artifact_inputs::OPERATION_PREFIX);
         if preselected
-            && !task
+            && !run
                 .attempt_execution
                 .as_ref()
-                .is_some_and(|attempt| attempt.task_artifact_inputs)
+                .is_some_and(|attempt| attempt.run_artifact_inputs)
         {
             return Err(StoreError::PermissionDenied);
         }
         if input.delivery() == ArtifactDelivery::Materialize
-            && (task.workspace.is_none()
+            && (run.workspace.is_none()
                 || (!preselected
-                    && task
+                    && run
                         .attempt_execution
                         .as_ref()
                         .is_some_and(|execution| execution.remote_file_workspace))
-                || !task
+                || !run
                     .allowed_actions
                     .iter()
                     .any(|action| action == "files:read"))
         {
             return Err(StoreError::PermissionDenied);
         }
-        let artifact = visible_in(&mut tx, &identity.task_id, &input.artifact_id).await?;
+        let artifact = visible_in(&mut tx, &identity.run_id, &input.artifact_id).await?;
         let mut files = Vec::with_capacity(canonical.paths.len());
         for path in canonical.paths {
             files.push(
@@ -276,11 +276,11 @@ impl Store {
                     .ok_or_else(missing)?,
             );
         }
-        crate::task_artifact_inputs::reserved_acquisition(&task, input, &artifact, &files)?;
+        crate::run_artifact_inputs::reserved_acquisition(&run, input, &artifact, &files)?;
         let acquisition = ArtifactAcquisition {
             acquisition_id: uuid::Uuid::new_v4().to_string(),
             operation_id: input.operation_id.clone(),
-            task_id: identity.task_id.clone(),
+            run_id: identity.run_id.clone(),
             attempt_id: identity.attempt_id.clone(),
             artifact_id: input.artifact_id.clone(),
             files,
@@ -290,8 +290,8 @@ impl Store {
             created_at_ms: now,
             updated_at_ms: now,
         };
-        sqlx::query("INSERT INTO supertag_v2_artifact_acquisitions(acquisition_id,task_id,attempt_id,operation_id,artifact_id,request_digest,state,payload,created_order) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)")
-            .bind(&acquisition.acquisition_id).bind(&identity.task_id).bind(&identity.attempt_id).bind(&input.operation_id).bind(&input.artifact_id).bind(digest).bind(acquisition.state as i64).bind(acquisition.encode_to_vec()).bind(order).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO supertag_v2_artifact_acquisitions(acquisition_id,run_id,attempt_id,operation_id,artifact_id,request_digest,state,payload,created_order) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)")
+            .bind(&acquisition.acquisition_id).bind(&identity.run_id).bind(&identity.attempt_id).bind(&input.operation_id).bind(&input.artifact_id).bind(digest).bind(acquisition.state as i64).bind(acquisition.encode_to_vec()).bind(order).execute(&mut *tx).await?;
         tx.commit().await?;
         Ok(acquisition)
     }
@@ -312,13 +312,13 @@ impl Store {
         }
         let (mut tx, _) = self.write().await?;
         let owned = owner_in(&mut tx, host, identity).await?;
-        let row=sqlx::query("SELECT payload FROM supertag_v2_artifact_acquisitions WHERE acquisition_id=$1 AND attempt_id=$2 AND task_id=$3")
-            .bind(&input.acquisition_id).bind(&identity.attempt_id).bind(&identity.task_id).fetch_optional(&mut *tx).await?.ok_or_else(missing)?;
+        let row=sqlx::query("SELECT payload FROM supertag_v2_artifact_acquisitions WHERE acquisition_id=$1 AND attempt_id=$2 AND run_id=$3")
+            .bind(&input.acquisition_id).bind(&identity.attempt_id).bind(&identity.run_id).fetch_optional(&mut *tx).await?.ok_or_else(missing)?;
         let mut acquisition = receipt(&row)?;
         let preparing_input = input.state() == ArtifactAcquisitionState::Delivered
             && acquisition
                 .operation_id
-                .starts_with(supertag_protocol::task_artifact_inputs::OPERATION_PREFIX);
+                .starts_with(supertag_protocol::run_artifact_inputs::OPERATION_PREFIX);
         let now = self.execution_now_ms();
         if preparing_input {
             // The Host may have buffered these bytes while preparing an exclusive
@@ -365,10 +365,10 @@ impl Store {
         let identity = authority.lease();
         let owned = owner_in(tx, host, identity).await?;
         crate::artifact_captures::running(&owned, self.execution_now_ms())?;
-        let row=sqlx::query("SELECT payload FROM supertag_v2_artifact_acquisitions WHERE acquisition_id=$1 AND attempt_id=$2 AND task_id=$3 AND state<>$4")
-            .bind(&input.acquisition_id).bind(&identity.attempt_id).bind(&identity.task_id).bind(ArtifactAcquisitionState::Failed as i64).fetch_optional(&mut **tx).await?.ok_or_else(missing)?;
+        let row=sqlx::query("SELECT payload FROM supertag_v2_artifact_acquisitions WHERE acquisition_id=$1 AND attempt_id=$2 AND run_id=$3 AND state<>$4")
+            .bind(&input.acquisition_id).bind(&identity.attempt_id).bind(&identity.run_id).bind(ArtifactAcquisitionState::Failed as i64).fetch_optional(&mut **tx).await?.ok_or_else(missing)?;
         let acquisition = receipt(&row)?;
-        let capture = visible_in(tx, &identity.task_id, &acquisition.artifact_id).await?;
+        let capture = visible_in(tx, &identity.run_id, &acquisition.artifact_id).await?;
         let file = acquisition
             .files
             .into_iter()

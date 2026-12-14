@@ -61,7 +61,7 @@ impl GitDelivery {
         steps.push(read);
 
         // Push: a dry run of a new Session branch, which authenticates as a push without sending.
-        // Every delivered Task pushes its Session's branch, whatever `land` says.
+        // Every delivered Run pushes its Session's branch, whatever `land` says.
         let pushing = match self.remote(workspace, Access::Push).await {
             Ok(remote) => {
                 let label = credential_label(&remote);
@@ -128,14 +128,14 @@ impl GitDelivery {
                 "land",
                 WorkspaceCheckStatus::Ok,
                 format!(
-                    "each delivered Task updates its Session's branch and its draft pull request against {}",
+                    "each delivered Run updates its Session's branch and its draft pull request against {}",
                     review.base
                 ),
             ),
             None => step(
                 "land",
                 WorkspaceCheckStatus::Ok,
-                "each delivered Task updates its Session's branch supertag/session/...",
+                "each delivered Run updates its Session's branch supertag/session/...",
             ),
         });
         let github = workspace.forge() == WorkspaceForge::Github;

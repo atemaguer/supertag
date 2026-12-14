@@ -51,7 +51,7 @@ async fn contract(url: &str) {
         )
         .await
         .unwrap()
-        .task
+        .run
         .unwrap();
     for (index, tokens, cost, remaining_tokens, remaining_cost) in [
         (1, 6_000, 150, 4_000, 350),
@@ -59,28 +59,28 @@ async fn contract(url: &str) {
         (3, 1_000, 126, 1_000, 24),
     ] {
         let assigned = store
-            .claim_task(&host, &format!("claim-{index}"))
+            .claim_run(&host, &format!("claim-{index}"))
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(assigned.task.unwrap().task_id, next.task_id);
+        assert_eq!(assigned.run.unwrap().run_id, next.run_id);
         if index > 1 {
             // Its own claim binds the continuation's decision.
             assert_eq!(
-                own_input(&store, &next.task_id).await.task_id,
-                Some(next.task_id.clone())
+                own_input(&store, &next.run_id).await.run_id,
+                Some(next.run_id.clone())
             );
         }
         let attempt = InspectAttemptRequest {
-            task_id: next.task_id.clone(),
+            run_id: next.run_id.clone(),
             attempt_id: assigned.attempt_id,
             lease_token: assigned.lease_token,
         };
         store
-            .start_task(
+            .start_run(
                 &host,
-                &StartTaskRequest {
-                    task_id: attempt.task_id.clone(),
+                &StartRunRequest {
+                    run_id: attempt.run_id.clone(),
                     attempt_id: attempt.attempt_id.clone(),
                     lease_token: attempt.lease_token.clone(),
                 },
@@ -142,10 +142,10 @@ async fn contract(url: &str) {
         .unwrap();
         tx.commit().await.unwrap();
         store
-            .finish_task(
+            .finish_run(
                 &host,
-                &FinishTaskRequest {
-                    task_id: attempt.task_id.clone(),
+                &FinishRunRequest {
+                    run_id: attempt.run_id.clone(),
                     attempt_id: attempt.attempt_id.clone(),
                     lease_token: attempt.lease_token,
                     succeeded: true,
@@ -173,9 +173,9 @@ async fn contract(url: &str) {
         store.sweep_approvals().await.unwrap();
         if index == 3 {
             let continuation: Option<String> = sqlx::query_scalar(
-                "SELECT continuation_task_id FROM supertag_v2_approval_waits WHERE task_id=$1",
+                "SELECT continuation_run_id FROM supertag_v2_approval_waits WHERE run_id=$1",
             )
-            .bind(&attempt.task_id)
+            .bind(&attempt.run_id)
             .fetch_one(&store.pool)
             .await
             .unwrap();
@@ -183,11 +183,11 @@ async fn contract(url: &str) {
                 continuation, None,
                 "cost remainder below five percent cannot create another work turn"
             );
-            let stops = sqlx::query("SELECT reason,notice_task_id FROM supertag_v2_approval_continuation_stops WHERE task_id=$1").bind(&attempt.task_id).fetch_all(&store.pool).await.unwrap();
+            let stops = sqlx::query("SELECT reason,notice_run_id FROM supertag_v2_approval_continuation_stops WHERE run_id=$1").bind(&attempt.run_id).fetch_all(&store.pool).await.unwrap();
             assert_eq!(stops.len(), 1);
             assert_eq!(stops[0].get::<String, _>("reason"), "budget");
             let notice = store
-                .get_task(&stops[0].get::<String, _>("notice_task_id"))
+                .get_run(&stops[0].get::<String, _>("notice_run_id"))
                 .await
                 .unwrap();
             assert_eq!(
@@ -197,7 +197,7 @@ async fn contract(url: &str) {
             );
             assert!(notice.allowed_actions.is_empty());
             // The stop is the notice's own input, once, for the person whose turn it stopped.
-            let input = own_input(&store, &notice.task_id).await;
+            let input = own_input(&store, &notice.run_id).await;
             assert_eq!(
                 (
                     input.kind,
@@ -206,7 +206,7 @@ async fn contract(url: &str) {
                 ),
                 (
                     crate::session_inputs::InputKind::Notice,
-                    format!("approval-budget-stop\n{}", attempt.task_id).as_str(),
+                    format!("approval-budget-stop\n{}", attempt.run_id).as_str(),
                     OPERATOR
                 )
             );
@@ -222,9 +222,9 @@ async fn contract(url: &str) {
                     .messages
                     .iter()
                     .filter(|message| message
-                        .task
+                        .run
                         .as_ref()
-                        .is_some_and(|task| task.task_id == notice.task_id))
+                        .is_some_and(|run| run.run_id == notice.run_id))
                     .count(),
                 1,
                 "one stop notice is visible in its private Conversation"
@@ -239,28 +239,28 @@ async fn contract(url: &str) {
                 "private notice must not leak to another operator"
             );
             let mut tx = store.pool.begin().await.unwrap();
-            assert!(!task_waits_in(&mut tx, &attempt.task_id).await.unwrap());
+            assert!(!run_waits_in(&mut tx, &attempt.run_id).await.unwrap());
             tx.commit().await.unwrap();
-            store.cancel_task(&notice.task_id).await.unwrap();
+            store.cancel_run(&notice.run_id).await.unwrap();
             break;
         }
         let id: String = sqlx::query_scalar(
-            "SELECT continuation_task_id FROM supertag_v2_approval_waits WHERE task_id=$1",
+            "SELECT continuation_run_id FROM supertag_v2_approval_waits WHERE run_id=$1",
         )
-        .bind(&attempt.task_id)
+        .bind(&attempt.run_id)
         .fetch_one(&store.pool)
         .await
         .unwrap();
-        next = store.get_task(&id).await.unwrap();
+        next = store.get_run(&id).await.unwrap();
         assert_eq!(
             next.execution_limits,
             Some(limits(remaining_tokens, remaining_cost)),
             "approval turn {index} must draw from the original turn's cumulative pool"
         );
-        assert_ne!(next.task_id, attempt.task_id);
+        assert_ne!(next.run_id, attempt.run_id);
         // The decision is the continuation's own input, recorded once although it was decided
         // twice, for the person the waiting turn acted for.
-        let input = own_input(&store, &next.task_id).await;
+        let input = own_input(&store, &next.run_id).await;
         assert_eq!(
             (
                 input.kind,
@@ -269,23 +269,23 @@ async fn contract(url: &str) {
             ),
             (
                 crate::session_inputs::InputKind::Decision,
-                format!("approval\n{}", attempt.task_id).as_str(),
+                format!("approval\n{}", attempt.run_id).as_str(),
                 OPERATOR
             )
         );
-        assert_eq!((input.audience.as_str(), input.task_id), (OPERATOR, None));
+        assert_eq!((input.audience.as_str(), input.run_id), (OPERATOR, None));
     }
     project_notice_case(&store, &host).await;
     store.close().await;
 }
 
-/// The Session input `task_id` was admitted for.
-async fn own_input(store: &Store, task_id: &str) -> crate::session_inputs::InputRow {
+/// The Session input `run_id` was admitted for.
+async fn own_input(store: &Store, run_id: &str) -> crate::session_inputs::InputRow {
     let mut tx = store.pool.begin().await.unwrap();
-    let input = crate::session_inputs::own_in(&mut tx, task_id)
+    let input = crate::session_inputs::own_in(&mut tx, run_id)
         .await
         .unwrap()
-        .expect("the Task has its own input");
+        .expect("the Run has its own input");
     tx.rollback().await.unwrap();
     input
 }
@@ -308,21 +308,21 @@ async fn project_notice_case(store: &Store, host: &HostAuthority) {
         .await
         .unwrap();
     let assignment = store
-        .claim_task(host, "project-claim")
+        .claim_run(host, "project-claim")
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(assignment.task.unwrap().task_id, project.starting_task_id);
+    assert_eq!(assignment.run.unwrap().run_id, project.starting_run_id);
     let attempt = InspectAttemptRequest {
-        task_id: project.starting_task_id,
+        run_id: project.starting_run_id,
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     };
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -341,7 +341,7 @@ async fn project_notice_case(store: &Store, host: &HostAuthority) {
         )
         .await
         .unwrap();
-    let notices: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_project_tasks link JOIN supertag_v2_tasks n ON n.task_id=link.task_id JOIN supertag_v2_tasks owner ON owner.task_id=$1 WHERE link.project_id=$2 AND link.kind='notice' AND n.accepted_order>owner.accepted_order").bind(&attempt.task_id).bind(&project.project_id).fetch_one(&store.pool).await.unwrap();
+    let notices: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_project_runs link JOIN supertag_v2_runs n ON n.run_id=link.run_id JOIN supertag_v2_runs owner ON owner.run_id=$1 WHERE link.project_id=$2 AND link.kind='notice' AND n.accepted_order>owner.accepted_order").bind(&attempt.run_id).bind(&project.project_id).fetch_one(&store.pool).await.unwrap();
     assert!(
         notices > 0,
         "fixture must create a later administrative budget warning"
@@ -367,10 +367,10 @@ async fn project_notice_case(store: &Store, host: &HostAuthority) {
     .unwrap();
     tx.commit().await.unwrap();
     store
-        .finish_task(
+        .finish_run(
             host,
-            &FinishTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &FinishRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token,
                 succeeded: true,
@@ -416,23 +416,23 @@ async fn project_notice_case(store: &Store, host: &HostAuthority) {
     store.sweep_approvals().await.unwrap();
     store.decide_approval(OPERATOR, &decision).await.unwrap();
     let continuation: Option<String> = sqlx::query_scalar(
-        "SELECT continuation_task_id FROM supertag_v2_approval_waits WHERE task_id=$1",
+        "SELECT continuation_run_id FROM supertag_v2_approval_waits WHERE run_id=$1",
     )
-    .bind(&attempt.task_id)
+    .bind(&attempt.run_id)
     .fetch_one(&store.pool)
     .await
     .unwrap();
     assert_eq!(continuation, None);
     let stops = sqlx::query(
-        "SELECT notice_task_id FROM supertag_v2_approval_continuation_stops WHERE task_id=$1",
+        "SELECT notice_run_id FROM supertag_v2_approval_continuation_stops WHERE run_id=$1",
     )
-    .bind(&attempt.task_id)
+    .bind(&attempt.run_id)
     .fetch_all(&store.pool)
     .await
     .unwrap();
     assert_eq!(stops.len(), 1);
     let notice = store
-        .get_task(&stops[0].get::<String, _>("notice_task_id"))
+        .get_run(&stops[0].get::<String, _>("notice_run_id"))
         .await
         .unwrap();
     assert!(notice.allowed_actions.is_empty());

@@ -70,7 +70,7 @@ pnpm supertag get tag
 This builds and runs the Rust CLI from `core/` with `cargo run`. Use it when exercising
 uncommitted changes.
 
-A CLI built from the checkout has no Node bridges beside it, so it runs Codex Tasks only, and
+A CLI built from the checkout has no Node bridges beside it, so it runs Codex Runs only, and
 `supertag init` says Claude Code can't run. Stage the bridges where it looks for them, beside the
 built binary:
 
@@ -203,7 +203,7 @@ cargo run --manifest-path core/Cargo.toml -p supertag-cli -- \
 ```
 
 The adapter uses native sign-in or a configured provider key. Give the test Tag `files:read`
-and submit a short text Task. The integration suite exercises the same launch path with a
+and submit a short text Run. The integration suite exercises the same launch path with a
 deterministic Codex subprocess.
 
 Regenerate the TypeScript and Python runtime bindings after changing the Rust protobuf
@@ -289,7 +289,7 @@ pnpm build
 `pnpm test` runs the TypeScript tests. For Rust changes, also run the Cargo tests described in
 [Rust runtime development](#rust-runtime-development).
 
-Wait for the operation being asserted: final replies for completed Tasks, and consumed output
+Wait for the operation being asserted: final replies for completed Runs, and consumed output
 for log followers. Bound those waits so failures still run cleanup. Test startup timeouts
 separately from log tails; a child may not print anything before a short deadline under load.
 
@@ -298,10 +298,10 @@ your environment, say so in the pull request and describe what you verified.
 
 ### Scale benchmark
 
-When you change how Tasks are claimed, started, or finished, or how Work Sessions start, run the
+When you change how Runs are claimed, started, or finished, or how Work Sessions start, run the
 scale benchmark before and after. It starts eight Work Sessions for each of `SUPERTAG_SCALE_TAGS`
-Tags (40 by default) and has `SUPERTAG_SCALE_HOSTS` Worker Hosts (16) claim and finish every Task,
-then prints each call's latency percentiles and the Tasks finished per second:
+Tags (40 by default) and has `SUPERTAG_SCALE_HOSTS` Worker Hosts (16) claim and finish every Run,
+then prints each call's latency percentiles and the Runs finished per second:
 
 ```sh
 SUPERTAG_SCALE_BENCHMARK=1 cargo test --manifest-path core/Cargo.toml --release \
@@ -398,7 +398,7 @@ Discuss these changes before implementation:
 - the protobuf contracts in `proto/`: `supertag.runtime.v2`, including the harness and connector
   protocols;
 - persisted resource schemas or migration behavior;
-- Tag, Task, Session, Context Set, or Permission Set semantics;
+- Tag, Run, Session, Context Set, or Permission Set semantics;
 - extension points for collaboration surfaces, harness adapters, Workspace providers, or tool
   integrations;
 - compatibility or security policy.
@@ -445,7 +445,7 @@ Install into a virtual environment. These tests make no model-provider calls.
 
 Record user-facing changes in `CHANGELOG.md` under `## [Unreleased]`, in the `Added`, `Changed`,
 `Fixed`, or `Removed` subsection. Add the line when you integrate a change onto `main`, not on each
-Task or feature branch, so parallel branches don't conflict on the file. Keep each entry to one
+Run or feature branch, so parallel branches don't conflict on the file. Keep each entry to one
 concise bullet.
 
 `workspace.package.version` in `core/Cargo.toml` is the single source of truth for the release
@@ -485,7 +485,7 @@ SUPERTAG_DOWNLOAD_URL=file:///tmp/supertag-assets HOME=$(mktemp -d) sh install.s
 `scripts/test_install_script.py` runs the installer against fixture archives; CI runs it
 with the other `scripts/` Python tests on every pull request.
 `scripts/test_upgrades.py` checks that every published release from protocol 8 on upgrades to a
-build with its data: each release's local services record a Tag and a Task, then the build's
+build with its data: each release's local services record a Tag and a Run, then the build's
 `supertag up` migrates their state and must still list them. Run it with
 `SUPERTAG_UPGRADE_BINARY` naming the build, and `SUPERTAG_UPGRADE_FROM=0.3.20,0.3.21` to pick
 releases; the **End to end** workflow runs it on every push to `main`.

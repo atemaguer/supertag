@@ -23,8 +23,8 @@ use crate::{
 /// resolves it.
 pub(crate) fn recovery_notice(attempt: &Attempt) -> String {
     format!(
-        "Task {task} Attempt {id} needs recovery before this host can claim work. Once you confirm its execution stopped: supertag task resolve-attempt {task} {id} --decision retry --confirmed-stopped --evidence TEXT (or --decision failed)",
-        task = attempt.task_id,
+        "Run {run} Attempt {id} needs recovery before this host can claim work. Once you confirm its execution stopped: supertag run resolve-attempt {run} {id} --decision retry --confirmed-stopped --evidence TEXT (or --decision failed)",
+        run = attempt.run_id,
         id = attempt.attempt_id,
     )
 }
@@ -81,7 +81,7 @@ pub(crate) async fn resolved(
         .resolution;
     match receipt {
         Some(receipt)
-            if receipt.task_id == attempt.task_id && receipt.attempt_id == attempt.attempt_id =>
+            if receipt.run_id == attempt.run_id && receipt.attempt_id == attempt.attempt_id =>
         {
             Ok(true)
         }
@@ -94,7 +94,7 @@ pub(crate) async fn resolved(
 
 /// Reclaims an interrupted Attempt when its process record proves every process it started is
 /// gone, as TypeScript's automatic reclaim does. Returns the Control Plane's decision once it
-/// recorded one: `Retry` when it redelivers the Task as a new Attempt, `Failed` when it did not.
+/// recorded one: `Retry` when it redelivers the Run as a new Attempt, `Failed` when it did not.
 /// Without proof, or when the Control Plane refuses, the Attempt waits for an operator.
 pub(crate) async fn reclaim(
     host: &mut RegisteredHost,
@@ -117,8 +117,7 @@ pub(crate) async fn reclaim(
         Ok(response) => {
             let resolution = response.into_inner();
             ensure!(
-                resolution.task_id == attempt.task_id
-                    && resolution.attempt_id == attempt.attempt_id,
+                resolution.run_id == attempt.run_id && resolution.attempt_id == attempt.attempt_id,
                 "recovery receipt has mismatched identity"
             );
             Ok(Some(resolution.decision()))

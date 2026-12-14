@@ -234,11 +234,11 @@ async fn signs_bounded_app_jwt_and_reuses_only_scoped_unexpired_tokens() -> Resu
         .await?;
     assert_eq!(api.mints.load(Ordering::SeqCst), 4);
     let other = Arc::new(FakeApi::new(now + 3550));
-    let (other_base, other_task) = serve(other.clone()).await?;
+    let (other_base, other_run) = serve(other.clone()).await?;
     auth.access_token_at_for_test(&client, &other_base, now + 3550)
         .await?;
     assert_eq!(other.mints.load(Ordering::SeqCst), 1);
-    other_task.abort();
+    other_run.abort();
     task.abort();
     Ok(())
 }
@@ -317,7 +317,7 @@ async fn acquires_before_sending_and_never_persists_installation_credentials() -
     })?;
     let reply = Reply {
         reply_id: "reply".into(),
-        task_id: "task".into(),
+        run_id: "task".into(),
         account_id: "github/app-account".into(),
         destination: Some(ReplyDestination {
             conversation_id: "acme/project".into(),
@@ -479,7 +479,7 @@ impl supertag_protocol::v2::connector_server::Connector for LeaseFixture {
     async fn accept_event(
         &self,
         _request: tonic::Request<supertag_protocol::v2::AcceptEventRequest>,
-    ) -> Result<tonic::Response<supertag_protocol::v2::Task>, tonic::Status> {
+    ) -> Result<tonic::Response<supertag_protocol::v2::Run>, tonic::Status> {
         Err(tonic::Status::unimplemented("lease fixture only"))
     }
     async fn accept_slack_event(

@@ -225,7 +225,7 @@ async fn a_forwarded_path_relays_to_a_tls_back_end_that_ends_the_tls() -> Result
     .await?;
     ensure!(browser.starts_with("HTTP/1.1 403 "), "{browser}");
 
-    // Stopping the front closes the forwarded connections it carries. Aborting its tasks takes
+    // Stopping the front closes the forwarded connections it carries. Aborting its runs takes
     // effect at their next poll, so a call made at once may still cross; within the timeout,
     // calls must start failing.
     drop(front);

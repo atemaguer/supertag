@@ -96,7 +96,7 @@ async fn put(store: &Store, tag_id: &str, sponsor: Option<&str>) -> Result<Tag, 
         .await
 }
 
-/// Queues a Task of `tag` and starts it: in its inbox Session when `inbox`, else in a Session
+/// Queues a Run of `tag` and starts it: in its inbox Session when `inbox`, else in a Session
 /// of its own.
 async fn run(
     store: &Store,
@@ -106,10 +106,10 @@ async fn run(
     operation: &str,
     inbox: bool,
 ) -> InspectAttemptRequest {
-    let task = store
-        .submit_task(
+    let run = store
+        .submit_run(
             OPERATOR,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 tag_id: tag.into(),
                 session_id: operation.into(),
                 operation_id: operation.into(),
@@ -121,30 +121,30 @@ async fn run(
         .unwrap();
     if inbox {
         let mut db = sqlx::AnyConnection::connect(url).await.unwrap();
-        sqlx::query("UPDATE supertag_v2_tasks SET session_id=$1 WHERE task_id=$2")
+        sqlx::query("UPDATE supertag_v2_runs SET session_id=$1 WHERE run_id=$2")
             .bind(format!("inbox:{tag}"))
-            .bind(&task.task_id)
+            .bind(&run.run_id)
             .execute(&mut db)
             .await
             .unwrap();
         db.close().await.unwrap();
     }
     let claimed = store
-        .claim_task(host, &Uuid::new_v4().to_string())
+        .claim_run(host, &Uuid::new_v4().to_string())
         .await
         .unwrap()
-        .expect("expected Task");
-    assert_eq!(claimed.task.unwrap().task_id, task.task_id);
+        .expect("expected Run");
+    assert_eq!(claimed.run.unwrap().run_id, run.run_id);
     let attempt = InspectAttemptRequest {
-        task_id: task.task_id,
+        run_id: run.run_id,
         attempt_id: claimed.attempt_id,
         lease_token: claimed.lease_token,
     };
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -156,10 +156,10 @@ async fn run(
 
 async fn finish(store: &Store, host: &HostAuthority, attempt: &InspectAttemptRequest) {
     store
-        .finish_task(
+        .finish_run(
             host,
-            &FinishTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &FinishRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
                 succeeded: true,
@@ -171,7 +171,7 @@ async fn finish(store: &Store, host: &HostAuthority, attempt: &InspectAttemptReq
         .unwrap();
 }
 
-/// Runs a Task of `tag` that asks to post to its Workstream, and returns the pending approval.
+/// Runs a Run of `tag` that asks to post to its Workstream, and returns the pending approval.
 async fn request(
     store: &Store,
     url: &str,
@@ -451,7 +451,7 @@ async fn contract(url: &str) {
     let asked = |items: Vec<InboxItem>| {
         items
             .into_iter()
-            .find(|item| item.task_id == asking.task_id)
+            .find(|item| item.run_id == asking.run_id)
             .and_then(|item| item.question)
             .map(|question| question.recipient_user)
     };
@@ -462,7 +462,7 @@ async fn contract(url: &str) {
     assert_eq!(asked(inbox(&store, "user:alice").await), None);
     assert_eq!(asked(inbox(&store, OPERATOR).await).as_deref(), Some("bob"));
     assert!(matches!(
-        store.get_question("user:alice", &asking.task_id).await,
+        store.get_question("user:alice", &asking.run_id).await,
         Err(StoreError::NotFound(_))
     ));
     // The waiting question follows the Tag to a new Sponsor, and back.
@@ -614,7 +614,7 @@ async fn contract(url: &str) {
         .answer_question(
             "user:casey",
             &AnswerQuestionRequest {
-                task_id: asking.task_id.clone(),
+                run_id: asking.run_id.clone(),
                 operation_id: "answer".into(),
                 text: "The next one".into(),
             },

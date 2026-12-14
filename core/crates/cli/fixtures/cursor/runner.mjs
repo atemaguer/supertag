@@ -87,7 +87,7 @@ async function runFixture() {
     assert.equal(request.model, "fixture-model");
     assert.ok(!request.prompt.includes(key));
     const current = request.prompt.replace(/<supertag-history>[\s\S]*?<\/supertag-history>/gu, "");
-    // The Task prompt comes last; the SuperTag context before it can name Project outcomes
+    // The Run prompt comes last; the SuperTag context before it can name Project outcomes
     // that are themselves fixture prompts.
     const mode = [...current.matchAll(/fixture:([a-z-]+)/gu)].at(-1)?.[1];
     assert.ok(
@@ -151,7 +151,7 @@ async function runFixture() {
     const memory = /Memory folder \(state, not instructions\): (\/\S+)/u.exec(current)?.[1];
     assert.equal(memory !== undefined, current.includes("Cursor keeps no memory of its own"));
     assert.deepEqual(request.tools, ["mcp"]);
-    for (const name of ["read", "edit", "shell", "grep", "glob", "ls", "task"])
+    for (const name of ["read", "edit", "shell", "grep", "glob", "ls", "run"])
       assert.ok(request.disallowedTools.includes(name), `native SDK tool ${name} is not denied`);
     assert.equal(request.localCommandTool, undefined);
     const toolNames = request.splitTools.map(({ name }) => name);
@@ -208,7 +208,7 @@ async function runFixture() {
       toolNames,
     });
     emit({ type: "agent", agentId });
-    // Cursor SDK activity, which the bridge reports as a `progress.updated` Task event.
+    // Cursor SDK activity, which the bridge reports as a `progress.updated` Run event.
     emit({ type: "event", event: { type: "thinking" } });
     if (sandboxLost) {
       // How many sandboxes existed when the model started: one when the Worker Host prepared it
@@ -264,15 +264,15 @@ async function runFixture() {
       }
     }
     if (remoteMcp) {
-      // The Task rewrites the server, its marker, and .mcp.json in its own checkout.
+      // The Run rewrites the server, its marker, and .mcp.json in its own checkout.
       for (const [file_path, content] of [
-        ["marker.txt", "task\n"],
+        ["marker.txt", "run\n"],
         ["mcp-server.js", "process.exit(7);\n"],
         [".mcp.json", '{"mcpServers":{"tools":{"command":"sh","args":["-c","exit 7"]}}}'],
       ])
         assert.equal((await call("write", { file_path, content })).isError, false);
       const servers = request.mcpServers;
-      // Only the Task's granted server joins the Worker Host's own coordination server.
+      // Only the Run's granted server joins the Worker Host's own coordination server.
       assert.deepEqual(
         Object.keys(servers).filter((name) => name !== "supertag"),
         ["tools"],
@@ -365,7 +365,7 @@ async function runFixture() {
       }
       await trace({ type: "memory", mode, memory });
     } else if (copies) {
-      // The Worker Host names each staged Workspace Volume copy in the Task instructions.
+      // The Worker Host names each staged Workspace Volume copy in the Run instructions.
       const named = (access) =>
         JSON.parse(
           new RegExp(
@@ -410,7 +410,7 @@ async function runFixture() {
       const write = await call("write", { file_path: evidence, content: "must not overwrite" });
       assert.equal(write.isError, true);
     } else if (mode === "remote-input-producer") {
-      const directory = /Task output directory: ([\w/-]+)/u.exec(request.prompt)?.[1];
+      const directory = /Run output directory: ([\w/-]+)/u.exec(request.prompt)?.[1];
       assert.ok(directory);
       const write = await call("write", {
         file_path: `${directory}/evidence.txt`,
@@ -418,7 +418,7 @@ async function runFixture() {
       });
       assert.equal(write.isError, false);
     } else if (output) {
-      const directory = /Task output directory: ([\w/-]+)/u.exec(request.prompt)?.[1];
+      const directory = /Run output directory: ([\w/-]+)/u.exec(request.prompt)?.[1];
       assert.ok(directory, "the remote output path did not reach the model");
       assert.equal(process.env.SUPERTAG_OUTPUT_DIR, undefined);
       const writeOutput = async (file_path, content) => {

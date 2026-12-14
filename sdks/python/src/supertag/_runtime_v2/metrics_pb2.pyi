@@ -13,10 +13,10 @@ class GetMetricsRequest(_message.Message):
     def __init__(self) -> None: ...
 
 class MetricSnapshot(_message.Message):
-    __slots__ = ("captured_at_ms", "resources", "tasks", "usage", "scheduling", "mailbox", "reply_delivery", "recovery", "admission")
+    __slots__ = ("captured_at_ms", "resources", "runs", "usage", "scheduling", "mailbox", "reply_delivery", "recovery", "admission")
     CAPTURED_AT_MS_FIELD_NUMBER: _ClassVar[int]
     RESOURCES_FIELD_NUMBER: _ClassVar[int]
-    TASKS_FIELD_NUMBER: _ClassVar[int]
+    RUNS_FIELD_NUMBER: _ClassVar[int]
     USAGE_FIELD_NUMBER: _ClassVar[int]
     SCHEDULING_FIELD_NUMBER: _ClassVar[int]
     MAILBOX_FIELD_NUMBER: _ClassVar[int]
@@ -25,14 +25,14 @@ class MetricSnapshot(_message.Message):
     ADMISSION_FIELD_NUMBER: _ClassVar[int]
     captured_at_ms: int
     resources: MetricResources
-    tasks: MetricTaskCounts
+    runs: MetricRunCounts
     usage: MetricUsage
     scheduling: MetricScheduling
     mailbox: MetricBacklog
     reply_delivery: MetricReplyDelivery
     recovery: MetricRecovery
     admission: MetricAdmission
-    def __init__(self, captured_at_ms: _Optional[int] = ..., resources: _Optional[_Union[MetricResources, _Mapping]] = ..., tasks: _Optional[_Union[MetricTaskCounts, _Mapping]] = ..., usage: _Optional[_Union[MetricUsage, _Mapping]] = ..., scheduling: _Optional[_Union[MetricScheduling, _Mapping]] = ..., mailbox: _Optional[_Union[MetricBacklog, _Mapping]] = ..., reply_delivery: _Optional[_Union[MetricReplyDelivery, _Mapping]] = ..., recovery: _Optional[_Union[MetricRecovery, _Mapping]] = ..., admission: _Optional[_Union[MetricAdmission, _Mapping]] = ...) -> None: ...
+    def __init__(self, captured_at_ms: _Optional[int] = ..., resources: _Optional[_Union[MetricResources, _Mapping]] = ..., runs: _Optional[_Union[MetricRunCounts, _Mapping]] = ..., usage: _Optional[_Union[MetricUsage, _Mapping]] = ..., scheduling: _Optional[_Union[MetricScheduling, _Mapping]] = ..., mailbox: _Optional[_Union[MetricBacklog, _Mapping]] = ..., reply_delivery: _Optional[_Union[MetricReplyDelivery, _Mapping]] = ..., recovery: _Optional[_Union[MetricRecovery, _Mapping]] = ..., admission: _Optional[_Union[MetricAdmission, _Mapping]] = ...) -> None: ...
 
 class MetricAdmission(_message.Message):
     __slots__ = ("since_ms", "surfaces")
@@ -92,7 +92,7 @@ class MetricResources(_message.Message):
     sessions: int
     def __init__(self, tags: _Optional[int] = ..., roles: _Optional[int] = ..., role_assignments: _Optional[int] = ..., surface_accounts: _Optional[int] = ..., permission_sets: _Optional[int] = ..., context_sets: _Optional[int] = ..., sessions: _Optional[int] = ...) -> None: ...
 
-class MetricTaskCounts(_message.Message):
+class MetricRunCounts(_message.Message):
     __slots__ = ("total", "queued", "claimed", "running", "uncertain", "succeeded", "failed", "cancelled")
     TOTAL_FIELD_NUMBER: _ClassVar[int]
     QUEUED_FIELD_NUMBER: _ClassVar[int]
@@ -129,11 +129,11 @@ class MetricUsage(_message.Message):
     def __init__(self, attempts: _Optional[int] = ..., reported_tokens: _Optional[int] = ..., unknown_token_attempts: _Optional[int] = ..., reported_cost: _Optional[_Iterable[_Union[_spend_pb2.SpendAmount, _Mapping]]] = ..., unknown_cost_attempts: _Optional[int] = ..., estimated_cost_attempts: _Optional[int] = ...) -> None: ...
 
 class MetricScheduling(_message.Message):
-    __slots__ = ("queued", "worker_hosts", "oldest_queued_at_ms", "placed_tasks", "average_queue_wait_ms", "maximum_queue_wait_ms", "started_attempts", "average_start_wait_ms", "maximum_start_wait_ms", "workspace_ready", "adapter_attached", "first_event", "finalization")
+    __slots__ = ("queued", "worker_hosts", "oldest_queued_at_ms", "placed_runs", "average_queue_wait_ms", "maximum_queue_wait_ms", "started_attempts", "average_start_wait_ms", "maximum_start_wait_ms", "workspace_ready", "adapter_attached", "first_event", "finalization")
     QUEUED_FIELD_NUMBER: _ClassVar[int]
     WORKER_HOSTS_FIELD_NUMBER: _ClassVar[int]
     OLDEST_QUEUED_AT_MS_FIELD_NUMBER: _ClassVar[int]
-    PLACED_TASKS_FIELD_NUMBER: _ClassVar[int]
+    PLACED_RUNS_FIELD_NUMBER: _ClassVar[int]
     AVERAGE_QUEUE_WAIT_MS_FIELD_NUMBER: _ClassVar[int]
     MAXIMUM_QUEUE_WAIT_MS_FIELD_NUMBER: _ClassVar[int]
     STARTED_ATTEMPTS_FIELD_NUMBER: _ClassVar[int]
@@ -146,7 +146,7 @@ class MetricScheduling(_message.Message):
     queued: int
     worker_hosts: _containers.RepeatedCompositeFieldContainer[MetricWorkerHost]
     oldest_queued_at_ms: int
-    placed_tasks: int
+    placed_runs: int
     average_queue_wait_ms: int
     maximum_queue_wait_ms: int
     started_attempts: int
@@ -156,7 +156,7 @@ class MetricScheduling(_message.Message):
     adapter_attached: MetricPhase
     first_event: MetricPhase
     finalization: MetricPhase
-    def __init__(self, queued: _Optional[int] = ..., worker_hosts: _Optional[_Iterable[_Union[MetricWorkerHost, _Mapping]]] = ..., oldest_queued_at_ms: _Optional[int] = ..., placed_tasks: _Optional[int] = ..., average_queue_wait_ms: _Optional[int] = ..., maximum_queue_wait_ms: _Optional[int] = ..., started_attempts: _Optional[int] = ..., average_start_wait_ms: _Optional[int] = ..., maximum_start_wait_ms: _Optional[int] = ..., workspace_ready: _Optional[_Union[MetricPhase, _Mapping]] = ..., adapter_attached: _Optional[_Union[MetricPhase, _Mapping]] = ..., first_event: _Optional[_Union[MetricPhase, _Mapping]] = ..., finalization: _Optional[_Union[MetricPhase, _Mapping]] = ...) -> None: ...
+    def __init__(self, queued: _Optional[int] = ..., worker_hosts: _Optional[_Iterable[_Union[MetricWorkerHost, _Mapping]]] = ..., oldest_queued_at_ms: _Optional[int] = ..., placed_runs: _Optional[int] = ..., average_queue_wait_ms: _Optional[int] = ..., maximum_queue_wait_ms: _Optional[int] = ..., started_attempts: _Optional[int] = ..., average_start_wait_ms: _Optional[int] = ..., maximum_start_wait_ms: _Optional[int] = ..., workspace_ready: _Optional[_Union[MetricPhase, _Mapping]] = ..., adapter_attached: _Optional[_Union[MetricPhase, _Mapping]] = ..., first_event: _Optional[_Union[MetricPhase, _Mapping]] = ..., finalization: _Optional[_Union[MetricPhase, _Mapping]] = ...) -> None: ...
 
 class MetricPhase(_message.Message):
     __slots__ = ("attempts", "median_ms", "maximum_ms")

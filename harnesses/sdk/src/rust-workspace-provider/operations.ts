@@ -42,7 +42,7 @@ export interface WorkspaceOperationsOptions {
   readonly workspaceRoot: string;
   readonly readOnlyRoots?: readonly string[];
   readonly allowedActions: readonly string[];
-  /** The Task's path scope over the checkout, applied after symlinks resolve. */
+  /** The Run's path scope over the checkout, applied after symlinks resolve. */
   readonly fileScope?: {
     readonly write: readonly string[];
     readonly readOnly: readonly string[];

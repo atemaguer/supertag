@@ -19,7 +19,7 @@ use crate::{HostHeaders, request, worklet::journal::Attempt};
 
 /// Whether this host's harness resumes the checkpoint. One it cannot (one too big to grow, or
 /// another harness's, which only a Tag that names no harness can leave, since any lane claims its
-/// Tasks) is left out, and the adapter starts fresh from the Session's recap. A custom adapter's
+/// Runs) is left out, and the adapter starts fresh from the Session's recap. A custom adapter's
 /// host names no harness, so only its adapter can tell.
 pub(crate) fn resumable(harness: HarnessKind, checkpoint: &SessionCheckpoint) -> bool {
     supertag_protocol::checkpoint_harness(harness).is_none_or(|name| name == checkpoint.harness)
@@ -88,7 +88,7 @@ fn write_private(directory: &Path, name: &str, bytes: &[u8]) -> std::io::Result<
 }
 
 /// Keeps one object under `key` (`tags/<sha256(tag)>/…`) in this host's artifact storage,
-/// owner-only: a segment of a Task Attempt's trace, when the organization keeps traces on
+/// owner-only: a segment of an Attempt's trace, when the organization keeps traces on
 /// Worker Hosts.
 pub(crate) fn save_held(
     storage: &Path,
@@ -460,13 +460,13 @@ impl Transfers {
         // A Tag that names a Volume keeps its checkpoints there, so any host that reaches the
         // Volume resumes them; otherwise this host keeps it.
         let on_volume = attempt.volume.is_some();
-        let task = self
+        let run = self
             .host()
             .inspect_attempt(authorized(attempt.inspect(), self.secret()?)?)
             .await?
             .into_inner();
         if !on_volume {
-            held.save(&task.tag_id, &task.session_id, &checkpoint)
+            held.save(&run.tag_id, &run.session_id, &checkpoint)
                 .map_err(|error| {
                     crate::failures::noted(
                         Status::internal("checkpoint could not be kept on this host"),
@@ -518,7 +518,7 @@ impl Transfers {
             ));
         }
         if !on_volume {
-            held.supersede(&task.tag_id, &task.session_id, &reference.sha256);
+            held.supersede(&run.tag_id, &run.session_id, &reference.sha256);
         }
         Ok(committed)
     }
@@ -543,16 +543,16 @@ impl Transfers {
         }
         if response.holder_host_id != held.host_id {
             supertag_protocol::terminal_text::warn(&format!(
-                "Task {}: Worker Host {} holds the Session checkpoint, so this turn starts from the recap",
-                attempt.task_id, response.holder_host_id
+                "Run {}: Worker Host {} holds the Session checkpoint, so this turn starts from the recap",
+                attempt.run_id, response.holder_host_id
             ));
             return Ok(None);
         }
         let loaded = held.load(tag, session, &reference);
         if loaded.is_none() {
             supertag_protocol::terminal_text::warn(&format!(
-                "Task {}: the Session checkpoint this host holds is missing or changed, so this turn starts from the recap",
-                attempt.task_id
+                "Run {}: the Session checkpoint this host holds is missing or changed, so this turn starts from the recap",
+                attempt.run_id
             ));
         }
         Ok(loaded)
@@ -567,8 +567,8 @@ impl Transfers {
     ) -> Result<Option<SessionCheckpoint>, Status> {
         let fresh = |why: &str| {
             supertag_protocol::terminal_text::warn(&format!(
-                "Task {}: the Session checkpoint on its Volume {why}, so this turn starts from the recap",
-                attempt.task_id
+                "Run {}: the Session checkpoint on its Volume {why}, so this turn starts from the recap",
+                attempt.run_id
             ));
             Ok(None)
         };

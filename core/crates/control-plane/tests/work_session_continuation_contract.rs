@@ -9,11 +9,11 @@ use uuid::Uuid;
 const OP: &str = "operator:alice";
 const NOW: i64 = 1_893_456_000_000;
 
-async fn submit(store: &Store, session: &str) -> Task {
+async fn submit(store: &Store, session: &str) -> Run {
     store
-        .submit_task(
+        .submit_run(
             OP,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 output_policy: None,
                 execution_limits: None,
                 tag_id: "lead".into(),
@@ -28,22 +28,22 @@ async fn submit(store: &Store, session: &str) -> Task {
 }
 async fn run(store: &Store, host: &HostAuthority, expected: &str) -> InspectAttemptRequest {
     let assignment = store
-        .claim_task(host, &Uuid::new_v4().to_string())
+        .claim_run(host, &Uuid::new_v4().to_string())
         .await
         .unwrap()
         .unwrap();
-    let task = assignment.task.unwrap();
-    assert_eq!(task.task_id, expected);
+    let run = assignment.run.unwrap();
+    assert_eq!(run.run_id, expected);
     let attempt = InspectAttemptRequest {
-        task_id: task.task_id,
+        run_id: run.run_id,
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     };
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -59,10 +59,10 @@ async fn finish(
     checkpoint: Option<&CheckpointReference>,
 ) {
     store
-        .finish_task(
+        .finish_run(
             host,
-            &FinishTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &FinishRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
                 succeeded: true,
@@ -94,7 +94,7 @@ async fn report(store: &Store, session: &str) -> String {
         .get_work_session(OP, session)
         .await
         .unwrap()
-        .report_task_id
+        .report_run_id
         .unwrap()
 }
 
@@ -112,7 +112,7 @@ async fn contract(url: String) {
         .await
         .unwrap();
     let parent = submit(&store, "parent").await;
-    let first = run(&store, &host, &parent.task_id).await;
+    let first = run(&store, &host, &parent.run_id).await;
     let started_request = start("start");
     let started = store
         .start_work_session(
@@ -131,7 +131,7 @@ async fn contract(url: String) {
         Err(StoreError::FailedPrecondition(_))
     ));
     finish(&store, &host, &first, None).await;
-    let child = run(&store, &other, &started.latest_task_id).await;
+    let child = run(&store, &other, &started.latest_run_id).await;
     let checkpoint = CheckpointReference {
         harness: "codex".into(),
         format: "codex-session-v1".into(),
@@ -152,7 +152,7 @@ async fn contract(url: String) {
         .unwrap();
     let early = submit(&store, "parent").await;
     finish(&store, &other, &child, Some(&checkpoint)).await;
-    let early = run(&store, &host, &early.task_id).await;
+    let early = run(&store, &host, &early.run_id).await;
     assert!(matches!(
         store
             .continue_work_session(
@@ -177,7 +177,7 @@ async fn contract(url: String) {
     finish(&store, &host, &first_report, None).await;
 
     let outsider = submit(&store, "different-parent").await;
-    let outsider = run(&store, &host, &outsider.task_id).await;
+    let outsider = run(&store, &host, &outsider.run_id).await;
     // A root turn in another Session of the same Tag may now relay a change.
     // The steering contract exercises that route without queuing another child here.
     finish(&store, &host, &outsider, None).await;
@@ -192,7 +192,7 @@ async fn contract(url: String) {
     // A turn under broader authority may continue too (as `later` does below): the next turn
     // runs under the parent turn's current authority, as a new Work Session would.
     let changed = submit(&store, "parent").await;
-    let changed = run(&store, &host, &changed.task_id).await;
+    let changed = run(&store, &host, &changed.run_id).await;
     finish(&store, &host, &changed, None).await;
     store
         .put_tag(
@@ -203,7 +203,7 @@ async fn contract(url: String) {
         .await
         .unwrap();
     let later = submit(&store, "parent").await;
-    let later_attempt = run(&store, &host, &later.task_id).await;
+    let later_attempt = run(&store, &host, &later.run_id).await;
     let request = next(&started.work_session_id, "continue");
     assert!(matches!(
         store
@@ -222,9 +222,9 @@ async fn contract(url: String) {
     let continued = one.unwrap();
     assert_eq!(continued, two.unwrap());
     assert_eq!(continued.work_session_id, started.work_session_id);
-    assert_eq!(continued.starter_task_id, later.task_id);
-    assert_ne!(continued.latest_task_id, started.latest_task_id);
-    let accepted = store.get_task(&continued.latest_task_id).await.unwrap();
+    assert_eq!(continued.starter_run_id, later.run_id);
+    assert_ne!(continued.latest_run_id, started.latest_run_id);
+    let accepted = store.get_run(&continued.latest_run_id).await.unwrap();
     assert_eq!(accepted.instructions, later.instructions);
     assert_eq!(accepted.session_id, started.work_session_id);
     assert_eq!(accepted.workspace, later.workspace);
@@ -264,7 +264,7 @@ async fn contract(url: String) {
         )
         .await
         .unwrap();
-    assert_eq!(replay_start.latest_task_id, started.latest_task_id);
+    assert_eq!(replay_start.latest_run_id, started.latest_run_id);
     store.close().await;
 
     let store = Store::open(&url)
@@ -282,15 +282,15 @@ async fn contract(url: String) {
         continued
     );
     finish(&store, &host, &later_attempt, None).await;
-    let next_child = run(&store, &other, &continued.latest_task_id).await;
+    let next_child = run(&store, &other, &continued.latest_run_id).await;
     // The host that wrote the Work Session's checkpoint holds it and resumes it.
     let resumed = store.get_checkpoint(&other, &next_child).await.unwrap();
     assert_eq!(resumed.reference, Some(checkpoint));
     assert_eq!(resumed.holder_host_id, other.id());
     finish(&store, &other, &next_child, None).await;
     let next_report = report(&store, &started.work_session_id).await;
-    let report_task = store.get_task(&next_report).await.unwrap();
-    assert_eq!(report_task.instructions, later.instructions);
+    let report_run = store.get_run(&next_report).await.unwrap();
+    assert_eq!(report_run.instructions, later.instructions);
     let next_report = run(&store, &host, &next_report).await;
     finish(&store, &host, &next_report, None).await;
     // A lost Continue response stays tied to its original child even after settlement.
@@ -305,7 +305,7 @@ async fn contract(url: String) {
         continued
     );
     let last = submit(&store, "parent").await;
-    let last = run(&store, &host, &last.task_id).await;
+    let last = run(&store, &host, &last.run_id).await;
     store
         .continue_work_session(
             &supertag_control_plane::AttemptAccess::new(&host, &last),
@@ -360,7 +360,7 @@ async fn project_report_continuation(url: &str) {
         )
         .await
         .unwrap();
-    let owner = run(&store, &host, &project.starting_task_id).await;
+    let owner = run(&store, &host, &project.starting_run_id).await;
     let first = store
         .start_work_session(
             &supertag_control_plane::AttemptAccess::new(&host, &owner),
@@ -376,7 +376,7 @@ async fn project_report_continuation(url: &str) {
         .await
         .unwrap();
     finish(&store, &host, &owner, None).await;
-    for child in [&first.latest_task_id, &second.latest_task_id] {
+    for child in [&first.latest_run_id, &second.latest_run_id] {
         let attempt = run(&store, &host, child).await;
         finish(&store, &host, &attempt, None).await;
     }
@@ -398,7 +398,7 @@ async fn project_report_continuation(url: &str) {
         )
         .await
         .unwrap();
-    assert_eq!(continued.starter_task_id, first_report.task_id);
+    assert_eq!(continued.starter_run_id, first_report.run_id);
     assert_eq!(
         continued.project_id.as_deref(),
         Some(project.project_id.as_str())
@@ -426,7 +426,7 @@ async fn project_report_continuation(url: &str) {
     )
     .await;
     finish(&store, &host, &second_report, None).await;
-    let child = run(&store, &host, &continued.latest_task_id).await;
+    let child = run(&store, &host, &continued.latest_run_id).await;
     finish(&store, &host, &child, None).await;
     let last_report = run(&store, &host, &report(&store, &first.work_session_id).await).await;
     finish(&store, &host, &last_report, None).await;
@@ -480,7 +480,7 @@ async fn terminal_and_role_boundaries(url: &str) {
         .await
         .unwrap();
     let parent = submit(&store, "boundary-parent").await;
-    let parent = run(&store, &host, &parent.task_id).await;
+    let parent = run(&store, &host, &parent.run_id).await;
     let failed = store
         .start_work_session(
             &supertag_control_plane::AttemptAccess::new(&host, &parent),
@@ -496,12 +496,12 @@ async fn terminal_and_role_boundaries(url: &str) {
         .await
         .unwrap();
     finish(&store, &host, &parent, None).await;
-    let child = run(&store, &host, &failed.latest_task_id).await;
+    let child = run(&store, &host, &failed.latest_run_id).await;
     store
-        .finish_task(
+        .finish_run(
             &host,
-            &FinishTaskRequest {
-                task_id: child.task_id,
+            &FinishRunRequest {
+                run_id: child.run_id,
                 attempt_id: child.attempt_id,
                 lease_token: child.lease_token,
                 succeeded: false,
@@ -511,15 +511,15 @@ async fn terminal_and_role_boundaries(url: &str) {
         )
         .await
         .unwrap();
-    let child = run(&store, &host, &cancelled.latest_task_id).await;
-    store.cancel_task(&child.task_id).await.unwrap();
+    let child = run(&store, &host, &cancelled.latest_run_id).await;
+    store.cancel_run(&child.run_id).await.unwrap();
     finish(&store, &host, &child, None).await;
     for session in [&failed.work_session_id, &cancelled.work_session_id] {
         let report = run(&store, &host, &report(&store, session).await).await;
         finish(&store, &host, &report, None).await;
     }
     let parent = submit(&store, "boundary-parent").await;
-    let parent = run(&store, &host, &parent.task_id).await;
+    let parent = run(&store, &host, &parent.run_id).await;
     assert!(matches!(
         store
             .continue_work_session(
@@ -537,7 +537,7 @@ async fn terminal_and_role_boundaries(url: &str) {
         .await
         .unwrap();
     finish(&store, &host, &parent, None).await;
-    let child = run(&store, &host, &accepted.latest_task_id).await;
+    let child = run(&store, &host, &accepted.latest_run_id).await;
     finish(&store, &host, &child, None).await;
     let report = run(
         &store,
@@ -560,7 +560,7 @@ async fn terminal_and_role_boundaries(url: &str) {
         .await
         .unwrap();
     let parent = submit(&store, "boundary-parent").await;
-    let parent = run(&store, &host, &parent.task_id).await;
+    let parent = run(&store, &host, &parent.run_id).await;
     let request = next(&failed.work_session_id, "changed-role");
     let continued = store
         .continue_work_session(
@@ -569,9 +569,9 @@ async fn terminal_and_role_boundaries(url: &str) {
         )
         .await
         .expect("a Role revision does not stop a continuation: it runs under the current Role");
-    let continued_task = store.get_task(&continued.latest_task_id).await.unwrap();
+    let continued_run = store.get_run(&continued.latest_run_id).await.unwrap();
     assert!(
-        continued_task
+        continued_run
             .policy_snapshot
             .unwrap()
             .roles
@@ -582,7 +582,7 @@ async fn terminal_and_role_boundaries(url: &str) {
                 .is_some_and(|role| role.purpose == "A revised responsibility")),
         "the continuation runs under the revised Role"
     );
-    store.cancel_task(&continued.latest_task_id).await.unwrap();
+    store.cancel_run(&continued.latest_run_id).await.unwrap();
     let request = next(&failed.work_session_id, "stale");
     store.close().await;
     let store = Store::open(url)
@@ -603,10 +603,10 @@ async fn terminal_and_role_boundaries(url: &str) {
     );
     // Observe and settle the expired execution so subsequent contracts start cleanly.
     store
-        .finish_task(
+        .finish_run(
             &host,
-            &FinishTaskRequest {
-                task_id: parent.task_id,
+            &FinishRunRequest {
+                run_id: parent.run_id,
                 attempt_id: parent.attempt_id,
                 lease_token: parent.lease_token,
                 succeeded: false,

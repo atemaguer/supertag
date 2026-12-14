@@ -1,7 +1,7 @@
 # SuperTag skills for coding agents
 
 Procedures for coding agents that **use, develop against, and deploy SuperTag** on behalf of a
-team. Each subdirectory holds one `SKILL.md` covering a single task, the commands it needs, and
+team. Each subdirectory holds one `SKILL.md` covering a single run, the commands it needs, and
 how to confirm it worked.
 
 If you are changing the SuperTag codebase itself, read [`../AGENTS.md`](../AGENTS.md) instead —
@@ -15,7 +15,7 @@ that is a different audience with different rules.
 | [operate-supertag](operate-supertag/SKILL.md) | Drafting Projects, checking team progress, and bringing decisions back to the user |
 | [connect-a-surface](connect-a-surface/SKILL.md) | Adding Slack, GitHub, Lark/Feishu, Linear, or Teams |
 | [configure-tags](configure-tags/SKILL.md) | Creating Tags and granting authority with Permission and Context Sets |
-| [troubleshoot](troubleshoot/SKILL.md) | A mention produced no reply, or a Task is stuck |
+| [troubleshoot](troubleshoot/SKILL.md) | A mention produced no reply, or a Run is stuck |
 
 ## Develop
 
@@ -52,7 +52,7 @@ context — it is precise, and guessing produces wrong configuration.
 
 - [Glossary](../docs/reference/glossary.md) — one-line definitions of every public term
 - [How SuperTag fits together](../docs/concepts/how-it-works.md) — the service architecture
-- [Tasks and Sessions](../docs/concepts/tasks.md) — durable intent, retries, continuity
+- [Runs and Sessions](../docs/concepts/runs.md) — durable intent, retries, continuity
 - [Worker Hosts, Worklets, Workers, and harnesses](../docs/concepts/workers.md) — the execution vocabulary
 - [Resource model](../docs/reference/resource-model.md) — what is configured versus observed
 

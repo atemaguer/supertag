@@ -1,7 +1,7 @@
 //! Upgrading to one input queue per Session moves every pending input into it: live inputs in
-//! every state (with their recovery receipts), the unfinished Tasks each source admitted, pending
-//! and bound wakes, the direct messages a wake limit held, and the inbox Tasks' links, which become
-//! reservations. Positions follow each Task's place in the write order; Tag messages continue it.
+//! every state (with their recovery receipts), the unfinished Runs each source admitted, pending
+//! and bound wakes, the direct messages a wake limit held, and the inbox Runs' links, which become
+//! reservations. Positions follow each Run's place in the write order; Tag messages continue it.
 //! The replaced tables are gone, a live input's change still reaches its watch, and the store
 //! reads the migrated rows.
 use std::future::Future;
@@ -160,7 +160,7 @@ type Input = (
     Option<String>,
 );
 
-/// input_id, offer_task_id, offer_attempt_id, offer_state, bound_at_claim.
+/// input_id, offer_run_id, offer_attempt_id, offer_state, bound_at_claim.
 type Offer = (String, Option<String>, Option<String>, Option<i64>, i64);
 /// input_id, reasons, priority, first_seq, last_seq, through_seq, not_before_ms (-1: held), hops.
 type Wake = (String, i64, i64, i64, Option<i64>, Option<i64>, i64, i64);
@@ -168,7 +168,7 @@ type Wake = (String, i64, i64, i64, Option<i64>, Option<i64>, i64, i64);
 async fn inputs(pool: &AnyPool) -> Vec<Input> {
     sqlx::query(
         "SELECT input_id,tag_id,session_id,position,kind,source_key,requester,audience,
-                admitted_task_id,task_id
+                admitted_run_id,run_id
          FROM supertag_v2_session_inputs ORDER BY position",
     )
     .fetch_all(pool)
@@ -224,12 +224,12 @@ async fn contract(url: String) {
     let expected = vec![
         // The running turn: a person's message with no send receipt, bound by its claim.
         input(
-            "m122-task-run",
+            "m122-run-run",
             (conversation.0, conversation.1, 10, 2),
-            ("task\nrun", ALICE, ALICE),
+            ("run\nrun", ALICE, ALICE),
             (Some("run"), Some("run")),
         ),
-        // Live inputs: each its follower's place; Accepted ones bound to the running Task.
+        // Live inputs: each its follower's place; Accepted ones bound to the running Run.
         input(
             "i-pending",
             (conversation.0, conversation.1, 11, 2),
@@ -264,75 +264,75 @@ async fn contract(url: String) {
             ("live\ncontrol-plane:join\njoin/f-joined", ALICE, ALICE),
             (Some("f-joined"), Some("run")),
         ),
-        // Unfinished admitted Tasks, by source.
+        // Unfinished admitted Runs, by source.
         input(
-            "m122-task-q-message",
+            "m122-run-q-message",
             (conversation.0, conversation.1, 16, 2),
             ("conversation\noperator:alice\nsend-7", ALICE, ALICE),
             (Some("q-message"), None),
         ),
         input(
-            "m122-task-q-fire",
+            "m122-run-q-fire",
             ops(17, 5),
             ("schedule\ns1\n1000", ALICE, ""),
             (Some("q-fire"), None),
         ),
         input(
-            "m122-task-q-approval",
+            "m122-run-q-approval",
             ops(18, 7),
             ("approval\nrun", "tag:alpha", ""),
             (Some("q-approval"), None),
         ),
         input(
-            "m122-task-q-budget",
+            "m122-run-q-budget",
             ops(19, 8),
             ("approval-budget-stop\nrun", "tag:alpha", ""),
             (Some("q-budget"), None),
         ),
         input(
-            "m122-task-q-slack",
+            "m122-run-q-slack",
             ("alpha", "slack/1", 20, 2),
             ("surface\nacct\nev-slack", "connector:acct", ""),
             (Some("q-slack"), None),
         ),
         input(
-            "m122-task-q-github",
+            "m122-run-q-github",
             ("alpha", "gh/1", 21, 3),
             ("surface\ngh\nev-gh", "connector:gh", ""),
             (Some("q-github"), None),
         ),
         input(
-            "m122-task-q-request",
+            "m122-run-q-request",
             ops(22, 1),
             ("request\noperator:alice\nop-r", ALICE, ""),
             (Some("q-request"), None),
         ),
-        // Claimed before (a redelivered Task back in the queue): bound to itself.
+        // Claimed before (a redelivered Run back in the queue): bound to itself.
         input(
-            "m122-task-q-redelivered",
+            "m122-run-q-redelivered",
             ops(23, 1),
             ("request\noperator:alice\nop-x", ALICE, ""),
             (Some("q-redelivered"), Some("q-redelivered")),
         ),
         input(
-            "m122-task-q-notice",
+            "m122-run-q-notice",
             ("alpha", "project/o1", 26, 8),
             ("project\no1\nbudget", "project:o1", ""),
             (Some("q-notice"), None),
         ),
         input(
-            "m122-task-q-review",
+            "m122-run-q-review",
             ("alpha", "project/o1", 27, 7),
             ("project\no1\nreview/1", "project:o1", ""),
             (Some("q-review"), None),
         ),
         input(
-            "m122-task-q-home",
+            "m122-run-q-home",
             ("alpha", "project/o2", 28, 1),
             ("project-home\no2", "client:bob", ""),
             (Some("q-home"), None),
         ),
-        // Wakes in creation order after every Task, then the held message.
+        // Wakes in creation order after every Run, then the held message.
         input(
             "w-bound",
             ("beta", "inbox:beta", base + 1, 4),
@@ -364,7 +364,7 @@ async fn contract(url: String) {
 
     // Offers, joins, recovery receipts, bound times.
     let offers: Vec<Offer> = sqlx::query(
-        "SELECT input_id,offer_task_id,offer_attempt_id,offer_state,bound_at_claim
+        "SELECT input_id,offer_run_id,offer_attempt_id,offer_state,bound_at_claim
          FROM supertag_v2_session_inputs WHERE kind=2 ORDER BY position",
     )
     .fetch_all(&pool)
@@ -385,14 +385,14 @@ async fn contract(url: String) {
     assert_eq!(
         offers,
         [
-            offer("m122-task-run", None, 0),
+            offer("m122-run-run", None, 0),
             offer("i-pending", Some(1), 0),
             offer("i-accepted", Some(3), 0),
             offer("i-unknown", Some(5), 0),
             offer("i-retried", Some(8), 0),
             offer("i-joined", Some(3), 1),
-            offer("m122-task-q-message", None, 0),
-            offer("m122-task-q-slack", None, 0),
+            offer("m122-run-q-message", None, 0),
+            offer("m122-run-q-slack", None, 0),
         ]
     );
     let resolution: (String, String, i64, String, i64) = sqlx::query_as(
@@ -421,7 +421,7 @@ async fn contract(url: String) {
     .unwrap();
     assert_eq!(unknown_deadline, Some(900));
     let redelivered_at: Option<i64> = sqlx::query_scalar(
-        "SELECT bound_at_ms FROM supertag_v2_session_inputs WHERE admitted_task_id='q-redelivered'",
+        "SELECT bound_at_ms FROM supertag_v2_session_inputs WHERE admitted_run_id='q-redelivered'",
     )
     .fetch_one(&pool)
     .await
@@ -469,10 +469,10 @@ async fn contract(url: String) {
         ]
     );
 
-    // An inbox Task with nothing to deliver is cancelled; the reserving one waits.
+    // An inbox Run with nothing to deliver is cancelled; the reserving one waits.
     let inbox: Vec<(String, i64, Option<String>)> = sqlx::query(
-        "SELECT task_id,state,result FROM supertag_v2_tasks
-         WHERE session_id LIKE 'inbox:%' ORDER BY task_id",
+        "SELECT run_id,state,result FROM supertag_v2_runs
+         WHERE session_id LIKE 'inbox:%' ORDER BY run_id",
     )
     .fetch_all(&pool)
     .await
@@ -487,7 +487,7 @@ async fn contract(url: String) {
             (
                 "inbox-empty".into(),
                 5,
-                Some("inbox Task has no waiting messages".into())
+                Some("inbox Run has no waiting messages".into())
             ),
             ("inbox-wait".into(), 1, None),
         ]
@@ -498,7 +498,7 @@ async fn contract(url: String) {
         "supertag_v2_live_inputs",
         "supertag_v2_live_input_resolutions",
         "supertag_v2_wakes",
-        "supertag_v2_mailbox_tasks",
+        "supertag_v2_mailbox_runs",
     ] {
         assert!(
             sqlx::query(&format!("SELECT 1 FROM {table}"))
@@ -513,9 +513,9 @@ async fn contract(url: String) {
     let accepted = store.get_input("i-accepted").await.unwrap();
     assert_eq!(
         (
-            accepted.task_id.as_str(),
+            accepted.run_id.as_str(),
             accepted.attempt_id.as_str(),
-            accepted.follower_task_id.as_str(),
+            accepted.follower_run_id.as_str(),
             accepted.text.as_str(),
             accepted.state(),
             accepted.order
@@ -530,7 +530,7 @@ async fn contract(url: String) {
         )
     );
     assert!(matches!(
-        store.get_input("m122-task-q-message").await,
+        store.get_input("m122-run-q-message").await,
         Err(supertag_control_plane::StoreError::NotFound(_))
     ));
     // A replayed recovery decision answers from the migrated receipt.
@@ -557,8 +557,8 @@ async fn contract(url: String) {
     };
     let before = notices().await;
     sqlx::query(
-        "UPDATE supertag_v2_session_inputs SET offer_task_id='run',offer_attempt_id='a1',
-            offer_state=1 WHERE input_id='m122-task-q-message'",
+        "UPDATE supertag_v2_session_inputs SET offer_run_id='run',offer_attempt_id='a1',
+            offer_state=1 WHERE input_id='m122-run-q-message'",
     )
     .execute(&pool)
     .await

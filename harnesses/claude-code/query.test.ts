@@ -219,7 +219,7 @@ it("sends a check-in naming the running background tasks once they have held the
   expect(waitedMs).toBeGreaterThanOrEqual(25);
   expect(checkIn).toContain("- Fix the flaky test");
   expect(checkIn).toContain("Keep waiting for any that are making progress");
-  expect(checkIn).toContain("Work that must outlive this Attempt belongs in SuperTag Tasks.");
+  expect(checkIn).toContain("Work that must outlive this Attempt belongs in SuperTag Runs.");
 });
 
 it("cancels a pending check-in when the model starts working", async () => {
@@ -327,7 +327,7 @@ describe("live input", () => {
       client_composed: true,
     });
     expect(await status).toBe("accepted");
-    // The Task's own prompt is client-composed too: Claude Code never expands an `@path` in it.
+    // The Run's own prompt is client-composed too: Claude Code never expands an `@path` in it.
     expect(first?.value).toMatchObject({ message: { content: "test" }, client_composed: true });
     expect(first?.value?.priority).toBeUndefined();
     expect(closedAfterFollowUp).toBe(true);

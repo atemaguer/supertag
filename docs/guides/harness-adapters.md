@@ -1,9 +1,9 @@
 # Write a harness adapter
 
 Bring your own agent system to SuperTag by writing a **harness adapter**: a program that runs for
-each **Task Attempt**, one execution of a Task, and drives your agent through the harness protocol.
+each **Attempt**, one execution of a Run, and drives your agent through the harness protocol.
 The **Worklet**, the program that connects a **Worker Host** to SuperTag, starts a **Worker**
-process for each Task Attempt, and the Worker starts your adapter. A Tag, a persistent, proactive, multiplayer AI actor with
+process for each Attempt, and the Worker starts your adapter. A Tag, a persistent, proactive, multiplayer AI actor with
 its own identity, responsibilities, permissions, and work history, then runs on your agent exactly as it runs on Codex or
 Claude Code. See the [glossary](../reference/glossary.md) for other terms.
 
@@ -19,46 +19,46 @@ The built-in harnesses are adapters too. Read one before you start:
 ## How an adapter runs
 
 ```text
-Worklet ── claims Task ── starts Worker ── starts adapter ── writes bootstrap to its stdin
+Worklet ── claims Run ── starts Worker ── starts adapter ── writes bootstrap to its stdin
                                  ▲                                   │
                                  └── Harness service on loopback ◄── Attach, Publish, Complete
 ```
 
-1. The Worklet claims a Task, prepares its Workspace checkout, and starts a Worker for it. The
+1. The Worklet claims a Run, prepares its Workspace checkout, and starts a Worker for it. The
    Worker starts your executable with the arguments you configured. The working directory is
-   the Task's checkout.
+   the Run's checkout.
 2. It writes one `AdapterBootstrap` message to the adapter's standard input and closes it: a
    loopback `endpoint` and a `token`, at most 4096 bytes.
 3. The adapter connects to that endpoint with gRPC and sends the token as a bearer credential
    on every call to the `supertag.runtime.v2.Harness` service. The token works only there. Your
-   adapter never holds a Control Plane credential: the endpoint forwards its calls with the Task
-   Attempt's own credential, so they name the Task Attempt without your adapter naming it.
-4. `Attach` returns a `HarnessRun`: the Task and its prompt, the Session checkpoint to resume
+   adapter never holds a Control Plane credential: the endpoint forwards its calls with the
+   Attempt's own credential, so they name the Attempt without your adapter naming it.
+4. `Attach` returns a `HarnessAttempt`: the Run and its prompt, the Session checkpoint to resume
    from, a recap of the Session's last finished turns (`history`: each request, result, and the
    messages the agent wrote) and its written [summary](../reference/coordination.md#session-summaries)
-   (`summary`), the Skills its Context Sets resolved, and what the Task may do.
-   When an earlier Task Attempt of the Task was interrupted and the Task was
+   (`summary`), the Skills its Context Sets resolved, and what the Run may do.
+   When an earlier Attempt of the Run was interrupted and the Run was
    [redelivered](../reference/scheduling-and-recovery.md#redelivery), the prompt already says so
    and quotes what that run said to the person; the checkout is fresh.
 5. While the agent works, the adapter reports what it does with `Publish`, token usage with
    `ReportUsage`, and the limits it enforces with `ConfirmExecutionLimits`. Each `Publish` names
    its `kind`:
-   - `TASK_EVENT_KIND_MESSAGE`: a whole message the agent wrote, such as the sentence saying what
+   - `RUN_EVENT_KIND_MESSAGE`: a whole message the agent wrote, such as the sentence saying what
      it is about to do. People see each as its own message at once, so publish it as soon as it
      is complete, not word by word. The last message is usually the result too.
-   - `TASK_EVENT_KIND_ACTIVITY`: one line saying what the agent is doing, such as
+   - `RUN_EVENT_KIND_ACTIVITY`: one line saying what the agent is doing, such as
      `Running make test`. People see the latest in a status line. Build it from a tool call's
      input, never its output.
-   - `TASK_EVENT_KIND_PROGRESS`: a plan, as `progress.updated` JSON with a `summary` and `items`.
+   - `RUN_EVENT_KIND_PROGRESS`: a plan, as `progress.updated` JSON with a `summary` and `items`.
 
    If your agent streams its reply, also send each piece of text as it arrives with
    `PublishText`, naming the sequence of the last event you published as `after_sequence`. People
    watch it appear in the message's place; the Worker batches it and hides credentials, and
    it is never stored. Publish the whole message afterwards as usual; it replaces the streamed
    text. Text is shown only, so a failed `PublishText` need not fail the turn.
-6. A message that arrives while the Task runs can be taken with `TakeLiveInput` and settled with
+6. A message that arrives while the Run is running can be taken with `TakeLiveInput` and settled with
    `SettleLiveInput`; the adapter must handle accepted input before it completes.
-7. `Complete` ends the Task Attempt with the result text, whether it succeeded, a new Session
+7. `Complete` ends the Attempt with the result text, whether it succeeded, a new Session
    checkpoint so the next turn can resume, and, on a Project owner's turn, a Project signal:
    `progress`, `ready_for_review`, `completed`, or `blocked`. A failed turn, or one that asked a
    question or waits for approval, reports `progress`. The built-in adapters report the status the
@@ -66,7 +66,7 @@ Worklet ── claims Task ── starts Worker ── starts adapter ── wri
    `progress` otherwise. When the run's capabilities set `project_ongoing`, only an operator
    ends the Project, and the Control Plane refuses `completed`.
 
-The Worker supervises the adapter's process group. It stops the adapter when the Task is
+The Worker supervises the adapter's process group. It stops the adapter when the Run is
 cancelled or reaches its time limit, and it cleans up processes the adapter leaves behind.
 
 Further services on the same endpoint let an adapter ask the operator a question
@@ -76,11 +76,11 @@ read the Tag's other Sessions and Projects, read a range of a turn's trace (`Rea
 write the Session's summary (`SetSummary`, with `may_set_session_summary`) (`HarnessTagSessions`), set and cancel the Tag's [Schedules](../reference/coordination.md#schedules)
 (`HarnessSchedules`), capture artifacts (`HarnessArtifacts`), use MCP servers the Worker Host offers
 (`HarnessMcp`), and record external effects so a retry does not repeat them (`HarnessEffects`).
-The run's capabilities say which of these the Task may use. When the Task reads the Tag's
+The run's capabilities say which of these the Run may use. When the Run reads the Tag's
 Sessions, its capabilities also carry `tag_portfolio`, the Tag's open Projects and
 [delivered work](../reference/coordination.md#delivered-work), which an adapter adds to the turn's
-context. Every Task with a Workspace also carries `delivery_note`, which names the Session's branch
-its changes go to, and a work Session's own Task gets one asking for its summary; add it to the
+context. Every Run with a Workspace also carries `delivery_note`, which names the Session's branch
+its changes go to, and a work Session's own Run gets one asking for its summary; add it to the
 context too. With `may_start_work_session`, `open_work_sessions` and `max_work_sessions` say how many work
 Sessions the Tag has open of its limit; show them in the `start_session` description. A
 Project's turn has `may_ask_tag` instead of `may_send_tag_message`, `may_read_mailbox`, and
@@ -102,7 +102,7 @@ is posted ([quiet results](../reference/coordination.md#quiet-results)). The mes
 
 [mascc](../reference/supertag-yaml.md#workspaces) is a separate tool an operator can run beside
 a Workspace. It records what each Session reads and changes and warns one when another's
-work touches its own. When the Task's checkout is attached to it, the Worklet sets five
+work touches its own. When the Run's checkout is attached to it, the Worklet sets five
 variables on your adapter: `SUPERTAG_MASCC` (the executable), `SUPERTAG_MASCC_REPO`,
 `SUPERTAG_MASCC_WORKSPACE`, `SUPERTAG_MASCC_AGENT`, and `SUPERTAG_MASCC_TASK`. Without all of
 them, report nothing. With them come `SUPERTAG_MASCC_HOME` and `SUPERTAG_MASCC_PATH`, the
@@ -142,8 +142,8 @@ Never sync mascc yourself: the Worklet exchanges the store with the other Worker
   tool that takes a patch names its files only in the patch's text.
 - mascc answers with one JSON object: `context`, the text for the model, and `warnings`. Give
   the model `context` where your harness takes extra text, and nothing else. Ignore `decision`:
-  the Task's Permission Sets decide every tool call, not mascc.
-- For each warning whose `severity` is `conflict` and whose `other.task` is `TAG_ID/SESSION_ID`,
+  the Run's Permission Sets decide every tool call, not mascc.
+- For each warning whose `severity` is `conflict` and whose `other.run` is `TAG_ID/SESSION_ID`,
   call `HarnessMailbox.ReportSessionConflict` once with the two IDs, the warning's `id`, `path`,
   `lines`, and `label`. When the answer says `recorded`, tell the model it may use
   `message_session` with the `session` the answer names.
@@ -164,10 +164,10 @@ from supertag.harness_adapter import open_harness, runtime
 async def main() -> None:
     async with open_harness(sys.stdin.buffer) as harness:
         run = await harness.client.Attach(runtime.HarnessAttachRequest())
-        answer = await my_agent(run.task.prompt)
+        answer = await my_agent(run.run.prompt)
         await harness.client.Publish(
             runtime.HarnessPublishRequest(
-                sequence=1, text=answer, kind=runtime.TASK_EVENT_KIND_MESSAGE
+                sequence=1, text=answer, kind=runtime.RUN_EVENT_KIND_MESSAGE
             )
         )
         await harness.client.Complete(runtime.HarnessCompleteRequest(result=answer, succeeded=True))
@@ -209,7 +209,7 @@ services:
 Declare what your adapter supports, such as taking a message into a running turn, with
 `--adapter-capability NAME` or `adapter-capabilities: [live-input]`. SuperTag shows these to people
 who choose a harness, and routes by them. Only function and convenience capabilities may be
-declared: your adapter confirms a Task's limits and security settings when it runs. See
+declared: your adapter confirms a Run's limits and security settings when it runs. See
 [Harness capabilities](../reference/harnesses.md).
 
 A host runs either built-in harnesses or one adapter. For an adapter written in Node.js or
@@ -217,12 +217,12 @@ Python, `--harness-runtime` names the interpreter and `--harness-entrypoint` the
 
 ## Check that it worked
 
-Send a Task to a Tag the host may run, then read its events and result:
+Send a Run to a Tag the host may run, then read its events and result:
 
 ```sh
-supertag task submit --tag lead --session adapter-check "Say hello."
-supertag task events TASK_ID
-supertag describe task TASK_ID
+supertag run submit --tag lead --session adapter-check "Say hello."
+supertag run events RUN_ID
+supertag describe run RUN_ID
 ```
 
 ## Rules
@@ -230,17 +230,17 @@ supertag describe task TASK_ID
 - Never print the bootstrap token or pass it to the agent.
 - Publish each message once it is whole; a long message may go in pieces with increasing
   sequence numbers.
-- When a Task Attempt fails, the Worklet's log shows the last lines the adapter wrote to standard
+- When an Attempt fails, the Worklet's log shows the last lines the adapter wrote to standard
   error, with secrets hidden. Write diagnostics there, never to standard output.
 - Send a checkpoint with `Complete` if your agent can resume a conversation. The Worklet keeps
-  it, and the Session's next Task receives it when it runs on that host; on another host it starts
+  it, and the Session's next Run receives it when it runs on that host; on another host it starts
   fresh. A checkpoint over 8 MiB is not kept, and the turn still succeeds. Name your harness in
   the checkpoint's `harness` field.
 - If your agent keeps a transcript, leave the turn's trace in the directory
   `SUPERTAG_TRACE_DIRECTORY` names, when it is set. Append your agent's own records to JSON
   lines files under `raw/` as they happen (file names of letters, digits, `.`, `-`, and `_`,
   ending in `.jsonl`), and never rewrite a line. When the agent stops, write `trace.atif.json`:
-  one ATIF v1.8 document with this Task Attempt's steps only, whose step IDs count from 1 and
+  one ATIF v1.8 document with this Attempt's steps only, whose step IDs count from 1 and
   whose every `source_call_id` names a tool call of its own step. Write it whole, under another
   name first. The Worker ships the directory during the turn and when it ends, hides credentials,
   and cuts long texts; see [Turn traces](../reference/control-plane.md#turn-traces). It makes no
@@ -252,7 +252,7 @@ supertag describe task TASK_ID
   both marked as untrusted history. Never send them alongside a resumed session.
 - Report failures through `Complete` with `succeeded: false` and a result safe to show to people.
 - When the run carries execution limits, enforce them and confirm them with
-  `ConfirmExecutionLimits` before the agent starts, and report usage with `ReportUsage`. A Task
+  `ConfirmExecutionLimits` before the agent starts, and report usage with `ReportUsage`. A Run
   with limits cannot succeed without that confirmation and usage within its limits.
 
 ## Next

@@ -9,7 +9,7 @@ import type { ClaudeTranscript } from "./session-store.js";
 /**
  * The normalized trace of one turn, from Claude Code's own transcript entries: what it
  * reasoned, each tool call with its input and output, and what it said, as one ATIF v1.8
- * document. The adapter writes it as `trace.atif.json` in the Task Attempt's trace directory,
+ * document. The adapter writes it as `trace.atif.json` in the Attempt's trace directory,
  * beside the entries themselves under `raw/`, and the Worker ships both.
  */
 export {

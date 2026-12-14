@@ -4,19 +4,19 @@ use tonic::{Code, Request};
 
 pub async fn exercise(
     bootstrap: &AdapterBootstrap,
-    task: &Task,
+    run: &Run,
     scope: Option<&AttemptCapabilities>,
 ) -> Result<()> {
     // A Project's report asks its Tag to have the commit reviewed; the Tag's inbox turn
     // requests the review, since only the inbox Session reaches other Tags.
     if let Some(commit) = argument("--request-commit-review=")
-        && !task.session_id.starts_with("inbox:")
+        && !run.session_id.starts_with("inbox:")
     {
         ensure!(scope.is_some_and(|scope| scope.may_ask_tag
             && !scope.may_request_commit_review
             && !scope.may_send_tag_message));
         ensure!(
-            task.prompt.contains(&commit),
+            run.prompt.contains(&commit),
             "report did not expose the verified commit"
         );
         let mut mailbox =
@@ -51,7 +51,7 @@ pub async fn exercise(
     } else if let Some(commit) = argument("--request-commit-review=") {
         ensure!(scope.is_some_and(|scope| scope.may_request_commit_review));
         ensure!(
-            task.prompt.contains(&commit) && task.prompt.contains("<project-message"),
+            run.prompt.contains(&commit) && run.prompt.contains("<project-message"),
             "inbox turn did not get the Project's ask"
         );
         let mut mailbox =
@@ -81,7 +81,7 @@ pub async fn exercise(
         ensure!(
             review.commit == commit
                 && review.request_id == message.message_id
-                && review.requester_tag_id == task.tag_id
+                && review.requester_tag_id == run.tag_id
                 && review.reviewer_tag_id == "reviewer"
                 && review.verdict.is_none(),
             "the request receipt changed review authority"
@@ -93,7 +93,7 @@ pub async fn exercise(
         ensure!(replay.duplicate && replay.message.as_ref() == Some(&message));
     }
     if let Some(review_id) = argument("--record-commit-review=") {
-        ensure!(task.tag_id == "reviewer" && task.session_id.starts_with("inbox:"));
+        ensure!(run.tag_id == "reviewer" && run.session_id.starts_with("inbox:"));
         ensure!(scope.is_some_and(|scope| scope.may_read_mailbox && scope.may_send_tag_message));
         let mut mailbox =
             harness_mailbox_client::HarnessMailboxClient::connect(bootstrap.endpoint.clone())
@@ -170,7 +170,7 @@ pub async fn exercise(
                 && recorded.commit == review.commit
                 && recorded.verdict.as_ref().is_some_and(|verdict| {
                     verdict.decision() == CommitReviewDecision::Approved
-                        && verdict.task_id == task.task_id
+                        && verdict.run_id == run.run_id
                         && verdict.summary == input.text
                 })
         );
@@ -182,9 +182,9 @@ pub async fn exercise(
     }
     if let Some(review_id) = argument("--observe-commit-review=") {
         ensure!(
-            task.tag_id == "owner"
-                && task.prompt.contains(&review_id)
-                && task
+            run.tag_id == "owner"
+                && run.prompt.contains(&review_id)
+                && run
                     .prompt
                     .contains("The patch contains the expected fixture evidence."),
             "owner notice did not receive the recorded verdict"

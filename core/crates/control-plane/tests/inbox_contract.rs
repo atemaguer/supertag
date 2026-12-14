@@ -29,23 +29,23 @@ async fn create(store: &Store, id: &str) -> Project {
 }
 async fn claim(store: &Store, host: &HostAuthority, id: &str) -> InspectAttemptRequest {
     let assignment = store
-        .claim_task(host, &Uuid::new_v4().to_string())
+        .claim_run(host, &Uuid::new_v4().to_string())
         .await
         .unwrap()
-        .expect("expected Task");
-    assert_eq!(assignment.task.unwrap().task_id, id);
+        .expect("expected Run");
+    assert_eq!(assignment.run.unwrap().run_id, id);
     InspectAttemptRequest {
-        task_id: id.into(),
+        run_id: id.into(),
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     }
 }
 async fn start(store: &Store, host: &HostAuthority, attempt: &InspectAttemptRequest) {
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -61,10 +61,10 @@ fn ask(text: &str) -> AskQuestionRequest {
 }
 async fn finish(store: &Store, host: &HostAuthority, attempt: &InspectAttemptRequest) {
     store
-        .finish_task(
+        .finish_run(
             host,
-            &FinishTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &FinishRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
                 succeeded: true,
@@ -107,7 +107,7 @@ async fn ready_question(
     text: &str,
 ) -> (Project, InspectAttemptRequest) {
     let project = create(store, id).await;
-    let attempt = claim(store, host, &project.starting_task_id).await;
+    let attempt = claim(store, host, &project.starting_run_id).await;
     start(store, host, &attempt).await;
     store
         .ask_question(
@@ -133,7 +133,7 @@ async fn contract(url: &str) {
     let host = support::register_host(&store, "question-host").await;
     let other = support::register_host(&store, "other-host").await;
     let project = create(&store, "question").await;
-    let attempt = claim(&store, &host, &project.starting_task_id).await;
+    let attempt = claim(&store, &host, &project.starting_run_id).await;
     let text = format!("Which option? {}", "x".repeat(600));
     let input = ask(&format!("  {text}  "));
     assert!(matches!(
@@ -220,16 +220,16 @@ async fn contract(url: &str) {
     ));
     assert!(list(&store, "question").await.items.is_empty());
     assert!(matches!(
-        store.get_question(OPERATOR, &attempt.task_id).await,
+        store.get_question(OPERATOR, &attempt.run_id).await,
         Err(StoreError::NotFound(_))
     ));
     // Asking and completing the Project in the same result are incompatible.
     assert!(matches!(
         store
-            .finish_task(
+            .finish_run(
                 &host,
-                &FinishTaskRequest {
-                    task_id: attempt.task_id.clone(),
+                &FinishRunRequest {
+                    run_id: attempt.run_id.clone(),
                     attempt_id: attempt.attempt_id.clone(),
                     lease_token: attempt.lease_token.clone(),
                     succeeded: true,
@@ -246,7 +246,7 @@ async fn contract(url: &str) {
     store.sweep_projects().await.unwrap();
     assert!(
         store
-            .claim_task(&other, "question-prevents-idle")
+            .claim_run(&other, "question-prevents-idle")
             .await
             .unwrap()
             .is_none()
@@ -254,7 +254,7 @@ async fn contract(url: &str) {
     let page = list(&store, "question").await;
     assert_eq!(page.items.len(), 1);
     assert_eq!(page.items[0].kind(), InboxItemKind::Question);
-    assert_eq!(page.items[0].key, format!("question:{}", attempt.task_id));
+    assert_eq!(page.items[0].key, format!("question:{}", attempt.run_id));
     assert!(page.items[0].operator_eligible);
     assert!(page.items[0].question.as_ref().unwrap().truncated);
     assert_eq!(
@@ -269,7 +269,7 @@ async fn contract(url: &str) {
     );
     assert_eq!(
         store
-            .get_question(OPERATOR, &attempt.task_id)
+            .get_question(OPERATOR, &attempt.run_id)
             .await
             .unwrap()
             .text,
@@ -286,7 +286,7 @@ async fn contract(url: &str) {
         .await
         .unwrap();
     let answer = AnswerQuestionRequest {
-        task_id: attempt.task_id.clone(),
+        run_id: attempt.run_id.clone(),
         operation_id: "answer-once".into(),
         text: "  Use the safe option.  ".into(),
     };
@@ -294,19 +294,19 @@ async fn contract(url: &str) {
         store.answer_question(OPERATOR, &answer),
         store.answer_question(OPERATOR, &answer)
     );
-    let answer_task = one.unwrap();
-    assert_eq!(answer_task, two.unwrap());
-    assert_eq!(answer_task.session_id, project.session_id);
-    assert_eq!(answer_task.prompt, "Use the safe option.");
-    assert_eq!(answer_task.instructions, "New accepted policy");
+    let answer_run = one.unwrap();
+    assert_eq!(answer_run, two.unwrap());
+    assert_eq!(answer_run.session_id, project.session_id);
+    assert_eq!(answer_run.prompt, "Use the safe option.");
+    assert_eq!(answer_run.instructions, "New accepted policy");
     assert_eq!(
         store
-            .get_question(OPERATOR, &attempt.task_id)
+            .get_question(OPERATOR, &attempt.run_id)
             .await
             .unwrap()
-            .answer_task_id
+            .answer_run_id
             .as_deref(),
-        Some(answer_task.task_id.as_str())
+        Some(answer_run.run_id.as_str())
     );
     assert!(list(&store, "question").await.items.is_empty());
     assert!(matches!(
@@ -345,13 +345,13 @@ async fn contract(url: &str) {
             .answer_question(OPERATOR, &answer)
             .await
             .unwrap()
-            .task_id,
-        answer_task.task_id
+            .run_id,
+        answer_run.run_id
     );
 
     let (race, race_attempt) = ready_question(&store, &host, "race", "May I continue?").await;
     let first = AnswerQuestionRequest {
-        task_id: race_attempt.task_id.clone(),
+        run_id: race_attempt.run_id.clone(),
         operation_id: "first-answer".into(),
         text: "Yes".into(),
     };
@@ -372,7 +372,7 @@ async fn contract(url: &str) {
     cancel(&store, &race.project_id).await;
     let (race, race_attempt) = ready_question(&store, &host, "cancel-race", "May I proceed?").await;
     let input = AnswerQuestionRequest {
-        task_id: race_attempt.task_id,
+        run_id: race_attempt.run_id,
         operation_id: "cancel-race-answer".into(),
         text: "Proceed".into(),
     };
@@ -381,18 +381,18 @@ async fn contract(url: &str) {
         cancel(&store, &race.project_id)
     );
     assert!(list(&store, &race.project_id).await.items.is_empty());
-    if let Ok(task) = answer {
+    if let Ok(run) = answer {
         assert_eq!(
-            store.get_task(&task.task_id).await.unwrap().state(),
-            TaskState::Cancelled
+            store.get_run(&run.run_id).await.unwrap().state(),
+            RunState::Cancelled
         );
     }
 
     let (stale, stale_attempt) = ready_question(&store, &host, "stale", "Which route?").await;
     store
-        .submit_task(
+        .submit_run(
             OPERATOR,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 output_policy: None,
                 execution_limits: None,
                 tag_id: "owner".into(),
@@ -410,7 +410,7 @@ async fn contract(url: &str) {
         .answer_question(
             OPERATOR,
             &AnswerQuestionRequest {
-                task_id: stale_attempt.task_id,
+                run_id: stale_attempt.run_id,
                 operation_id: "stale-answer".into(),
                 text: "Left".into(),
             },
@@ -421,7 +421,7 @@ async fn contract(url: &str) {
     cancel(&store, "stale").await;
 
     let aborted = create(&store, "aborted").await;
-    let abort_attempt = claim(&store, &host, &aborted.starting_task_id).await;
+    let abort_attempt = claim(&store, &host, &aborted.starting_run_id).await;
     start(&store, &host, &abort_attempt).await;
     store
         .ask_question(
@@ -434,11 +434,11 @@ async fn contract(url: &str) {
     finish(&store, &host, &abort_attempt).await;
     assert!(list(&store, "aborted").await.items.is_empty());
     assert!(matches!(
-        store.get_question(OPERATOR, &abort_attempt.task_id).await,
+        store.get_question(OPERATOR, &abort_attempt.run_id).await,
         Err(StoreError::NotFound(_))
     ));
     let failed = create(&store, "failed").await;
-    let failed_attempt = claim(&store, &host, &failed.starting_task_id).await;
+    let failed_attempt = claim(&store, &host, &failed.starting_run_id).await;
     start(&store, &host, &failed_attempt).await;
     store
         .ask_question(
@@ -448,10 +448,10 @@ async fn contract(url: &str) {
         .await
         .unwrap();
     store
-        .finish_task(
+        .finish_run(
             &host,
-            &FinishTaskRequest {
-                task_id: failed_attempt.task_id.clone(),
+            &FinishRunRequest {
+                run_id: failed_attempt.run_id.clone(),
                 attempt_id: failed_attempt.attempt_id.clone(),
                 lease_token: failed_attempt.lease_token.clone(),
                 succeeded: false,
@@ -463,7 +463,7 @@ async fn contract(url: &str) {
         .unwrap();
     assert!(list(&store, "failed").await.items.is_empty());
     assert!(matches!(
-        store.get_question(OPERATOR, &failed_attempt.task_id).await,
+        store.get_question(OPERATOR, &failed_attempt.run_id).await,
         Err(StoreError::NotFound(_))
     ));
     cancel(&store, "failed").await;
@@ -485,7 +485,7 @@ async fn contract(url: &str) {
             .answer_question(
                 OPERATOR,
                 &AnswerQuestionRequest {
-                    task_id: paused_attempt.task_id,
+                    run_id: paused_attempt.run_id,
                     operation_id: "paused-answer".into(),
                     text: "Continue".into()
                 }
@@ -527,7 +527,7 @@ async fn contract(url: &str) {
                     OPERATOR,
                     &ListInboxItemsRequest {
                         cursor: cursor.clone(),
-                        kind: InboxItemKind::TaskAttention as i32,
+                        kind: InboxItemKind::RunAttention as i32,
                         ..Default::default()
                     }
                 )
@@ -544,7 +544,7 @@ async fn contract(url: &str) {
     }
 
     let expired = create(&store, "expired").await;
-    let attempt = claim(&store, &host, &expired.starting_task_id).await;
+    let attempt = claim(&store, &host, &expired.starting_run_id).await;
     start(&store, &host, &attempt).await;
     clock.store(NOW + 30_000, Ordering::SeqCst);
     assert!(matches!(
@@ -559,7 +559,7 @@ async fn contract(url: &str) {
     store.sweep_expired_attempts().await.unwrap();
     let attention = list(&store, "expired").await;
     assert_eq!(attention.items.len(), 1);
-    assert_eq!(attention.items[0].kind(), InboxItemKind::TaskAttention);
+    assert_eq!(attention.items[0].kind(), InboxItemKind::RunAttention);
     assert_eq!(
         attention.items[0].attempt_id.as_deref(),
         Some(attempt.attempt_id.as_str())
@@ -580,7 +580,7 @@ async fn contract(url: &str) {
         )
         .await
         .unwrap();
-    let attempt = claim(&store, &host, &budget.starting_task_id).await;
+    let attempt = claim(&store, &host, &budget.starting_run_id).await;
     start(&store, &host, &attempt).await;
     store
         .report_attempt_usage(
@@ -638,7 +638,7 @@ async fn contract(url: &str) {
         )
         .await
         .unwrap();
-    let attempt = claim(&store, &host, &deadline.starting_task_id).await;
+    let attempt = claim(&store, &host, &deadline.starting_run_id).await;
     start(&store, &host, &attempt).await;
     finish(&store, &host, &attempt).await;
     clock.store(deadline_ms + 1, Ordering::SeqCst);
@@ -686,9 +686,9 @@ async fn personal_question_contract(store: &Store, url: &str, host: &HostAuthori
     .await
     .unwrap();
     let source = store
-        .submit_task(
+        .submit_run(
             OPERATOR,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 tag_id: "alice".into(),
                 session_id: "temporary".into(),
                 operation_id: "personal-source".into(),
@@ -698,12 +698,12 @@ async fn personal_question_contract(store: &Store, url: &str, host: &HostAuthori
         )
         .await
         .unwrap();
-    sqlx::query("UPDATE supertag_v2_tasks SET session_id='inbox:alice' WHERE task_id=$1")
-        .bind(&source.task_id)
+    sqlx::query("UPDATE supertag_v2_runs SET session_id='inbox:alice' WHERE run_id=$1")
+        .bind(&source.run_id)
         .execute(&mut db)
         .await
         .unwrap();
-    let attempt = claim(store, host, &source.task_id).await;
+    let attempt = claim(store, host, &source.run_id).await;
     start(store, host, &attempt).await;
     let access = supertag_control_plane::AttemptAccess::new(host, &attempt);
     assert!(
@@ -727,7 +727,7 @@ async fn personal_question_contract(store: &Store, url: &str, host: &HostAuthori
     };
     let alice = page("user:alice").await;
     assert!(alice.items.iter().any(|item| {
-        item.task_id == source.task_id
+        item.run_id == source.run_id
             && item
                 .question
                 .as_ref()
@@ -738,13 +738,13 @@ async fn personal_question_contract(store: &Store, url: &str, host: &HostAuthori
             .await
             .items
             .iter()
-            .any(|item| item.task_id == source.task_id)
+            .any(|item| item.run_id == source.run_id)
     );
     let next = store
         .answer_question(
             "user:alice",
             &AnswerQuestionRequest {
-                task_id: source.task_id.clone(),
+                run_id: source.run_id.clone(),
                 operation_id: "answer-personal".into(),
                 text: "Ship the next release".into(),
             },
@@ -758,13 +758,13 @@ async fn personal_question_contract(store: &Store, url: &str, host: &HostAuthori
             .await
             .items
             .iter()
-            .all(|item| item.task_id != source.task_id)
+            .all(|item| item.run_id != source.run_id)
     );
-    let answer_attempt = claim(store, host, &next.task_id).await;
+    let answer_attempt = claim(store, host, &next.run_id).await;
     start(store, host, &answer_attempt).await;
     assert_eq!(
-        store.get_task(&next.task_id).await.unwrap().state(),
-        TaskState::Running
+        store.get_run(&next.run_id).await.unwrap().state(),
+        RunState::Running
     );
     let access = supertag_control_plane::AttemptAccess::new(host, &answer_attempt);
     store
@@ -777,12 +777,12 @@ async fn personal_question_contract(store: &Store, url: &str, host: &HostAuthori
             .await
             .items
             .iter()
-            .any(|item| item.task_id == next.task_id)
+            .any(|item| item.run_id == next.run_id)
     );
     let newer = store
-        .submit_task(
+        .submit_run(
             OPERATOR,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 tag_id: "alice".into(),
                 session_id: "temporary".into(),
                 operation_id: "personal-newer".into(),
@@ -792,8 +792,8 @@ async fn personal_question_contract(store: &Store, url: &str, host: &HostAuthori
         )
         .await
         .unwrap();
-    sqlx::query("UPDATE supertag_v2_tasks SET session_id='inbox:alice' WHERE task_id=$1")
-        .bind(&newer.task_id)
+    sqlx::query("UPDATE supertag_v2_runs SET session_id='inbox:alice' WHERE run_id=$1")
+        .bind(&newer.run_id)
         .execute(&mut db)
         .await
         .unwrap();
@@ -803,9 +803,9 @@ async fn personal_question_contract(store: &Store, url: &str, host: &HostAuthori
             .await
             .items
             .iter()
-            .any(|item| item.task_id == next.task_id)
+            .any(|item| item.run_id == next.run_id)
     );
-    let newer_attempt = claim(store, host, &newer.task_id).await;
+    let newer_attempt = claim(store, host, &newer.run_id).await;
     start(store, host, &newer_attempt).await;
     let access = supertag_control_plane::AttemptAccess::new(host, &newer_attempt);
     let capabilities = store.attempt_capabilities(&access).await.unwrap();
@@ -821,14 +821,14 @@ async fn personal_question_contract(store: &Store, url: &str, host: &HostAuthori
         .unwrap();
     finish(store, host, &newer_attempt).await;
     let items = page("user:alice").await.items;
-    assert!(items.iter().all(|item| item.task_id != next.task_id));
-    assert!(items.iter().any(|item| item.task_id == newer.task_id));
+    assert!(items.iter().all(|item| item.run_id != next.run_id));
+    assert!(items.iter().any(|item| item.run_id == newer.run_id));
     assert!(matches!(
         store
             .answer_question(
                 "user:alice",
                 &AnswerQuestionRequest {
-                    task_id: next.task_id,
+                    run_id: next.run_id,
                     operation_id: "stale-answer".into(),
                     text: "Too late".into(),
                 }
@@ -848,7 +848,7 @@ async fn personal_question_contract(store: &Store, url: &str, host: &HostAuthori
         )
         .await
         .unwrap()
-        .task
+        .run
         .unwrap();
     sqlx::query(
         "UPDATE supertag_v2_conversation_sessions SET principal='user:alice' WHERE session_id=$1",
@@ -857,7 +857,7 @@ async fn personal_question_contract(store: &Store, url: &str, host: &HostAuthori
     .execute(&mut db)
     .await
     .unwrap();
-    let own_attempt = claim(store, host, &own.task_id).await;
+    let own_attempt = claim(store, host, &own.run_id).await;
     start(store, host, &own_attempt).await;
     let own_access = supertag_control_plane::AttemptAccess::new(host, &own_attempt);
     assert!(
@@ -875,9 +875,9 @@ async fn personal_question_contract(store: &Store, url: &str, host: &HostAuthori
     ));
     finish(store, host, &own_attempt).await;
     let child = store
-        .submit_task(
+        .submit_run(
             OPERATOR,
-            &SubmitTaskRequest {
+            &SubmitRunRequest {
                 tag_id: "alice".into(),
                 session_id: "temporary".into(),
                 operation_id: "child-no-ask".into(),
@@ -887,12 +887,12 @@ async fn personal_question_contract(store: &Store, url: &str, host: &HostAuthori
         )
         .await
         .unwrap();
-    sqlx::query("UPDATE supertag_v2_tasks SET session_id='work/child' WHERE task_id=$1")
-        .bind(&child.task_id)
+    sqlx::query("UPDATE supertag_v2_runs SET session_id='work/child' WHERE run_id=$1")
+        .bind(&child.run_id)
         .execute(&mut db)
         .await
         .unwrap();
-    let child_attempt = claim(store, host, &child.task_id).await;
+    let child_attempt = claim(store, host, &child.run_id).await;
     start(store, host, &child_attempt).await;
     let child_access = supertag_control_plane::AttemptAccess::new(host, &child_attempt);
     assert!(
@@ -974,7 +974,7 @@ async fn ongoing_project_owner_turn_carries_project_ongoing() {
         )
         .await
         .unwrap();
-    let attempt = claim(&store, &host, &project.starting_task_id).await;
+    let attempt = claim(&store, &host, &project.starting_run_id).await;
     start(&store, &host, &attempt).await;
     let capabilities = store
         .attempt_capabilities(&supertag_control_plane::AttemptAccess::new(&host, &attempt))

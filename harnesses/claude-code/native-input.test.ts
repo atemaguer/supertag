@@ -53,7 +53,7 @@ it("delivers labelled peer input through the installed CLI to a model request an
     event("content_block_start", {
       type: "content_block_start",
       index: 0,
-      // Keep the Task turn running so queued input is read before any final result.
+      // Keep the Run turn running so queued input is read before any final result.
       content_block: toolRound
         ? { type: "tool_use", id: "tool_probe", name: "Bash", input: {} }
         : { type: "text", text: "" },

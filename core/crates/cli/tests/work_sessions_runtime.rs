@@ -124,7 +124,7 @@ async fn wait_for_work(
                 .get(authenticated_request(
                     GetWorkSessionRequest {
                         work_session_id: id.into(),
-                        report_task_id: None,
+                        report_run_id: None,
                     },
                     token,
                     None,
@@ -201,14 +201,14 @@ async fn private_harness_work_session_reports_once_after_service_restart(
         )?)
         .await?
         .into_inner()
-        .task
-        .context("root Task")?;
+        .run
+        .context("root Run")?;
     let host_state = directory.path().join("host");
     run_host(&public, &host_token, &host_state, "--start-work-session").await?;
     let settled = operator
-        .get_task(authenticated_request(
-            GetTaskRequest {
-                task_id: source.task_id.clone(),
+        .get_run(authenticated_request(
+            GetRunRequest {
+                run_id: source.run_id.clone(),
             },
             &alice_token,
             None,
@@ -216,14 +216,14 @@ async fn private_harness_work_session_reports_once_after_service_restart(
         .await?
         .into_inner();
     ensure!(
-        settled.state() == TaskState::Succeeded,
+        settled.state() == RunState::Succeeded,
         "root fixture failed: {:?}",
         settled.result
     );
     let list = ListWorkSessionsRequest {
         parent_tag_id: source.tag_id.clone(),
         parent_session_id: source.session_id.clone(),
-        starter_task_id: Some(source.task_id.clone()),
+        starter_run_id: Some(source.run_id.clone()),
         limit: 10,
         cursor: String::new(),
         unlanded: false,
@@ -246,13 +246,13 @@ async fn private_harness_work_session_reports_once_after_service_restart(
     assert_eq!(page.work_sessions.len(), 1);
     let started = &page.work_sessions[0];
     assert_eq!(started.parent_session_id, source.session_id);
-    assert_eq!(started.starter_task_id, source.task_id);
+    assert_eq!(started.starter_run_id, source.run_id);
     assert_eq!(started.tag_id, "owner");
-    assert_eq!(started.latest_task_state(), TaskState::Queued);
-    assert!(started.report_task_id.is_none());
+    assert_eq!(started.latest_run_state(), RunState::Queued);
+    assert!(started.report_run_id.is_none());
     let get = GetWorkSessionRequest {
         work_session_id: started.work_session_id.clone(),
-        report_task_id: None,
+        report_run_id: None,
     };
     let mut bob = work_sessions_client::WorkSessionsClient::new(channel(&bob_public).await?);
     let blocked = bob
@@ -304,15 +304,15 @@ async fn private_harness_work_session_reports_once_after_service_restart(
     )
     .await?;
     let reported = wait_for_work(&mut work, &alice_token, &started.work_session_id, |w| {
-        w.report_task_id.is_some()
+        w.report_run_id.is_some()
     })
     .await?;
-    assert_eq!(reported.latest_task_state(), TaskState::Succeeded);
-    assert_eq!(reported.report_task_state(), TaskState::Queued);
+    assert_eq!(reported.latest_run_state(), RunState::Succeeded);
+    assert_eq!(reported.report_run_state(), RunState::Queued);
     let child = operator
-        .get_task(authenticated_request(
-            GetTaskRequest {
-                task_id: started.latest_task_id.clone(),
+        .get_run(authenticated_request(
+            GetRunRequest {
+                run_id: started.latest_run_id.clone(),
             },
             &alice_token,
             None,
@@ -328,9 +328,9 @@ async fn private_harness_work_session_reports_once_after_service_restart(
     );
     assert_eq!(child.allowed_actions, ["files:read"]);
     let report_id = reported
-        .report_task_id
+        .report_run_id
         .clone()
-        .context("durable report Task")?;
+        .context("durable report Run")?;
     // Restart both services after the child settled but before its parent report
     // executes. Neither report delivery nor child execution may be duplicated.
     plane.kill().await?;
@@ -344,11 +344,8 @@ async fn private_harness_work_session_reports_once_after_service_restart(
         .get(authenticated_request(get, &alice_token, None)?)
         .await?
         .into_inner();
-    assert_eq!(
-        recovered.report_task_id.as_deref(),
-        Some(report_id.as_str())
-    );
-    assert_eq!(recovered.latest_task_id, started.latest_task_id);
+    assert_eq!(recovered.report_run_id.as_deref(), Some(report_id.as_str()));
+    assert_eq!(recovered.latest_run_id, started.latest_run_id);
     run_host(
         &public,
         &host_token,
@@ -357,17 +354,14 @@ async fn private_harness_work_session_reports_once_after_service_restart(
     )
     .await?;
     let completed = wait_for_work(&mut work, &alice_token, &started.work_session_id, |w| {
-        w.report_task_state() == TaskState::Succeeded
+        w.report_run_state() == RunState::Succeeded
     })
     .await?;
-    assert_eq!(
-        completed.report_task_id.as_deref(),
-        Some(report_id.as_str())
-    );
+    assert_eq!(completed.report_run_id.as_deref(), Some(report_id.as_str()));
     let report = operator
-        .get_task(authenticated_request(
-            GetTaskRequest {
-                task_id: report_id.clone(),
+        .get_run(authenticated_request(
+            GetRunRequest {
+                run_id: report_id.clone(),
             },
             &alice_token,
             None,
@@ -409,10 +403,10 @@ async fn private_harness_work_session_reports_once_after_service_restart(
     );
     assert_eq!(
         reports[0]
-            .task
+            .run
             .as_ref()
-            .context("Conversation report Task")?
-            .task_id,
+            .context("Conversation report Run")?
+            .run_id,
         report_id
     );
     let page = work
@@ -431,8 +425,8 @@ async fn private_harness_work_session_reports_once_after_service_restart(
         &alice_token,
     )
     .await?;
-    assert_eq!(detail["report_task_id"], report_id);
-    assert_eq!(detail["report_task_state"], "TASK_STATE_SUCCEEDED");
+    assert_eq!(detail["report_run_id"], report_id);
+    assert_eq!(detail["report_run_state"], "RUN_STATE_SUCCEEDED");
     let listed = cli(
         &[
             "get",
@@ -443,8 +437,8 @@ async fn private_harness_work_session_reports_once_after_service_restart(
             "owner",
             "--parent-session",
             &source.session_id,
-            "--starter-task",
-            &source.task_id,
+            "--starter-run",
+            &source.run_id,
             "--limit",
             "1",
         ],
@@ -545,14 +539,14 @@ async fn private_child_question_continues_once_and_keeps_both_parent_reports(
         )?)
         .await?
         .into_inner()
-        .task
+        .run
         .context("initial parent")?;
     let host_state = directory.path().join("host");
     run_host(&public, &host_token, &host_state, "--start-work-session").await?;
-    let list_request = |parent: &Task| ListWorkSessionsRequest {
+    let list_request = |parent: &Run| ListWorkSessionsRequest {
         parent_tag_id: parent.tag_id.clone(),
         parent_session_id: parent.session_id.clone(),
-        starter_task_id: Some(parent.task_id.clone()),
+        starter_run_id: Some(parent.run_id.clone()),
         limit: 4,
         cursor: String::new(),
         unlanded: false,
@@ -569,11 +563,11 @@ async fn private_child_question_continues_once_and_keeps_both_parent_reports(
     let initial = first_page.work_sessions[0].clone();
     run_host(&public, &host_token, &host_state, "--ask-work-session").await?;
     let asked = wait_for_work(&mut work, &operator_token, &initial.work_session_id, |w| {
-        w.report_task_id.is_some()
+        w.report_run_id.is_some()
     })
     .await?;
     ensure!(
-        asked.latest_task_state() == TaskState::Succeeded,
+        asked.latest_run_state() == RunState::Succeeded,
         "child question failed: {asked:?}"
     );
     let question = asked
@@ -581,15 +575,15 @@ async fn private_child_question_continues_once_and_keeps_both_parent_reports(
         .as_ref()
         .context("published child question")?;
     ensure!(
-        question.task_id == initial.latest_task_id
+        question.run_id == initial.latest_run_id
             && question.published_at_ms.is_some()
-            && question.answer_task_id.is_none()
+            && question.answer_run_id.is_none()
     );
-    let first_report_id = asked.report_task_id.clone().context("first report")?;
+    let first_report_id = asked.report_run_id.clone().context("first report")?;
     let first_report = operator
-        .get_task(authenticated_request(
-            GetTaskRequest {
-                task_id: first_report_id.clone(),
+        .get_run(authenticated_request(
+            GetRunRequest {
+                run_id: first_report_id.clone(),
             },
             &operator_token,
             None,
@@ -609,11 +603,11 @@ async fn private_child_question_continues_once_and_keeps_both_parent_reports(
     )
     .await?;
     wait_for_work(&mut work, &operator_token, &initial.work_session_id, |w| {
-        w.report_task_state() == TaskState::Succeeded
+        w.report_run_state() == RunState::Succeeded
     })
     .await?;
 
-    // A later real parent Task owns the continuation. The first parent report
+    // A later real parent Run owns the continuation. The first parent report
     // is already complete, so this cannot race it for the parent Session.
     let next_parent = conversations
         .send_message(authenticated_request(
@@ -629,7 +623,7 @@ async fn private_child_question_continues_once_and_keeps_both_parent_reports(
         )?)
         .await?
         .into_inner()
-        .task
+        .run
         .context("answer parent")?;
     let mode = format!("--continue-work-session={}", initial.work_session_id);
     run_host(&public, &host_token, &host_state, &mode).await?;
@@ -648,16 +642,16 @@ async fn private_child_question_continues_once_and_keeps_both_parent_reports(
     let continued = &continued_page.work_sessions[0];
     ensure!(
         continued.work_session_id == initial.work_session_id
-            && continued.latest_task_id != initial.latest_task_id
-            && continued.starter_task_id == next_parent.task_id
-            && continued.report_task_id.is_none()
+            && continued.latest_run_id != initial.latest_run_id
+            && continued.starter_run_id == next_parent.run_id
+            && continued.report_run_id.is_none()
     );
-    let second_child_id = continued.latest_task_id.clone();
+    let second_child_id = continued.latest_run_id.clone();
     let first_history = work
         .get(authenticated_request(
             GetWorkSessionRequest {
                 work_session_id: initial.work_session_id.clone(),
-                report_task_id: Some(first_report_id.clone()),
+                report_run_id: Some(first_report_id.clone()),
             },
             &operator_token,
             None,
@@ -665,15 +659,15 @@ async fn private_child_question_continues_once_and_keeps_both_parent_reports(
         .await?
         .into_inner();
     ensure!(
-        first_history.latest_task_id == initial.latest_task_id
-            && first_history.starter_task_id == first_parent.task_id
-            && first_history.report_task_id.as_deref() == Some(first_report_id.as_str())
+        first_history.latest_run_id == initial.latest_run_id
+            && first_history.starter_run_id == first_parent.run_id
+            && first_history.report_run_id.as_deref() == Some(first_report_id.as_str())
     );
     ensure!(
         first_history
             .question
             .as_ref()
-            .and_then(|q| q.answer_task_id.as_deref())
+            .and_then(|q| q.answer_run_id.as_deref())
             == Some(second_child_id.as_str())
     );
     run_host(
@@ -684,11 +678,11 @@ async fn private_child_question_continues_once_and_keeps_both_parent_reports(
     )
     .await?;
     let second_report = wait_for_work(&mut work, &operator_token, &initial.work_session_id, |w| {
-        w.report_task_id.is_some() && w.latest_task_id == second_child_id
+        w.report_run_id.is_some() && w.latest_run_id == second_child_id
     })
     .await?;
     let second_report_id = second_report
-        .report_task_id
+        .report_run_id
         .clone()
         .context("second report")?;
     ensure!(second_report_id != first_report_id);
@@ -708,13 +702,13 @@ async fn private_child_question_continues_once_and_keeps_both_parent_reports(
     )
     .await?;
     wait_for_work(&mut work, &operator_token, &initial.work_session_id, |w| {
-        w.report_task_state() == TaskState::Succeeded
+        w.report_run_state() == RunState::Succeeded
     })
     .await?;
     let second_child = operator
-        .get_task(authenticated_request(
-            GetTaskRequest {
-                task_id: second_child_id.clone(),
+        .get_run(authenticated_request(
+            GetRunRequest {
+                run_id: second_child_id.clone(),
             },
             &operator_token,
             None,
@@ -722,21 +716,21 @@ async fn private_child_question_continues_once_and_keeps_both_parent_reports(
         .await?
         .into_inner();
     ensure!(
-        second_child.state() == TaskState::Succeeded
+        second_child.state() == RunState::Succeeded
             && second_child
                 .result
                 .as_deref()
                 .is_some_and(|text| text.contains("Use us-east-1"))
     );
     for (parent, child_id, report_id) in [
-        (&first_parent, &initial.latest_task_id, &first_report_id),
+        (&first_parent, &initial.latest_run_id, &first_report_id),
         (&next_parent, &second_child_id, &second_report_id),
     ] {
         let historical = work
             .get(authenticated_request(
                 GetWorkSessionRequest {
                     work_session_id: initial.work_session_id.clone(),
-                    report_task_id: Some(report_id.clone()),
+                    report_run_id: Some(report_id.clone()),
                 },
                 &operator_token,
                 None,
@@ -744,10 +738,10 @@ async fn private_child_question_continues_once_and_keeps_both_parent_reports(
             .await?
             .into_inner();
         ensure!(
-            historical.latest_task_id == *child_id
-                && historical.starter_task_id == parent.task_id
-                && historical.report_task_id.as_ref() == Some(report_id)
-                && historical.report_task_state() == TaskState::Succeeded
+            historical.latest_run_id == *child_id
+                && historical.starter_run_id == parent.run_id
+                && historical.report_run_id.as_ref() == Some(report_id)
+                && historical.report_run_state() == RunState::Succeeded
         );
         let scoped = work
             .list(authenticated_request(
@@ -766,7 +760,7 @@ async fn private_child_question_continues_once_and_keeps_both_parent_reports(
         .get(authenticated_request(
             GetWorkSessionRequest {
                 work_session_id: initial.work_session_id.clone(),
-                report_task_id: Some(next_parent.task_id.clone()),
+                report_run_id: Some(next_parent.run_id.clone()),
             },
             &operator_token,
             None,
@@ -795,12 +789,12 @@ async fn private_child_question_continues_once_and_keeps_both_parent_reports(
         .iter()
         .filter(|m| m.work_session_report_id.as_deref() == Some(initial.work_session_id.as_str()))
         .map(|m| {
-            let task = m.task.as_ref().expect("report Task");
+            let run = m.run.as_ref().expect("report Run");
             assert!(
-                task.prompt.is_empty(),
+                run.prompt.is_empty(),
                 "internal report prompt leaked into conversation"
             );
-            task.task_id.clone()
+            run.run_id.clone()
         })
         .collect();
     report_ids.sort();
@@ -862,9 +856,9 @@ async fn project_pool_allocates_real_attempt_reports_and_reopens_when_raised(
     let session = created["session_id"]
         .as_str()
         .context("Project Session ID")?;
-    let start = created["starting_task_id"]
+    let start = created["starting_run_id"]
         .as_str()
-        .context("Project starting Task ID")?;
+        .context("Project starting Run ID")?;
     let list = [
         "get",
         "--gateway",
@@ -912,37 +906,33 @@ async fn project_pool_allocates_real_attempt_reports_and_reopens_when_raised(
     for (id, minor) in [
         (start, 1000),
         (
-            first["latest_task_id"].as_str().context("first Task ID")?,
+            first["latest_run_id"].as_str().context("first Run ID")?,
             1000,
         ),
         (
-            first["report_task_id"]
-                .as_str()
-                .context("first report ID")?,
+            first["report_run_id"].as_str().context("first report ID")?,
             400,
         ),
         (
-            second["latest_task_id"]
-                .as_str()
-                .context("second Task ID")?,
+            second["latest_run_id"].as_str().context("second Run ID")?,
             400,
         ),
         (
-            second["report_task_id"]
+            second["report_run_id"]
                 .as_str()
                 .context("second report ID")?,
             20,
         ),
     ] {
-        let task = cli(&["get", "task", "--gateway", &public, id], &operator_token).await?;
-        assert_eq!(task["state"], "TASK_STATE_SUCCEEDED", "{task}");
+        let run = cli(&["get", "run", "--gateway", &public, id], &operator_token).await?;
+        assert_eq!(run["state"], "RUN_STATE_SUCCEEDED", "{run}");
         assert_eq!(
-            task["execution_limits"]["max_reported_cost"],
+            run["execution_limits"]["max_reported_cost"],
             expected_cost(minor)
         );
-        // The Task execution report keeps what the adapter confirmed it applies, and how.
+        // The Run execution report keeps what the adapter confirmed it applies, and how.
         assert_eq!(
-            task["applied_execution_limits"],
+            run["applied_execution_limits"],
             serde_json::json!({
                 "limits": {
                     "max_reported_tokens": null,
@@ -955,30 +945,30 @@ async fn project_pool_allocates_real_attempt_reports_and_reopens_when_raised(
                     "max_native_agents": null,
                 },
             }),
-            "{task}"
+            "{run}"
         );
         // Its classifications: the host finished the Attempt, so cleanup is confirmed.
-        let report = &task["execution_report"];
-        assert_eq!(report["cleanup"], "confirmed", "{task}");
-        assert_eq!(report["cleanup_failure"], serde_json::json!([]), "{task}");
-        assert_eq!(report["limits_applied"], true, "{task}");
-        assert_eq!(report["usage_complete"], true, "{task}");
+        let report = &run["execution_report"];
+        assert_eq!(report["cleanup"], "confirmed", "{run}");
+        assert_eq!(report["cleanup_failure"], serde_json::json!([]), "{run}");
+        assert_eq!(report["limits_applied"], true, "{run}");
+        assert_eq!(report["usage_complete"], true, "{run}");
         assert_eq!(
             report["thresholds"]["max_reported_tokens"],
             serde_json::Value::Null
         );
         if minor == 1000 && id != start {
             // 600 of 1000 minor units reported.
-            assert_eq!(report["limits"], "within_limits", "{task}");
+            assert_eq!(report["limits"], "within_limits", "{run}");
             assert_eq!(report["thresholds"]["max_reported_cost"], "not_reached");
-            assert_eq!(report["complete"], true, "{task}");
+            assert_eq!(report["complete"], true, "{run}");
         }
         if minor == 1000 && id != start {
-            let attempt = task["attempt_id"]
+            let attempt = run["attempt_id"]
                 .as_str()
                 .context("first child Attempt ID")?;
             let usage = cli(
-                &["task", "usage", "--gateway", &public, id, attempt],
+                &["run", "usage", "--gateway", &public, id, attempt],
                 &operator_token,
             )
             .await?;
@@ -996,7 +986,7 @@ async fn project_pool_allocates_real_attempt_reports_and_reopens_when_raised(
     .await?;
     assert_eq!(before["reported_spend_minor"], 980);
     let submit = [
-        "task",
+        "run",
         "submit",
         "--gateway",
         &public,
@@ -1008,7 +998,7 @@ async fn project_pool_allocates_real_attempt_reports_and_reopens_when_raised(
     ];
     let denied = cli(&submit, &operator_token)
         .await
-        .expect_err("owner Task admission below the floor");
+        .expect_err("owner Run admission below the floor");
     assert!(format!("{denied:#}").contains("budget"), "{denied:#}");
     cli(
         &[
@@ -1032,7 +1022,7 @@ async fn project_pool_allocates_real_attempt_reports_and_reopens_when_raised(
     );
     let smaller = cli(
         &[
-            "task",
+            "run",
             "submit",
             "--gateway",
             &public,

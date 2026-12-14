@@ -1,12 +1,12 @@
 # Resource model
 
 For a plain-language introduction, start with [core concepts](../concepts/README.md). Then
-read [Tags](../concepts/tags.md), [Tasks and Sessions](../concepts/tasks.md), or
+read [Tags](../concepts/tags.md), [Runs and Sessions](../concepts/runs.md), or
 [Worker Hosts, Worklets, Workers, and harnesses](../concepts/workers.md) when you need more detail.
 
 SuperTag capitalizes the names of resources and contracts users create, configure, inspect, or
 implement. General terms such as **collaboration surface** and **harness** stay lowercase.
-Write **Task Attempt** for one execution or retry of a [Task](#operational-resources). Code identifiers keep their spelling.
+Write **Attempt** for one execution or retry of a [Run](#operational-resources). Code identifiers keep their spelling.
 
 SuperTag exposes a deliberately small resource model. It gives operators stable objects to
 configure without turning every database row into a public abstraction. These resources describe
@@ -15,7 +15,7 @@ the [organization](glossary.md#autonomous-organization) and its work; the
 manage and execute them.
 
 CLI resource commands name a kind in lowercase and singular, such as `tag`, `permission-set`,
-`context-set`, `resource-set`, `role`, `surface-account`, `host`, `task`, `session`, `volume`, `workspace`,
+`context-set`, `resource-set`, `role`, `surface-account`, `host`, `run`, `session`, `volume`, `workspace`,
 `auth-key`, `operator-token`, and `project`; `supertag get` also accepts the plural. For
 example, `supertag get permission-set` lists [Permission Sets](#configuration-resources). The
 [CLI reference](cli.md#supertag-get) lists every kind. Manifest kinds retain
@@ -26,13 +26,13 @@ PascalCase names such as `PermissionSet`.
 The **Control Plane** and **Worker Hosts** are SuperTag's two top-level runtime components. The
 Control Plane stores the organization and schedules its work, and a Worker Host is a machine,
 container, VM, or sandbox that provides the capacity to run it. On each Worker Host a **Worklet**,
-the `supertag worklet` program, connects the host to the Control Plane, claims Tasks, and
-starts a **Worker** for each Task Attempt: a process of its own that runs a harness adapter and
+the `supertag worklet` program, connects the host to the Control Plane, claims Runs, and
+starts a **Worker** for each Attempt: a process of its own that runs a harness adapter and
 the harness it drives. The Worklet and the Worker are roles of running programs, not resources
 you create or apply. The Worklet holds the host's credential and every lease; a Worker never
-receives that credential, and its calls carry a Task Attempt credential that names its one Task
+receives that credential, and its calls carry an Attempt credential that names its one
 Attempt and ends with its lease. A separate **Gateway** is the service clients connect to: it forwards their calls to the Control
-Plane, carries running Task Attempts' data calls under their Task Attempt credentials when the Control Plane names it as the data endpoint, and carries **collaboration surface** traffic as a client of the Control Plane. A collaboration surface is how SuperTag meets people in an external work tool, such as
+Plane, carries running Attempts' data calls under their Attempt credentials when the Control Plane names it as the data endpoint, and carries **collaboration surface** traffic as a client of the Control Plane. A collaboration surface is how SuperTag meets people in an external work tool, such as
 Slack, GitHub, Lark/Feishu, Linear, or Microsoft Teams: it receives events at a [Tag](#configuration-resources)'s locations and
 replies there. A location is a place on a collaboration surface, such as a channel or repository. The Control
 Plane serves one API to Worklets and Gateways, and through Gateways to clients. Worker Hosts
@@ -49,14 +49,14 @@ and [execution environments](glossary.md#execution-environment).
   A permission can carry `approvalRequired: true`, and `spec.approvers` lists the operators
   (`operator:<id>`) and [Users](#users) (`user:<name>`) that may decide. See [IAM approval](iam.md#approval).
 - **[Resource Set](resource-sets.md)** — shared limits on starts, concurrent work, tokens or spend.
-- **Context Set** — reusable knowledge and [Skills](glossary.md#skill) that may enter a Task.
+- **Context Set** — reusable knowledge and [Skills](glossary.md#skill) that may enter a Run.
 - **Role** — a reusable job description: a purpose, ordered responsibilities, instructions (how
   the Tag works), what success looks like, Context Sets, Permission Sets and Resource Sets. A Tag can hold
   several. See [Role responsibilities](#role-responsibilities).
 - **Volume** — a named storage location, a directory or an S3 bucket prefix: a Workspace Volume
-  whose data Tasks receive as copies, or an artifact Volume that holds artifact copies; see
+  whose data Runs receive as copies, or an artifact Volume that holds artifact copies; see
   [Volumes](#volumes).
-- **Workspace** — a named repository that a Tag's Tasks work in. A Worker Host maps a local
+- **Workspace** — a named repository that a Tag's Runs work in. A Worker Host maps a local
   repository to it by name, or a remote Workspace names a repository on any git server; see
   [Workspaces](#workspaces).
 - **Workspace Credential** — what git delivery presents to a remote Workspace's git server: an
@@ -78,10 +78,10 @@ deleted.
 
 A Resource Set limits work across the whole organization or through `spec.resourceSets` on
 a Role, Tag or Team. Each distinct pool applies once, including pools from all parent Teams.
-The scheduler checks these limits when it offers work, even for Tasks already in the queue.
+The scheduler checks these limits when it offers work, even for Runs already in the queue.
 See [Resource Sets](resource-sets.md) for an example and how to inspect usage.
 
-Team membership places the Tag in the organization. The Task gives it current direction. A Tag's Worker Host bindings define where its Tasks may run; the
+Team membership places the Tag in the organization. The Run gives it current direction. A Tag's Worker Host bindings define where its Runs may run; the
 scheduler then chooses a compatible harness and model on one of those hosts. None of these resources becomes a separate actor.
 
 ## Operational resources
@@ -120,25 +120,25 @@ scheduler then chooses a compatible harness and model on one of those hosts. Non
 - **Session** preserves automatic continuity for one Tag conversation. The `audience` field is
   `shared` or `private`. A direct chat or a conversation in the desktop app is private to one
   person. One Session does not read another's transcript. See
-  [across Sessions](../concepts/multiplayer.md#across-sessions-one-tag-many-conversations). A [work Session](../concepts/tasks.md#session)
-  reports its conversation as `parent_session_id`. In `supertag get session`, `latest_task_state`
-  is the state of a work Session's latest Task, `tag_id` its Tag, and `title` its title.
-- **Task** records one turn of a Session.
+  [across Sessions](../concepts/multiplayer.md#across-sessions-one-tag-many-conversations). A [work Session](../concepts/runs.md#session)
+  reports its conversation as `parent_session_id`. In `supertag get session`, `latest_run_state`
+  is the state of a work Session's latest Run, `tag_id` its Tag, and `title` its title.
+- **Run** records one turn of a Session.
 - **Schedule** wakes one Tag later in one Session, once (`at`) or on a recurrence (`every`, a cron
-  expression in a time zone). When it is due, the Control Plane queues an ordinary Task; it never
+  expression in a time zone). When it is due, the Control Plane queues an ordinary Run; it never
   starts a run. A Tag creates one with its `schedule` tool; an operator or client creates one in
   its own conversation with `supertag schedule create`, and an operator may name a Project's
   conversation instead. See [Schedules](coordination.md#schedules).
 - **Trigger** lets another system wake one Tag: it posts a signed JSON event to the Gateway's
-  `/triggers/ID` endpoint, and the Control Plane queues an ordinary Task with the Trigger's prompt
-  and the event, marked as untrusted data. It may name a Project in place of the Tag: the Task
+  `/triggers/ID` endpoint, and the Control Plane queues an ordinary Run with the Trigger's prompt
+  and the event, marked as untrusted data. It may name a Project in place of the Tag: the Run
   is then the next turn of that Project's conversation. A Trigger grants nothing. See
   [Declared Triggers](#declared-triggers).
 - **Memory** is what a Tag keeps of what it cannot look up again: its harness's own memory, such
   as Claude Code's auto-memory, which the Worker Host keeps, shared or private to one person's
   conversations. People list and delete memories on that host's machine; they never write them.
   See [Memory](coordination.md#memory).
-- **Task Attempt** records one execution or retry of a Task on a Worker Host.
+- **Attempt** records one execution or retry of a Run on a Worker Host.
 - **Landing** records where git delivery put one Session's changes; see [Landing](#landing).
 - An **approval request** records one ask for a decision on a gated action, with its scope and
   decider. It is operational state listed with `supertag get approval`, not an applied resource.
@@ -194,13 +194,13 @@ bound host waits for one. Storage records used to
 preserve policy across admission and recovery are internal implementation details rather than
 additional resources.
 
-More Tag fields declare where its Tasks run, where the Tag works, and who may message it:
+More Tag fields declare where its Runs execute, where the Tag works, and who may message it:
 
 | Field | Entry | Meaning |
 | --- | --- | --- |
 | `spec.displayName` | text | The name clients show. Omitted keeps the current value; a new Tag shows its ID. See [Resource IDs](#resource-ids). |
-| `spec.runsOn` | label | Labels a bound Worker Host must carry to run the Tag's Tasks. See [Worker Host labels](#worker-host-labels). |
-| `spec.workspace` | `id`, `baseCommit` or `ref`, `mcp`, `references` | The Workspace the Tag's Tasks work in, the commit new Sessions start from or the local branch whose current commit they start from, the `.mcp.json` servers they may use, and the other Workspaces they read. See [Workspaces](#workspaces). |
+| `spec.runsOn` | label | Labels a bound Worker Host must carry to run the Tag's Runs. See [Worker Host labels](#worker-host-labels). |
+| `spec.workspace` | `id`, `baseCommit` or `ref`, `mcp`, `references` | The Workspace the Tag's Runs work in, the commit new Sessions start from or the local branch whose current commit they start from, the `.mcp.json` servers they may use, and the other Workspaces they read. See [Workspaces](#workspaces). |
 | `spec.acceptsMessagesFrom` | Tag name | Mailbox grants where this Tag is the recipient |
 | `spec.lead` | `true` or `false` | Whether this is the Control Plane's **lead Tag**. Omitted keeps the current value. |
 | `spec.maxWorkSessions` | 1 to 1,024 | How many work Sessions the Tag may have open at once, 8 by default. Omitted keeps the current value. See [Open work Sessions](coordination.md#open-work-sessions). |
@@ -209,7 +209,7 @@ More Tag fields declare where its Tasks run, where the Tag works, and who may me
 | `spec.volume` | A Volume ID, or `""` | Keeps the Tag's work beyond any one Worker Host: the capturing host's Worklet writes a copy of every capture there, and a capture fails when its copy cannot be written. Its Sessions' checkpoints live there too, so any host that reaches the Volume resumes them; see [Session checkpoints](control-plane.md#session-checkpoints). A file Volume places the Tag only on hosts that map it. Omitted keeps the current value. See [Keep every capture on a Volume](artifacts.md#keep-every-capture-on-a-volume). |
 | `spec.sponsor` | A User's name, or `""` | The Tag's named [Sponsor](#sponsors), the person accountable for it. `""` removes it. Omitted keeps the current value; a new Tag has none. Refused on a personal Tag. |
 | `spec.resourceSets` | List of Resource Set IDs | Direct limits in addition to those from Roles, Teams and the organization. Omit to keep them or use `[]` to detach them. See [Resource Sets](resource-sets.md). |
-| `spec.startRate` | `starts` (1 to 10,000) and `per` (`1m` to `7d`) | At most how many of the Tag's Task Attempts start per period; `starts: 0` removes it. Omitted keeps the current value; a new Tag has none. See [Start rates](scheduling-and-recovery.md#start-rates). |
+| `spec.startRate` | `starts` (1 to 10,000) and `per` (`1m` to `7d`) | At most how many of the Tag's Attempts start per period; `starts: 0` removes it. Omitted keeps the current value; a new Tag has none. See [Start rates](scheduling-and-recovery.md#start-rates). |
 
 Where a Tag answers is a separate `SurfaceLocation` resource, a Tag **location**. It names the
 Tag, a channel, repository, chat, or team of a Surface Account, and the Permission Sets and Context Sets
@@ -244,7 +244,7 @@ deletions, and retirements still accept an ID stored before the rule, so you can
 resource and create it again under a new ID.
 
 IDs that SuperTag or a provider assigns follow their own formats: Session IDs such as
-`inbox:<tag>`, Task, Schedule, and operation IDs SuperTag generates, Slack and other provider IDs,
+`inbox:<tag>`, Run, Schedule, and operation IDs SuperTag generates, Slack and other provider IDs,
 and Gateway and client names.
 
 A display name is separate from the ID. Tags, Roles, Permission Sets, Context Sets and Resource Sets take an
@@ -311,19 +311,19 @@ An ephemeral Worker Host suits a CI job or a short-lived container. Its `ephemer
 revoked and unbound from its Tags, and `supertag get host ID` shows when it was removed in
 `removed_at_ms`. A host that joined but never connected is removed after ten minutes.
 
-Persistent hosts keep the stricter recovery rule: a Task Attempt whose outcome is unknown keeps its
+Persistent hosts keep the stricter recovery rule: an Attempt whose outcome is unknown keeps its
 capacity until the host's Worklet reports evidence. An ephemeral host cannot come back after removal, so its
-interrupted Task Attempts count as stopped. A Task whose Task Attempt did nothing that running it
-again could do twice runs again on another host, within the usual retry limits; any other Task
+interrupted Attempts count as stopped. A Run whose Attempt did nothing that running it
+again could do twice runs again on another host, within the usual retry limits; any other Run
 fails and says why. See [Ephemeral hosts](scheduling-and-recovery.md#ephemeral-hosts).
 
 #### Storage durability
 
 A Worker Host's storage is ephemeral or persistent, and its `ephemeral` field decides it. An
-ephemeral host's Task files and artifact copies go with it when it is removed. Every other host
+ephemeral host's Run files and artifact copies go with it when it is removed. Every other host
 is persistent: [host services](glossary.md#host-service) that `supertag up` starts on your
 machine, and hosts that enrolled without an ephemeral key. A remote sandbox, such as on Modal,
-is always ephemeral: its Task files are lost when the sandbox stops, whatever host started
+is always ephemeral: its Run files are lost when the sandbox stops, whatever host started
 it.
 
 The Control Plane stores no artifact bytes, so an ephemeral host's artifacts are lost with it
@@ -351,7 +351,7 @@ The invite key is a reusable Auth Key, valid for 7 days unless `--expires-in-sec
 otherwise (at most 90 days). `supertag connect` with it enrolls each of the User's devices as
 `client:NAME`; `supertag host enroll` with it enrolls a Worker Host that belongs to them. Every
 device acts for the User as `user:NAME`: an approver entry, a conversation, a Project a device
-created, and its Tasks belong to the User, while the audit log records the device that acted.
+created, and its Runs belong to the User, while the audit log records the device that acted.
 Inviting an existing User with only their name issues another key; revoke a key with
 `supertag auth-key revoke NAME-invite-N`, and one device with `supertag client revoke NAME`.
 
@@ -364,8 +364,8 @@ supertag user set-tags alice --tag release-bot --tag design
 supertag user set-tags alice --all-tags
 ```
 
-A User's device can also start a Task itself, in a Session named for the User, `user/NAME/ID`:
-a new one, or one whose first Task the User submitted. The Task is the User's, so any of their devices reads it,
+A User's device can also start a Run itself, in a Session named for the User, `user/NAME/ID`:
+a new one, or one whose first Run the User submitted. The Run is the User's, so any of their devices reads it,
 and no other User sees it.
 
 When someone leaves, remove them:
@@ -402,7 +402,7 @@ a User's name must not be taken by a Tag already.
 | Another User | Nothing: their devices don't see it |
 | An operator | Everything, including its Roles, Permission Sets, placement, and retiring it |
 
-Until the owner picks a harness, each of the Tag's Tasks runs on a host lane whose harness can run
+Until the owner picks a harness, each of the Tag's Runs runs on a host lane whose harness can run
 it under the Tag's permissions: Codex, for one, runs only a Tag that may read files. The owner picks
 the harness once, even after the Tag has run; after that the Tag keeps it, like every Tag. A personal Tag runs on the owner's own Worker Hosts, the ones enrolled with their invite
 key, or on a shared Worker Host an operator binds to it by name: `supertag host bind HOST --tag alice`
@@ -560,13 +560,13 @@ The rules:
 A label is a short placement hint on a Worker Host, such as `macos`, `gpu`, or `workspace:app`.
 Bindings and labels answer different questions:
 
-- A Tag's bound Worker Hosts are the hosts that may run its Tasks: those whose Auth Key named the
+- A Tag's bound Worker Hosts are the hosts that may run its Runs: those whose Auth Key named the
   Tag, and a local host service, which may run every Tag.
 - A Tag's `spec.runsOn` labels choose among those hosts. A host is eligible only when it is bound
   to the Tag and carries every label in `runsOn`. An empty list means any bound host.
 
 For example, a Tag with `runsOn: [macos, gpu]` and three bound hosts runs only on a bound host
-labeled both `macos` and `gpu`. An unbound host never runs its Tasks, whatever its labels.
+labeled both `macos` and `gpu`. An unbound host never runs its Runs, whatever its labels.
 
 ```yaml
 apiVersion: supertag/v1
@@ -590,19 +590,19 @@ language. A host carries three kinds of label:
 `labels` in `supertag get host ID` lists all of a Worker Host's labels. `granted_labels` lists those its
 Auth Key granted. Automatic and declared labels come from the host's latest connection and are
 self-reported: a host can claim any label. Labels therefore decide placement only. They never grant
-access, and a Tag's bindings stay the only way to let a host run its Tasks.
+access, and a Tag's bindings stay the only way to let a host run its Runs.
 
-A Task in a named Workspace runs only on a bound host that serves it and so carries
+A Run in a named Workspace runs only on a bound host that serves it and so carries
 `workspace:NAME`: a host that maps the local Workspace, or, for a remote Workspace, a host that serves it
 (`--remote-workspace NAME`, or `remote: true` in `supertag.yaml`). The host must also carry the Tag's `runsOn` labels. When no
-bound host carries the required labels, the Task waits. Its
-scheduling record names the requirement, such as `labels:macos,gpu`, and `supertag describe task`
+bound host carries the required labels, the Run waits. Its
+scheduling record names the requirement, such as `labels:macos,gpu`, and `supertag describe run`
 prints `No bound Worker Host has labels: macos, gpu`. The list names the labels no bound host
 carries; when each label exists on some host but none carries them all, it names every required
 label. For an `mcp:NAME` label, it also names the missing MCP server, such as `No bound Worker Host
 provides MCP server sentry`.
 
-A Task granted `commands:execute` also skips an **unsandboxed harness**: one that runs commands
+A Run granted `commands:execute` also skips an **unsandboxed harness**: one that runs commands
 as the host's user, without an operating-system sandbox: Claude Code, Cursor, or OpenCode on a
 local host (any of them on a local-vm host, or with a Workspace in a Modal or your own provider's sandbox, runs
 commands in its container or sandbox instead, and so does Claude Code on a host with
@@ -613,12 +613,12 @@ on another Worker Host, such as one serving Codex, or waits. See
 
 `runsOn` is set in a Tag manifest or with `supertag placement runs-on TAG LABEL...`. Each label is its own
 entry under the [field manager rules](#field-managers-and-apply-sets), so a label that one apply
-set adds survives another set's apply. Per-Project and per-Task labels are not supported yet.
+set adds survives another set's apply. Per-Project and per-Run labels are not supported yet.
 
 ## Role responsibilities
 
 A Role's `spec.responsibilities` lists its ongoing duties in order, and `spec.success` says what
-success looks like. The Tag reads both on every Task, with the purpose and with `spec.instructions`
+success looks like. The Tag reads both on every Run, with the purpose and with `spec.instructions`
 under "How you work". An entry is plain text, or an object with these fields:
 
 | Field | Value | Meaning |
@@ -659,7 +659,7 @@ Plane supports these fields.
 
 ## Execution settings
 
-Execution settings choose the harness, model, and reasoning effort a Tag's Tasks run with. For
+Execution settings choose the harness, model, and reasoning effort a Tag's Runs use. For
 example, a Reviewer Role can run on Codex with one model at medium or high effort:
 
 ```yaml
@@ -680,12 +680,12 @@ spec:
 
 | Field | Value | Meaning |
 | --- | --- | --- |
-| `harness` | One harness name, such as `codex` or `claude-code` | Tasks run only on that harness. |
+| `harness` | One harness name, such as `codex` or `claude-code` | Runs execute only on that harness. |
 | `models` | A list of model IDs | Each is allowed, and the first is the default. |
 | `efforts` | A list of `low`, `medium`, and `high` | Same rule as `models`. |
 
 A `harness` or `models` left out allows anything the Worker Host offers and uses the host's
-default. Effort is different: when neither the Tag nor its Roles set `efforts`, Tasks start at
+default. Effort is different: when neither the Tag nor its Roles set `efforts`, Runs start at
 `low`, and `medium` and `high` stay allowed. An `efforts` list keeps its own first value as the
 default. Starting low keeps routine work cheap; the actors raise effort when work needs it. A Role sets
 the default and allowed range for its Tags. A Tag's own `spec.execution` overrides its Roles' field
@@ -694,13 +694,13 @@ Roles set a field to different values and the Tag does not set it, the Roles con
 ordering rule picks one. SuperTag refuses every change that would make a conflict: assigning the
 Role, putting or applying the Tag or the Role, and `supertag diff`. The error names the Tag, the
 field, and the Roles; set the field on the Tag, or give the Roles the same value. A Tag that
-already holds conflicting Roles accepts no Task until you resolve it, and `supertag describe tag`
+already holds conflicting Roles accepts no Run until you resolve it, and `supertag describe tag`
 shows the conflict under `execution`. A Role's models apply only to its own harness: a Tag on
 another harness does not inherit them, so they meet no other harness's models.
 A Tag keeps the harness it was created with; changing `harness` on an existing Tag is refused, so
 create a new Tag for another harness. A Tag created without a harness may choose its first one
 later. A work Session may name another harness with
-`start_session`; see [work Sessions](../concepts/tasks.md#other-sessions).
+`start_session`; see [work Sessions](../concepts/runs.md#other-sessions).
 `supertag describe tag` prints the resulting range under `execution`.
 
 What the harness supports differs: Claude Code checks each native tool call, Codex enforces a token
@@ -712,9 +712,9 @@ enforce is refused. See [Harness capabilities](harnesses.md).
 
 Each harness maps effort to its own option. Codex receives it as `model_reasoning_effort`, and
 Claude Code receives it as its effort option. OpenCode has no effort option, so it ignores effort
-and the Task Attempt records that it did.
+and the Attempt records that it did.
 
-When SuperTag accepts a Task, it records one harness, model, and effort for it, from the acting
+When SuperTag accepts a Run, it records one harness, model, and effort for it, from the acting
 Tag's own range. See
 [Scheduling and recovery](scheduling-and-recovery.md#placement-by-harness-and-model).
 
@@ -725,7 +725,7 @@ whatever harness and model their Worker Hosts offer, starting at low effort.
 
 ## Workspaces
 
-A **Workspace** is a named repository that a Tag's Tasks work in. Each Task Attempt gets its own
+A **Workspace** is a named repository that a Tag's Runs work in. Each Attempt gets its own
 checkout of the Workspace at an exact commit, and its changes come back as a branch or a patch,
 or land on a git server. A Workspace has one of two sources:
 
@@ -755,9 +755,9 @@ spec:
 | Field | Rules |
 | --- | --- |
 | `remote` | `https://` or `ssh://` URL, scp-style `user@host:path`, `file:///absolute/path` for a bare repository on the Control Plane's machine (readable only by hosts that share its filesystem), or `http://` to a loopback address. Never a password, token, or `ext::` helper |
-| `ref` | A branch name. Each new Session pins the commit it names once; every Task of the Session starts there |
+| `ref` | A branch name. Each new Session pins the commit it names once; every Run of the Session starts there |
 | `credential`, `credentials` | Names of [Workspace Credentials](#workspace-credentials) that must exist. `read` reads the source; `push` lands changes |
-| `land` | Every delivered Task updates the Session's branch `supertag/session/HASH`, with or without `land`. `{merge: TARGET}` also merges a finished Session into `TARGET`, a branch outside `supertag/`. `{review: {base: BRANCH}}` also opens or updates the Session's draft pull request against `BRANCH`; it needs a GitHub forge and a GitHub App or HTTPS token push credential. |
+| `land` | Every delivered Run updates the Session's branch `supertag/session/HASH`, with or without `land`. `{merge: TARGET}` also merges a finished Session into `TARGET`, a branch outside `supertag/`. `{review: {base: BRANCH}}` also opens or updates the Session's draft pull request against `BRANCH`; it needs a GitHub forge and a GitHub App or HTTPS token push credential. |
 | `forge` | `github` for GitHub Enterprise Server, whose API is `/api/v3/` on the remote's host. A github.com remote is GitHub without it; any other remote is a plain git server, which has no review |
 | `mascc` | `{}` or `{content: full}` (the default), or `{content: metadata}`. Worker Hosts that map the Workspace with mascc share what each Session reads and writes through `refs/mascc/*` on the remote, so a Session is warned about work on other hosts. `full` puts prompts, commands, tool output, and uncommitted changes on the remote; `metadata` puts no content there. See [mascc across Worker Hosts](supertag-yaml.md#mascc-across-worker-hosts) |
 
@@ -773,22 +773,22 @@ spec:
 ```
 
 A local Workspace needs a full `baseCommit` or a `ref`, never both. New Sessions start from the
-base commit, and later Tasks of a Session continue on the Session's branch,
+base commit, and later Runs of a Session continue on the Session's branch,
 `supertag/session/HASH`. `ref` names a local branch, such as `main`, instead: the Worklet
-that starts a Session's first Task records the commit the branch names in its host's checkout, and the
-Session works from that commit once it has delivered one of its own; until then each Task looks the
+that starts a Session's first Run records the commit the branch names in its host's checkout, and the
+Session works from that commit once it has delivered one of its own; until then each Run looks the
 branch up again. See
 [Follow a branch instead of a commit](../guides/workspaces.md#follow-a-branch-instead-of-a-commit).
-A remote Workspace omits both. `mcp` selects servers from the `.mcp.json` at the base commit. The Tag's Tasks run only on
+A remote Workspace omits both. `mcp` selects servers from the `.mcp.json` at the base commit. The Tag's Runs execute only on
 hosts that serve the Workspace. A Project works in its owner Tag's Workspace unless it names
 [a Workspace of its own](coordination.md#a-projects-workspace).
 
-`references` lists up to eight other Workspaces the Tag's Tasks read, each as
-`{workspace, path, ref}`. Each Task Attempt gets a read-only copy of each one, without `.git`,
+`references` lists up to eight other Workspaces the Tag's Runs read, each as
+`{workspace, path, ref}`. Each Attempt gets a read-only copy of each one, without `.git`,
 outside its checkout, in a directory named after `path` or the Workspace ID; it is never
 delivered. A local reference reads the commit its `ref` names on the Worker Host, or the branch
 its repository has checked out. A remote one omits `ref`: each Session pins its commit when it
-begins. A Task runs only on hosts that map every local reference and read remote Workspaces.
+begins. A Run executes only on hosts that map every local reference and read remote Workspaces.
 Only an operator changes references, and a remote Workspace that a Tag or an open Project
 references cannot be deleted.
 See [Read other repositories](../guides/workspaces.md#read-other-repositories).
@@ -823,9 +823,9 @@ remembers it, on the Control Plane and in each Worklet separately. `supertag wor
 
 ### Landing
 
-The Worklet that ran a Task lands its verified commits on a remote Workspace's server, from
-its own copy of them, right after the Task finished: the harness never pushes. Every delivered
-Task updates the Session's branch; `land` adds a merge or a review. The Worklet pushes only
+The Worklet that ran a Run lands its verified commits on a remote Workspace's server, from
+its own copy of them, right after the Run finished: the harness never pushes. Every delivered
+Run updates the Session's branch; `land` adds a merge or a review. The Worklet pushes only
 `supertag/session/...` branches and the Workspace's merge target, fast-forward only, whatever the
 credential could do. A review's pull request is opened by the Control Plane's git delivery once the
 branch is pushed. Git delivery then reads each Session's latest landed branch back with
@@ -838,12 +838,12 @@ the landing's `reason` says so. That detects such a change but cannot prevent it
 | `queued` | Waiting for the Worklet that holds the delivery, or, for a pushed review branch, for git delivery to open its pull request |
 | `claimed` | A Worklet is pushing, or git delivery is opening the pull request |
 | `landed` | The branch or target names `landed_commit`; in review mode, `pull_request` is open from the branch |
-| `conflict` | The Session's changes conflict with the target in `conflicts`; nothing was merged, and `follow_up_task_id` merges `target_commit` into the Session |
+| `conflict` | The Session's changes conflict with the target in `conflicts`; nothing was merged, and `follow_up_run_id` merges `target_commit` into the Session |
 | `held` | Refused until someone acts, such as a branch changed outside SuperTag, a missing credential, or Git LFS |
 | `superseded` | A newer delivery of the same Session replaced it before it landed |
 
 `merge` lands a Work Session when its Tag or an operator closes it or its Project closes, and
-again when a merge follow-up Task succeeds. `review` pushes every delivered Task's branch, then
+again when a merge follow-up Run succeeds. `review` pushes every delivered Run's branch, then
 opens the Session's draft pull request or updates its title and description; it never merges,
 closes, reopens, or marks it ready, and holds the landing when the pull request was closed or the
 branch has another one. The pull request's merge, reported by the GitHub surface's webhook, closes
@@ -859,7 +859,7 @@ Volumes attach copies of data outside the checkout with `supertag tag put --work
 
 ### Workspace Volume copies
 
-A Tag declares the Volume copies its Tasks receive with `supertag tag put TAG --workspace-mounts
+A Tag declares the Volume copies its Runs receive with `supertag tag put TAG --workspace-mounts
 FILE`. The file is a JSON array; each entry places one Workspace Volume at an absolute path
 outside the checkout:
 
@@ -873,16 +873,16 @@ outside the checkout:
 | `volumeId` | required | A Workspace Volume registered with `supertag workspace-volume put` |
 | `destination` | required | Normalized absolute path directly inside a `destinationRoot` that serving Worker Hosts map. Not a dot name, not overlapping another copy or a protected system path. |
 | `maxBytes` | 1 GiB | The most bytes the copy holds and its write-back may change: 1 to 20 GiB |
-| `access` | `read-only` | `read-write` writes changed and created files back after a successful Task Attempt, and requires `files:write` |
+| `access` | `read-only` | `read-write` writes changed and created files back after a successful Attempt, and requires `files:write` |
 
-A Tag has at most eight copies. Its Tasks must allow `files:read`, may not allow
+A Tag has at most eight copies. Its Runs must allow `files:read`, may not allow
 `commands:execute` or `web:fetch`, and run on Codex, Claude Code, Cursor, or OpenCode. The Control
-Plane freezes each Volume's source, credential name, and revision when it accepts a Task. Only a
+Plane freezes each Volume's source, credential name, and revision when it accepts a Run. Only a
 Worklet whose `--workspace-mount-mappings` maps that exact Volume, credential name, and
-destination root claims the Task; a retargeted Volume leaves queued Tasks unplaceable.
+destination root claims the Run; a retargeted Volume leaves queued Runs unplaceable.
 
-The Worklet stages each copy for one Task Attempt and removes it when the Task Attempt ends.
-A copy holds at most 10,000 files and visits at most 40,000 entries, and one Task Attempt copies
+The Worklet stages each copy for one Attempt and removes it when the Attempt ends.
+A copy holds at most 10,000 files and visits at most 40,000 entries, and one Attempt copies
 at most 20 GiB across its copies. Links, hard-linked files, files on another filesystem, and the
 names `.git` and `.supertag-*` are refused. A remote Modal Workspace receives the staged
 files at `volumes/<digest>/<name>` inside its checkout; the returned tree never includes them.
@@ -890,24 +890,24 @@ Read-only provider-native Modal Volume mounts are on the backlog.
 
 ### Read-write copy contract
 
-After a successful Task Attempt, the Worklet writes each changed and created regular file of a
+After a successful Attempt, the Worklet writes each changed and created regular file of a
 read-write copy directly to its Volume: to a `file://` directory without following links, or to
 `s3://` with a streamed, signed `PUT`. It never writes deletions or links, and a failed or
-cancelled Task Attempt writes nothing. Before the first write it refuses more than 1,000 changed
+cancelled Attempt writes nothing. Before the first write it refuses more than 1,000 changed
 files, any file over 5 GiB or the copy's `maxBytes`, a changed total above `maxBytes`, and names
 the Volume cannot hold. A refusal writes nothing. Writing in key order stops at the first failure.
 
 Each copy's summary records `volume_id`, `destination`, `status` (`complete`, `partial`, or
 `refused`), written `files` with `key`, `size`, and `sha256`, `skipped`, an `error` with `key` and
-`reason` when present, and `not_attempted`. `supertag describe task ID` shows it as the Task's
-mount writes. A `partial` or `refused` write-back fails the Task.
+`reason` when present, and `not_attempted`. `supertag describe run ID` shows it as the Run's
+mount writes. A `partial` or `refused` write-back fails the Run.
 
 ## Volumes
 
 A Volume names a place where data lives outside git, such as a dataset in a bucket or a directory
 on the Worker Host. Volumes are Experimental. There are two kinds, registered separately:
 
-- A **Workspace Volume** holds data Tasks receive as copies; see
+- A **Workspace Volume** holds data Runs receive as copies; see
   [Workspace Volume copies](#workspace-volume-copies).
 - An **artifact Volume** keeps a Tag's work beyond any one Worker Host, such as a copy of every
   capture, when a Tag names it as its `volume`; see
@@ -929,7 +929,7 @@ A source carries no connection settings. Each Worker Host owner pins them in the
 `credentialEnvPrefix`, the prefix of the environment variables holding the keys
 (`PREFIX_ACCESS_KEY_ID`, `PREFIX_SECRET_ACCESS_KEY`, optional `PREFIX_SESSION_TOKEN`). Requests are
 path-style. So whoever registers a Volume cannot send a host's signed requests, or a read-write
-copy's Task output, to an endpoint the host did not choose. A `file://` mapping takes none of
+copy's Run output, to an endpoint the host did not choose. A `file://` mapping takes none of
 these; the mapping itself is the host owner's consent.
 
 `supertag get workspace-volume NAME` shows a Workspace Volume's source, credential label, and
@@ -955,7 +955,7 @@ credential set` stores in its vault. For what a Volume keeps when a sandbox or h
 
 ### Volume security
 
-An artifact Volume stores captured Task files governed by artifact grants. Workspace Volume copies
+An artifact Volume stores captured Run files governed by artifact grants. Workspace Volume copies
 cannot expose an artifact Volume, a parent location, or any location beneath it. Placement checks
 registered artifact Volumes; dispatch checks them again. Every host that maps a file Volume, and
 anyone holding an S3 Volume's credential, can read every Tag's data on it: use one Volume per
@@ -966,11 +966,11 @@ macOS also case- and Unicode-insensitively, so `/srv/Data` and `/srv/data` are o
 Because no source carries an endpoint, an `s3://` Workspace Volume compares with an S3 artifact
 Volume by bucket name and nested prefix on any endpoint, and SuperTag refuses an overlap in either
 direction. So an endpoint alias, such as a virtual-hosted or path-style spelling of the same store,
-cannot expose artifact storage to a Task. Distinct prefixes such as `artifacts` and
+cannot expose artifact storage to a Run. Distinct prefixes such as `artifacts` and
 `artifacts-other` remain separate.
 
 The Worklet checks its mappings again against its own state, its Workspaces, home
-configuration, and the artifact paths the Control Plane discloses for each Task Attempt. It
+configuration, and the artifact paths the Control Plane discloses for each Attempt. It
 compares real paths and directory identities, so a bind mount or link that reaches protected
 storage under another spelling is refused.
 
@@ -1245,12 +1245,12 @@ never erases history, and it refuses a resource that is still in use:
 | A surface location | Given an out-of-date `--expected-revision` |
 
 `supertag tag retire TAG` retires a Tag, and putting a Role with `status: retired` retires the
-Role. A **retired** Tag keeps its row, so Tasks, Sessions, approval requests, Projects, and
+Role. A **retired** Tag keeps its row, so Runs, Sessions, approval requests, Projects, and
 artifacts keep pointing at it. It receives no work, cannot be messaged, and Auth Keys that name it
 can no longer join. `get tag` without an ID omits retired Tags; `get tag ID` still returns one. A
 new Tag may reuse a retired Tag's name; it gets a new ID.
 
-Deleting a set or Workspace does not change history, because each Task keeps the policy and
+Deleting a set or Workspace does not change history, because each Run keeps the policy and
 Workspace recorded when SuperTag accepted it. `apply --set NAME --prune` deletes the set's members
 that the input no longer declares, by the same rules.
 
@@ -1276,4 +1276,4 @@ Each Team has one [Workstream](../guides/workstreams.md), its shared record of p
 member reads it. A post has no type and wakes nobody. Every inbox turn of a member opens with a
 digest of the posts it has not seen, the ones that address it first. Posts carry information only. See [Workstream](coordination.md#workstream).
 
-For saved Task output, producer provenance, and artifact acquisition, see [artifacts](artifacts.md).
+For saved Run output, producer provenance, and artifact acquisition, see [artifacts](artifacts.md).

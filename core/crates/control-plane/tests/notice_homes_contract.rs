@@ -24,10 +24,10 @@ const NOW: i64 = 1_893_456_000_000;
 const WITHDRAWN: &str =
     "Operator notification was superseded, resolved, or its destination is no longer verified";
 
-/// A plain mention by tag `helper` in a new Slack thread: a surface Task whose thread an
+/// A plain mention by tag `helper` in a new Slack thread: a surface Run whose thread an
 /// operator can choose for a Project's notices.
-async fn thread_task(store: &Store, host: &HostAuthority, thread: &str) -> String {
-    let task = store
+async fn thread_run(store: &Store, host: &HostAuthority, thread: &str) -> String {
+    let run = store
         .accept_slack_event(
             CONNECTOR,
             &AcceptSlackEventRequest {
@@ -44,13 +44,13 @@ async fn thread_task(store: &Store, host: &HostAuthority, thread: &str) -> Strin
         )
         .await
         .unwrap()
-        .task
+        .run
         .unwrap()
-        .task_id;
+        .run_id;
     // The mention's own turn runs and answers; only its thread matters here.
-    let attempt = claim(store, host, &task).await;
+    let attempt = claim(store, host, &run).await;
     finish(store, host, &attempt).await;
-    task
+    run
 }
 
 async fn claim(store: &Store, host: &HostAuthority, expected: &str) -> InspectAttemptRequest {
@@ -59,21 +59,21 @@ async fn claim(store: &Store, host: &HostAuthority, expected: &str) -> InspectAt
         .await
         .unwrap();
     let assignment = store
-        .claim_task(host, &Uuid::new_v4().to_string())
+        .claim_run(host, &Uuid::new_v4().to_string())
         .await
         .unwrap()
-        .expect("a queued Task");
-    assert_eq!(assignment.task.unwrap().task_id, expected);
+        .expect("a queued Run");
+    assert_eq!(assignment.run.unwrap().run_id, expected);
     let attempt = InspectAttemptRequest {
-        task_id: expected.into(),
+        run_id: expected.into(),
         attempt_id: assignment.attempt_id,
         lease_token: assignment.lease_token,
     };
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -85,10 +85,10 @@ async fn claim(store: &Store, host: &HostAuthority, expected: &str) -> InspectAt
 
 async fn finish(store: &Store, host: &HostAuthority, attempt: &InspectAttemptRequest) {
     store
-        .finish_task(
+        .finish_run(
             host,
-            &FinishTaskRequest {
-                task_id: attempt.task_id.clone(),
+            &FinishRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
                 succeeded: true,
@@ -105,7 +105,7 @@ async fn project(
     store: &Store,
     host: &HostAuthority,
     id: &str,
-    notification_task: Option<&str>,
+    notification_run: Option<&str>,
     spent: u64,
 ) -> InspectAttemptRequest {
     let project = store
@@ -118,14 +118,14 @@ async fn project(
                 outcome: "Release the importer".into(),
                 budget_limit_minor: Some(100),
                 budget_currency: Some("USD".into()),
-                notification_task_id: notification_task.map(Into::into),
+                notification_run_id: notification_run.map(Into::into),
                 ..Default::default()
             },
         )
         .await
         .unwrap();
-    assert_eq!(project.notification_task_id.as_deref(), notification_task);
-    let turn = claim(store, host, &project.starting_task_id).await;
+    assert_eq!(project.notification_run_id.as_deref(), notification_run);
+    let turn = claim(store, host, &project.starting_run_id).await;
     report(store, host, &turn, 1, spent).await;
     turn
 }
@@ -266,7 +266,7 @@ async fn slack_heard(store: &Store, id: &str) -> bool {
 }
 
 /// A person's mention of tag `helper` in an existing thread.
-async fn say(store: &Store, thread: &str, message: &str, text: &str) -> Option<Task> {
+async fn say(store: &Store, thread: &str, message: &str, text: &str) -> Option<Run> {
     store
         .accept_slack_event(
             CONNECTOR,
@@ -284,23 +284,23 @@ async fn say(store: &Store, thread: &str, message: &str, text: &str) -> Option<T
         )
         .await
         .unwrap()
-        .task
+        .run
 }
 
 /// The operator chose a thread: notices post there, a moved limit withdraws a queued notice,
 /// and a home that no longer verifies (its Tag retired) withdraws one too.
 async fn chosen_thread(store: &Store, url: &str, host: &HostAuthority, clock: &AtomicI64) {
-    // Only a surface Task that verifies may be chosen.
-    for task in ["missing-task", "not a name"] {
+    // Only a surface Run that verifies may be chosen.
+    for run in ["missing-run", "not a name"] {
         let refused = store
             .create_project(
                 OPERATOR,
                 &CreateProjectRequest {
-                    operation_id: format!("refused-{}", task.len()),
+                    operation_id: format!("refused-{}", run.len()),
                     project_id: "refused".into(),
                     owner_tag_id: "owner".into(),
                     outcome: "Never created".into(),
-                    notification_task_id: Some(task.into()),
+                    notification_run_id: Some(run.into()),
                     ..Default::default()
                 },
             )
@@ -310,11 +310,11 @@ async fn chosen_thread(store: &Store, url: &str, host: &HostAuthority, clock: &A
             "{refused:?}"
         );
     }
-    // A system Task that copied a person's thread route is not a person's surface Task.
-    let copied = thread_task(store, host, "1794470400.100000").await;
+    // A system Run that copied a person's thread route is not a person's surface Run.
+    let copied = thread_run(store, host, "1794470400.100000").await;
     sqlx::any::install_default_drivers();
     let mut connection = sqlx::AnyConnection::connect(url).await.unwrap();
-    sqlx::query("UPDATE supertag_v2_inbound_events SET event_id=$1 WHERE task_id=$2")
+    sqlx::query("UPDATE supertag_v2_inbound_events SET event_id=$1 WHERE run_id=$2")
         .bind(format!("work-session-report:{copied}"))
         .bind(&copied)
         .execute(&mut connection)
@@ -329,7 +329,7 @@ async fn chosen_thread(store: &Store, url: &str, host: &HostAuthority, clock: &A
                 project_id: "refused".into(),
                 owner_tag_id: "owner".into(),
                 outcome: "Never created".into(),
-                notification_task_id: Some(copied),
+                notification_run_id: Some(copied),
                 ..Default::default()
             },
         )
@@ -339,7 +339,7 @@ async fn chosen_thread(store: &Store, url: &str, host: &HostAuthority, clock: &A
         "{refused:?}"
     );
     let thread = "1794470500.100000";
-    let home = thread_task(store, host, thread).await;
+    let home = thread_run(store, host, thread).await;
     let turn = project(store, host, "chosen", Some(&home), 80).await;
     // The budget warning is queued for the chosen thread and shows as pending in the Inbox.
     assert_eq!(
@@ -436,7 +436,7 @@ async fn chosen_thread(store: &Store, url: &str, host: &HostAuthority, clock: &A
 async fn queued_notice(url: &str, id: &str) -> String {
     sqlx::any::install_default_drivers();
     let mut connection = sqlx::AnyConnection::connect(url).await.unwrap();
-    let reply: String = sqlx::query_scalar("SELECT r.reply_id FROM supertag_v2_replies r JOIN supertag_v2_project_notices n ON n.task_id=r.task_id WHERE n.project_id=$1 AND r.state=$2 ORDER BY r.ready_order DESC LIMIT 1")
+    let reply: String = sqlx::query_scalar("SELECT r.reply_id FROM supertag_v2_replies r JOIN supertag_v2_project_notices n ON n.run_id=r.run_id WHERE n.project_id=$1 AND r.state=$2 ORDER BY r.ready_order DESC LIMIT 1")
         .bind(id)
         .bind(ReplyState::Pending as i64)
         .fetch_one(&mut connection)
@@ -474,7 +474,7 @@ async fn no_thread(store: &Store, host: &HostAuthority) {
     );
 }
 
-/// Each part runs on its own database so no part's queued Tasks reach another's claims.
+/// Each part runs on its own database so no part's queued Runs reach another's claims.
 async fn contract(url: String, part: usize) {
     let clock = Arc::new(AtomicI64::new(NOW));
     let now = Arc::clone(&clock);

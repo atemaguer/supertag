@@ -145,22 +145,22 @@ class SearchTagSessionsRequest(_message.Message):
     def __init__(self, query: _Optional[str] = ..., limit: _Optional[int] = ...) -> None: ...
 
 class TagSessionSearchHit(_message.Message):
-    __slots__ = ("session_id", "task_id", "completed_at_ms", "provider", "scope", "request_excerpt", "result_excerpt")
+    __slots__ = ("session_id", "run_id", "completed_at_ms", "provider", "scope", "request_excerpt", "result_excerpt")
     SESSION_ID_FIELD_NUMBER: _ClassVar[int]
-    TASK_ID_FIELD_NUMBER: _ClassVar[int]
+    RUN_ID_FIELD_NUMBER: _ClassVar[int]
     COMPLETED_AT_MS_FIELD_NUMBER: _ClassVar[int]
     PROVIDER_FIELD_NUMBER: _ClassVar[int]
     SCOPE_FIELD_NUMBER: _ClassVar[int]
     REQUEST_EXCERPT_FIELD_NUMBER: _ClassVar[int]
     RESULT_EXCERPT_FIELD_NUMBER: _ClassVar[int]
     session_id: str
-    task_id: str
+    run_id: str
     completed_at_ms: int
     provider: str
     scope: str
     request_excerpt: str
     result_excerpt: str
-    def __init__(self, session_id: _Optional[str] = ..., task_id: _Optional[str] = ..., completed_at_ms: _Optional[int] = ..., provider: _Optional[str] = ..., scope: _Optional[str] = ..., request_excerpt: _Optional[str] = ..., result_excerpt: _Optional[str] = ...) -> None: ...
+    def __init__(self, session_id: _Optional[str] = ..., run_id: _Optional[str] = ..., completed_at_ms: _Optional[int] = ..., provider: _Optional[str] = ..., scope: _Optional[str] = ..., request_excerpt: _Optional[str] = ..., result_excerpt: _Optional[str] = ...) -> None: ...
 
 class SearchTagSessionsResponse(_message.Message):
     __slots__ = ("matches",)
@@ -179,18 +179,18 @@ class ReadTagSessionRequest(_message.Message):
     def __init__(self, session_id: _Optional[str] = ..., limit: _Optional[int] = ..., before: _Optional[int] = ...) -> None: ...
 
 class TagSessionEntry(_message.Message):
-    __slots__ = ("task_id", "state", "request", "result", "completed_at_ms")
-    TASK_ID_FIELD_NUMBER: _ClassVar[int]
+    __slots__ = ("run_id", "state", "request", "result", "completed_at_ms")
+    RUN_ID_FIELD_NUMBER: _ClassVar[int]
     STATE_FIELD_NUMBER: _ClassVar[int]
     REQUEST_FIELD_NUMBER: _ClassVar[int]
     RESULT_FIELD_NUMBER: _ClassVar[int]
     COMPLETED_AT_MS_FIELD_NUMBER: _ClassVar[int]
-    task_id: str
-    state: _runtime_pb2.TaskState
+    run_id: str
+    state: _runtime_pb2.RunState
     request: str
     result: str
     completed_at_ms: int
-    def __init__(self, task_id: _Optional[str] = ..., state: _Optional[_Union[_runtime_pb2.TaskState, str]] = ..., request: _Optional[str] = ..., result: _Optional[str] = ..., completed_at_ms: _Optional[int] = ...) -> None: ...
+    def __init__(self, run_id: _Optional[str] = ..., state: _Optional[_Union[_runtime_pb2.RunState, str]] = ..., request: _Optional[str] = ..., result: _Optional[str] = ..., completed_at_ms: _Optional[int] = ...) -> None: ...
 
 class ReadTagSessionResponse(_message.Message):
     __slots__ = ("session", "entries", "next_before", "summary")
@@ -217,14 +217,14 @@ class SetTagSessionSummaryResponse(_message.Message):
     def __init__(self, summary: _Optional[_Union[_runtime_pb2.SessionSummary, _Mapping]] = ...) -> None: ...
 
 class ReadTagTurnRequest(_message.Message):
-    __slots__ = ("task_id", "after", "limit")
-    TASK_ID_FIELD_NUMBER: _ClassVar[int]
+    __slots__ = ("run_id", "after", "limit")
+    RUN_ID_FIELD_NUMBER: _ClassVar[int]
     AFTER_FIELD_NUMBER: _ClassVar[int]
     LIMIT_FIELD_NUMBER: _ClassVar[int]
-    task_id: str
+    run_id: str
     after: int
     limit: int
-    def __init__(self, task_id: _Optional[str] = ..., after: _Optional[int] = ..., limit: _Optional[int] = ...) -> None: ...
+    def __init__(self, run_id: _Optional[str] = ..., after: _Optional[int] = ..., limit: _Optional[int] = ...) -> None: ...
 
 class ReadTagTurnResponse(_message.Message):
     __slots__ = ("session_id", "state", "events", "next_after", "trace")
@@ -234,11 +234,11 @@ class ReadTagTurnResponse(_message.Message):
     NEXT_AFTER_FIELD_NUMBER: _ClassVar[int]
     TRACE_FIELD_NUMBER: _ClassVar[int]
     session_id: str
-    state: _runtime_pb2.TaskState
-    events: _containers.RepeatedCompositeFieldContainer[_runtime_pb2.TaskEvent]
+    state: _runtime_pb2.RunState
+    events: _containers.RepeatedCompositeFieldContainer[_runtime_pb2.RunEvent]
     next_after: int
     trace: TagTurnTrace
-    def __init__(self, session_id: _Optional[str] = ..., state: _Optional[_Union[_runtime_pb2.TaskState, str]] = ..., events: _Optional[_Iterable[_Union[_runtime_pb2.TaskEvent, _Mapping]]] = ..., next_after: _Optional[int] = ..., trace: _Optional[_Union[TagTurnTrace, _Mapping]] = ...) -> None: ...
+    def __init__(self, session_id: _Optional[str] = ..., state: _Optional[_Union[_runtime_pb2.RunState, str]] = ..., events: _Optional[_Iterable[_Union[_runtime_pb2.RunEvent, _Mapping]]] = ..., next_after: _Optional[int] = ..., trace: _Optional[_Union[TagTurnTrace, _Mapping]] = ...) -> None: ...
 
 class TagTurnTrace(_message.Message):
     __slots__ = ("attempt_id", "normalized", "step_count")
@@ -251,14 +251,14 @@ class TagTurnTrace(_message.Message):
     def __init__(self, attempt_id: _Optional[str] = ..., normalized: _Optional[bool] = ..., step_count: _Optional[int] = ...) -> None: ...
 
 class FindTagTraceRequest(_message.Message):
-    __slots__ = ("task_id", "attempt_id", "part")
-    TASK_ID_FIELD_NUMBER: _ClassVar[int]
+    __slots__ = ("run_id", "attempt_id", "part")
+    RUN_ID_FIELD_NUMBER: _ClassVar[int]
     ATTEMPT_ID_FIELD_NUMBER: _ClassVar[int]
     PART_FIELD_NUMBER: _ClassVar[int]
-    task_id: str
+    run_id: str
     attempt_id: str
     part: int
-    def __init__(self, task_id: _Optional[str] = ..., attempt_id: _Optional[str] = ..., part: _Optional[int] = ...) -> None: ...
+    def __init__(self, run_id: _Optional[str] = ..., attempt_id: _Optional[str] = ..., part: _Optional[int] = ...) -> None: ...
 
 class FindTagTraceResponse(_message.Message):
     __slots__ = ("session_id", "trace", "normalized")
@@ -266,23 +266,23 @@ class FindTagTraceResponse(_message.Message):
     TRACE_FIELD_NUMBER: _ClassVar[int]
     NORMALIZED_FIELD_NUMBER: _ClassVar[int]
     session_id: str
-    trace: _runtime_pb2.TaskTrace
+    trace: _runtime_pb2.RunTrace
     normalized: _artifact_pb2.StoredTraceObject
-    def __init__(self, session_id: _Optional[str] = ..., trace: _Optional[_Union[_runtime_pb2.TaskTrace, _Mapping]] = ..., normalized: _Optional[_Union[_artifact_pb2.StoredTraceObject, _Mapping]] = ...) -> None: ...
+    def __init__(self, session_id: _Optional[str] = ..., trace: _Optional[_Union[_runtime_pb2.RunTrace, _Mapping]] = ..., normalized: _Optional[_Union[_artifact_pb2.StoredTraceObject, _Mapping]] = ...) -> None: ...
 
 class ReadTagTraceRequest(_message.Message):
-    __slots__ = ("task_id", "attempt_id", "after", "limit", "trajectory_id")
-    TASK_ID_FIELD_NUMBER: _ClassVar[int]
+    __slots__ = ("run_id", "attempt_id", "after", "limit", "trajectory_id")
+    RUN_ID_FIELD_NUMBER: _ClassVar[int]
     ATTEMPT_ID_FIELD_NUMBER: _ClassVar[int]
     AFTER_FIELD_NUMBER: _ClassVar[int]
     LIMIT_FIELD_NUMBER: _ClassVar[int]
     TRAJECTORY_ID_FIELD_NUMBER: _ClassVar[int]
-    task_id: str
+    run_id: str
     attempt_id: str
     after: int
     limit: int
     trajectory_id: str
-    def __init__(self, task_id: _Optional[str] = ..., attempt_id: _Optional[str] = ..., after: _Optional[int] = ..., limit: _Optional[int] = ..., trajectory_id: _Optional[str] = ...) -> None: ...
+    def __init__(self, run_id: _Optional[str] = ..., attempt_id: _Optional[str] = ..., after: _Optional[int] = ..., limit: _Optional[int] = ..., trajectory_id: _Optional[str] = ...) -> None: ...
 
 class ReadTagTraceResponse(_message.Message):
     __slots__ = ("session_id", "attempt_id", "harness", "schema_version", "step_count", "steps", "next_after", "cuts", "subagents", "unreadable")

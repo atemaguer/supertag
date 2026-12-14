@@ -9,7 +9,7 @@ import { cursorTrace, leaveTrace, recordEvent } from "./src/trace.js";
 const here = dirname(fileURLToPath(import.meta.url));
 const secret = "provider-secret-private-fixture-123";
 const ids = { agent_id: "agent-fixture", run_id: "run-1" };
-const attempt = { tagId: "tag", sessionId: "conversation", taskId: "task-1", attemptId: "a-1" };
+const attempt = { tagId: "tag", sessionId: "conversation", runId: "run-1", attemptId: "a-1" };
 
 const assistant = (text: string, extra: unknown[] = []) => ({
   type: "assistant",
@@ -50,7 +50,7 @@ const turn = [
     result: { exitCode: 22, stdout: `401 for key ${secret}` },
     truncated: { result: true },
   },
-  // One of the Task's own tools, which Cursor calls through its `mcp` tool.
+  // One of the Run's own tools, which Cursor calls through its `mcp` tool.
   {
     type: "tool_call",
     ...ids,

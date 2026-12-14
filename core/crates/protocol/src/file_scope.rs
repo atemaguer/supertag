@@ -1,9 +1,9 @@
-//! Path scopes on a Task's file access.
+//! Path scopes on a Run's file access.
 //!
 //! A Permission Set's runtime `files:write` and `files:read` permissions may name Workspace
 //! `paths` (writes only), `exclude` entries, and `additionalDirectories` outside the Workspace.
 //! The Control Plane validates them here, composes the accepted sets into one [`FileScope`] when
-//! it accepts a Task, and every harness adapter, the remote file tools, and the delivery check
+//! it accepts a Run, and every harness adapter, the remote file tools, and the delivery check
 //! apply that scope with the one matcher in this module. Patterns are never passed through to a
 //! harness: each adapter translates the composed scope into its own rules.
 //!
@@ -14,7 +14,7 @@
 use std::collections::BTreeSet;
 
 use crate::harness::display_name;
-use crate::v2::{FileScope, HarnessExecutionProfile, HarnessKind, Task};
+use crate::v2::{FileScope, HarnessExecutionProfile, HarnessKind, Run};
 
 pub const FILES_READ: &str = "files:read";
 pub const FILES_WRITE: &str = "files:write";
@@ -122,7 +122,7 @@ pub fn normalize_permission(action: &str, fields: PermissionPaths<'_>) -> Result
         let entry = workspace_entry(value, "paths", false)?;
         if let Some(name) = protected_segment(&entry) {
             return Err(format!(
-                "files:write paths entry {value:?} names {name}, which stays read-only for every Task; a path scope cannot make it writable"
+                "files:write paths entry {value:?} names {name}, which stays read-only for every Run; a path scope cannot make it writable"
             ));
         }
         Ok(entry)
@@ -288,11 +288,11 @@ pub struct Grant<'a> {
     pub exclude: &'a [String],
     pub additional_directories: &'a [String],
     /// Whether this grant's action is admitted. A gated or missing grant adds no access, but its
-    /// exclude entries still narrow the Task.
+    /// exclude entries still narrow the Run.
     pub admitted: bool,
 }
 
-/// Compose the accepted grants into a Task's scope. `whole_workspace_write` is true when a grant
+/// Compose the accepted grants into a Run's scope. `whole_workspace_write` is true when a grant
 /// with no Workspace `paths`, such as a Tag's direct `files:write`, already covers the Workspace.
 /// Returns `None` when nothing is scoped, which keeps today's unrestricted behaviour.
 pub fn compose<'a>(
@@ -351,9 +351,9 @@ pub fn is_empty(scope: &FileScope) -> bool {
         && scope.outside_read.is_empty()
 }
 
-/// The accepted Task's scope, or `None` when it has none.
-pub fn of_task(task: &Task) -> Option<&FileScope> {
-    task.policy_snapshot
+/// The accepted Run's scope, or `None` when it has none.
+pub fn of_run(run: &Run) -> Option<&FileScope> {
+    run.policy_snapshot
         .as_ref()
         .and_then(|snapshot| snapshot.runtime_authority.as_ref())
         .and_then(|authority| authority.files.as_ref())
@@ -374,9 +374,9 @@ pub enum Denial {
 impl Denial {
     pub fn describe(self) -> &'static str {
         match self {
-            Self::Hidden => "hidden by the Task's path scope",
-            Self::ReadOnly => "read-only in the Task's path scope",
-            Self::OutsideWrite => "outside the paths the Task may write",
+            Self::Hidden => "hidden by the Run's path scope",
+            Self::ReadOnly => "read-only in the Run's path scope",
+            Self::OutsideWrite => "outside the paths the Run may write",
         }
     }
 }
@@ -556,8 +556,8 @@ fn segment_matches(pattern: &str, segment: &str, fold: bool) -> bool {
     states[pattern.len()]
 }
 
-fn has(task: &Task, action: &str) -> bool {
-    task.allowed_actions.iter().any(|value| value == action)
+fn has(run: &Run, action: &str) -> bool {
+    run.allowed_actions.iter().any(|value| value == action)
 }
 
 fn listed(values: &[String]) -> String {
@@ -568,23 +568,23 @@ fn listed(values: &[String]) -> String {
     shown.join(", ")
 }
 
-/// Why `harness` can never apply this Task's scope, whatever host runs it, or `None`.
-pub fn harness_reason(task: &Task, harness: HarnessKind) -> Option<String> {
-    harness_gap(task, harness).map(|(_, reason)| reason)
+/// Why `harness` can never apply this Run's scope, whatever host runs it, or `None`.
+pub fn harness_reason(run: &Run, harness: HarnessKind) -> Option<String> {
+    harness_gap(run, harness).map(|(_, reason)| reason)
 }
 
 /// [`harness_reason`], with the capability `harness` lacks.
 ///
 /// Commands need an operating-system boundary for hidden paths. A Workspace write restriction
 /// against commands is otherwise enforced when the Worker Host delivers the Workspace's changes,
-/// so a Task without a Workspace needs the boundary too. Outside directories are reachable by
+/// so a Run without a Workspace needs the boundary too. Outside directories are reachable by
 /// unsandboxed commands anyway, so they need only the file tools to honour them.
-pub fn harness_gap(task: &Task, harness: HarnessKind) -> Option<(&'static str, String)> {
+pub fn harness_gap(run: &Run, harness: HarnessKind) -> Option<(&'static str, String)> {
     use crate::harness::{
         PATH_SCOPE, PATH_SCOPE_COMMANDS, PATH_SCOPE_HIDDEN, PATH_SCOPE_OUTSIDE, has_anywhere,
         has_locally,
     };
-    let scope = of_task(task)?;
+    let scope = of_run(run)?;
     let name = display_name(harness);
     if !has_anywhere(harness, PATH_SCOPE) {
         return Some((
@@ -613,7 +613,7 @@ pub fn harness_gap(task: &Task, harness: HarnessKind) -> Option<(&'static str, S
     if !has_locally(harness, PATH_SCOPE) {
         return None;
     }
-    let commands = has(task, "commands:execute");
+    let commands = has(run, "commands:execute");
     let restricted_write = !scope.write.is_empty() || !scope.read_only.is_empty();
     // Claude Code's own sandbox keeps commands from hidden paths on a lane with
     // `command_sandbox`, so only `reason`, which knows the lane, refuses Claude Code.
@@ -625,11 +625,11 @@ pub fn harness_gap(task: &Task, harness: HarnessKind) -> Option<(&'static str, S
                 listed(&scope.hidden)
             ),
         ))
-    } else if commands && restricted_write && task.workspace.is_none() {
+    } else if commands && restricted_write && run.workspace.is_none() {
         Some((
             PATH_SCOPE_COMMANDS,
             format!(
-                "{name} cannot keep commands inside the write paths without a Workspace whose changes it checks at delivery; run the Tag on Codex, give the Task a Workspace, or remove commands:execute"
+                "{name} cannot keep commands inside the write paths without a Workspace whose changes it checks at delivery; run the Tag on Codex, give the Run a Workspace, or remove commands:execute"
             ),
         ))
     } else {
@@ -637,17 +637,17 @@ pub fn harness_gap(task: &Task, harness: HarnessKind) -> Option<(&'static str, S
     }
 }
 
-/// Why a host lane with `profile` cannot apply this Task's scope, or `None` when it can.
+/// Why a host lane with `profile` cannot apply this Run's scope, or `None` when it can.
 pub fn reason(
-    task: &Task,
+    run: &Run,
     harness: HarnessKind,
     profile: &HarnessExecutionProfile,
 ) -> Option<String> {
     use crate::harness::{PATH_SCOPE, PATH_SCOPE_HIDDEN, lane_has};
-    if let Some(reason) = harness_reason(task, harness) {
+    if let Some(reason) = harness_reason(run, harness) {
         return Some(reason);
     }
-    let scope = of_task(task)?;
+    let scope = of_run(run)?;
     let name = display_name(harness);
     // A remote sandbox holds the whole checkout, hidden paths included, and its commands can
     // read any of it.
@@ -671,14 +671,14 @@ pub fn reason(
             )
         });
     }
-    if profile.remote_file_workspace && has(task, "commands:execute") && !scope.hidden.is_empty() {
+    if profile.remote_file_workspace && has(run, "commands:execute") && !scope.hidden.is_empty() {
         return Some(format!(
             "commands in a remote Workspace sandbox can read hidden paths ({}); remove commands:execute or the hidden paths from the Tag's Permission Sets, or run the Tag on a local Codex Worker Host",
             listed(&scope.hidden)
         ));
     }
     // Only Claude Code gets here without the capability: its sandbox is a host opt-in.
-    (has(task, "commands:execute")
+    (has(run, "commands:execute")
         && !scope.hidden.is_empty()
         && !lane_has(harness, PATH_SCOPE_HIDDEN, profile))
     .then(|| {
@@ -689,9 +689,9 @@ pub fn reason(
     })
 }
 
-/// Whether a host lane with `profile` can apply this Task's scope.
-pub fn supports(task: &Task, harness: HarnessKind, profile: &HarnessExecutionProfile) -> bool {
-    reason(task, harness, profile).is_none()
+/// Whether a host lane with `profile` can apply this Run's scope.
+pub fn supports(run: &Run, harness: HarnessKind, profile: &HarnessExecutionProfile) -> bool {
+    reason(run, harness, profile).is_none()
 }
 
 /// Expand and check a scope's outside directories on the Worker Host, before the harness starts.
@@ -1027,13 +1027,13 @@ mod tests {
         assert!(compose([grant(FILES_READ, &none, &none, &none)], false).is_none());
     }
 
-    fn task(actions: &[&str], scope: FileScope, workspace: bool) -> Task {
-        use crate::v2::{TaskPolicySnapshot, TaskRuntimeAuthority, WorkspaceSpec};
-        Task {
+    fn run(actions: &[&str], scope: FileScope, workspace: bool) -> Run {
+        use crate::v2::{RunPolicySnapshot, RunRuntimeAuthority, WorkspaceSpec};
+        Run {
             allowed_actions: strings(actions),
             workspace: workspace.then(WorkspaceSpec::default),
-            policy_snapshot: Some(TaskPolicySnapshot {
-                runtime_authority: Some(TaskRuntimeAuthority {
+            policy_snapshot: Some(RunPolicySnapshot {
+                runtime_authority: Some(RunRuntimeAuthority {
                     files: Some(scope),
                     ..Default::default()
                 }),
@@ -1075,13 +1075,13 @@ mod tests {
                 &["files:write", "commands:execute", "web:fetch"],
             ] {
                 assert!(supports(
-                    &task(actions, scope.clone(), false),
+                    &run(actions, scope.clone(), false),
                     HarnessKind::Codex,
                     &local
                 ));
                 // On a remote Workspace its exec-server reads and writes past any scope.
                 let remote_codex = reason(
-                    &task(actions, scope.clone(), true),
+                    &run(actions, scope.clone(), true),
                     HarnessKind::Codex,
                     &remote,
                 )
@@ -1092,41 +1092,41 @@ mod tests {
         for harness in [HarnessKind::ClaudeCode, HarnessKind::Opencode] {
             // Tool-level is enough without commands.
             assert!(supports(
-                &task(&tools, hidden.clone(), false),
+                &run(&tools, hidden.clone(), false),
                 harness,
                 &local
             ));
             // Commands could read hidden paths, unless Claude Code's sandbox runs them.
-            let refused = reason(&task(&commands, hidden.clone(), true), harness, &local).unwrap();
+            let refused = reason(&run(&commands, hidden.clone(), true), harness, &local).unwrap();
             assert!(refused.contains("hidden paths (**/.env)"), "{refused}");
             assert_eq!(
-                supports(&task(&commands, hidden.clone(), true), harness, &sandboxed),
+                supports(&run(&commands, hidden.clone(), true), harness, &sandboxed),
                 harness == HarnessKind::ClaudeCode
             );
             assert_eq!(
-                harness_reason(&task(&commands, hidden.clone(), true), harness).is_none(),
+                harness_reason(&run(&commands, hidden.clone(), true), harness).is_none(),
                 harness == HarnessKind::ClaudeCode
             );
             // Delivery covers a write restriction, but only with a Workspace.
             assert!(supports(
-                &task(&commands, writes.clone(), true),
+                &run(&commands, writes.clone(), true),
                 harness,
                 &local
             ));
             assert!(!supports(
-                &task(&commands, writes.clone(), false),
+                &run(&commands, writes.clone(), false),
                 harness,
                 &local
             ));
             // Unsandboxed commands already reach outside directories.
             assert!(supports(
-                &task(&commands, outside.clone(), false),
+                &run(&commands, outside.clone(), false),
                 harness,
                 &local
             ));
         }
         // Cursor: refused locally, tool-level on remote tools.
-        let cursor = task(&tools, hidden.clone(), true);
+        let cursor = run(&tools, hidden.clone(), true);
         assert!(
             reason(&cursor, HarnessKind::Cursor, &local)
                 .unwrap()
@@ -1134,14 +1134,14 @@ mod tests {
         );
         assert!(supports(&cursor, HarnessKind::Cursor, &remote));
         assert!(!supports(
-            &task(&tools, outside.clone(), true),
+            &run(&tools, outside.clone(), true),
             HarnessKind::Cursor,
             &remote
         ));
         // Remote commands run in a sandbox holding the whole checkout: hidden paths are refused,
         // and a write restriction is checked at delivery.
         let remote_hidden = reason(
-            &task(&commands, hidden.clone(), true),
+            &run(&commands, hidden.clone(), true),
             HarnessKind::Cursor,
             &remote,
         )
@@ -1151,23 +1151,23 @@ mod tests {
             "{remote_hidden}"
         );
         assert!(supports(
-            &task(&commands, writes.clone(), true),
+            &run(&commands, writes.clone(), true),
             HarnessKind::Cursor,
             &remote
         ));
         // Claude Code in a remote sandbox: no outside directories, no hidden paths with commands.
         assert!(supports(
-            &task(&commands, writes.clone(), true),
+            &run(&commands, writes.clone(), true),
             HarnessKind::ClaudeCode,
             &remote
         ));
         assert!(!supports(
-            &task(&commands, hidden.clone(), true),
+            &run(&commands, hidden.clone(), true),
             HarnessKind::ClaudeCode,
             &remote
         ));
         let outside_remote = reason(
-            &task(&tools, outside.clone(), true),
+            &run(&tools, outside.clone(), true),
             HarnessKind::ClaudeCode,
             &remote,
         )
@@ -1177,13 +1177,13 @@ mod tests {
             "{outside_remote}"
         );
         assert!(!supports(
-            &task(&tools, writes.clone(), true),
+            &run(&tools, writes.clone(), true),
             HarnessKind::OpenaiAgents,
             &local
         ));
         // No scope: nothing to apply.
         assert!(supports(
-            &task(&commands, FileScope::default(), false),
+            &run(&commands, FileScope::default(), false),
             HarnessKind::Unspecified,
             &local
         ));

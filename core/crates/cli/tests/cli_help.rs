@@ -82,7 +82,7 @@ fn commands() -> Result<Vec<Entry>> {
 fn render(entries: &[Entry]) -> String {
     let mut page = String::from(
         "# CLI reference\n\n\
-         The help of `supertag` and of every visible command. For a task-oriented tour, see\n\
+         The help of `supertag` and of every visible command. For a run-oriented tour, see\n\
          [Use the CLI](../operations/cli.md).\n\n\
          Generated from the CLI's help and checked by `core/crates/cli/tests/cli_help.rs`. Do not\n\
          edit by hand: change the command's help, then rerun that test with\n\

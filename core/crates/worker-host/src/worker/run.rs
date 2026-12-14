@@ -1,4 +1,4 @@
-//! One Task Attempt's run in its Worker: from the `Assign` its Worklet sent, check its Workspace
+//! One Attempt's run in its Worker: from the `Assign` its Worklet sent, check its Workspace
 //! copies, resolve its Context Items, stage its inputs, MCP servers, proxies, and sandbox, run the
 //! harness, capture what it produced, and hand the outcome to the Worklet, which finishes it.
 
@@ -19,8 +19,8 @@ use crate::{
     local::{Assign, Completion, Milestone, Outcome, WorkerState},
     request, retryable, wait_for_work,
     worker::{
-        adapter, changed_paths, egress, mcp, remote, remote_provider, task_artifact_inputs,
-        task_outputs,
+        adapter, changed_paths, egress, mcp, remote, remote_provider, run_artifact_inputs,
+        run_outputs,
     },
     worklet::{
         HostStorage, checkpoints,
@@ -30,14 +30,14 @@ use crate::{
     workspace_mounts,
 };
 
-/// What a turn is told about its Task output directory. Changes to the repository belong in the
+/// What a turn is told about its Run output directory. Changes to the repository belong in the
 /// checkout, where they become the Session's commits; a model told to "save deliverables" in the
 /// output directory once wrote a requested repository file there, and nothing was committed.
-pub(crate) const OUTPUT_DIRECTORY_USE: &str = "Make every change to the repository's files in the Workspace itself, where it becomes this Task's commit; that includes files the request asks you to create. Use the Task output directory only for files that are not part of the repository, such as a report or a generated file nobody asked to commit: SuperTag keeps them with the Task result, outside any commit.";
+pub(crate) const OUTPUT_DIRECTORY_USE: &str = "Make every change to the repository's files in the Workspace itself, where it becomes this Run's commit; that includes files the request asks you to create. Use the Run output directory only for files that are not part of the repository, such as a report or a generated file nobody asked to commit: SuperTag keeps them with the Run result, outside any commit.";
 
 pub(crate) const DEVCONTAINER_REFUSAL: &str = "Remote Workspace devcontainer: ";
 
-/// One Task Attempt on this host: what it reads, the host storage it reads and writes through,
+/// One Attempt on this host: what it reads, the host storage it reads and writes through,
 /// and the `WorkerAuthority` its Worklet takes lease-bound actions through.
 pub(crate) struct Worker<'a> {
     pub(crate) options: Settings<'a>,
@@ -72,14 +72,14 @@ impl Worker<'_> {
         supertag_protocol::crash_point("worker.assign", "received");
         let Assign {
             attempt,
-            task,
+            run,
             workspace,
             checkpoint,
             valid_for_ms,
             resume_captures,
             ..
         } = assign;
-        let mut task = task.0;
+        let mut run = run.0;
         let checkpoint = checkpoint.map(|checkpoint| checkpoint.0);
         let mut valid_until = Instant::now() + Duration::from_millis(valid_for_ms);
         let credential = attempt.attempt_credential.clone();
@@ -118,7 +118,7 @@ impl Worker<'_> {
             report_milestone(&coordination.attempt.clone(), token, WORKSPACE_READY);
         }
         // The harness reads each Workspace reference where its Worklet checked it out.
-        if let (Some(prepared), Some(spec)) = (workspace.as_ref(), task.workspace.as_mut())
+        if let (Some(prepared), Some(spec)) = (workspace.as_ref(), run.workspace.as_mut())
             && !prepared.referenced.is_empty()
         {
             for reference in &mut spec.references {
@@ -130,10 +130,10 @@ impl Worker<'_> {
                     reference.destination = checked_out.directory.to_string_lossy().into_owned();
                 }
             }
-            task.instructions
+            run.instructions
                 .push_str(&workspaces::referenced_instructions(&prepared.referenced)?);
         }
-        let mount_pins = task
+        let mount_pins = run
             .workspace
             .as_ref()
             .map(|workspace| workspace.mounts.clone())
@@ -155,7 +155,7 @@ impl Worker<'_> {
                 check => check,
             };
             let permitted = supertag_protocol::workspace_mounts::supports(
-                &task,
+                &run,
                 options.harness,
                 &options.execution_profile,
             ) && check.ok().is_some_and(|response| {
@@ -171,7 +171,7 @@ impl Worker<'_> {
                 );
             }
         }
-        let resolved_skills = if task.policy_snapshot.as_ref().is_some_and(|snapshot| {
+        let resolved_skills = if run.policy_snapshot.as_ref().is_some_and(|snapshot| {
             snapshot
                 .context_sets
                 .iter()
@@ -185,7 +185,7 @@ impl Worker<'_> {
                     &cancel,
                     prepare_context(
                         options,
-                        (&task, &attempt),
+                        (&run, &attempt),
                         workspace.as_ref().map(|prepared| (workspaces, prepared)),
                         context_host,
                         token,
@@ -200,28 +200,28 @@ impl Worker<'_> {
                     return Ok(());
                 }
                 Err(error) => {
-                    failures::note("Task Context Items could not be resolved safely", &error);
+                    failures::note("Run Context Items could not be resolved safely", &error);
                     return authority.finish(
                         attempt,
-                        adapter::failed("Task Context Items could not be resolved safely"),
+                        adapter::failed("Run Context Items could not be resolved safely"),
                     );
                 }
             }
         } else {
             vec![]
         };
-        if !task.input_artifacts.is_empty() && options.remote_provider.is_none() {
+        if !run.input_artifacts.is_empty() && options.remote_provider.is_none() {
             let prepared = workspace
                 .as_ref()
-                .context("Task artifact input Workspace is missing")?;
+                .context("Run artifact input Workspace is missing")?;
             authority.milestone(Milestone::PreparingInputs).await?;
             let cancel = shutdown.child_token();
             let staged = Box::pin(authority.keep(
                 &attempt,
                 &cancel,
-                task_artifact_inputs::prepare(
+                run_artifact_inputs::prepare(
                     (options.state_directory, &prepared.checkout.path),
-                    &task,
+                    &run,
                     &attempt,
                     (coordination, storage),
                     token,
@@ -231,7 +231,7 @@ impl Worker<'_> {
             .await;
             match staged {
                 Ok((instructions, expires)) => {
-                    task.instructions.push_str(&instructions);
+                    run.instructions.push_str(&instructions);
                     valid_until = expires;
                 }
                 Err(_) if shutdown.is_cancelled() => return Ok(()),
@@ -241,12 +241,12 @@ impl Worker<'_> {
                 }
                 Err(error) => {
                     failures::note(
-                        "Task artifact inputs could not be materialized safely",
+                        "Run artifact inputs could not be materialized safely",
                         &error,
                     );
                     return authority.finish(
                         attempt,
-                        adapter::failed("Task artifact inputs could not be materialized safely"),
+                        adapter::failed("Run artifact inputs could not be materialized safely"),
                     );
                 }
             }
@@ -316,7 +316,7 @@ impl Worker<'_> {
                 Ok((mounted, expires)) => {
                     // A remote Workspace names its copies where the sandbox holds them.
                     if options.remote_provider.is_none() {
-                        task.instructions.push_str(&mounted.instructions()?);
+                        run.instructions.push_str(&mounted.instructions()?);
                     }
                     valid_until = expires;
                     Some(mounted)
@@ -334,7 +334,7 @@ impl Worker<'_> {
         authority.milestone(Milestone::Executing).await?;
         supertag_protocol::crash_point("worker.execute", "journaled");
         authority.link().state(WorkerState::Executing);
-        let workspace_mcp = if supertag_protocol::mcp::workspace_servers(&task).is_empty() {
+        let workspace_mcp = if supertag_protocol::mcp::workspace_servers(&run).is_empty() {
             None
         } else {
             let cancel = shutdown.child_token();
@@ -348,7 +348,7 @@ impl Worker<'_> {
                             workspace.as_ref(),
                             options.remote_provider.as_ref().map(ProviderConfig::label),
                         ),
-                        &task,
+                        &run,
                         (&coordination.mcp_effects, token),
                         &cancel,
                     ),
@@ -378,10 +378,10 @@ impl Worker<'_> {
             .as_ref()
             .filter(|_| options.remote_provider.is_some())
         {
-            task_outputs::PendingOutputs::prepare_remote(&task, workspace, &attempt)
+            run_outputs::PendingOutputs::prepare_remote(&run, workspace, &attempt)
         } else {
-            task_outputs::PendingOutputs::prepare(
-                &task,
+            run_outputs::PendingOutputs::prepare(
+                &run,
                 workspace
                     .as_ref()
                     .map(|workspace| workspace.checkout.path.as_path()),
@@ -392,16 +392,16 @@ impl Worker<'_> {
         let mut outputs = match pending_outputs {
             Ok(outputs) => outputs.map(Box::new),
             Err(error) => {
-                failures::note("Task output directory could not be prepared safely", &error);
+                failures::note("Run output directory could not be prepared safely", &error);
                 return authority.finish(
                     attempt,
-                    adapter::failed("Task output directory could not be prepared safely"),
+                    adapter::failed("Run output directory could not be prepared safely"),
                 );
             }
         };
         // A network scope runs this Attempt's egress proxy for as long as its harness runs. It starts
         // before a remote sandbox, whose commands reach it through the sandbox's relay.
-        let egress = match supertag_protocol::network_scope::of_task(&task) {
+        let egress = match supertag_protocol::network_scope::of_run(&run) {
             Some(scope) => Some(
                 egress::start_for_attempt(
                     scope,
@@ -416,13 +416,13 @@ impl Worker<'_> {
         };
         let mut sandbox_execution_ends = None;
         // A remote sandbox nothing needs before the Harness starts is prepared while it runs, so the
-        // model starts without waiting for it; its first tool waits instead. Task artifact inputs and
+        // model starts without waiting for it; its first tool waits instead. Run artifact inputs and
         // Workspace copies are named by path at launch and staged in the background. MCP servers
         // need the sandbox first, since the Harness lists their tools when it starts, so then it is
         // prepared before.
         let defer_sandbox = options.remote_provider.is_some()
             && workspace_mcp.is_none()
-            && supertag_protocol::mcp::grants(&task).next().is_none();
+            && supertag_protocol::mcp::grants(&run).next().is_none();
         let mut deferred = None;
         let mut deferred_inputs = None;
         if defer_sandbox {
@@ -434,13 +434,13 @@ impl Worker<'_> {
             match workspaces.remote_environment(prepared, &cancel).await {
                 Ok(environment) => {
                     // Inputs download now, without the sandbox, so the Harness reads their paths.
-                    if !task.input_artifacts.is_empty() || mounted.is_some() {
+                    if !run.input_artifacts.is_empty() || mounted.is_some() {
                         let downloaded = Box::pin(authority.keep(
                             &attempt,
                             &cancel,
                             remote::download_inputs(
                                 &attempt,
-                                &task,
+                                &run,
                                 (coordination, storage, token),
                                 &cancel,
                             ),
@@ -462,7 +462,7 @@ impl Worker<'_> {
                             }
                         };
                         match remote::launch_instructions(&inputs, mounted.as_ref(), &attempt) {
-                            Ok(Some(instructions)) => task.instructions.push_str(&instructions),
+                            Ok(Some(instructions)) => run.instructions.push_str(&instructions),
                             Ok(None) => {}
                             Err(error) => {
                                 return authority.finish(
@@ -497,7 +497,7 @@ impl Worker<'_> {
             let cancel = shutdown.child_token();
             let prepared = Box::pin(authority.keep(&attempt, &cancel, async {
                 // The base commit's devcontainer subset is read and refused here, before any
-                // provider call. A refusal names the property; nothing else reaches the Task.
+                // provider call. A refusal names the property; nothing else reaches the Run.
                 let environment = workspaces
                     .remote_environment(workspace, &cancel)
                     .await
@@ -508,7 +508,7 @@ impl Worker<'_> {
                     options,
                     journal,
                     workspaces,
-                    (&attempt, workspace, &task),
+                    (&attempt, workspace, &run),
                     (
                         // Only a sandboxed stdio server needs the trusted copy beside the checkout.
                         workspace_mcp
@@ -535,7 +535,7 @@ impl Worker<'_> {
                 Ok(((provider, instructions, execution_ends, restart), expires)) => {
                     report_milestone(&coordination.attempt.clone(), token, WORKSPACE_READY);
                     if let Some(instructions) = instructions {
-                        task.instructions.push_str(&instructions);
+                        run.instructions.push_str(&instructions);
                     }
                     valid_until = expires;
                     sandbox_execution_ends = Some(execution_ends);
@@ -564,7 +564,7 @@ impl Worker<'_> {
         let sandbox = provider
             .as_ref()
             .map(remote_provider::RemoteProvider::mcp_connection);
-        let mcp = if supertag_protocol::mcp::grants(&task).next().is_some() {
+        let mcp = if supertag_protocol::mcp::grants(&run).next().is_some() {
             let cancel = shutdown.child_token();
             // The host catalog's servers run in the Worklet, for every Attempt on the host.
             let host: Arc<dyn mcp::HostServers> = Arc::new(authority.link().clone());
@@ -579,7 +579,7 @@ impl Worker<'_> {
                             sandbox: sandbox.as_ref(),
                             host: Some(&host),
                         },
-                        &task,
+                        &run,
                         &processes,
                         &cancel,
                     ),
@@ -605,13 +605,13 @@ impl Worker<'_> {
                             })
                             .await?;
                     }
-                    // A login that lapsed since this host claimed the Task names its command.
+                    // A login that lapsed since this host claimed the Run names its command.
                     let lapsed = options.mcp_catalog.lapsed_logins();
-                    let message = supertag_protocol::mcp::grants(&task)
+                    let message = supertag_protocol::mcp::grants(&run)
                     .filter_map(|(_, grant)| supertag_protocol::mcp::parse_action(&grant.action))
                     .find(|(server, _)| lapsed.iter().any(|name| name == server))
                     .map_or_else(
-                        || "Task MCP tools could not be resolved safely".to_owned(),
+                        || "Run MCP tools could not be resolved safely".to_owned(),
                         |(server, _)| {
                             format!(
                                 "MCP server {server}: its login lapsed on this Worker Host; run {} there to log in again",
@@ -665,38 +665,38 @@ impl Worker<'_> {
             .as_ref()
             .filter(|_| options.remote_provider.is_some())
         {
-            task.instructions.push_str(&format!(
-            "\n\nTask output directory: {}\n{OUTPUT_DIRECTORY_USE} Use paths relative to the remote Workspace in the admitted file tools.",
+            run.instructions.push_str(&format!(
+            "\n\nRun output directory: {}\n{OUTPUT_DIRECTORY_USE} Use paths relative to the remote Workspace in the admitted file tools.",
             output.directory,
         ));
-            if let Some(policy) = &task.output_policy {
-                task.instructions.push_str(&format!(
+            if let Some(policy) = &run.output_policy {
+                run.instructions.push_str(&format!(
                     "\nRequired output paths and patterns, relative to the Workspace: {}.",
                     serde_json::to_string(&policy.required)?,
                 ));
             }
         } else if let Some(directory) = &output_directory
-            && task
+            && run
                 .allowed_actions
                 .iter()
                 .any(|action| action == "files:write")
         {
-            task.instructions.push_str(&format!(
-                "\n\nTask output directory: {}\n{OUTPUT_DIRECTORY_USE}",
+            run.instructions.push_str(&format!(
+                "\n\nRun output directory: {}\n{OUTPUT_DIRECTORY_USE}",
                 directory.display(),
             ));
         }
-        let has_inputs = !task.input_artifacts.is_empty();
+        let has_inputs = !run.input_artifacts.is_empty();
         // A client on this machine reads a local checkout itself; the Control Plane only learns
         // where it is. A failed report only means the client can't find it.
         if let Some(prepared) = workspace.as_ref().filter(|_| adapter_workspace.is_some()) {
-            let mut task_files = coordination.task_files.clone();
-            let location = supertag_protocol::v2::ReportTaskFilesLocationRequest {
+            let mut run_files = coordination.run_files.clone();
+            let location = supertag_protocol::v2::ReportRunFilesLocationRequest {
                 local_path: prepared.checkout.path.to_string_lossy().into_owned(),
             };
             if let Ok(request) = request(location, token) {
                 tokio::spawn(async move {
-                    let _ = task_files.report_location(request).await;
+                    let _ = run_files.report_location(request).await;
                 });
             }
         }
@@ -713,11 +713,11 @@ impl Worker<'_> {
                     stop_reports.clone(),
                 ))
             });
-        let sandbox_task = defer_sandbox.then(|| task.clone());
-        // The harness answers the joined messages in the same turn. The Task's stored prompt keeps
+        let sandbox_run = defer_sandbox.then(|| run.clone());
+        // The harness answers the joined messages in the same turn. The Run's stored prompt keeps
         // only the person's own text.
-        task.prompt = redelivered_prompt(
-            &joined_prompt(&task.prompt, &attempt.joined),
+        run.prompt = redelivered_prompt(
+            &joined_prompt(&run.prompt, &attempt.joined),
             attempt.redelivery.as_ref(),
         );
         let assignment = Assignment {
@@ -756,14 +756,14 @@ impl Worker<'_> {
                     source: volume.source.clone(),
                     revision: volume.revision,
                 }),
-            task: Some(task),
+            run: Some(run),
             attempt_id: attempt.attempt_id.clone(),
             lease_token: attempt.lease_token.clone(),
             joined: attempt
                 .joined
                 .iter()
                 .map(|message| supertag_protocol::v2::JoinedMessage {
-                    task_id: message.task_id.clone(),
+                    run_id: message.run_id.clone(),
                     text: message.text.clone(),
                     sent_at_ms: message.sent_at_ms,
                 })
@@ -827,8 +827,8 @@ impl Worker<'_> {
             outcome
         };
         let background_sandbox = async {
-            let (Some(ready), Some(prepared), Some(sandbox_task)) =
-                (sandbox_ready, workspace.as_ref(), sandbox_task.as_ref())
+            let (Some(ready), Some(prepared), Some(sandbox_run)) =
+                (sandbox_ready, workspace.as_ref(), sandbox_run.as_ref())
             else {
                 return None;
             };
@@ -836,7 +836,7 @@ impl Worker<'_> {
                 options,
                 journal,
                 workspaces,
-                (&attempt, prepared, sandbox_task),
+                (&attempt, prepared, sandbox_run),
                 (
                     None,
                     sandbox_environment.flatten(),
@@ -892,8 +892,8 @@ impl Worker<'_> {
                 {
                     Ok(replacement) => {
                         supertag_protocol::terminal_text::warn(&format!(
-                            "Task {} Attempt {}: its remote sandbox was lost and replaced from the turn's starting files",
-                            attempt.task_id, attempt.attempt_id
+                            "Run {} Attempt {}: its remote sandbox was lost and replaced from the turn's starting files",
+                            attempt.run_id, attempt.attempt_id
                         ));
                         let _ = reply.send(Ok(replacement.workspace_connection()));
                         replacements.push(replacement);
@@ -956,8 +956,8 @@ impl Worker<'_> {
         // The adapter run's errors carry its cleanup marker and the Attempt's values to redact.
         .with_context(|| {
             format!(
-                "Task {} Attempt {} needs recovery",
-                attempt.task_id, attempt.attempt_id
+                "Run {} Attempt {} needs recovery",
+                attempt.run_id, attempt.attempt_id
             )
         });
         // The last replacement is the Attempt's sandbox now: capture and cleanup use it. The lost
@@ -1101,15 +1101,15 @@ impl Worker<'_> {
 
 /// What the Worker kept of a turn that ended in a Workspace before it hands the outcome over.
 enum Captures {
-    /// Task outputs frozen and published, and Volume copies written back.
-    Kept(Option<Box<task_outputs::PendingOutputs>>),
+    /// Run outputs frozen and published, and Volume copies written back.
+    Kept(Option<Box<run_outputs::PendingOutputs>>),
     /// A capture failed: the Attempt finishes failed.
     Failed(supertag_protocol::v2::HarnessCompleteRequest),
     /// The Worker is stopping before it kept them.
     Stopped,
 }
 
-/// After a successful turn, freezes the Task outputs (a remote Workspace's capture froze them
+/// After a successful turn, freezes the Run outputs (a remote Workspace's capture froze them
 /// already), writes the Attempt's Workspace Volume copies back to their Volumes, and publishes
 /// the outputs, each under the Attempt's lease and retried while the failure is transient. The
 /// writes and the outputs are the Attempt's own records, so its credential carries them.
@@ -1125,7 +1125,7 @@ async fn captures(
     ),
     (coordination, storage, token): (&AttemptClients, &HostStorage, &str),
     (succeeded, remote): (bool, bool),
-    mut outputs: Option<Box<task_outputs::PendingOutputs>>,
+    mut outputs: Option<Box<run_outputs::PendingOutputs>>,
     shutdown: &CancellationToken,
 ) -> Captures {
     if !succeeded {
@@ -1134,7 +1134,7 @@ async fn captures(
     if let Some(pending) = outputs.as_ref().filter(|output| !output.frozen).cloned() {
         if remote {
             return Captures::Failed(adapter::failed(
-                "Task output files could not be captured safely",
+                "Run output files could not be captured safely",
             ));
         }
         loop {
@@ -1161,7 +1161,7 @@ async fn captures(
                             {
                                 required
                             } else {
-                                "Task output files could not be captured safely"
+                                "Run output files could not be captured safely"
                             };
                             // The host's log and the failure detail say why.
                             crate::failures::noted(Status::failed_precondition(message), &error)
@@ -1182,7 +1182,7 @@ async fn captures(
                         {
                             supertag_protocol::output_policy::REQUIRED_OUTPUT_MISSING
                         } else {
-                            "Task output files could not be captured safely"
+                            "Run output files could not be captured safely"
                         },
                     ));
                 }
@@ -1239,8 +1239,8 @@ async fn captures(
                 .await;
             match reported {
                 Ok((true, _)) => break,
-                // A partial or refused write-back fails the Task; its summary is recorded for
-                // `describe task`.
+                // A partial or refused write-back fails the Run; its summary is recorded for
+                // `describe run`.
                 Ok((false, _)) => {
                     return Captures::Failed(adapter::failed(
                         "Workspace Volume write-back was partial or refused",
@@ -1262,7 +1262,7 @@ async fn captures(
                 .keep(attempt, &cancel, async {
                     tokio::select! {
                         result = pending.publish(options.state_directory, attempt, (coordination, storage), token) => result,
-                        _ = cancel.cancelled() => Err(Status::cancelled("Task output transfer cancelled")),
+                        _ = cancel.cancelled() => Err(Status::cancelled("Run output transfer cancelled")),
                     }
                 })
                 .await;
@@ -1276,8 +1276,8 @@ async fn captures(
                     wait_for_work(shutdown).await;
                 }
                 Err(error) => {
-                    failures::note("Task output could not be committed", &error);
-                    return Captures::Failed(adapter::failed("Task output could not be committed"));
+                    failures::note("Run output could not be committed", &error);
+                    return Captures::Failed(adapter::failed("Run output could not be committed"));
                 }
             }
         }
@@ -1285,7 +1285,7 @@ async fn captures(
     Captures::Kept(outputs)
 }
 
-/// A Task's prompt followed by the messages joined into its Attempt, oldest first.
+/// A Run's prompt followed by the messages joined into its Attempt, oldest first.
 pub(crate) fn joined_prompt(prompt: &str, joined: &[journal::JoinedMessage]) -> String {
     if joined.is_empty() {
         return prompt.to_owned();
@@ -1304,7 +1304,7 @@ pub(crate) fn joined_prompt(prompt: &str, joined: &[journal::JoinedMessage]) -> 
     text
 }
 
-/// A redelivered Attempt's prompt: its Task's prompt, then a note that an earlier run was
+/// A redelivered Attempt's prompt: its Run's prompt, then a note that an earlier run was
 /// interrupted, with what that run already said to the person, so the harness does not say it
 /// again. Its checkout is fresh: the interrupted run's file changes were discarded.
 pub(crate) fn redelivered_prompt(prompt: &str, redelivery: Option<&journal::Redelivery>) -> String {
@@ -1377,12 +1377,12 @@ mod joined_prompt_tests {
         assert_eq!(joined_prompt("Check CI", &[]), "Check CI");
         let joined = [
             journal::JoinedMessage {
-                task_id: "a".into(),
+                run_id: "a".into(),
                 text: "also the flaky test".into(),
                 sent_at_ms: 1_794_470_160_000,
             },
             journal::JoinedMessage {
-                task_id: "b".into(),
+                run_id: "b".into(),
                 text: "and open a PR".into(),
                 sent_at_ms: 1_794_470_220_000,
             },

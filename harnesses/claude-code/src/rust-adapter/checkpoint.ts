@@ -1,17 +1,17 @@
 import { createHash } from "node:crypto";
 import { create } from "@bufbuild/protobuf";
 import {
+  type Run,
   redact,
   type SessionCheckpoint,
   SessionCheckpointSchema,
-  type Task,
 } from "@supertag/worker-sdk/internal/rust-harness";
 import { type ClaudeTranscript, readClaudeTranscripts } from "../session-store.js";
 
 const FORMAT = "claude-agent-sdk-v2";
 /** Matches the Rust `MAX_RESUMED_CHECKPOINT_BYTES`: a larger checkpoint is never resumed. */
 const MAX_BYTES = 8 * 1024 * 1024;
-type Binding = Pick<Task, "tagId" | "sessionId">;
+type Binding = Pick<Run, "tagId" | "sessionId">;
 interface Archive {
   version: 1;
   tagId: string;
@@ -113,7 +113,7 @@ export function resumedCostUsd(checkpoint: Archive | undefined) {
 
 export function restoreCheckpoint(
   checkpoint: SessionCheckpoint | undefined,
-  task: Binding,
+  run: Binding,
   cwd: string,
 ) {
   if (!checkpoint) return undefined;
@@ -124,7 +124,7 @@ export function restoreCheckpoint(
     digest(checkpoint.payload) !== checkpoint.sha256
   )
     throw new Error("Incompatible or damaged Claude checkpoint; refusing a fresh-session fallback");
-  const restored = archive(JSON.parse(Buffer.from(checkpoint.payload).toString("utf8")), task);
+  const restored = archive(JSON.parse(Buffer.from(checkpoint.payload).toString("utf8")), run);
   // Only SDK-owned top-level cwd metadata moves. Conversation/tool contents remain verbatim.
   for (const transcript of restored.transcripts)
     for (const entry of transcript.entries)
@@ -133,7 +133,7 @@ export function restoreCheckpoint(
 }
 
 export function captureCheckpoint(
-  task: Binding,
+  run: Binding,
   nativeSessionId: string,
   transcripts: readonly ClaudeTranscript[],
   secrets: readonly string[],
@@ -143,14 +143,14 @@ export function captureCheckpoint(
   const data = archive(
     {
       version: 1,
-      tagId: task.tagId,
-      sessionId: task.sessionId,
+      tagId: run.tagId,
+      sessionId: run.sessionId,
       nativeSessionId,
       transcripts,
       totalCostUsd,
       ...(tools ? { tools: toolSet(tools) } : {}),
     },
-    task,
+    run,
   );
   // Redact string values through JSON traversal, so quotes in a secret cannot corrupt the archive.
   const encoded = JSON.stringify(data, (_key, value: unknown) =>

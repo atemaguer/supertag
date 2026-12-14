@@ -26,7 +26,7 @@ describe("local-vm options", () => {
     expect(stages[0]).toMatch(/^FROM docker\.io\/library\/node:22-/u);
     // The Workspace user has no sudo, so the seal stays a boundary.
     expect(BASE_DOCKERFILE).not.toMatch(/sudo/u);
-    // Nor any setuid or setgid program, which would hand a Task process another identity.
+    // Nor any setuid or setgid program, which would hand a Run process another identity.
     expect(BASE_DOCKERFILE).toMatch(
       /find \/ -xdev -type f -perm \/6000 -exec chmod u-s,g-s \{\} \+\nUSER user\n/u,
     );
@@ -78,12 +78,12 @@ describe("local-vm options", () => {
     expect(localVmOptions({ PATH: directory }).runtime).toBe("podman");
   });
 
-  it("refuses Podman at allocation, naming Docker, until it isolates a Task as Docker does", async () => {
+  it("refuses Podman at allocation, naming Docker, until it isolates a Run as Docker does", async () => {
     const session = createLocalVmWorkspaceSession(
       localVmOptions({ SUPERTAG_LOCAL_VM_RUNTIME: "podman" }),
     );
     const allocation = session.allocate({
-      owner: { hostId: "host", taskAttemptId: "attempt" } as never,
+      owner: { hostId: "host", attemptId: "attempt" } as never,
       timeoutMs: 60_000,
       allowedActions: [],
     });

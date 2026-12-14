@@ -24,7 +24,7 @@ async fn writes(url: &str) -> i64 {
     revision
 }
 
-async fn queue_task(store: &Store, event_id: &str) -> String {
+async fn queue_run(store: &Store, event_id: &str) -> String {
     store
         .accept_event(
             CONNECTOR,
@@ -43,21 +43,21 @@ async fn queue_task(store: &Store, event_id: &str) -> String {
         )
         .await
         .unwrap()
-        .task_id
+        .run_id
 }
 
-async fn finish(store: &Store, host: &supertag_control_plane::HostAuthority, task_id: &str) {
+async fn finish(store: &Store, host: &supertag_control_plane::HostAuthority, run_id: &str) {
     let assignment = store
-        .claim_task(host, &format!("claim-{task_id}"))
+        .claim_run(host, &format!("claim-{run_id}"))
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(assignment.task.as_ref().unwrap().task_id, task_id);
+    assert_eq!(assignment.run.as_ref().unwrap().run_id, run_id);
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: task_id.into(),
+            &StartRunRequest {
+                run_id: run_id.into(),
                 attempt_id: assignment.attempt_id.clone(),
                 lease_token: assignment.lease_token.clone(),
             },
@@ -65,10 +65,10 @@ async fn finish(store: &Store, host: &supertag_control_plane::HostAuthority, tas
         .await
         .unwrap();
     store
-        .finish_task(
+        .finish_run(
             host,
-            &FinishTaskRequest {
-                task_id: task_id.into(),
+            &FinishRunRequest {
+                run_id: run_id.into(),
                 attempt_id: assignment.attempt_id,
                 lease_token: assignment.lease_token,
                 result: "Reviewed".into(),
@@ -87,7 +87,7 @@ async fn exercise(url: &str) {
         .await
         .unwrap();
     let host = support::register_host(&store, "worker").await;
-    let task_id = queue_task(&store, "event-1").await;
+    let run_id = queue_run(&store, "event-1").await;
 
     // An idle held claim reads, rechecking at least once a second, but writes nothing.
     let before = writes(url).await;
@@ -104,11 +104,11 @@ async fn exercise(url: &str) {
     );
     assert_eq!(writes(url).await, before, "an idle held claim wrote");
 
-    // A held claim returns promptly once the Task's reply is ready.
+    // A held claim returns promptly once the Run's reply is ready.
     let held = store.claim_reply_waiting(CONNECTOR, "held", Duration::from_secs(6));
     let ready = async {
         tokio::time::sleep(Duration::from_millis(200)).await;
-        finish(&store, &host, &task_id).await;
+        finish(&store, &host, &run_id).await;
         Instant::now()
     };
     let (claim, ready_at) = tokio::join!(held, ready);

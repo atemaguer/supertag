@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
 use prost::Message;
-use supertag_protocol::v2::{Assignment, ClaimTaskRequest, HarnessKind};
+use supertag_protocol::v2::{Assignment, ClaimRunRequest, HarnessKind};
 
 use crate::{
     WorkerOptions, WorkletOptions,
@@ -21,10 +21,10 @@ pub(crate) fn claim_request(
     worker: &WorkerOptions,
     workspaces: &workspaces::Workspaces,
     operation_id: String,
-) -> ClaimTaskRequest {
+) -> ClaimRunRequest {
     // A copy, so the borrow holds up no reload while lapsed logins are read.
     let current = options.catalogs.borrow().clone();
-    ClaimTaskRequest {
+    ClaimRunRequest {
         operation_id,
         workspace_ids: workspaces.ids(),
         gateway_workspace_ids: workspaces.control_plane_ids(),
@@ -44,7 +44,7 @@ pub(crate) fn claim_request(
             &current.mcp,
         )),
         // `--once` answers whether there is work now; otherwise the Control Plane holds an empty
-        // claim until a Task can be claimed.
+        // claim until a Run can be claimed.
         wait_ms: if options.once {
             0
         } else {
@@ -59,28 +59,27 @@ pub(crate) const CLAIM_WAIT: Duration = Duration::from_secs(6);
 impl Attempt {
     /// The journal record of an Attempt the Control Plane assigned this host.
     pub(crate) fn from_assignment(assignment: Assignment) -> Result<Self> {
-        let task = assignment.task.context("assignment has no Task")?;
+        let run = assignment.run.context("assignment has no Run")?;
         ensure!(
-            task.attempt_id.as_deref() == Some(assignment.attempt_id.as_str()),
+            run.attempt_id.as_deref() == Some(assignment.attempt_id.as_str()),
             "assignment has mismatched Attempt identity"
         );
-        let requires_unsandboxed_commands =
-            task.attempt_execution.as_ref().is_some_and(|attempt| {
-                matches!(
-                    attempt.harness_kind(),
-                    HarnessKind::ClaudeCode | HarnessKind::Opencode | HarnessKind::Cursor
-                ) && !attempt.remote_file_workspace
-                    && task
-                        .allowed_actions
-                        .iter()
-                        .any(|action| action == "commands:execute")
-            });
+        let requires_unsandboxed_commands = run.attempt_execution.as_ref().is_some_and(|attempt| {
+            matches!(
+                attempt.harness_kind(),
+                HarnessKind::ClaudeCode | HarnessKind::Opencode | HarnessKind::Cursor
+            ) && !attempt.remote_file_workspace
+                && run
+                    .allowed_actions
+                    .iter()
+                    .any(|action| action == "commands:execute")
+        });
         Ok(Self {
-            task_id: task.task_id,
+            run_id: run.run_id,
             attempt_id: assignment.attempt_id,
             lease_token: assignment.lease_token,
             attempt_credential: String::new(),
-            execution_selection: task
+            execution_selection: run
                 .attempt_execution
                 .map(|selection| selection.encode_to_vec()),
             requires_unsandboxed_commands,
@@ -88,7 +87,7 @@ impl Attempt {
                 .joined
                 .into_iter()
                 .map(|message| journal::JoinedMessage {
-                    task_id: message.task_id,
+                    run_id: message.run_id,
                     text: message.text,
                     sent_at_ms: message.sent_at_ms,
                 })

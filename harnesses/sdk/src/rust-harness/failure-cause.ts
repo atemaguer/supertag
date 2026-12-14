@@ -6,7 +6,7 @@ type ErrorClass = abstract new (...args: never[]) => Error;
 
 /**
  * Why an adapter stopped, in words that cannot hold a credential. An adapter that fails outside
- * its Task's completion prints one fixed sentence, because an SDK, bootstrap or transport error
+ * its Run's completion prints one fixed sentence, because an SDK, bootstrap or transport error
  * may quote a key. That sentence alone cannot say what failed, so this adds, for each error in
  * the cause chain: its class name, a gRPC status or Node error code and system call when it has
  * one, and its message only when its class is one SuperTag wrote, whose messages are fixed text

@@ -1,6 +1,6 @@
 //! Keeps a SQLite database and its WAL and shared-memory files private to their owner.
 //!
-//! The database holds Task prompts, results, and coordination history. SQLite creates a missing
+//! The database holds Run prompts, results, and coordination history. SQLite creates a missing
 //! file with the process umask and gives `-wal` and `-shm` files the database file's permissions,
 //! so the Control Plane creates the database owner-only before SQLite opens it, and removes group
 //! and other access from an existing database and any live WAL and shared-memory files. A path

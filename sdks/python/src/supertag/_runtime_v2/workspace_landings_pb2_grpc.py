@@ -27,8 +27,8 @@ if _version_not_supported:
 
 
 class WorkspaceLandingsStub:
-    """Operators see where each Session's changes landed, separately from the Task's own result:
-    a Task succeeds whether or not its changes reached the remote.
+    """Operators see where each Session's changes landed, separately from the Run's own result:
+    a Run succeeds whether or not its changes reached the remote.
     """
 
     def __init__(self, channel):
@@ -50,12 +50,12 @@ class WorkspaceLandingsStub:
         self.ReturnConflict = channel.unary_unary(
                 '/supertag.runtime.v2.WorkspaceLandings/ReturnConflict',
                 request_serializer=supertag_dot_runtime_dot_v2_dot_workspace__landings__pb2.ReturnLandingConflictRequest.SerializeToString,
-                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Task.FromString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Run.FromString,
                 _registered_method=True)
         self.ReturnCheckFailure = channel.unary_unary(
                 '/supertag.runtime.v2.WorkspaceLandings/ReturnCheckFailure',
                 request_serializer=supertag_dot_runtime_dot_v2_dot_workspace__landings__pb2.ReturnLandingCheckFailureRequest.SerializeToString,
-                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Task.FromString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Run.FromString,
                 _registered_method=True)
         self.RecordLocal = channel.unary_unary(
                 '/supertag.runtime.v2.WorkspaceLandings/RecordLocal',
@@ -65,8 +65,8 @@ class WorkspaceLandingsStub:
 
 
 class WorkspaceLandingsServicer:
-    """Operators see where each Session's changes landed, separately from the Task's own result:
-    a Task succeeds whether or not its changes reached the remote.
+    """Operators see where each Session's changes landed, separately from the Run's own result:
+    a Run succeeds whether or not its changes reached the remote.
     """
 
     def Get(self, request, context):
@@ -83,7 +83,7 @@ class WorkspaceLandingsServicer:
 
     def ReturnConflict(self, request, context):
         """A local Workspace's merge, which `supertag up` makes in the operator's own repository,
-        conflicted: the Session receives a follow-up Task that merges the target and resolves it.
+        conflicted: the Session receives a follow-up Run that merges the target and resolves it.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -91,7 +91,7 @@ class WorkspaceLandingsServicer:
 
     def ReturnCheckFailure(self, request, context):
         """A local Workspace's check failed on the Session's merge with its target, so the target did
-        not move: the Session receives a follow-up Task that merges the target and fixes the cause.
+        not move: the Session receives a follow-up Run that merges the target and fixes the cause.
         After three such follow-ups in a row it receives none, and the call fails with
         FAILED_PRECONDITION: the landing waits for a person.
         """
@@ -123,12 +123,12 @@ def add_WorkspaceLandingsServicer_to_server(servicer, server):
             'ReturnConflict': grpc.unary_unary_rpc_method_handler(
                     servicer.ReturnConflict,
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_workspace__landings__pb2.ReturnLandingConflictRequest.FromString,
-                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Task.SerializeToString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Run.SerializeToString,
             ),
             'ReturnCheckFailure': grpc.unary_unary_rpc_method_handler(
                     servicer.ReturnCheckFailure,
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_workspace__landings__pb2.ReturnLandingCheckFailureRequest.FromString,
-                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Task.SerializeToString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Run.SerializeToString,
             ),
             'RecordLocal': grpc.unary_unary_rpc_method_handler(
                     servicer.RecordLocal,
@@ -144,8 +144,8 @@ def add_WorkspaceLandingsServicer_to_server(servicer, server):
 
  # This class is part of an EXPERIMENTAL API.
 class WorkspaceLandings:
-    """Operators see where each Session's changes landed, separately from the Task's own result:
-    a Task succeeds whether or not its changes reached the remote.
+    """Operators see where each Session's changes landed, separately from the Run's own result:
+    a Run succeeds whether or not its changes reached the remote.
     """
 
     @staticmethod
@@ -218,7 +218,7 @@ class WorkspaceLandings:
             target,
             '/supertag.runtime.v2.WorkspaceLandings/ReturnConflict',
             supertag_dot_runtime_dot_v2_dot_workspace__landings__pb2.ReturnLandingConflictRequest.SerializeToString,
-            supertag_dot_runtime_dot_v2_dot_runtime__pb2.Task.FromString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.Run.FromString,
             options,
             channel_credentials,
             insecure,
@@ -245,7 +245,7 @@ class WorkspaceLandings:
             target,
             '/supertag.runtime.v2.WorkspaceLandings/ReturnCheckFailure',
             supertag_dot_runtime_dot_v2_dot_workspace__landings__pb2.ReturnLandingCheckFailureRequest.SerializeToString,
-            supertag_dot_runtime_dot_v2_dot_runtime__pb2.Task.FromString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.Run.FromString,
             options,
             channel_credentials,
             insecure,

@@ -11,11 +11,11 @@ use supertag_protocol::v2::{
     AppendEventRequest, AskQuestionRequest, AttemptAuthority, AttemptCapabilities, AttemptHistory,
     CommitContextResolutionRequest, ContextResolutionManifest, GetAttemptCapabilitiesRequest,
     GetAttemptHistoryRequest, GetContextPinsRequest, HarnessCompleteRequest, InspectAttemptRequest,
-    ProjectQuestion, PublishTaskTextRequest, PublishTaskTextResponse, ReportAppliedLimitsRequest,
+    ProjectQuestion, PublishRunTextRequest, PublishRunTextResponse, ReportAppliedLimitsRequest,
     ReportAppliedLimitsResponse, ReportAttemptMilestoneRequest, ReportAttemptMilestoneResponse,
     ReportAttemptUsageRequest, ReportAttemptUsageResponse, ReportNetworkLogRequest,
-    ReportNetworkLogResponse, ResolveWorkspaceRefRequest, StartTaskRequest, StartTaskResponse,
-    Task, TaskEvent, TaskState,
+    ReportNetworkLogResponse, ResolveWorkspaceRefRequest, Run, RunEvent, RunState, StartRunRequest,
+    StartRunResponse,
 };
 use tokio::time::{self, Instant};
 use tokio_util::sync::CancellationToken;
@@ -68,10 +68,10 @@ impl<'a> Authority<'a> {
     pub(crate) async fn start(
         &mut self,
         attempt: &Attempt,
-    ) -> Result<Result<StartTaskResponse, Status>> {
+    ) -> Result<Result<StartRunResponse, Status>> {
         let start = request(
-            StartTaskRequest {
-                task_id: attempt.task_id.clone(),
+            StartRunRequest {
+                run_id: attempt.run_id.clone(),
                 attempt_id: attempt.attempt_id.clone(),
                 lease_token: attempt.lease_token.clone(),
             },
@@ -79,13 +79,13 @@ impl<'a> Authority<'a> {
         )?;
         Ok(self
             .host
-            .start_task(start)
+            .start_run(start)
             .await
             .map(tonic::Response::into_inner))
     }
 
-    /// Reads the claimed Attempt's Task without starting it.
-    pub(crate) async fn inspect(&mut self, attempt: &Attempt) -> Result<Result<Task, Status>> {
+    /// Reads the claimed Attempt's Run without starting it.
+    pub(crate) async fn inspect(&mut self, attempt: &Attempt) -> Result<Result<Run, Status>> {
         let inspect = request(attempt.inspect(), self.token.secret())?;
         Ok(self
             .host
@@ -112,7 +112,7 @@ impl<'a> Authority<'a> {
         &mut self,
         attempt: &Attempt,
         base_commit: String,
-    ) -> Result<Result<Task, Status>> {
+    ) -> Result<Result<Run, Status>> {
         let resolve = request(
             ResolveWorkspaceRefRequest {
                 attempt: Some(attempt.inspect()),
@@ -217,8 +217,8 @@ relay! {
     get_attempt_history(GetAttemptHistoryRequest) -> AttemptHistory;
     get_context_pins(GetContextPinsRequest) -> ContextResolutionManifest;
     commit_context_resolution(CommitContextResolutionRequest) -> ContextResolutionManifest;
-    append_event(AppendEventRequest) -> TaskEvent;
-    publish_text(PublishTaskTextRequest) -> PublishTaskTextResponse;
+    append_event(AppendEventRequest) -> RunEvent;
+    publish_text(PublishRunTextRequest) -> PublishRunTextResponse;
     ask_question(AskQuestionRequest) -> ProjectQuestion;
     report_attempt_usage(ReportAttemptUsageRequest) -> ReportAttemptUsageResponse;
     report_attempt_milestone(ReportAttemptMilestoneRequest) -> ReportAttemptMilestoneResponse;
@@ -298,8 +298,8 @@ impl Lease {
         Ok(self.host.clone().renew_attempt(request).await?.into_inner())
     }
 
-    /// Reads the Attempt's Task to check the lease is still held; the call carries `timeout`.
-    pub(crate) async fn inspect(&self, timeout: Duration) -> Result<Task, Status> {
+    /// Reads the Attempt's Run to check the lease is still held; the call carries `timeout`.
+    pub(crate) async fn inspect(&self, timeout: Duration) -> Result<Run, Status> {
         if let crate::worklet::HostSigner::Worklet(link) = &self.token {
             return time::timeout(
                 timeout,
@@ -364,23 +364,23 @@ pub(crate) async fn renew_running_attempt(
     running_until(sent, &response, attempt)
 }
 
-/// How long the Attempt's lease lasts, from a renewal sent at `sent`, while its Task runs.
+/// How long the Attempt's lease lasts, from a renewal sent at `sent`, while its Run is running.
 pub(crate) fn running_until(
     sent: Instant,
     response: &AttemptAuthority,
     attempt: &Attempt,
 ) -> Result<Instant, Status> {
-    let task = response
-        .task
+    let run = response
+        .run
         .as_ref()
-        .ok_or_else(|| Status::data_loss("execution authority has no Task"))?;
-    ensure_attempt(task, attempt).map_err(|error| {
+        .ok_or_else(|| Status::data_loss("execution authority has no Run"))?;
+    ensure_attempt(run, attempt).map_err(|error| {
         crate::failures::noted(
             Status::data_loss("execution authority has mismatched identity"),
             &error,
         )
     })?;
-    if task.state() != TaskState::Running {
+    if run.state() != RunState::Running {
         return Err(Status::failed_precondition("execution authority ended"));
     }
     let until = sent
@@ -473,7 +473,7 @@ pub(crate) async fn with_authority<T>(
 }
 
 /// Runs `operation` while `renew` extends authority that lasts until `valid_until`, every
-/// `every`. Renewal runs as its own task, so an operation that blocks its thread, such as a
+/// `every`. Renewal runs as its own run, so an operation that blocks its thread, such as a
 /// large checkout's file I/O, cannot starve the lease it runs under.
 pub(crate) async fn keep_authority<T, F>(
     mut valid_until: Instant,
@@ -558,7 +558,7 @@ impl Drop for AbortOnDrop {
     }
 }
 
-/// Records on the Task whether its Attempt waits for the Worker Host holding its Session's last
+/// Records on the Run whether its Attempt waits for the Worker Host holding its Session's last
 /// delivery. Best effort: a lost report only leaves the reason unshown until the next try.
 async fn report_waiting_for_holder(
     host: &mut RegisteredHost,

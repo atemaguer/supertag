@@ -2,7 +2,7 @@
 
 A **Tag** is a persistent, proactive, multiplayer AI actor with its own identity, responsibilities, permissions, and work history. A **Role**
 describes a job a Tag holds: its purpose, responsibilities, how it works, and what it may do. A **Project** is an outcome owned by a Tag, with a
-budget, a deadline, and a status; it works in **Sessions**, threads of **Tasks** with one Task per
+budget, a deadline, and a status; it works in **Sessions**, threads of **Runs** with one Run per
 turn. A **Team** is a group of member Tags and people, and its **Workstream** is the Team's shared record
 of posts. A **Worker Host** is a machine or sandbox that runs work. See the
 [glossary](../reference/glossary.md) for other terms.
@@ -116,7 +116,7 @@ yourself, as above, when it needs them. See
 
 An ongoing Project wakes when a message, Session report, approval decision, or budget or
 deadline notice reaches its conversation. To send a finding, submit it as the manager's
-next turn in the Project's Session with `supertag task submit`. For example, “Overdue ticket
+next turn in the Project's Session with `supertag run submit`. For example, “Overdue ticket
 42: first response took 90 minutes against a 30-minute target. Plan: enterprise.”
 
 For a monitoring script, or a small webhook relay that forwards alerts from tools like Sentry,
@@ -161,7 +161,7 @@ wake is scheduled, and it is never marked `blocked` for resting.
 ## 4. Answer the manager's questions
 
 When the manager needs a decision, it asks and ends its turn. Answer it with
-`supertag question answer TASK_ID TEXT`. You can also reply in
+`supertag question answer RUN_ID TEXT`. You can also reply in
 the Project's home thread.
 
 Apply any resource change, such as a budget increase, before you answer. A message alone
@@ -212,13 +212,13 @@ reason.
 ## If something goes wrong
 
 - **The manager never woke after a message.** Check `supertag describe project support-policy`
-  for a pause or a spent budget pool, and run `supertag placement explain TASK_ID` on its queued
+  for a pause or a spent budget pool, and run `supertag placement explain RUN_ID` on its queued
   turn to see why no Worker Host takes it.
 - **The Project is `limited`.** The budget pool is spent. Raise it with
   `supertag project set-limits support-policy --budget-minor AMOUNT`; a budget can only increase.
 - **The Project waits on its Tag.** It asked with `ask_tag` and the inbox has not answered.
   Read the inbox Session with `supertag get session inbox:support-manager`.
-- **A turn needs attention.** Run `supertag get inbox-item --kind task-attention`.
+- **A turn needs attention.** Run `supertag get inbox-item --kind run-attention`.
 - **Apply refuses a change.** `ownerTagId`, `outcome`, `ongoing`, `runtimeActions`, and
   `workspace` are fixed once the Project exists. Create a new Project for a different definition.
 

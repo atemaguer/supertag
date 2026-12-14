@@ -1,5 +1,5 @@
-//! What operators read about Tasks: when each ran, what each Attempt reported it cost, when each
-//! event was recorded, and Task pages that never outgrow one response.
+//! What operators read about Runs: when each ran, what each Attempt reported it cost, when each
+//! event was recorded, and Run pages that never outgrow one response.
 mod support;
 
 use std::sync::{
@@ -16,8 +16,8 @@ use uuid::Uuid;
 const BASE: i64 = 1_893_456_000_000;
 const OPERATOR: &str = "operator:alice";
 
-fn submit(operation: &str, prompt: String) -> SubmitTaskRequest {
-    SubmitTaskRequest {
+fn submit(operation: &str, prompt: String) -> SubmitRunRequest {
+    SubmitRunRequest {
         tag_id: "reviewer".into(),
         session_id: format!("session-{operation}"),
         operation_id: operation.into(),
@@ -28,20 +28,20 @@ fn submit(operation: &str, prompt: String) -> SubmitTaskRequest {
 
 async fn start(store: &Store, host: &HostAuthority) -> InspectAttemptRequest {
     let claim = store
-        .claim_task(host, &Uuid::new_v4().to_string())
+        .claim_run(host, &Uuid::new_v4().to_string())
         .await
         .unwrap()
         .unwrap();
     let identity = InspectAttemptRequest {
-        task_id: claim.task.unwrap().task_id,
+        run_id: claim.run.unwrap().run_id,
         attempt_id: claim.attempt_id,
         lease_token: claim.lease_token,
     };
     store
-        .start_task(
+        .start_run(
             host,
-            &StartTaskRequest {
-                task_id: identity.task_id.clone(),
+            &StartRunRequest {
+                run_id: identity.run_id.clone(),
                 attempt_id: identity.attempt_id.clone(),
                 lease_token: identity.lease_token.clone(),
             },
@@ -51,9 +51,9 @@ async fn start(store: &Store, host: &HostAuthority) -> InspectAttemptRequest {
     identity
 }
 
-fn finish(identity: &InspectAttemptRequest, succeeded: bool) -> FinishTaskRequest {
-    FinishTaskRequest {
-        task_id: identity.task_id.clone(),
+fn finish(identity: &InspectAttemptRequest, succeeded: bool) -> FinishRunRequest {
+    FinishRunRequest {
+        run_id: identity.run_id.clone(),
         attempt_id: identity.attempt_id.clone(),
         lease_token: identity.lease_token.clone(),
         result: "Done".into(),
@@ -76,17 +76,17 @@ async fn contract(url: String) {
         .unwrap();
     let tick = |ms: i64| clock.fetch_add(ms, Ordering::SeqCst) + ms;
 
-    // A Task records when it was accepted, claimed, started and ended, and each Attempt its own
+    // A Run records when it was accepted, claimed, started and ended, and each Attempt its own
     // times and the cost it reported.
     let accepted = store
-        .submit_task(OPERATOR, &submit("timed", "Review".into()))
+        .submit_run(OPERATOR, &submit("timed", "Review".into()))
         .await
         .unwrap();
     // Acceptance keeps the system clock's time; the rest, the execution clock's.
     let accepted_at = accepted.accepted_at_ms.expect("accepted time");
     let claimed_at = tick(1_000);
     let identity = start(&store, &host).await;
-    assert_eq!(identity.task_id, accepted.task_id);
+    assert_eq!(identity.run_id, accepted.run_id);
     let access = AttemptAccess::new(&host, &identity);
     let recorded_at = tick(500);
     let event = store
@@ -95,7 +95,7 @@ async fn contract(url: String) {
             &AppendEventRequest {
                 sequence: 1,
                 text: "Reading the patch".into(),
-                kind: TaskEventKind::Message as i32,
+                kind: RunEventKind::Message as i32,
             },
         )
         .await
@@ -103,7 +103,7 @@ async fn contract(url: String) {
     assert_eq!(event.recorded_at_ms, Some(recorded_at));
     assert_eq!(
         store
-            .list_visible_events(OPERATOR, &accepted.task_id, 0, 0)
+            .list_visible_events(OPERATOR, &accepted.run_id, 0, 0)
             .await
             .unwrap(),
         [event]
@@ -120,7 +120,7 @@ async fn contract(url: String) {
         )
         .await
         .unwrap();
-    let running = store.read_task(OPERATOR, &accepted.task_id).await.unwrap();
+    let running = store.read_run(OPERATOR, &accepted.run_id).await.unwrap();
     assert_eq!(
         (
             running.claimed_at_ms,
@@ -131,15 +131,15 @@ async fn contract(url: String) {
     );
     let finished_at = tick(2_000);
     store
-        .finish_task(&host, &finish(&identity, true))
+        .finish_run(&host, &finish(&identity, true))
         .await
         .unwrap();
-    let done = store.read_task(OPERATOR, &accepted.task_id).await.unwrap();
+    let done = store.read_run(OPERATOR, &accepted.run_id).await.unwrap();
     assert_eq!(done.accepted_at_ms, Some(accepted_at));
     assert_eq!(done.finished_at_ms, Some(finished_at));
     assert_eq!(
         done.attempts,
-        [TaskAttempt {
+        [Attempt {
             attempt_id: identity.attempt_id.clone(),
             claimed_at_ms: Some(claimed_at),
             started_at_ms: Some(claimed_at),
@@ -150,60 +150,60 @@ async fn contract(url: String) {
         }]
     );
 
-    // A failed Task ended when its host reported the end; an Attempt that reported no cost
+    // A failed Run ended when its host reported the end; an Attempt that reported no cost
     // shows none.
     let failing = store
-        .submit_task(OPERATOR, &submit("failing", "Review again".into()))
+        .submit_run(OPERATOR, &submit("failing", "Review again".into()))
         .await
         .unwrap();
     let identity = start(&store, &host).await;
-    assert_eq!(identity.task_id, failing.task_id);
+    assert_eq!(identity.run_id, failing.run_id);
     let failed_at = tick(3_000);
     store
-        .finish_task(&host, &finish(&identity, false))
+        .finish_run(&host, &finish(&identity, false))
         .await
         .unwrap();
-    let failed = store.read_task(OPERATOR, &failing.task_id).await.unwrap();
-    assert_eq!(failed.state(), TaskState::Failed);
+    let failed = store.read_run(OPERATOR, &failing.run_id).await.unwrap();
+    assert_eq!(failed.state(), RunState::Failed);
     assert_eq!(failed.finished_at_ms, Some(failed_at));
     assert_eq!(failed.attempts[0].cost_amount_minor, None);
 
     // Listings carry the same times, without the Attempts.
     let listed = store
-        .list_tasks(OPERATOR, &ListTasksRequest::default())
+        .list_runs(OPERATOR, &ListRunsRequest::default())
         .await
         .unwrap();
     let find = |id: &str| {
         listed
-            .tasks
+            .runs
             .iter()
-            .find(|task| task.task_id == id)
+            .find(|run| run.run_id == id)
             .unwrap()
             .clone()
     };
     assert_eq!(
-        find(&accepted.task_id),
-        Task {
+        find(&accepted.run_id),
+        Run {
             attempts: vec![],
             execution_report: None,
             ..done
         }
     );
-    assert_eq!(find(&failing.task_id).finished_at_ms, Some(failed_at));
+    assert_eq!(find(&failing.run_id).finished_at_ms, Some(failed_at));
 
-    // Five Tasks of over 300 KiB each fill more than one response: a page stops before it
-    // would outgrow one, and its cursor continues after its last Task.
+    // Five Runs of over 300 KiB each fill more than one response: a page stops before it
+    // would outgrow one, and its cursor continues after its last Run.
     let mut large = Vec::new();
     for index in 0..5 {
         large.push(
             store
-                .submit_task(
+                .submit_run(
                     OPERATOR,
                     &submit(&format!("large-{index}"), "p".repeat(250_000)),
                 )
                 .await
                 .unwrap()
-                .task_id,
+                .run_id,
         );
     }
     large.reverse();
@@ -212,9 +212,9 @@ async fn contract(url: String) {
     let mut pages = 0;
     loop {
         let page = store
-            .list_tasks(
+            .list_runs(
                 OPERATOR,
-                &ListTasksRequest {
+                &ListRunsRequest {
                     limit: 100,
                     cursor: cursor.clone(),
                     ..Default::default()
@@ -224,7 +224,7 @@ async fn contract(url: String) {
             .unwrap();
         assert!(page.encoded_len() <= supertag_protocol::MAX_MESSAGE_BYTES);
         pages += 1;
-        seen.extend(page.tasks.into_iter().map(|task| task.task_id));
+        seen.extend(page.runs.into_iter().map(|run| run.run_id));
         if page.next_cursor.is_empty() {
             break;
         }

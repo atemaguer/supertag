@@ -26,8 +26,8 @@ use serde_json::{Value, json};
 use supertag_protocol::{
     authenticated_request,
     v2::{
-        AcceptLarkEventRequest, GetTaskRequest, LarkDomain, PutTagRequest, ReplyState, Task,
-        TaskState, connector_client::ConnectorClient, operator_client::OperatorClient,
+        AcceptLarkEventRequest, GetRunRequest, LarkDomain, PutTagRequest, ReplyState, Run,
+        RunState, connector_client::ConnectorClient, operator_client::OperatorClient,
     },
 };
 use tokio::{
@@ -227,9 +227,9 @@ use futures_util::{SinkExt, StreamExt};
 use prost::Message;
 use supertag_gateway::lark::wire::{Frame, Header};
 use tokio_tungstenite::{accept_async, tungstenite::Message as WsMessage};
-async fn task_count(database: &str) -> Result<i64> {
+async fn run_count(database: &str) -> Result<i64> {
     let mut connection = database::connect(database).await?;
-    Ok(sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_tasks")
+    Ok(sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_runs")
         .fetch_one(&mut connection)
         .await?)
 }
@@ -277,7 +277,7 @@ async fn execute(
     credentials: &Credentials,
     directory: &Path,
     public: &str,
-    task: &Task,
+    run: &Run,
 ) -> Result<()> {
     let mut command = credentials.command(&[
         "worklet",
@@ -293,22 +293,22 @@ async fn execute(
         .success()
         .await?;
     let completed = OperatorClient::new(protocol::dial(public.to_owned()).await?)
-        .get_task(credentials.operator(GetTaskRequest {
-            task_id: task.task_id.clone(),
+        .get_run(credentials.operator(GetRunRequest {
+            run_id: run.run_id.clone(),
         })?)
         .await?
         .into_inner();
-    assert_eq!(completed.state(), TaskState::Succeeded);
+    assert_eq!(completed.state(), RunState::Succeeded);
     Ok(())
 }
-async fn settled(database: &str, task: &Task, expected: ReplyState) -> Result<Option<String>> {
+async fn settled(database: &str, run: &Run, expected: ReplyState) -> Result<Option<String>> {
     let mut connection = database::connect(database).await?;
     let deadline = Instant::now() + WAIT;
     loop {
         let row: Option<(i64, Option<String>)> = sqlx::query_as(
-            "SELECT state,provider_receipt FROM supertag_v2_replies WHERE task_id=$1",
+            "SELECT state,provider_receipt FROM supertag_v2_replies WHERE run_id=$1",
         )
-        .bind(&task.task_id)
+        .bind(&run.run_id)
         .fetch_optional(&mut connection)
         .await?;
         if let Some((state, receipt)) = row
@@ -560,7 +560,7 @@ async fn receipt(
     id: &str,
     message: &str,
     mention: bool,
-) -> Result<Task> {
+) -> Result<Run> {
     ConnectorClient::new(protocol::dial(private.to_owned()).await?)
         .accept_lark_event(credentials.connector(AcceptLarkEventRequest {
             account_id: format!("lark/{ACCOUNT}"),
@@ -582,8 +582,8 @@ async fn receipt(
         })?)
         .await?
         .into_inner()
-        .task
-        .context("Task missing")
+        .run
+        .context("Run missing")
 }
 async fn lark_websocket_replays_after_failed_admission_and_keeps_activated_thread_across_restart(
     database: String,
@@ -604,20 +604,20 @@ async fn lark_websocket_replays_after_failed_admission_and_keeps_activated_threa
     let mut bot = payload("bot", ROOT, true);
     bot["event"]["sender"]["sender_type"] = "app".into();
     assert_eq!(connection.event(&bot, "bot").await?, 200);
-    assert_eq!(task_count(&database).await?, 0);
+    assert_eq!(run_count(&database).await?, 0);
     cp.stop().await?;
     let mention = payload("mention", ROOT, true);
     assert_eq!(connection.event(&mention, "failed-admission").await?, 500);
-    assert_eq!(task_count(&database).await?, 0);
+    assert_eq!(run_count(&database).await?, 0);
     let (mut cp, _) = control(&credentials, dir.path(), &database, Some(&private)).await?;
     assert_eq!(connection.event(&mention, "retry-admission").await?, 200);
     assert_eq!(connection.event(&mention, "duplicate").await?, 200);
-    let task = receipt(&private, &credentials, "mention", ROOT, true).await?;
-    assert_eq!(task_count(&database).await?, 1);
+    let run = receipt(&private, &credentials, "mention", ROOT, true).await?;
+    assert_eq!(run_count(&database).await?, 1);
     mock.responses.add_permits(1);
-    execute(&credentials, dir.path(), &public, &task).await?;
+    execute(&credentials, dir.path(), &public, &run).await?;
     assert_eq!(
-        settled(&database, &task, ReplyState::Delivered)
+        settled(&database, &run, ReplyState::Delivered)
             .await?
             .as_deref(),
         Some("om_receipt")
@@ -641,11 +641,11 @@ async fn lark_websocket_replays_after_failed_admission_and_keeps_activated_threa
     assert_eq!(left?, 200);
     assert_eq!(right?, 200);
     let next = receipt(&private, &credentials, "follow", "om_follow", false).await?;
-    assert_eq!(next.session_id, task.session_id);
+    assert_eq!(next.session_id, run.session_id);
     mock.responses.add_permits(1);
     execute(&credentials, dir.path(), &public, &next).await?;
     settled(&database, &next, ReplyState::Delivered).await?;
-    assert_eq!(task_count(&database).await?, 2);
+    assert_eq!(run_count(&database).await?, 2);
     assert_eq!(mock.requests.lock().await.len(), 2);
     // Three quick messages in the thread: one run answers them together with one reply.
     for (index, text) in ["follow up", "also the flaky test", "and open a PR"]
@@ -667,7 +667,7 @@ async fn lark_websocket_replays_after_failed_admission_and_keeps_activated_threa
     mock.responses.add_permits(1);
     execute(&credentials, dir.path(), &public, &first).await?;
     settled(&database, &first, ReplyState::Delivered).await?;
-    assert_eq!(task_count(&database).await?, 5);
+    assert_eq!(run_count(&database).await?, 5);
     let requests = mock.requests.lock().await;
     assert_eq!(requests.len(), 3, "one reply answers the three messages");
     let reply = format!("{:?}", requests[2]);
@@ -694,20 +694,17 @@ async fn lark_interrupted_reply_remains_uncertain_without_reposting(
     let connection = mock.connection().await?;
     let mention = payload("mention", ROOT, true);
     assert_eq!(connection.event(&mention, "mention").await?, 200);
-    let task = receipt(&private, &credentials, "mention", ROOT, true).await?;
-    execute(&credentials, dir.path(), &public, &task).await?;
+    let run = receipt(&private, &credentials, "mention", ROOT, true).await?;
+    execute(&credentials, dir.path(), &public, &run).await?;
     mock.wait_for(1).await?;
     saved_stage(dir.path(), &["lark"], "sending").await?;
     gateway_process.crash()?;
     let (mut restarted, _) = gateway(&credentials, dir.path(), &private, &mock).await?;
     let connection = mock.connection().await?;
-    assert_eq!(
-        settled(&database, &task, ReplyState::Uncertain).await?,
-        None
-    );
+    assert_eq!(settled(&database, &run, ReplyState::Uncertain).await?, None);
     mock.responses.add_permits(1);
     assert_eq!(connection.event(&mention, "duplicate").await?, 200);
-    assert_eq!(task_count(&database).await?, 1);
+    assert_eq!(run_count(&database).await?, 1);
     assert_eq!(mock.requests.lock().await.len(), 1);
     restarted.stop().await?;
     cp.stop().await?;
@@ -727,7 +724,7 @@ async fn lark_rejects_mismatched_app_bot_before_opening_event_stream(
         .await?;
     assert!(mock.connections.lock().await.try_recv().is_err());
     assert!(mock.requests.lock().await.is_empty());
-    assert_eq!(task_count(&database).await?, 0);
+    assert_eq!(run_count(&database).await?, 0);
     cp.stop().await?;
     Ok(())
 }

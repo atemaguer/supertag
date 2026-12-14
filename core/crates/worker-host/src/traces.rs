@@ -1,4 +1,4 @@
-//! The trace store: where a Task Attempt's trace goes, behind one interface.
+//! The trace store: where an Attempt's trace goes, behind one interface.
 //!
 //! A trace is a set of files (`raw/<file>.jsonl`, the harness's own records, and
 //! `trace.atif.json`, their normalized form), each stored as ordered segments; see
@@ -54,7 +54,7 @@ pub trait Catalog: Send + Sync {
     async fn forget(&self) -> Result<DeleteTraceResponse, Status>;
 }
 
-/// One Task Attempt's trace objects, wherever the organization keeps traces.
+/// One Attempt's trace objects, wherever the organization keeps traces.
 #[tonic::async_trait]
 pub trait TraceStore: Send + Sync {
     /// Stores one segment. Storing the same segment again succeeds; other bytes under its name
