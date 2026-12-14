@@ -41,7 +41,9 @@ use crate::worklet::pool::{OutcomeKind, Serve, WorkerProcess, serve};
 use crate::worklet::recovery::{
     cleanup_terminal, purge_discarded, reclaim, recovery_notice, resolved,
 };
-use crate::worklet::{HostSigner, HostStorage, background, catalogs, registration, workers};
+use crate::worklet::{
+    HostSigner, HostStorage, background, catalogs, registration, state_format, workers,
+};
 use crate::{
     ArtifactSourceConfig, HostCatalogs, HostHeaders, RegisteredHost, WorkerOptions, WorkletOptions,
     artifact_inputs, environment, failures, lifecycle_request, lost_ownership,
@@ -316,6 +318,7 @@ pub(crate) async fn run(
     let labels = readiness::host_labels(&options.labels)?;
     let shutdown = shutdown.child_token();
     let journal = Arc::new(Journal::open(&options.state_directory)?);
+    state_format::migrate(&options.state_directory)?;
     let local_roots: Vec<PathBuf> = options
         .workspaces
         .iter()

@@ -56,6 +56,8 @@ async fn seed_prior_version(url: &str) {
          INSERT INTO supertag_v2_operator_notification_items (principal,destination_key,item_key,notification_id)
          VALUES ('operator:alice','d1','task_attention:t1','n1'),
                 ('operator:alice','d1','task_interrupted:t2','n1');
+         INSERT INTO supertag_v2_manifest_fields (kind,name,path,manager,value_digest)
+         VALUES ('Team','crew','spec.wakeLimits.mutualPerTask','manifest','d');
          UPDATE supertag_v2_write_order SET revision=20 WHERE singleton=1;",
     )
     .execute(&mut *tx)
@@ -109,6 +111,12 @@ async fn contract(url: String) {
         )
         .await,
         ["[\"run_attention:t1\",\"run_interrupted:t2\"]"]
+    );
+
+    // A Team manifest field is recorded by its new path.
+    assert_eq!(
+        strings(&pool, "SELECT path FROM supertag_v2_manifest_fields").await,
+        ["spec.wakeLimits.mutualPerRun"]
     );
 
     // A change to the Run still reaches its watch, through the recreated triggers.

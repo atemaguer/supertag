@@ -22,6 +22,7 @@ pub(crate) mod recovery;
 pub(crate) mod registration;
 pub(crate) mod run;
 pub(crate) mod shared_host;
+pub(crate) mod state_format;
 pub(crate) mod volume_objects;
 pub(crate) mod worker_environment;
 pub(crate) mod workers;

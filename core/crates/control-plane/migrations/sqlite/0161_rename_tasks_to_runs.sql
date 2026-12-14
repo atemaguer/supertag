@@ -275,4 +275,7 @@ WHERE substr(item_key, 1, 17) = 'task_interrupted:';
 UPDATE supertag_v2_operator_notifications
 SET item_keys = replace(replace(item_keys, '"task_attention:', '"run_attention:'), '"task_interrupted:', '"run_interrupted:')
 WHERE item_keys LIKE '%"task_%';
+-- A Team manifest's wake limit field, whose manager is recorded by path.
+UPDATE supertag_v2_manifest_fields SET path = 'spec.wakeLimits.mutualPerRun'
+WHERE path = 'spec.wakeLimits.mutualPerTask';
 UPDATE supertag_v2_schema SET version=161 WHERE version=160;

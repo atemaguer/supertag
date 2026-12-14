@@ -561,12 +561,16 @@ impl Journal {
 
     pub(crate) fn load(&self) -> Result<Option<Entry>> {
         for path in [self.entry_path(), self.claim_path()] {
-            match fs::read(path) {
-                Ok(bytes) => {
-                    return Ok(Some(
-                        serde_json::from_slice(&bytes).context("read host journal")?,
-                    ));
-                }
+            match fs::read(&path) {
+                Ok(bytes) => match serde_json::from_slice(&bytes) {
+                    Ok(entry) => return Ok(Some(entry)),
+                    // A record no format migration could read: set it aside, and the Control
+                    // Plane reclaims its Attempt.
+                    Err(error) => crate::worklet::state_format::set_aside(
+                        &path,
+                        &anyhow::Error::new(error).context("read host journal"),
+                    )?,
+                },
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(error) => return Err(error.into()),
             }
