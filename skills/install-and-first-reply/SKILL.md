@@ -1,6 +1,6 @@
 ---
 name: install-and-first-reply
-description: Install SuperTag, give a team of Tags its first Project in a local repository, find the result, then add a chat channel. Read this before any other SuperTag setup run.
+description: Install SuperTag, give a team of Tags its first Project in a local repository, find the result, then add a chat channel. Read this before any other SuperTag setup task.
 ---
 
 # Install SuperTag and run a first Project

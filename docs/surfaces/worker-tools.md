@@ -127,7 +127,7 @@ description, when every Tag in that job needs the tools. When one Tag needs them
 set directly:
 
 ```sh
-supertag tag put assistant --instructions "Keep my run list tidy." --permission-set review-tools
+supertag tag put assistant --instructions "Keep my task list tidy." --permission-set review-tools
 ```
 
 A manifest does the same with `spec.permissionSets: [review-tools]` on the Tag. Either way, the

@@ -765,10 +765,10 @@ mod tests {
     #[test]
     fn an_app_is_deployed_when_modal_lists_it_so() -> Result<()> {
         let apps = r#"[
-  {"app_id": "ap-1", "description": "supertag", "state": "stopped", "runs": "0", "created_at": "x", "stopped_at": "y"},
-  {"app_id": "ap-2", "description": "supertag", "state": "deployed", "runs": "1", "created_at": "x", "stopped_at": null},
-  {"app_id": "ap-3", "description": "other", "state": "deployed", "runs": "1", "created_at": "x", "stopped_at": null},
-  {"app_id": "ap-4", "description": "starting", "state": "initializing...", "runs": "0", "created_at": "x", "stopped_at": null}
+  {"app_id": "ap-1", "description": "supertag", "state": "stopped", "tasks": "0", "created_at": "x", "stopped_at": "y"},
+  {"app_id": "ap-2", "description": "supertag", "state": "deployed", "tasks": "1", "created_at": "x", "stopped_at": null},
+  {"app_id": "ap-3", "description": "other", "state": "deployed", "tasks": "1", "created_at": "x", "stopped_at": null},
+  {"app_id": "ap-4", "description": "starting", "state": "initializing...", "tasks": "0", "created_at": "x", "stopped_at": null}
 ]"#;
         assert_eq!(app_state(apps, "supertag")?.as_deref(), Some("deployed"));
         assert_eq!(

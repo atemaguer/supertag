@@ -1,7 +1,7 @@
 # SuperTag skills for coding agents
 
 Procedures for coding agents that **use, develop against, and deploy SuperTag** on behalf of a
-team. Each subdirectory holds one `SKILL.md` covering a single run, the commands it needs, and
+team. Each subdirectory holds one `SKILL.md` covering a single task, the commands it needs, and
 how to confirm it worked.
 
 If you are changing the SuperTag codebase itself, read [`../AGENTS.md`](../AGENTS.md) instead —

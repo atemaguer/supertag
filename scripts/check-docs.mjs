@@ -57,7 +57,7 @@ const problems = [
 ];
 // Explain the Project-driven way of working before the quickstart.
 const readme = readFileSync(join(root, "README.md"), "utf8");
-const positioningHeading = "## Give them jobs, not runs";
+const positioningHeading = "## Give them jobs, not tasks";
 const quickstartHeading = "## Run your first Tag";
 const positioningStart = readme.indexOf(positioningHeading);
 const quickstartStart = readme.indexOf(quickstartHeading);

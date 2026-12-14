@@ -1378,7 +1378,7 @@ pub async fn configured(
     }
     while let Some(stopped) = stops.join_next().await {
         if let Err(error) = stopped
-            .context("Worklet shutdown run failed")
+            .context("Worklet shutdown task failed")
             .and_then(|r| r)
         {
             failures.push(format!("{error:#}"));

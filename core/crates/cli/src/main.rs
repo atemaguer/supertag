@@ -881,7 +881,7 @@ fn dispatch(gateway: Option<String>, command: Command) -> Result<()> {
             .build()?
             .block_on(harness::run_codex(args)),
         Command::CodexExecBridge { socket } => supertag_worker_host::run_codex_exec_bridge(&socket),
-        // A Worklet runs its pool's slots, and a Worker its Attempt, as runs on the runtime's
+        // A Worklet runs its pool's slots, and a Worker its Attempt, as tasks on the runtime's
         // threads, whose large futures need more than the default stack in debug builds.
         command => tokio::runtime::Builder::new_multi_thread()
             .enable_all()

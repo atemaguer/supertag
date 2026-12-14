@@ -465,7 +465,7 @@ impl ContextCatalog {
             )
         })
         .await
-        .context("context capture run stopped")?
+        .context("context capture task stopped")?
     }
     fn prepare_blocking(
         &self,

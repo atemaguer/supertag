@@ -1159,7 +1159,7 @@ folder, and the folder OpenCode and Cursor keep, each Markdown file but `MEMORY.
 with the title, description, and type its frontmatter names, and so is each line of `MEMORY.md`
 that links no file. In Codex's folder, each
 note it saved (`extensions/ad_hoc/notes/`) is a memory, and so is each bullet or paragraph of its
-summary (`memory_summary.md`). Codex's run groups (`MEMORY.md`), rollout summaries, and skills
+summary (`memory_summary.md`). Codex's task groups (`MEMORY.md`), rollout summaries, and skills
 are its own working files and are not listed. Each proposal is listed beside the store's own
 memories. Each record has:
 

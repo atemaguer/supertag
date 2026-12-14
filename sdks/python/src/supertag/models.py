@@ -4,8 +4,8 @@ from dataclasses import dataclass, field, fields
 from datetime import datetime, timezone
 from typing import Any, AsyncIterator, Literal, Mapping, Protocol, runtime_checkable
 
-EVENT_STREAM_CAPABILITY = "supertag.run-attempt.events"
-CANCELLATION_CAPABILITY = "supertag.run-attempt.cancellation"
+EVENT_STREAM_CAPABILITY = "supertag.attempt.events"
+CANCELLATION_CAPABILITY = "supertag.attempt.cancellation"
 JsonRecord = dict[str, Any]
 
 

@@ -272,7 +272,7 @@ export function mapCursorEvent(
             summary:
               typeof raw["text"] === "string"
                 ? raw["text"].slice(0, 240)
-                : `Cursor run ${String(raw["status"] ?? "updated")}`,
+                : `Cursor task ${String(raw["status"] ?? "updated")}`,
           },
         },
       ];

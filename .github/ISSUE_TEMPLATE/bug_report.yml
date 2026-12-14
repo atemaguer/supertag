@@ -46,5 +46,5 @@ body:
     id: environment
     attributes:
       label: Environment
-      description: Operating system, Node.js version, and where Runs run (local, local-vm, Modal, your own sandbox provider).
+      description: Operating system, Node.js version, and where Runs execute (local, local-vm, Modal, your own sandbox provider).
       placeholder: macOS 26, Node 22.22, local

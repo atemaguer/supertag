@@ -15,9 +15,9 @@ already use.
   <img src="assets/images/supertag-meet-the-tags.png" alt="Meet the Tags — nine SuperTag mascots with round and elongated builds, colorful jackets, hats, and glasses" width="900" height="360">
 </p>
 
-**Give them jobs, not runs.**
+**Give them jobs, not tasks.**
 
-[An autonomous engineering organization](#an-autonomous-engineering-organization) · [The primitives](#the-primitives) · [Jobs, not runs](#give-them-jobs-not-runs) · [Persistent](#persistent) · [Proactive](#proactive) · [Multiplayer](#multiplayer) · [You stay in charge](#you-stay-in-charge) · [Run your first Tag](#run-your-first-tag) · [Run it yourself](#run-it-yourself) · [Build your own](#build-your-own) · [Documentation](docs/README.md)
+[An autonomous engineering organization](#an-autonomous-engineering-organization) · [The primitives](#the-primitives) · [Jobs, not tasks](#give-them-jobs-not-tasks) · [Persistent](#persistent) · [Proactive](#proactive) · [Multiplayer](#multiplayer) · [You stay in charge](#you-stay-in-charge) · [Run your first Tag](#run-your-first-tag) · [Run it yourself](#run-it-yourself) · [Build your own](#build-your-own) · [Documentation](docs/README.md)
 
 </div>
 
@@ -145,21 +145,21 @@ supertag apply -f organization.yaml
 The CLI, the desktop app, and the chat tools all use one gRPC API, and so can your own product.
 [Resource model](docs/reference/resource-model.md) · [Explore the API](docs/reference/control-plane-api.md) · [Examples](examples/)
 
-## Give them jobs, not runs
+## Give them jobs, not tasks
 
 An organization is made of jobs, so SuperTag starts from one idea: an AI actor should hold a
-job, not just take runs.
+job, not just take tasks.
 
-Today you give a coding agent a run: a prompt, a diff, a review, then the next prompt. It can
+Today you give a coding agent a task: a prompt, a diff, a review, then the next prompt. It can
 investigate a bug, write a fix, and run tests. But you remember what happened last time, notice the
-next failure, and decide what happens next. When the work is bigger than one run, you become its
+next failure, and decide what happens next. When the work is bigger than one task, you become its
 project manager: you split the work, start a coding agent on each piece, and carry context between
 them.
 
 A Tag has a job instead. A job is made of the responsibilities a Tag keeps up, such as keeping
 main green, and the outcomes it delivers, such as moving 12 services to short-lived credentials.
 
-| A run | A job |
+| A task | A job |
 | --- | --- |
 | "Fix this flaky test" | "Keep main green", and deliver the outcomes you give it |
 | Starts when you prompt it | Acts when CI fails, an alert fires, or a teammate asks |

@@ -10,7 +10,7 @@ description: Documentation structure, CLI command form, and the controlled capit
 | Layer | Answers | Altitude |
 | --- | --- | --- |
 | `docs/concepts/` | What is this and how does it behave? | No interfaces, no code |
-| `docs/guides/`, `docs/surfaces/`, `docs/operations/` | How do I accomplish a run? | Commands and procedures |
+| `docs/guides/`, `docs/surfaces/`, `docs/operations/` | How do I accomplish a task? | Commands and procedures |
 | `docs/reference/` | What is the exact contract? | Interfaces, schemas, invariants |
 
 `README.md` gets one Tag replying and nothing more. `docs/README.md` is the index and must

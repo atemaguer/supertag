@@ -1,7 +1,7 @@
 # How you direct your Tags
 
-With most coding agents, you direct work one run at a time and coordinate the agents running in
-parallel yourself. SuperTag changes both: you give Tags jobs, not runs. You talk to one Tag,
+With most coding agents, you direct work one task at a time and coordinate the agents running in
+parallel yourself. SuperTag changes both: you give Tags jobs, not tasks. You talk to one Tag,
 which keeps what it owns from one piece of work to the next, and for bigger work you define the
 outcome once and the Tag delivers it with its Team.
 
@@ -80,7 +80,7 @@ describes them as follows:
 | --- | --- | --- |
 | [`/goal` in Claude Code](https://code.claude.com/docs/en/goal) | Sets a completion condition for the current session. After each turn, a model checks the condition, and Claude keeps working until it holds. | A SuperTag Project is a completion condition for a team. It lasts across sessions and machines, and budgets and approvals apply. |
 | [`/goal` in Codex](https://learn.chatgpt.com/docs/developer-commands?surface=cli) | Keeps a goal attached to the active chat while work continues. You can edit, pause, resume, or clear it. | A SuperTag Project belongs to the organization, not to one chat. |
-| [Projects in Claude Code](https://code.claude.com/docs/en/claude-projects) | One conversation starts a thread for each run and runs the threads as parallel cloud sessions that share repositories, instructions, and memory. | A conversation with a Tag can start a work Session for each longer run, as many running as Worker Hosts have capacity for, and the Tag reports each result back in that conversation. Each Tag has its own permissions and runs on the hosts you choose. |
+| [Projects in Claude Code](https://code.claude.com/docs/en/claude-projects) | One conversation starts a thread for each task and runs the threads as parallel cloud sessions that share repositories, instructions, and memory. | A conversation with a Tag can start a work Session for each longer run, as many running as Worker Hosts have capacity for, and the Tag reports each result back in that conversation. Each Tag has its own permissions and runs on the hosts you choose. |
 | [Projects in Cursor](https://cursor.com/docs/agent/projects) | A coordinator agent plans the work, delegates it to agents running in parallel on Cloud Agents, and returns finished work to you. Teammates can join a Cursor Project, each with their own coordinator, and the coordinators sync with each other. | The owning Tag plans the work and starts Work Sessions for it, and asks other Team members for their part through its inbox; they run on Worker Hosts you connect, with any supported harness. Teammates' Tags message each other and share their Team's Workstream, on different coding agents and machines. |
 
 These features change. The questions below help you compare their documented behavior with

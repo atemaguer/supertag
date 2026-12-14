@@ -353,8 +353,8 @@ async def test_created_worker_describes_merged_capabilities() -> None:
     assert descriptor.type == "supertag"
     assert descriptor.max_concurrency == 3
     assert {(item.id, item.version) for item in descriptor.capabilities} == {
-        ("supertag.run-attempt.events", 1),
-        ("supertag.run-attempt.cancellation", 1),
+        ("supertag.attempt.events", 1),
+        ("supertag.attempt.cancellation", 1),
         ("supertag.execution.local-process", 1),
     }
 

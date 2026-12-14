@@ -6,7 +6,7 @@ database upgrade rather than just edit a dependency file. Use a Project when sev
 work need one definition of success. A **Session** is one Tag's thread of **Runs**, one Run per
 turn; a **Team** is a flat list of member Tags.
 
-With SuperTag, you define outcomes instead of runs. Give the owner a result to achieve and evidence to collect,
+With SuperTag, you define outcomes instead of tasks. Give the owner a result to achieve and evidence to collect,
 then let it split the work into Sessions of its own Tag and of its Team's Tags. Start with
 [installation](../operations/install.md) if you do not yet have a configured CLI and owner Tag.
 

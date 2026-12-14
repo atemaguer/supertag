@@ -5,7 +5,7 @@ Start here if you want to understand SuperTag before configuring it.
 SuperTag is open infrastructure for autonomous organizations, built from persistent, proactive,
 multiplayer AI actors. It runs
 engineering work out of the box, and the same infrastructure runs marketing, sales, support, or a
-product of your own. You give these actors jobs, not runs: the responsibilities they keep up and
+product of your own. You give these actors jobs, not tasks: the responsibilities they keep up and
 the outcomes they deliver. A Tag is a persistent, proactive, multiplayer AI actor with its own
 identity, responsibilities, permissions, and work history. Give it an ongoing responsibility and it acts on it without being
 asked; your teammates' Tags coordinate with it without involving you. You talk to a Tag or give it an outcome
