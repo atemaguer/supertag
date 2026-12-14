@@ -75,7 +75,7 @@ function count(value: unknown): number {
  * - `system`: the model. `usage`: the turn's tokens, which Cursor reports once for the whole
  *   turn, so they are the trace's totals and no step has metrics.
  *
- * `status`, `run`, and `request` events are left out, and so is the `tool_use` block of an
+ * `status`, `task`, and `request` events are left out, and so is the `tool_use` block of an
  * assistant message, which repeats a `tool_call`. A subagent's own steps are not in the
  * stream: only the call that started it and its result are.
  */
