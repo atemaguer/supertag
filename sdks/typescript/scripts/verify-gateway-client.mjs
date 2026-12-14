@@ -322,7 +322,7 @@ for (const [answer, expected] of [
     assert.equal(await client.negotiate(), undefined);
     assert.deepEqual(await client.negotiation(), {
       ...legacyAnswer,
-      protocolVersion: 9,
+      protocolVersion: 10,
       protocolMinor: expected.agreed,
       gatewayProtocolMinor: expected.gateway,
       gatewayBuild: answer.build,
@@ -369,7 +369,7 @@ for (const [answer, expected] of [
       sunsetAtMs: 1_800_000_000_000,
       minimumVersion: PROTOCOL,
       upgradeTo: "SuperTag 0.5.0",
-      protocolVersion: 9,
+      protocolVersion: 10,
       protocolMinor: 8,
       gatewayProtocolMinor: 8,
       gatewayBuild: "0.5.0",
