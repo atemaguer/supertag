@@ -1740,7 +1740,10 @@ skipped.
 
 [mascc](supertag-yaml.md#workspaces) is a separate tool an operator can run beside a local
 Workspace. It records what each Session reads and changes in the repository, and warns a turn
-when another Session's work touches its own. SuperTag passes those warnings to the turn. Claude Code,
+when another Session's work touches its own. A remote Workspace can opt in too: then each Worker
+Host, a machine that runs Tasks, exchanges mascc's records with the others through the
+Workspace's git remote, and a Session is warned about work on other hosts
+([mascc across Worker Hosts](supertag-yaml.md#mascc-across-worker-hosts)). SuperTag passes those warnings to the turn. Claude Code,
 Codex, Cursor, and OpenCode all report to mascc and all offer `message_session`. Claude Code,
 Codex, and Cursor turns read a warning as they work; an OpenCode turn reads the warnings mascc
 holds when it starts, and nothing more until its next turn
@@ -1778,6 +1781,10 @@ Tag builder, work Session "Rework charge()"        Tag reviewer, work Session "F
   and Project; over a limit it waits for a later pass, and no limit notice is recorded. A
   closed work Session, a Session of a retired Tag, and a Session the Control Plane does not
   know are skipped.
+- Across Worker Hosts, a running Session hears of another host's work at its next tool call
+  after its own host's exchange, about 90 seconds at most. A warning names the other Session the
+  same way on every host, so the conflict, `message_session`, and its limits work as above. An
+  idle Session is not woken for work on another host: its next turn hears the warning.
 - From then on the warned Session has `message_session {session, text}`. `session` is the other
   Session's Tag ID and Session ID, `TAG_ID/SESSION_ID`, as the warning's last sentence gives it.
   It reaches that Session and no other: any other `session` is refused, and the refusal names

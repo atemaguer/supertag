@@ -89,12 +89,16 @@ pub(crate) struct MasccAttachment {
     pub agent: String,
     /// The Session's key in mascc: its Tag's ID and its own.
     pub task: String,
+    /// A remote Workspace's store on this host, which every call names; none for a local
+    /// Workspace, whose store mascc finds from its repository.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub store: Option<supertag_workspaces::mascc::Store>,
 }
 
 impl MasccAttachment {
     /// What tells a harness adapter that runs in the checkout to report its tool calls to mascc.
     pub(crate) fn adapter_environment(&self) -> Vec<(String, std::ffi::OsString)> {
-        vec![
+        let mut environment = vec![
             ("SUPERTAG_MASCC".into(), self.executable.clone().into()),
             ("SUPERTAG_MASCC_REPO".into(), self.repository.clone().into()),
             (
@@ -103,8 +107,31 @@ impl MasccAttachment {
             ),
             ("SUPERTAG_MASCC_AGENT".into(), self.agent.clone().into()),
             ("SUPERTAG_MASCC_TASK".into(), self.task.clone().into()),
-        ]
+        ];
+        if let Some(store) = &self.store {
+            environment.extend([
+                (
+                    "SUPERTAG_MASCC_STORE".into(),
+                    store.directory.clone().into(),
+                ),
+                (
+                    "SUPERTAG_MASCC_MACHINE".into(),
+                    store.machine.clone().into(),
+                ),
+            ]);
+        }
+        environment
     }
+}
+
+/// A remote Workspace's checkout as mascc attaches it: to this host's store for the remote,
+/// with the Workspace state repository that holds its base and the Session's deliveries.
+#[derive(Clone, Copy)]
+struct RemoteAttach<'a> {
+    store: &'a supertag_workspaces::mascc::Store,
+    repository: &'a Path,
+    /// The branch the Workspace merges Sessions into on the remote, if it lands by merge.
+    target: Option<&'a str>,
 }
 
 /// What tells the adapter of an Attempt to report its harness's tool calls to mascc: set only
@@ -144,15 +171,22 @@ fn mascc_adapter_environment_on(
     environment
 }
 
-/// Attaches a local Workspace's Task checkout to its Session's work in the operator's mascc.
-/// mascc refusing, failing, or taking too long leaves the checkout unattached and the Task as it
-/// was.
+/// Attaches a Task checkout to its Session's work in the operator's mascc: a local Workspace's
+/// in the store of its mapped repository, a remote one's (`remote`) in this host's store for
+/// its remote. mascc refusing, failing, or taking too long leaves the checkout unattached and
+/// the Task as it was.
 async fn attach_to_mascc(
     mapping: &WorkspaceMapping,
     task: &Task,
     checkout: &Checkout,
+    remote: Option<RemoteAttach<'_>>,
 ) -> Option<MasccAttachment> {
-    let (executable, repository) = mapping.mascc.as_ref().zip(mapping.local_root())?;
+    let executable = mapping.mascc.as_ref()?;
+    let (repository, target) = match remote {
+        Some(remote) => (remote.repository, remote.target),
+        None => (mapping.local_root()?, mapping.mascc_target.as_deref()),
+    };
+    let store = remote.map(|remote| remote.store);
     let spec = task.workspace.as_ref();
     let agent = spec
         .map(|spec| spec.author_name.as_str())
@@ -170,9 +204,9 @@ async fn attach_to_mascc(
     // address, which never goes to mascc. The machine's own operator, `operator:local`, is
     // nobody's name: a Task it asked for names no one.
     let requester = mascc_requester(task);
-    // Where the Sessions merge, and the commit this checkout started from when the mapped
-    // repository holds it, as it does once the Session's delivery is written there as its branch.
-    let target = mapping.mascc_target.as_deref();
+    // Where the Sessions merge, and the commit this checkout started from when the repository
+    // holds it, as a local Workspace's does once the Session's delivery is written there as its
+    // branch, and a remote Workspace's state repository holds the Session's deliveries.
     let start = match target {
         Some(_)
             if supertag_workspaces::mascc::holds_commit(repository, &checkout.start_commit)
@@ -193,6 +227,7 @@ async fn attach_to_mascc(
         agent,
         title: title.as_deref(),
         for_whom: requester,
+        store,
     };
     let attached = supertag_workspaces::mascc::attach(executable, &attach).await;
     match attached {
@@ -208,6 +243,7 @@ async fn attach_to_mascc(
                 workspace: attached.id,
                 agent: agent.to_owned(),
                 task: key,
+                store: store.cloned(),
             })
         }
         Err(error) => {
@@ -265,6 +301,8 @@ pub(crate) struct Workspaces {
     mappings: Vec<WorkspaceMapping>,
     /// Git for remote Workspaces, opened on first use: its private scratch is swept when it opens.
     git: std::sync::OnceLock<supertag_git_delivery::GitDelivery>,
+    /// mascc across Worker Hosts, for remote Workspaces this host maps with mascc.
+    mascc_sync: Option<super::mascc_sync::MasccSync>,
 }
 
 /// How long reading one commit of a remote Workspace may take.
@@ -464,7 +502,13 @@ impl Workspaces {
             directory: directory.join("workspaces"),
             mappings,
             git: std::sync::OnceLock::new(),
+            mascc_sync: None,
         })
+    }
+
+    /// Coordinates the remote Workspaces this host maps with mascc across Worker Hosts.
+    pub(crate) fn set_mascc_sync(&mut self, sync: Option<super::mascc_sync::MasccSync>) {
+        self.mascc_sync = sync;
     }
 
     fn git(&self) -> Result<&supertag_git_delivery::GitDelivery> {
@@ -622,6 +666,57 @@ impl Workspaces {
         }
         let resolved = supertag_workspaces::base_ref::resolve(source, branch, cancel).await;
         branch_resolution(branch, resolved, cancel)
+    }
+
+    /// Attaches the Task's checkout to mascc when its mapping names one: a local Workspace's
+    /// always, a remote one's when the Workspace opted in, to this host's store for its remote,
+    /// which then starts exchanging with the other hosts'.
+    async fn attach(
+        &self,
+        mapping: &WorkspaceMapping,
+        task: &Task,
+        attempt: &Attempt,
+        checkout: &Checkout,
+    ) -> Option<MasccAttachment> {
+        if mapping.local_root().is_some() {
+            return attach_to_mascc(mapping, task, checkout, None).await;
+        }
+        let executable = mapping.mascc.as_ref()?;
+        let spec = task.workspace.as_ref()?;
+        let remote = spec
+            .remote
+            .as_ref()
+            .filter(|remote| remote.mascc.is_some())?;
+        let sync = self.mascc_sync.as_ref()?;
+        let store = sync.store(executable, remote).await?;
+        let repository = self
+            .state_directory(&spec.workspace_id, &spec.base_commit)
+            .ok()
+            .map(|state| supertag_workspaces::repository_path(&state))?;
+        let target = match remote.land.as_ref().and_then(|land| land.mode.as_ref()) {
+            Some(workspace_land::Mode::Merge(merge)) => Some(merge.target.as_str()),
+            _ => None,
+        };
+        let attached = attach_to_mascc(
+            mapping,
+            task,
+            checkout,
+            Some(RemoteAttach {
+                store: &store,
+                repository: &repository,
+                target,
+            }),
+        )
+        .await?;
+        sync.attached(
+            attempt,
+            &attached.task,
+            executable,
+            &store,
+            &repository,
+            remote,
+        );
+        Some(attached)
     }
 
     pub async fn prepare(
@@ -810,7 +905,7 @@ impl Workspaces {
                 return Err(error);
             }
         };
-        let mascc = attach_to_mascc(mapping, task, &checkout).await;
+        let mascc = self.attach(mapping, task, attempt, &checkout).await;
         Ok(Some(PreparedWorkspace {
             workspace_id: spec.workspace_id.clone(),
             checkout,
@@ -1663,6 +1758,7 @@ mod tests {
             &mapping(local(), Some(&executable)),
             &task("work/1", "Builder"),
             &checkout,
+            None,
         )
         .await
         .context("not attached")?;
@@ -1674,6 +1770,7 @@ mod tests {
                 workspace: "ws-1".into(),
                 agent: "Builder".into(),
                 task: "builder/work/1".into(),
+                store: None,
             }
         );
         // The adapter is told with these variables.
@@ -1739,12 +1836,12 @@ mod tests {
             start_commit: git(&root, &["rev-parse", "HEAD"])?,
             ..checkout.clone()
         };
-        attach_to_mascc(&mapping(local(), Some(&executable)), &merging, &held)
+        attach_to_mascc(&mapping(local(), Some(&executable)), &merging, &held, None)
             .await
             .context("not attached")?;
         let mut unmerged = mapping(local(), Some(&executable));
         unmerged.mascc_target = None;
-        attach_to_mascc(&unmerged, &task("work/6", "Builder"), &held)
+        attach_to_mascc(&unmerged, &task("work/6", "Builder"), &held, None)
             .await
             .context("not attached")?;
         // A Tag without a name is its ID; a mascc that fails attaches nothing, and neither does a
@@ -1752,9 +1849,14 @@ mod tests {
         // An address alone names no one.
         let mut unnamed = task("work/2", "");
         unnamed.workspace.as_mut().context("Workspace")?.co_author = "<ada@example.invalid>".into();
-        let unnamed = attach_to_mascc(&mapping(local(), Some(&executable)), &unnamed, &checkout)
-            .await
-            .context("not attached")?;
+        let unnamed = attach_to_mascc(
+            &mapping(local(), Some(&executable)),
+            &unnamed,
+            &checkout,
+            None,
+        )
+        .await
+        .context("not attached")?;
         assert_eq!(unnamed.agent, "builder");
         for (mapping, session) in [
             (mapping(local(), Some(&executable)), "broken"),
@@ -1765,7 +1867,7 @@ mod tests {
             ),
         ] {
             assert_eq!(
-                attach_to_mascc(&mapping, &task(session, "Builder"), &checkout).await,
+                attach_to_mascc(&mapping, &task(session, "Builder"), &checkout, None).await,
                 None
             );
         }
@@ -1782,7 +1884,7 @@ mod tests {
         asked.workspace.as_mut().context("Workspace")?.co_author =
             supertag_protocol::git_remote::requester_co_author("operator:local");
         for checkout in [&fresh, &checkout] {
-            attach_to_mascc(&mapping(local(), Some(&executable)), &asked, checkout)
+            attach_to_mascc(&mapping(local(), Some(&executable)), &asked, checkout, None)
                 .await
                 .context("not attached")?;
         }
@@ -1802,6 +1904,80 @@ mod tests {
             )
         );
         assert_eq!(fs::read_dir(&checkout.path)?.count(), 0);
+
+        // A remote Workspace's checkout attaches with its state repository, the remote's merge
+        // target, and this host's store, which every call names, as the adapter is told.
+        let remote_log = root.join("remote-log");
+        let remote_mascc = root.join("remote-mascc");
+        fs::write(
+            &remote_mascc,
+            format!(
+                "#!/bin/sh\nprintf '%s store=%s machine=%s remote=%s content=%s\\n' \"$*\" \"$MASCC_STORE\" \"$MASCC_MACHINE\" \"$MASCC_REMOTE_ID\" \"$MASCC_SYNC_CONTENT\" >> '{}'\nprintf '{{\"id\": \"ws-2\"}}'\n",
+                remote_log.display()
+            ),
+        )?;
+        fs::set_permissions(&remote_mascc, fs::Permissions::from_mode(0o755))?;
+        let store = supertag_workspaces::mascc::Store {
+            directory: root.join("mascc/0123456789abcdef/store"),
+            machine: "st-0123abcd.0123456789abcdef".into(),
+            remote_id: "git.example.com/acme/project".into(),
+            content: supertag_workspaces::mascc::Content::Metadata,
+        };
+        let remote = attach_to_mascc(
+            &mapping(WorkspaceSource::ControlPlane, Some(&remote_mascc)),
+            &task("work/8", "Builder"),
+            &held,
+            Some(RemoteAttach {
+                store: &store,
+                repository: &root,
+                target: Some("main"),
+            }),
+        )
+        .await
+        .context("not attached")?;
+        assert_eq!(remote.store.as_ref(), Some(&store));
+        assert_eq!(remote.repository, root);
+        assert_eq!(
+            fs::read_to_string(&remote_log)?,
+            format!(
+                "setup store={store} machine=st-0123abcd.0123456789abcdef remote=git.example.com/acme/project content=metadata\nworkspace attach {checkout} --repo {root} --base base --target main --start {start} --task builder/work/8 --agent Builder --json store={store} machine=st-0123abcd.0123456789abcdef remote=git.example.com/acme/project content=metadata\n",
+                checkout = checkout.path.display(),
+                root = root.display(),
+                start = held.start_commit,
+                store = store.directory.display(),
+            )
+        );
+        let told = remote.adapter_environment();
+        assert_eq!(
+            told[..5]
+                .iter()
+                .map(|(name, _)| name.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "SUPERTAG_MASCC",
+                "SUPERTAG_MASCC_REPO",
+                "SUPERTAG_MASCC_WORKSPACE",
+                "SUPERTAG_MASCC_AGENT",
+                "SUPERTAG_MASCC_TASK"
+            ]
+        );
+        assert_eq!(
+            told[5..],
+            [
+                ("SUPERTAG_MASCC_STORE", store.directory.as_os_str()),
+                (
+                    "SUPERTAG_MASCC_MACHINE",
+                    "st-0123abcd.0123456789abcdef".as_ref()
+                ),
+            ]
+            .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        );
+        // A journal written before the store field reads as a local attachment.
+        let recorded: MasccAttachment = serde_json::from_value(serde_json::json!({
+            "executable": "/opt/mascc", "repository": "/repo", "workspace": "ws-1",
+            "agent": "Builder", "task": "builder/work/1"
+        }))?;
+        assert_eq!(recorded.store, None);
         Ok(())
     }
 

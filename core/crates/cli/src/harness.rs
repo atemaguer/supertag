@@ -116,9 +116,11 @@ pub struct AdapterOptions {
     #[arg(long, value_name = "ID=COMMAND", requires = "workspace_id")]
     workspace_setup: Vec<String>,
     /// ID=PATH: the absolute path of a mascc executable on this host. Each Task checkout of the
-    /// local Workspace is attached to it (`mascc workspace attach`), and Claude Code reports its
-    /// tool calls there, so mascc can tell where Sessions' work overlaps.
-    #[arg(long, value_name = "ID=PATH", requires = "workspace_id")]
+    /// Workspace is attached to it (`mascc workspace attach`), and the harness reports its tool
+    /// calls there, so mascc can tell where Sessions' work overlaps. For a remote Workspace whose
+    /// Workspace resource sets `mascc`, this host also exchanges mascc's records with the other
+    /// Worker Hosts through the remote.
+    #[arg(long, value_name = "ID=PATH")]
     workspace_mascc: Vec<String>,
     /// ID=BRANCH: the branch the local Workspace's Sessions merge into on this machine, which
     /// its --workspace-mascc is told with each Task checkout.
@@ -199,7 +201,11 @@ impl AdapterOptions {
                 .split_once('=')
                 .context("give --workspace-mascc as ID=PATH")?;
             ensure!(
-                self.workspace_id.iter().any(|workspace| workspace == id),
+                self.workspace_id.iter().any(|workspace| workspace == id)
+                    || self
+                        .remote_workspace
+                        .iter()
+                        .any(|workspace| workspace == id),
                 "--workspace-mascc names an unmapped Workspace"
             );
             let path = PathBuf::from(path);
@@ -216,8 +222,9 @@ impl AdapterOptions {
                 .split_once('=')
                 .context("give --workspace-mascc-target as ID=BRANCH")?;
             ensure!(
-                masccs.contains_key(id),
-                "--workspace-mascc-target names a Workspace without --workspace-mascc"
+                masccs.contains_key(id)
+                    && self.workspace_id.iter().any(|workspace| workspace == id),
+                "--workspace-mascc-target names a local Workspace with --workspace-mascc"
             );
             ensure!(
                 supertag_protocol::git_remote::valid_merge_target(branch),
@@ -249,7 +256,7 @@ impl AdapterOptions {
                 source: WorkspaceSource::ControlPlane,
                 setup: None,
                 session_branches: false,
-                mascc: None,
+                mascc: masccs.get(workspace_id.as_str()).cloned(),
                 mascc_target: None,
             });
         local

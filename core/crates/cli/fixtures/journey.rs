@@ -9,6 +9,9 @@
 //!   `crash`.
 //! - A conflict notice, whose prompt opens with `This is SuperTag's notice`, changes nothing and
 //!   answers with the prompt, so a test can read what the Session was told.
+//! - `mascc-edit: PATH FROM-TO TEXT` reads lines FROM through TO of PATH and replaces each with
+//!   `TEXT N`, reporting both calls to the mascc the checkout is attached to; `mascc-probe`
+//!   reports a turn's start alone. Each answers with what mascc said, as JSON.
 //! - Anything else, such as a Work Session's report, changes nothing.
 //!
 //! With `--journey-environment=DIR`, each turn first writes the environment it received to
@@ -100,6 +103,14 @@ pub async fn exercise(
             .unwrap_or_default();
         return Ok(format!("Fixed what the check reported: {reported}"));
     }
+    if let Some(rest) = directive(&task.prompt, "mascc-edit: ") {
+        return mascc_edit(rest).await;
+    }
+    if directive(&task.prompt, "mascc-probe").is_some() {
+        let mut turn = MasccTurn::start().await?;
+        turn.finish();
+        return turn.answer();
+    }
     if let Some(line) = directive(&task.prompt, "edit: ") {
         ensure!(task.workspace.is_some(), "an edit needs a bound Workspace");
         let workspace = std::env::var_os(supertag_worker_host::WORKSPACE_DIRECTORY)
@@ -153,4 +164,142 @@ pub async fn exercise(
         return Ok(task.prompt.clone());
     }
     Ok("Noted".into())
+}
+
+/// A turn that reports to the mascc the Worklet attached its checkout to, as an adapter does
+/// (`mascc hook --agent generic`), and answers with what mascc said: a JSON object with
+/// `attached`, every `context` mascc answered, and the `conflicts` it named, as `TAG/SESSION`.
+struct MasccTurn {
+    recorder: Option<supertag_workspaces::mascc::hook::Recorder>,
+    checkout: std::path::PathBuf,
+    contexts: Vec<String>,
+    conflicts: Vec<String>,
+    calls: u32,
+}
+
+impl MasccTurn {
+    async fn start() -> Result<Self> {
+        use supertag_workspaces::mascc::hook::{Attachment, Recorder};
+        let checkout = std::env::var_os(supertag_worker_host::WORKSPACE_DIRECTORY)
+            .map(std::path::PathBuf::from)
+            .context("prepared workspace was not supplied")?;
+        let recorder =
+            Attachment::from_environment(|name| std::env::var_os(name)).map(Recorder::new);
+        let mut turn = Self {
+            recorder,
+            checkout,
+            contexts: Vec::new(),
+            conflicts: Vec::new(),
+            calls: 0,
+        };
+        turn.report("start", Default::default()).await;
+        turn.report("prompt", Default::default()).await;
+        Ok(turn)
+    }
+
+    async fn report(&mut self, name: &str, fields: supertag_workspaces::mascc::hook::Fields) {
+        let Some(recorder) = self.recorder.as_mut() else {
+            return;
+        };
+        let session = recorder.session();
+        let event = supertag_workspaces::mascc::hook::event(
+            name,
+            &session,
+            "fixture",
+            &self.checkout,
+            fields,
+        );
+        let heard = recorder.event(&event, &|line| eprintln!("{line}")).await;
+        self.contexts.extend(heard.context);
+        self.conflicts.extend(
+            heard
+                .conflicts
+                .into_iter()
+                .map(|conflict| format!("{}/{}", conflict.tag_id, conflict.session_id)),
+        );
+    }
+
+    /// Reports one tool call, before and after `run` does it.
+    async fn call(
+        &mut self,
+        tool: &str,
+        path: &str,
+        lines: (u32, u32),
+        run: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
+        use serde_json::json;
+        self.calls += 1;
+        let call = format!("c-{}", self.calls);
+        let mut fields = supertag_workspaces::mascc::hook::Fields::new();
+        fields.insert("call", json!(call));
+        fields.insert("tool", json!(tool));
+        fields.insert("name", json!(format!("{tool}_file")));
+        fields.insert("paths", json!([path]));
+        if tool == "read" {
+            fields.insert("lines", json!([[lines.0, lines.1]]));
+        }
+        self.report("pre", fields.clone()).await;
+        run()?;
+        fields.insert("ok", json!(true));
+        self.report("post", fields).await;
+        self.report("batch", Default::default()).await;
+        Ok(())
+    }
+
+    fn finish(&mut self) {
+        if let Some(recorder) = self.recorder.as_mut() {
+            recorder.finish(&|line| eprintln!("{line}"));
+        }
+    }
+
+    fn answer(&self) -> Result<String> {
+        Ok(serde_json::json!({
+            "attached": self.recorder.is_some(),
+            "context": self.contexts,
+            "conflicts": self.conflicts,
+        })
+        .to_string())
+    }
+}
+
+/// `mascc-edit: PATH FROM-TO TEXT`: reads lines FROM through TO of PATH in the checkout, then
+/// replaces each with `TEXT N`, reporting both calls to mascc.
+async fn mascc_edit(rest: &str) -> Result<String> {
+    let mut words = rest.trim().splitn(3, ' ');
+    let (Some(path), Some(range), Some(text)) = (words.next(), words.next(), words.next()) else {
+        anyhow::bail!("mascc-edit: PATH FROM-TO TEXT");
+    };
+    ensure!(
+        !path.starts_with('/') && !path.split('/').any(|part| part == ".."),
+        "{path} leaves the checkout"
+    );
+    let (from, to) = range.split_once('-').context("FROM-TO")?;
+    let (from, to): (u32, u32) = (from.parse()?, to.parse()?);
+    ensure!(1 <= from && from <= to, "FROM-TO is a range of lines");
+    let mut turn = MasccTurn::start().await?;
+    let file = turn.checkout.join(path);
+    turn.call("read", path, (from, to), || Ok(())).await?;
+    turn.call("write", path, (from, to), || {
+        let before = std::fs::read_to_string(&file)?;
+        let changed = before
+            .lines()
+            .enumerate()
+            .map(|(index, line)| {
+                let number = u32::try_from(index).unwrap_or(u32::MAX).saturating_add(1);
+                if (from..=to).contains(&number) {
+                    format!("{text} {number}\n")
+                } else {
+                    format!("{line}\n")
+                }
+            })
+            .collect::<String>();
+        std::fs::write(&file, changed)?;
+        Ok(())
+    })
+    .await?;
+    let mut stop = supertag_workspaces::mascc::hook::Fields::new();
+    stop.insert("ok", serde_json::json!(true));
+    turn.report("stop", stop).await;
+    turn.finish();
+    turn.answer()
 }

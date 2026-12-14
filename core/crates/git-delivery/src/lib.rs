@@ -8,6 +8,7 @@
 //! holds one only in memory, for the one operation it was granted, and a harness never sees one.
 
 pub mod check;
+pub mod coordination;
 pub mod credentials;
 mod git;
 pub mod landing;

@@ -467,7 +467,9 @@ github=GITHUB_TOKEN` and reads the value from `SUPERTAG_NETWORK_CREDENTIAL_GITHU
 
 `{ remote: true }` serves a remote Workspace: a `Workspace` resource on a git server, which the
 Worklet reads and pushes itself with a credential the Control Plane grants for each operation. It
-takes no `path`, `land`, `setup`, `check`, or `mascc`: the resource's own `land` applies. `supertag up` warns when its
+takes no `path`, `land`, `setup`, or `check`: the resource's own `land` applies. It may take
+`mascc`, which coordinates its Sessions across Worker Hosts; see
+[mascc across Worker Hosts](#mascc-across-worker-hosts). `supertag up` warns when its
 Control Plane defines no such Workspace yet; create it with `supertag workspace put`. The rest of
 this section is about local repositories.
 
@@ -544,7 +546,8 @@ relative path or one that is no executable file is refused. With it:
 
   Codex, Cursor, and OpenCode report as one mascc session per Session, the same in every turn,
   so a warning mascc holds when a turn ends reaches the Session's next turn. A harness in a sandbox
-  or on a remote Workspace reports nothing. The Worker Host's log gets
+  reports nothing, and neither does one on a remote Workspace unless its Worker Hosts coordinate
+  it ([mascc across Worker Hosts](#mascc-across-worker-hosts)). The Worker Host's log gets
   one line for each Task Attempt with the number of calls, how many failed, how many answers
   reached the Tag, how many warnings they listed, how many conflicts SuperTag recorded, and how
   long the calls took.
@@ -577,6 +580,81 @@ Each call gets 10 seconds and only the Worker Host's own `PATH` and `HOME` from 
 environment, whichever harness the Tag runs on. A call that fails or runs out of time is logged
 and changes nothing else: the Task Attempt runs and the merge stands.
 mascc keeps its records in its own store and writes nothing into a checkout.
+
+### mascc across Worker Hosts
+
+Sessions of one remote Workspace often run on different Worker Hosts, the machines that run
+Tasks. mascc can still warn one Session about another's work there. Each host keeps its own
+mascc store, and the hosts exchange their records through refs under `refs/mascc/` on the
+Workspace's own git remote. It needs two settings:
+
+- The Workspace resource opts in, with `mascc` in its manifest or `--mascc full|metadata` on
+  `supertag workspace put`. Without it, the Control Plane grants no access for the exchange.
+- Each Worker Host that should take part maps the Workspace with mascc:
+
+  ```yaml
+      workspaces:
+        handbook: { remote: true, mascc: /usr/local/bin/mascc }
+  ```
+
+  A host without `mascc` attaches nothing and exchanges nothing, so its Sessions are invisible
+  to the others.
+
+```yaml
+kind: Workspace
+metadata: { name: handbook }
+spec:
+  remote: https://github.com/acme/handbook.git
+  credential: handbook-app
+  land: { merge: main }
+  mascc: { content: full }   # or metadata
+```
+
+`content` says what mascc may push to the remote about each Session's work:
+
+| `content` | What other hosts read on the remote |
+| --- | --- |
+| `full` (default) | Paths and line ranges, prompts, commands, tool output, and each open Session's uncommitted changes as commits under `refs/mascc/wip/` |
+| `metadata` | Paths, line ranges, blob IDs, and symbol names. No file content, prompts, commands, or output |
+
+Anyone who can fetch the remote can fetch `refs/mascc/*`; a plain clone doesn't. On a public
+repository, `full` publishes your Tags' prompts, commands, tool output, and unfinished work. Use
+`metadata` there, or a private repository.
+
+The Worklet, the program on each Worker Host that runs Tasks, does the exchange. Workers and
+harnesses never do:
+
+- When a checkout is attached, it starts one exchange in the background, so the turn's first
+  tool calls see the other hosts' work.
+- Every 45 seconds while a Task Attempt attached to the store runs on the host.
+- Once when a Task Attempt finishes, for up to 30 seconds, before the host reports it.
+
+A host with no running Task Attempt on that remote exchanges nothing. A Session hears of another
+host's work at its next tool call after its own host's exchange, about 90 seconds at most. An
+idle Session on another host is not woken.
+
+Each exchange fetches the remote's `refs/mascc/hosts/*` and `refs/mascc/wip/*` with a credential
+the Control Plane grants for a running Task Attempt of the Workspace. The host keeps that
+credential in memory and reuses it until shortly before it expires. It then hands the refs to
+mascc (`mascc sync --once --refs-in DIR --refs-out DIR`) and pushes what mascc wrote in one
+atomic push. The host pushes only its own log, `refs/mascc/hosts/HOST/log`, and work in
+progress, `refs/mascc/wip/ID`, whatever the credential allows. Nothing is force-pushed. A refused
+push is tried again at the next exchange. mascc itself never reaches the network or sees a
+credential.
+
+Every mascc call for such a Workspace also gets `MASCC_STORE`, `MASCC_MACHINE`,
+`MASCC_REMOTE_ID`, and `MASCC_SYNC_CONTENT`. The store lives under the Worklet's state directory,
+one per remote, and `HOST` is `st-` and a hash of the Control Plane's address, then a hash of
+the Worker Host's ID. Checkouts attach with the Workspace's own copy of the repository on the
+host as `--repo`, and with the Workspace's `land.merge` branch as the target. When the host lands
+a Session's merge, it tells mascc (`mascc land --record COMMIT --task TAG_ID/SESSION_ID --target
+BRANCH`), when its mascc says it can record a commit it doesn't hold
+(`land-record-unknown-commit`). With an older mascc the Session's work ends by mascc's own expiry
+instead. A remote Workspace gets no mascc landing check.
+
+At start, the Worklet runs `mascc version --json` once for each mascc a remote Workspace names.
+A mascc whose git is unusable is not used for them. A mascc without that command is used
+without its optional features, and the log says so once.
 
 ## Secrets
 

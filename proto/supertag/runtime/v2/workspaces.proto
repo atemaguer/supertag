@@ -33,6 +33,25 @@ message Workspace {
   // The forge whose API reviews changes. Unspecified is inferred from the remote: github.com is
   // GitHub, and any other remote is a plain git server, which has no review.
   WorkspaceForge forge = 9;
+  // Present: Worker Hosts that map this Workspace with mascc share what each Session reads and
+  // writes through `refs/mascc/*` on the remote, so a Session hears of overlapping work on other
+  // hosts. Absent: they don't, and the Control Plane grants no COORDINATION access.
+  WorkspaceMascc mascc = 10;
+}
+
+// A Workspace's consent to coordinate its Sessions across Worker Hosts through mascc's refs.
+message WorkspaceMascc {
+  WorkspaceMasccContent content = 1;
+}
+
+// What mascc may push to the Workspace's remote about each Session's work.
+enum WorkspaceMasccContent {
+  // Full, mascc's default.
+  WORKSPACE_MASCC_CONTENT_UNSPECIFIED = 0;
+  // Tool calls, command output and uncommitted file content, so other hosts quote the lines.
+  WORKSPACE_MASCC_CONTENT_FULL = 1;
+  // Paths, line ranges, blob ids and symbol names only: no file content leaves the host.
+  WORKSPACE_MASCC_CONTENT_METADATA = 2;
 }
 
 enum WorkspaceForge {

@@ -7,6 +7,12 @@ from typing import ClassVar as _ClassVar, Optional as _Optional, Union as _Union
 
 DESCRIPTOR: _descriptor.FileDescriptor
 
+class WorkspaceMasccContent(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    WORKSPACE_MASCC_CONTENT_UNSPECIFIED: _ClassVar[WorkspaceMasccContent]
+    WORKSPACE_MASCC_CONTENT_FULL: _ClassVar[WorkspaceMasccContent]
+    WORKSPACE_MASCC_CONTENT_METADATA: _ClassVar[WorkspaceMasccContent]
+
 class WorkspaceForge(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
     WORKSPACE_FORGE_UNSPECIFIED: _ClassVar[WorkspaceForge]
@@ -28,6 +34,9 @@ class WorkspaceCredentialKind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper)
     WORKSPACE_CREDENTIAL_KIND_HTTPS_TOKEN: _ClassVar[WorkspaceCredentialKind]
     WORKSPACE_CREDENTIAL_KIND_CREDENTIAL_HELPER: _ClassVar[WorkspaceCredentialKind]
     WORKSPACE_CREDENTIAL_KIND_GITHUB_APP: _ClassVar[WorkspaceCredentialKind]
+WORKSPACE_MASCC_CONTENT_UNSPECIFIED: WorkspaceMasccContent
+WORKSPACE_MASCC_CONTENT_FULL: WorkspaceMasccContent
+WORKSPACE_MASCC_CONTENT_METADATA: WorkspaceMasccContent
 WORKSPACE_FORGE_UNSPECIFIED: WorkspaceForge
 WORKSPACE_FORGE_GITHUB: WorkspaceForge
 WORKSPACE_CHECK_STATUS_UNSPECIFIED: WorkspaceCheckStatus
@@ -43,7 +52,7 @@ WORKSPACE_CREDENTIAL_KIND_CREDENTIAL_HELPER: WorkspaceCredentialKind
 WORKSPACE_CREDENTIAL_KIND_GITHUB_APP: WorkspaceCredentialKind
 
 class Workspace(_message.Message):
-    __slots__ = ("workspace_id", "remote", "ref", "credentials", "land", "revision", "commit", "resolved_ref", "forge")
+    __slots__ = ("workspace_id", "remote", "ref", "credentials", "land", "revision", "commit", "resolved_ref", "forge", "mascc")
     WORKSPACE_ID_FIELD_NUMBER: _ClassVar[int]
     REMOTE_FIELD_NUMBER: _ClassVar[int]
     REF_FIELD_NUMBER: _ClassVar[int]
@@ -53,6 +62,7 @@ class Workspace(_message.Message):
     COMMIT_FIELD_NUMBER: _ClassVar[int]
     RESOLVED_REF_FIELD_NUMBER: _ClassVar[int]
     FORGE_FIELD_NUMBER: _ClassVar[int]
+    MASCC_FIELD_NUMBER: _ClassVar[int]
     workspace_id: str
     remote: str
     ref: str
@@ -62,7 +72,14 @@ class Workspace(_message.Message):
     commit: str
     resolved_ref: str
     forge: WorkspaceForge
-    def __init__(self, workspace_id: _Optional[str] = ..., remote: _Optional[str] = ..., ref: _Optional[str] = ..., credentials: _Optional[_Union[WorkspaceCredentialNames, _Mapping]] = ..., land: _Optional[_Union[WorkspaceLand, _Mapping]] = ..., revision: _Optional[int] = ..., commit: _Optional[str] = ..., resolved_ref: _Optional[str] = ..., forge: _Optional[_Union[WorkspaceForge, str]] = ...) -> None: ...
+    mascc: WorkspaceMascc
+    def __init__(self, workspace_id: _Optional[str] = ..., remote: _Optional[str] = ..., ref: _Optional[str] = ..., credentials: _Optional[_Union[WorkspaceCredentialNames, _Mapping]] = ..., land: _Optional[_Union[WorkspaceLand, _Mapping]] = ..., revision: _Optional[int] = ..., commit: _Optional[str] = ..., resolved_ref: _Optional[str] = ..., forge: _Optional[_Union[WorkspaceForge, str]] = ..., mascc: _Optional[_Union[WorkspaceMascc, _Mapping]] = ...) -> None: ...
+
+class WorkspaceMascc(_message.Message):
+    __slots__ = ("content",)
+    CONTENT_FIELD_NUMBER: _ClassVar[int]
+    content: WorkspaceMasccContent
+    def __init__(self, content: _Optional[_Union[WorkspaceMasccContent, str]] = ...) -> None: ...
 
 class WorkspaceCredentialNames(_message.Message):
     __slots__ = ("read", "push")

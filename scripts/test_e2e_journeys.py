@@ -46,11 +46,14 @@ of `ci.yml` also discovers this file, without a CLI, and skips them.
 `--provider modal` runs only ModalJourney instead: one Claude Code turn in a Modal sandbox on the
 signed-in Modal CLI's profile (see its docstring for what it needs). `--provider codex-local-vm`
 runs only CodexLocalVmJourney: one Codex turn whose commands and edits run in a local-vm
-container through Codex's exec-server.
+container through Codex's exec-server. `--provider multi-host` runs only MultiHostJourney: mascc
+across two Worker Hosts in Docker containers, with Linux binaries it builds in Docker (see its
+docstring).
 """
 from __future__ import annotations
 
 import base64
+import gzip
 import http.server
 import json
 import os
@@ -89,6 +92,8 @@ class GitHttp(http.server.BaseHTTPRequestHandler):
 
     root = ""
     expected = "Basic " + base64.b64encode(f"supertag:{TOKEN}".encode()).decode()
+    # When set, a file that gets one JSON line per push: the repository and the refs it updates.
+    push_log = ""
 
     def log_message(self, *args):
         pass
@@ -103,6 +108,13 @@ class GitHttp(http.server.BaseHTTPRequestHandler):
         path, _, query = self.path.partition("?")
         length = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(length) if length else b""
+        if self.push_log and self.command == "POST" and path.endswith("/git-receive-pack"):
+            commands = body
+            if self.headers.get("Content-Encoding") == "gzip":
+                commands = gzip.decompress(body)
+            with open(self.push_log, "a") as log:
+                log.write(json.dumps({"repository": path.removesuffix("/git-receive-pack"),
+                                      "refs": pushed_refs(commands)}) + "\n")
         environment = {
             "PATH": os.environ["PATH"], "GIT_PROJECT_ROOT": self.root, "GIT_HTTP_EXPORT_ALL": "1",
             "REQUEST_METHOD": self.command, "PATH_INFO": path, "QUERY_STRING": query,
@@ -130,6 +142,39 @@ class GitHttp(http.server.BaseHTTPRequestHandler):
 
     do_GET = serve
     do_POST = serve
+
+
+def pushed_refs(body: bytes) -> list[dict[str, str]]:
+    """The ref updates a `git-receive-pack` request asks for: its pkt-lines `OLD NEW REF`, the
+    first with capabilities after a NUL, up to the flush packet before the pack."""
+    updates = []
+    offset = 0
+    while offset + 4 <= len(body):
+        size = int(body[offset:offset + 4], 16)
+        if size == 0:
+            break
+        line = body[offset + 4:offset + size].split(b"\0", 1)[0].decode().rstrip("\n")
+        offset += size
+        old, new, ref = line.split(" ", 2)
+        updates.append({"old": old, "new": new, "ref": ref})
+    return updates
+
+
+def serve_git_https(root: str, port: int, certificate: str, key: str, push_log: str):
+    """Serves the bare repositories under `root` over HTTPS with basic auth, as `GitHttp` does,
+    with the token in SUPERTAG_E2E_GIT_TOKEN. MultiHostJourney runs it in its Control Plane's
+    container."""
+    import ssl
+    token = os.environ["SUPERTAG_E2E_GIT_TOKEN"]
+    handler = type("Handler", (GitHttp,), {
+        "root": root, "push_log": push_log,
+        "expected": "Basic " + base64.b64encode(f"supertag:{token}".encode()).decode(),
+    })
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", port), handler)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(certificate, key)
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+    server.serve_forever()
 
 
 OPENCODE_MODEL = os.environ.get("SUPERTAG_E2E_OPENCODE_MODEL", "openai/gpt-5.5")
@@ -1007,16 +1052,374 @@ spec:
         self.assert_no_secret_on_disk(self.host_state, [TOKEN, *self.modal_secrets])
 
 
+MULTI_HOST_VOLUME = os.environ.get("SUPERTAG_E2E_MULTI_HOST_VOLUME", "supertag-multi-host-e2e")
+MASCC_SOURCE = Path(os.environ.get("SUPERTAG_E2E_MASCC_SOURCE", Path.home() / "Development/mas/mascc"))
+# The mascc commit the hosts run: the development pin SuperTag is tested against.
+MASCC_COMMIT = os.environ.get("SUPERTAG_E2E_MASCC_COMMIT", "473f63a")
+# Builds and runs Linux binaries; its toolchain is core/rust-toolchain.toml's.
+# Linux of this machine's architecture, never an emulated one: the hosts run what is built.
+NATIVE_PLATFORM = "linux/arm64" if os.uname().machine in ("arm64", "aarch64") else "linux/amd64"
+MULTI_HOST_DOCKERFILE = """FROM rust:1.93.1-bookworm
+RUN apt-get update && apt-get install -y --no-install-recommends \\
+    ca-certificates git openssl pkg-config libsecret-1-dev python3 procps \\
+    && rm -rf /var/lib/apt/lists/*
+"""
+# Builds mascc at MASCC_COMMIT and supertag from the mounted checkout, in the one cache volume:
+# the Cargo home, both target directories, mascc's source, and the binaries the hosts run.
+MULTI_HOST_BUILD = r"""set -eu
+export CARGO_HOME=/cache/cargo RUSTUP_TOOLCHAIN=1.93.1
+export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_INCREMENTAL=0
+mkdir -p /cache/bin /cache/src
+commit=$(git -c safe.directory='*' -C /src/mascc rev-parse --verify "$MASCC_COMMIT^{commit}")
+if [ ! -d "/cache/src/mascc-$commit" ]; then
+  rm -rf "/cache/src/mascc-$commit.partial"; mkdir "/cache/src/mascc-$commit.partial"
+  git -c safe.directory='*' -C /src/mascc archive "$commit" | tar -x -C "/cache/src/mascc-$commit.partial"
+  mv "/cache/src/mascc-$commit.partial" "/cache/src/mascc-$commit"
+fi
+CARGO_TARGET_DIR=/cache/target/mascc cargo build --locked --quiet \
+  --manifest-path "/cache/src/mascc-$commit/Cargo.toml" -p mascc-cli --bin mascc
+install -m 0755 /cache/target/mascc/debug/mascc /cache/bin/mascc
+CARGO_TARGET_DIR=/cache/target/supertag cargo build --locked --quiet \
+  --manifest-path /src/supertag/core/Cargo.toml -p supertag-cli --features test-fixtures \
+  --bin supertag --bin supertag-fixture-adapter
+install -m 0755 /cache/target/supertag/debug/supertag /cache/target/supertag/debug/supertag-fixture-adapter /cache/bin/
+echo "$commit" > /cache/bin/mascc.commit
+"""
+# The Control Plane's container: a CA and the git server's certificate, the remotes, and the
+# Control Plane's supertag.yaml. The Worker Host containers share its network, so the Control
+# Plane and the git server are on their loopback.
+MULTI_HOST_CONTROL_PLANE = r"""set -eu
+mkdir -p /tls /srv/git /seed/src /cp-state && chmod 700 /cp-state
+cd /tls
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=supertag-e2e-ca \
+  -keyout ca.key -out ca.crt 2>/dev/null
+openssl req -newkey rsa:2048 -nodes -subj /CN=127.0.0.1 -keyout git.key -out git.csr 2>/dev/null
+printf 'subjectAltName=IP:127.0.0.1\nbasicConstraints=CA:FALSE\n' > extensions
+openssl x509 -req -in git.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 2 \
+  -extfile extensions -out git.crt 2>/dev/null
+cp ca.crt /usr/local/share/ca-certificates/supertag-e2e.crt && update-ca-certificates >/dev/null
+cd /seed
+git init -q -b main .
+for i in $(seq 1 30); do echo "line $i"; done > src/x.txt
+git add -A && git -c user.name=Operator -c user.email=operator@example.com commit -qm Initial
+for name in app app-meta; do
+  git init -q --bare -b main "/srv/git/$name.git"
+  git push -q "/srv/git/$name.git" main
+done
+cat > /cp-state/supertag.yaml <<YAML
+version: 1
+name: st-multi-host
+services:
+  control-plane:
+    type: control-plane
+    ports: ["127.0.0.1:7801"]
+    provision:
+      - apiVersion: supertag/v1
+        kind: PermissionSet
+        metadata: { name: edit }
+        spec:
+          permissions:
+            - { target: runtime, action: files:write }
+      - apiVersion: supertag/v1
+        kind: Role
+        metadata: { name: builder }
+        spec:
+          purpose: "Make small, bounded repository changes and report what changed."
+          permissionSets: [edit]
+YAML
+chmod 600 /cp-state/supertag.yaml
+"""
+MULTI_HOST_CONTROL_PLANE_URL = "http://127.0.0.1:7801"
+MULTI_HOST_GIT = "https://127.0.0.1:8443"
+
+
+class MultiHostJourney(Stack):
+    """mascc across Worker Hosts: two Linux containers, each its own Worker Host with its own
+    Worklet, mascc, and state directory, run Sessions of one remote Workspace. A third container
+    runs the Control Plane and the Workspace's git server, over HTTPS with a token, so the hosts
+    move mascc's refs with the coordination credential the Control Plane grants. The hosts run the
+    fixture adapter, which reports its edits to mascc as an adapter does.
+
+    A Session on host b that edits the lines a Session on host a edited is warned about it within
+    about two exchanges, and each host pushes only its own log and work in progress. Then the
+    same in metadata mode: no work in progress reaches the remote.
+
+    Run with `--provider multi-host`. It needs Docker and mascc's repository
+    (SUPERTAG_E2E_MASCC_SOURCE, default ~/Development/mas/mascc). It builds Linux binaries of
+    supertag (this checkout, with the fixture adapter) and of mascc (SUPERTAG_E2E_MASCC_COMMIT,
+    default the development pin) in Docker, for this machine's architecture, and keeps the
+    Cargo cache, both target directories, and the binaries in the one Docker volume
+    SUPERTAG_E2E_MULTI_HOST_VOLUME (default supertag-multi-host-e2e). `docker volume rm` it to
+    reclaim the space. SUPERTAG_E2E_BINARY is not used."""
+
+    timeout = 600
+
+    @classmethod
+    def setUpClass(cls):
+        if PROVIDER != "multi-host":
+            raise unittest.SkipTest("run with --provider multi-host: it builds Linux binaries in Docker")
+        if not docker_runs():
+            raise unittest.SkipTest("the multi-host journey needs Docker")
+        if not (MASCC_SOURCE / ".git").exists():
+            raise unittest.SkipTest(f"mascc's repository is not at {MASCC_SOURCE}")
+        cls.run_id = "st-mh-" + os.urandom(4).hex()
+        cls.token = "e2e-" + os.urandom(16).hex()
+        cls.temporary = tempfile.TemporaryDirectory(prefix="st-e2e-mh-")
+        cls.root = Path(cls.temporary.name)
+        cls.addClassCleanup(cls.temporary.cleanup)
+        cls.image = cls.build_image()
+        cls.build_binaries()
+        cls.addClassCleanup(cls.remove_containers)
+        cls.control_plane = cls.container("cp", network=None, environment={"SUPERTAG_E2E_GIT_TOKEN": cls.token})
+        cls.docker("exec", cls.control_plane, "sh", "-c", MULTI_HOST_CONTROL_PLANE)
+        cls.docker("exec", "-d", cls.control_plane, "sh", "-c",
+                   "exec python3 /scripts/test_e2e_journeys.py --serve-git /srv/git 8443 /tls/git.crt "
+                   "/tls/git.key /srv/git-pushes.log > /srv/git-server.log 2>&1")
+        cls.docker("exec", "-d", "-e", "SUPERTAG_STATE_DIR=/cp-state", cls.control_plane, "sh", "-c",
+                   "exec /cache/bin/supertag up --foreground > /cp.log 2>&1")
+        deadline = time.monotonic() + 120
+        while subprocess.run(cls.exec_cli("get", "workspaces"), capture_output=True).returncode:
+            if time.monotonic() > deadline:
+                raise AssertionError("the Control Plane did not start:\n" + cls.logs(cls.control_plane, "/cp.log"))
+            time.sleep(1)
+        cls.cli("workspace", "credential", "add", "git-token", "--https-token", "--username", "supertag",
+                extra={"SUPERTAG_WORKSPACE_TOKEN": cls.token})
+        for name, content in (("app", "full"), ("app-meta", "metadata")):
+            cls.cli("workspace", "put", name, "--remote", f"{MULTI_HOST_GIT}/{name}.git", "--ref", "main",
+                    "--credential", "git-token", "--mascc", content)
+        tags = []
+        for tag, workspace in (("alpha", "app"), ("beta", "app"), ("gamma", "app-meta"), ("delta", "app-meta")):
+            tags.append(f"""apiVersion: supertag/v1
+kind: Tag
+metadata: {{ name: {tag} }}
+spec:
+  instructions: "Make the requested change."
+  roles: [builder]
+  workspace: {{ id: {workspace} }}
+""")
+        cls.write(cls.control_plane, "/tags.yaml", "---\n".join(tags))
+        cls.cli("apply", "-f", "/tags.yaml")
+        ca = cls.docker("exec", cls.control_plane, "cat", "/tls/ca.crt")
+        # Host a runs alpha and gamma, host b beta and delta.
+        cls.hosts = {}
+        for host, tags in (("a", ("alpha", "gamma")), ("b", ("beta", "delta"))):
+            key = cls.cli("auth-key", "create", f"host-{host}", "--role", "host",
+                          *(argument for tag in tags for argument in ("--tag", tag)))
+            key = key["auth_key"] if isinstance(key, dict) else key.strip().split()[-1]
+            container = cls.container(f"host-{host}", network=cls.control_plane)
+            cls.write(container, "/usr/local/share/ca-certificates/supertag-e2e.crt", ca)
+            cls.docker("exec", container, "update-ca-certificates")
+            cls.docker("exec", container, "/cache/bin/supertag", "host", "enroll", f"host-{host}",
+                       "--control-plane", MULTI_HOST_CONTROL_PLANE_URL, "--state-directory", "/host-state",
+                       "--auth-key", key)
+            worklet = [
+                "/cache/bin/supertag", "worklet", "--control-plane", MULTI_HOST_CONTROL_PLANE_URL,
+                "--state-directory", "/host-state",
+                "--adapter", "/cache/bin/supertag-fixture-adapter", "--adapter-arg", "--journey",
+                "--remote-workspace", "app", "--remote-workspace", "app-meta",
+                "--workspace-mascc", "app=/cache/bin/mascc", "--workspace-mascc", "app-meta=/cache/bin/mascc",
+            ]
+            cls.docker("exec", "-d", container, "sh", "-c",
+                       " ".join(f"'{part}'" for part in worklet) + " > /host.log 2>&1")
+            cls.hosts[host] = container
+
+    # Docker.
+
+    @classmethod
+    def docker(cls, *args: str, input: str | None = None, check: bool = True) -> str:
+        done = subprocess.run(["docker", *args], input=input, capture_output=True, text=True, timeout=1800)
+        if check and done.returncode:
+            raise AssertionError(f"docker {' '.join(args[:3])} failed:\n{done.stdout[-2000:]}\n{done.stderr[-4000:]}")
+        return done.stdout
+
+    @classmethod
+    def build_image(cls) -> str:
+        context = cls.root / "image"
+        context.mkdir()
+        (context / "Dockerfile").write_text(MULTI_HOST_DOCKERFILE)
+        import hashlib
+        image = "supertag-multi-host-e2e:" + hashlib.sha256((NATIVE_PLATFORM + MULTI_HOST_DOCKERFILE).encode()).hexdigest()[:12]
+        if subprocess.run(["docker", "image", "inspect", image], capture_output=True).returncode:
+            cls.docker("build", "--platform", NATIVE_PLATFORM, "--tag", image, str(context))
+        return image
+
+    @classmethod
+    def build_binaries(cls):
+        cls.docker("volume", "create", MULTI_HOST_VOLUME)
+        cls.docker("run", "--rm", "--platform", NATIVE_PLATFORM, "--label", f"org.supertag.e2e={cls.run_id}",
+                   "--mount", f"type=volume,src={MULTI_HOST_VOLUME},dst=/cache",
+                   "--mount", f"type=bind,src={REPOSITORY},dst=/src/supertag,readonly",
+                   "--mount", f"type=bind,src={MASCC_SOURCE},dst=/src/mascc,readonly",
+                   "--env", f"MASCC_COMMIT={MASCC_COMMIT}", cls.image, "sh", "-c", MULTI_HOST_BUILD)
+
+    @classmethod
+    def container(cls, name: str, network: str | None, environment: dict[str, str] | None = None) -> str:
+        """A long-running container of the image, with the cache volume read-only; with `network`,
+        in that container's network namespace."""
+        arguments = ["run", "-d", "--init", "--platform", NATIVE_PLATFORM, "--name", f"{cls.run_id}-{name}", "--label", f"org.supertag.e2e={cls.run_id}",
+                     "--mount", f"type=volume,src={MULTI_HOST_VOLUME},dst=/cache,readonly",
+                     "--mount", f"type=bind,src={REPOSITORY / 'scripts'},dst=/scripts,readonly"]
+        if network:
+            arguments += ["--network", f"container:{network}"]
+        for key, value in (environment or {}).items():
+            arguments += ["--env", f"{key}={value}"]
+        return cls.docker(*arguments, cls.image, "sleep", "infinity").strip()
+
+    @classmethod
+    def remove_containers(cls):
+        owned = subprocess.run(["docker", "ps", "-aq", "--filter", f"label=org.supertag.e2e={cls.run_id}"],
+                               capture_output=True, text=True).stdout.split()
+        if owned:
+            subprocess.run(["docker", "rm", "-f", *owned], capture_output=True)
+
+    @classmethod
+    def write(cls, container: str, path: str, text: str):
+        cls.docker("exec", "-i", container, "sh", "-c", f"cat > '{path}'", input=text)
+
+    @classmethod
+    def logs(cls, container: str, path: str) -> str:
+        return cls.docker("exec", container, "tail", "-c", "6000", path, check=False)
+
+    @classmethod
+    def exec_cli(cls, *args: str, extra: dict[str, str] | None = None) -> list[str]:
+        environment = ["-e", "SUPERTAG_STATE_DIR=/cp-state"]
+        for key, value in (extra or {}).items():
+            environment += ["-e", f"{key}={value}"]
+        return ["docker", "exec", *environment, cls.control_plane, "/cache/bin/supertag", *args]
+
+    @classmethod
+    def cli(cls, *args: str, extra: dict[str, str] | None = None):
+        done = subprocess.run(cls.exec_cli(*args, extra=extra), capture_output=True, text=True, timeout=300)
+        if done.returncode != 0:
+            raise AssertionError(f"supertag {' '.join(args)} failed:\n{done.stdout}\n{done.stderr}")
+        try:
+            return json.loads(done.stdout)
+        except json.JSONDecodeError:
+            return done.stdout
+
+    # The remote and the Sessions.
+
+    def remote_refs(self, workspace: str) -> dict[str, str]:
+        listed = self.docker("exec", self.control_plane, "git", "--git-dir", f"/srv/git/{workspace}.git",
+                             "for-each-ref", "--format=%(refname) %(objectname)")
+        return dict(line.split(" ", 1) for line in listed.splitlines() if line)
+
+    def host_logs(self, workspace: str) -> dict[str, str]:
+        """Each host's mascc log on the remote, by host."""
+        return {ref.removeprefix("refs/mascc/hosts/").removesuffix("/log"): value
+                for ref, value in self.remote_refs(workspace).items()
+                if ref.startswith("refs/mascc/hosts/") and ref.endswith("/log")}
+
+    def pushes(self, workspace: str) -> list[list[dict[str, str]]]:
+        """The ref updates of each push to `workspace`'s remote, as the git server saw them."""
+        log = self.docker("exec", self.control_plane, "cat", "/srv/git-pushes.log", check=False)
+        return [push["refs"] for push in map(json.loads, log.splitlines())
+                if push["repository"] == f"/{workspace}.git"]
+
+    def turn(self, tag: str, session: str, prompt: str) -> dict:
+        task_id = self.cli("task", "submit", "--tag", tag, "--session", session, prompt)["task_id"]
+        try:
+            task = self.finished(task_id)
+        except AssertionError as error:
+            raise AssertionError(f"{error}\nhost a:\n{self.logs(self.hosts['a'], '/host.log')}\n"
+                                 f"host b:\n{self.logs(self.hosts['b'], '/host.log')}") from None
+        answer = json.loads(task["result"])
+        self.assertTrue(answer["attached"], f"the checkout was not attached to mascc: {task['result']}\nhost logs:\n{self.logs(self.hosts['a'], '/host.log')}\n{self.logs(self.hosts['b'], '/host.log')}")
+        return {**task, "answer": answer}
+
+    def journey(self, workspace: str, first: str, second: str, label: str) -> list[dict]:
+        """Tag `first` on host a edits lines 10-20; then Tag `second` on host b edits the same
+        lines, and probes until it is warned about the first's work. Returns host b's turns."""
+        one = self.turn(first, f"mh-{label}-a", f"mascc-edit: src/x.txt 10-20 {first}")
+        key = f"{first}/{one['session_id']}"
+        # Its finish exchange pushed its log before the Task was reported.
+        self.until(f"host a's mascc log on {workspace}", lambda: self.host_logs(workspace), lambda logs: len(logs) == 1)
+        turns = [self.turn(second, f"mh-{label}-b", f"mascc-edit: src/x.txt 10-20 {second}")]
+        # mascc's warning names the other Tag and the lines both changed; a conflict it reports
+        # names the other Session's key.
+        warned = lambda turn: key in turn["answer"]["conflicts"] or any(
+            f"src/x.txt: {first} " in text and "lines 10–20" in text for text in turn["answer"]["context"])
+        # Each turn's checkout starts an exchange; between turns, the 45-second timer does.
+        while not any(map(warned, turns)) and len(turns) < 4:
+            time.sleep(25)
+            turns.append(self.turn(second, f"mh-{label}-b", "mascc-probe"))
+        self.assertTrue(any(map(warned, turns)),
+                        f"host b's Session was never warned about {key}: {[turn['answer'] for turn in turns]}\n"
+                        f"host b:\n{self.logs(self.hosts['b'], '/host.log')}")
+        logs = self.until(f"both hosts' mascc logs on {workspace}", lambda: self.host_logs(workspace),
+                          lambda logs: len(logs) == 2)
+        self.assert_only_own_refs(workspace, set(logs))
+        return turns
+
+    def assert_only_own_refs(self, workspace: str, hosts: set[str]):
+        """Every push of mascc's refs moved one host's own log and work in progress, nothing else
+        under refs/mascc/, and no branch but Session branches."""
+        for ref in self.remote_refs(workspace):
+            self.assertTrue(ref == "refs/heads/main" or ref.startswith("refs/heads/supertag/session/")
+                            or ref.startswith("refs/mascc/wip/")
+                            or (ref.startswith("refs/mascc/hosts/") and ref.endswith("/log")), ref)
+        pushed = self.pushes(workspace)
+        self.assertTrue(pushed, "the git server saw no push")
+        for push in pushed:
+            names = [update["ref"] for update in push]
+            logs = {name.removeprefix("refs/mascc/hosts/").removesuffix("/log")
+                    for name in names if name.startswith("refs/mascc/hosts/")}
+            mascc = [name for name in names if name.startswith("refs/mascc/")]
+            if mascc:
+                # One host's own refs per push, never a branch with them.
+                self.assertEqual(len(mascc), len(names), push)
+                self.assertLessEqual(len(logs), 1, push)
+                self.assertTrue(logs <= hosts, push)
+                for name in mascc:
+                    self.assertTrue(name.startswith("refs/mascc/wip/") or name.endswith("/log"), name)
+            else:
+                self.assertTrue(all(name.startswith("refs/heads/supertag/session/") for name in names), push)
+
+    def test_1_a_session_on_another_host_is_warned_about_the_same_lines(self):
+        self.journey("app", "alpha", "beta", "full")
+        # Full content: each open work's state is on the remote.
+        self.assertTrue(any(ref.startswith("refs/mascc/wip/") for ref in self.remote_refs("app")),
+                        self.remote_refs("app"))
+
+    def test_2_metadata_only_puts_no_work_in_progress_on_the_remote(self):
+        self.journey("app-meta", "gamma", "delta", "metadata")
+        self.assertFalse(any(ref.startswith("refs/mascc/wip/") for ref in self.remote_refs("app-meta")),
+                         self.remote_refs("app-meta"))
+
+
+class PushedRefsTest(unittest.TestCase):
+    """The git server's reading of a push, which MultiHostJourney's assertions rely on."""
+
+    def test_the_updates_of_a_receive_pack_request_are_read_up_to_its_pack(self):
+        def line(text: bytes) -> bytes:
+            return f"{len(text) + 4:04x}".encode() + text
+        zero, one = "0" * 40, "1" * 40
+        body = (line(f"{zero} {one} refs/mascc/hosts/st-a.1/log\0report-status atomic\n".encode())
+                + line(f"{one} {zero} refs/mascc/wip/ws-1\n".encode()) + b"0000PACK\x00\x00\x00\x02")
+        self.assertEqual(pushed_refs(body), [
+            {"old": zero, "new": one, "ref": "refs/mascc/hosts/st-a.1/log"},
+            {"old": one, "new": zero, "ref": "refs/mascc/wip/ws-1"},
+        ])
+        self.assertEqual(pushed_refs(b"0000"), [])
+
+
 if __name__ == "__main__":
+    if "--serve-git" in sys.argv:
+        index = sys.argv.index("--serve-git")
+        root, port, certificate, key, push_log = sys.argv[index + 1:index + 6]
+        serve_git_https(root, int(port), certificate, key, push_log)
+        sys.exit(0)
     if "--provider" in sys.argv:
         index = sys.argv.index("--provider")
         os.environ["SUPERTAG_E2E_PROVIDER"] = sys.argv[index + 1]
         del sys.argv[index:index + 2]
         PROVIDER = os.environ["SUPERTAG_E2E_PROVIDER"]
-        if PROVIDER not in ("modal", "codex-local-vm"):
-            sys.exit("--provider takes modal or codex-local-vm")
+        journeys = {"modal": "ModalJourney", "codex-local-vm": "CodexLocalVmJourney",
+                    "multi-host": "MultiHostJourney"}
+        if PROVIDER not in journeys:
+            sys.exit("--provider takes modal, codex-local-vm, or multi-host")
         # The provider journey runs alone; the other journeys keep their own flags.
-        sys.argv.append("ModalJourney" if PROVIDER == "modal" else "CodexLocalVmJourney")
+        sys.argv.append(journeys[PROVIDER])
     if "--harness" in sys.argv:
         index = sys.argv.index("--harness")
         os.environ["SUPERTAG_E2E_HARNESS"] = sys.argv[index + 1]

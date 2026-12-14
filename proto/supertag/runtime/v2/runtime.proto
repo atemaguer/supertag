@@ -3643,6 +3643,9 @@ enum WorkspaceGitPermission {
   WORKSPACE_GIT_PERMISSION_READ = 1;
   // Push a landing the calling Worker Host holds the lease of: only with `landing`.
   WORKSPACE_GIT_PERMISSION_PUSH = 2;
+  // Fetch and push mascc's coordination refs, `refs/mascc/*`, for a live Attempt of a Workspace
+  // with `mascc`: only with `attempt`. The Worker Host pushes only its own refs.
+  WORKSPACE_GIT_PERMISSION_COORDINATION = 3;
 }
 
 message MintWorkspaceGitAccessRequest {

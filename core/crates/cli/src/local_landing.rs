@@ -325,6 +325,8 @@ pub(crate) async fn merge_pending(
                         &landing.path,
                         &commit,
                         &supertag_workspaces::mascc::task_key(tag_id, session_id),
+                        None,
+                        None,
                     )
                     .await
                 {

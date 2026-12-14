@@ -1696,6 +1696,7 @@ async fn hold_while_waiting(
         &mascc.repository,
         &mascc.task,
         &reason,
+        mascc.store.as_ref(),
     )
     .await
     {

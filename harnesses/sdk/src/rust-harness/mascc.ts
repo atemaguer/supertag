@@ -33,6 +33,12 @@ export interface Mascc {
    */
   readonly home?: string;
   readonly path?: string;
+  /**
+   * A remote Workspace's mascc store on the Worker Host, and the host as mascc names it on that
+   * remote: `MASCC_STORE` and `MASCC_MACHINE` on every call. Absent for a local Workspace.
+   */
+  readonly store?: string;
+  readonly machine?: string;
 }
 
 /** The variables the Worker sets on the adapter when, and only when, the checkout is attached. */
@@ -44,6 +50,8 @@ export const MASCC_VARIABLES = {
   task: "SUPERTAG_MASCC_TASK",
   home: "SUPERTAG_MASCC_HOME",
   path: "SUPERTAG_MASCC_PATH",
+  store: "SUPERTAG_MASCC_STORE",
+  machine: "SUPERTAG_MASCC_MACHINE",
 } as const;
 
 /** How long one `mascc hook` call may take before it is killed and counts as no answer. */
@@ -64,12 +72,15 @@ export function masccFromEnvironment(environment: NodeJS.ProcessEnv): Mascc | un
     task: read("task"),
     ...(read("home") ? { home: read("home") } : {}),
     ...(read("path") ? { path: read("path") } : {}),
+    ...(read("store") ? { store: read("store") } : {}),
+    ...(read("machine") ? { machine: read("machine") } : {}),
   };
   if (
     !isAbsolute(mascc.executable) ||
     !isAbsolute(mascc.repository) ||
     !mascc.workspace ||
-    !mascc.task
+    !mascc.task ||
+    (mascc.store !== undefined && !isAbsolute(mascc.store))
   )
     return undefined;
   return mascc;
@@ -175,6 +186,9 @@ export function masccHook(
           MASCC_STRICT: "1",
           // The whole answer: what mascc would show the agent, and its warnings as data.
           MASCC_ANSWER: "full",
+          // A remote Workspace's store, which mascc creates at the first call that names it.
+          ...(mascc.store ? { MASCC_STORE: mascc.store } : {}),
+          ...(mascc.machine ? { MASCC_MACHINE: mascc.machine } : {}),
         },
       });
     } catch {

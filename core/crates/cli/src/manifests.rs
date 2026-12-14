@@ -121,6 +121,16 @@ struct WorkspaceSpecInput {
     land: Option<LandSpec>,
     /// `github` for a self-hosted GitHub; a github.com remote is GitHub without it.
     forge: Option<String>,
+    /// Coordinate this Workspace's Sessions across Worker Hosts through mascc's refs on the
+    /// remote.
+    mascc: Option<MasccSpec>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MasccSpec {
+    /// `full`, the default, or `metadata`.
+    content: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -401,7 +411,8 @@ fn manifest(value: Value, source: &str, directory: Option<&Path>) -> Result<Mani
         Kind::Workspace => {
             use supertag_protocol::v2::{
                 Workspace, WorkspaceCredentialNames, WorkspaceForge, WorkspaceLand,
-                WorkspaceLandMerge, WorkspaceLandReview, workspace_land,
+                WorkspaceLandMerge, WorkspaceLandReview, WorkspaceMascc, WorkspaceMasccContent,
+                workspace_land,
             };
             let value: WorkspaceSpecInput = typed(spec, kind)?;
             ensure!(
@@ -442,6 +453,22 @@ fn manifest(value: Value, source: &str, directory: Option<&Path>) -> Result<Mani
                 Some("github") => WorkspaceForge::Github,
                 Some(other) => anyhow::bail!("forge is github, not {other}"),
             };
+            let mascc = value
+                .mascc
+                .map(|mascc| -> Result<_> {
+                    let content = match mascc.content.as_deref() {
+                        None => WorkspaceMasccContent::Unspecified,
+                        Some("full") => WorkspaceMasccContent::Full,
+                        Some("metadata") => WorkspaceMasccContent::Metadata,
+                        Some(other) => {
+                            anyhow::bail!("mascc content is full or metadata, not {other}")
+                        }
+                    };
+                    Ok(WorkspaceMascc {
+                        content: content as i32,
+                    })
+                })
+                .transpose()?;
             Resource::Workspace(Workspace {
                 workspace_id: name.clone(),
                 remote: value.remote,
@@ -449,6 +476,7 @@ fn manifest(value: Value, source: &str, directory: Option<&Path>) -> Result<Mani
                 credentials: Some(credentials),
                 land,
                 forge: forge as i32,
+                mascc,
                 ..Default::default()
             })
         }
@@ -1064,5 +1092,39 @@ mod tests {
         assert_eq!(set.permissions[0].hosts, ["https://api.github.com"]);
         assert_eq!(set.permissions[0].methods, ["GET"]);
         assert_eq!(set.permissions[0].credential, "github");
+    }
+
+    #[test]
+    fn a_workspace_opts_in_to_mascc_with_its_content() {
+        let mascc = |spec: Value| {
+            let Resource::Workspace(workspace) = parse("Workspace", spec)?.resource else {
+                panic!("not a Workspace");
+            };
+            Ok::<_, anyhow::Error>(workspace.mascc)
+        };
+        let remote = "https://git.example.com/acme/app.git";
+        assert_eq!(mascc(json!({"remote": remote})).unwrap(), None);
+        for (content, expected) in [
+            (json!({}), WorkspaceMasccContent::Unspecified),
+            (json!({"content": "full"}), WorkspaceMasccContent::Full),
+            (
+                json!({"content": "metadata"}),
+                WorkspaceMasccContent::Metadata,
+            ),
+        ] {
+            assert_eq!(
+                mascc(json!({"remote": remote, "mascc": content}))
+                    .unwrap()
+                    .map(|mascc| mascc.content()),
+                Some(expected)
+            );
+        }
+        for refused in [
+            json!({"content": "none"}),
+            json!({"content": "metadata", "paths": []}),
+            json!(true),
+        ] {
+            assert!(mascc(json!({"remote": remote, "mascc": refused})).is_err());
+        }
     }
 }

@@ -127,6 +127,30 @@ pub fn may_push(branch: &str, merge_target: Option<&str>) -> bool {
     session || merge_target.is_some_and(|target| target == branch && valid_merge_target(target))
 }
 
+/// The coordination allowlist: a Worker Host pushes only its own mascc log,
+/// `refs/mascc/hosts/<machine>/log`, and work-in-progress refs, `refs/mascc/wip/<id>`, whatever
+/// its credential allows. Every other ref, another host's log included, is refused.
+pub fn may_push_coordination(reference: &str, machine: &str) -> bool {
+    if let Some(log) = reference.strip_prefix("refs/mascc/hosts/") {
+        return coordination_component(machine) && log.strip_suffix("/log") == Some(machine);
+    }
+    reference
+        .strip_prefix("refs/mascc/wip/")
+        .is_some_and(coordination_component)
+}
+
+/// One path component of a mascc ref: a name git and mascc both take as it is.
+fn coordination_component(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 128
+        && !name.starts_with('.')
+        && !name.ends_with(".lock")
+        && !name.contains("..")
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
+}
+
 /// The SuperTag no-reply address that authors a Tag's commits.
 pub fn tag_author_email(tag_id: &str) -> String {
     format!("{}@{NOREPLY_DOMAIN}", email_local_part(tag_id))
@@ -306,6 +330,47 @@ mod tests {
             "host/path:x",
         ] {
             assert!(remote_transport(remote).is_err(), "{remote}");
+        }
+    }
+
+    #[test]
+    fn coordination_pushes_only_this_host_s_log_and_work_in_progress() {
+        let machine = "st-0123abcd.0123456789abcdef";
+        for reference in [
+            "refs/mascc/hosts/st-0123abcd.0123456789abcdef/log",
+            "refs/mascc/wip/ws-0123456789abcdef",
+            "refs/mascc/wip/a_b.c-d",
+        ] {
+            assert!(may_push_coordination(reference, machine), "{reference}");
+        }
+        for reference in [
+            // Another host's log, or more than this host's log.
+            "refs/mascc/hosts/st-0123abcd.fedcba9876543210/log",
+            "refs/mascc/hosts/st-0123abcd.0123456789abcdef/snapshot/7",
+            "refs/mascc/hosts/st-0123abcd.0123456789abcdef",
+            "refs/mascc/locks/0123",
+            "refs/mascc/reservations/tag/work",
+            "refs/heads/main",
+            "refs/heads/supertag/session/0123",
+            "refs/mascc/wip/",
+            "refs/mascc/wip/a/b",
+            "refs/mascc/wip/..",
+            "refs/mascc/wip/a..b",
+            "refs/mascc/wip/.hidden",
+            "refs/mascc/wip/w.lock",
+            "refs/mascc/wip/w name",
+            "refs/mascc/wip/w:main",
+            "+refs/mascc/wip/w",
+            "refs/mascc/../heads/main",
+        ] {
+            assert!(!may_push_coordination(reference, machine), "{reference}");
+        }
+        // A machine that is no single name pushes no log.
+        for machine in ["", "a/b", "..", "a..b"] {
+            assert!(!may_push_coordination(
+                &format!("refs/mascc/hosts/{machine}/log"),
+                machine
+            ));
         }
     }
 

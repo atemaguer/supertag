@@ -746,6 +746,33 @@ it("is attached only when the Worker named the executable, repository, workspace
     masccFromEnvironment({ ...complete, [MASCC_VARIABLES.executable]: "mascc" }),
   ).toBeUndefined();
   expect(masccFromEnvironment({ ...complete, [MASCC_VARIABLES.workspace]: "" })).toBeUndefined();
+  // A remote Workspace's store and this host's name in it, absent for a local one.
+  expect([MASCC_VARIABLES.store, MASCC_VARIABLES.machine]).toEqual([
+    "SUPERTAG_MASCC_STORE",
+    "SUPERTAG_MASCC_MACHINE",
+  ]);
+  expect(
+    masccFromEnvironment({
+      ...complete,
+      [MASCC_VARIABLES.store]: "/state/mascc/abc/store",
+      [MASCC_VARIABLES.machine]: "st-1.2",
+    }),
+  ).toMatchObject({ store: "/state/mascc/abc/store", machine: "st-1.2" });
+  expect(masccFromEnvironment(complete)).not.toHaveProperty("store");
+  expect(masccFromEnvironment({ ...complete, [MASCC_VARIABLES.store]: "store" })).toBeUndefined();
+});
+
+it("names a remote Workspace's store and this host on every call", async () => {
+  const { mascc, logged, directory } = await stub();
+  await masccHook(
+    { ...mascc, store: join(directory, "store"), machine: "st-0123abcd.0123456789abcdef" },
+    input(),
+  );
+  const lines = (await logged()).split("\n");
+  expect(lines.filter((line) => /^MASCC_(STORE|MACHINE)=/.test(line))).toEqual([
+    "MASCC_MACHINE=st-0123abcd.0123456789abcdef",
+    `MASCC_STORE=${directory}/store`,
+  ]);
 });
 
 it("keeps the attachment out of Claude Code's own environment", async () => {

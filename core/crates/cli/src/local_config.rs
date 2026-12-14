@@ -231,6 +231,11 @@ enum WorkspaceMapping {
     },
     Remote {
         remote: bool,
+        /// The absolute path of a mascc executable: with the Workspace resource's `mascc`, this
+        /// host attaches each Task checkout to it and exchanges its records with the other
+        /// Worker Hosts through the remote.
+        #[serde(default)]
+        mascc: Option<PathBuf>,
     },
 }
 /// A local Workspace's landing check: `{command, timeout-seconds}`.
@@ -932,11 +937,23 @@ pub(crate) fn parse(
             resource_name(id)?;
             let Some((path, land, setup, check, mascc)) = workspace.parts() else {
                 // Its landing is the Workspace resource's own `land`.
-                ensure!(
-                    matches!(workspace, WorkspaceMapping::Remote { remote: true }),
-                    "Workspace {id}: give a path, or remote: true for a remote Workspace"
-                );
+                let WorkspaceMapping::Remote {
+                    remote: true,
+                    mascc,
+                } = workspace
+                else {
+                    anyhow::bail!(
+                        "Workspace {id}: give a path, or remote: true for a remote Workspace"
+                    );
+                };
                 setups.push(OsString::from(format!("--remote-workspace={id}")));
+                if let Some(mascc) = mascc {
+                    supertag_workspaces::mascc::validate(mascc)
+                        .with_context(|| format!("Workspace {id}"))?;
+                    let mut flag = OsString::from(format!("--workspace-mascc={id}="));
+                    flag.push(mascc);
+                    setups.push(flag);
+                }
                 if remote.is_none() {
                     remote_workspaces.push(id.clone());
                 }
@@ -2154,8 +2171,22 @@ secrets:
                 )
             );
         }
-        // Only a local Workspace names one.
-        assert!(config(format!("{{remote: true, mascc: {}}}", mascc.display())).is_err());
+        // A remote Workspace names one too: its checkouts attach, and the host syncs mascc's
+        // records through the remote when the Workspace resource opts in.
+        let remote = config(format!("{{remote: true, mascc: {}}}", mascc.display())).unwrap();
+        let mapped = &remote.hosts[0].harnesses[0].workspace_mappings().unwrap()[0];
+        assert!(matches!(
+            mapped.source,
+            supertag_worker_host::WorkspaceSource::ControlPlane
+        ));
+        assert_eq!(mapped.mascc.as_deref(), Some(&*mascc));
+        assert_eq!(mapped.mascc_target, None);
+        assert!(remote.hosts[0].session_branches.is_empty());
+        assert_eq!(
+            refused("{remote: true, mascc: bin/mascc}".into()),
+            "Workspace app: mascc must be an absolute path, not bin/mascc"
+        );
+        assert!(config("{remote: false}".into()).is_err());
     }
     #[test]
     fn one_host_maps_several_workspaces_each_with_its_own_source() {

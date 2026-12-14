@@ -41,6 +41,7 @@ impl Landings {
         headers: HostHeaders,
         token: &str,
         storage: SourceStorage,
+        mascc_sync: Option<super::mascc_sync::MasccSync>,
     ) -> Result<Self> {
         let access = WorkspaceGitAccessClient::with_interceptor(channel.clone(), headers.clone());
         let client = HostLandingsClient::with_interceptor(channel, headers)
@@ -51,6 +52,7 @@ impl Landings {
             calls: Arc::new(Calls {
                 client,
                 token: token.to_owned(),
+                mascc_sync,
             }),
             held: Arc::new(Held {
                 storage,
@@ -87,6 +89,8 @@ impl Landings {
 struct Calls {
     client: Client,
     token: String,
+    /// Told of each merge this host lands of a Session whose work it attached.
+    mascc_sync: Option<super::mascc_sync::MasccSync>,
 }
 
 impl Calls {
@@ -125,12 +129,17 @@ impl LandingCalls for Calls {
         &self,
         record: RecordWorkspaceLandingRequest,
     ) -> Result<WorkspaceLanding, Status> {
-        Ok(self
+        let landing = self
             .client
             .clone()
             .record(self.request(record)?)
             .await?
-            .into_inner())
+            .into_inner();
+        if let Some(sync) = self.mascc_sync.clone() {
+            let landed = landing.clone();
+            tokio::spawn(async move { sync.record_landing(&landed).await });
+        }
+        Ok(landing)
     }
 }
 

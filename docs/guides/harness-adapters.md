@@ -101,20 +101,24 @@ is posted ([quiet results](../reference/coordination.md#quiet-results)). The mes
 ## Report to mascc
 
 [mascc](../reference/supertag-yaml.md#workspaces) is a separate tool an operator can run beside
-a local Workspace. It records what each Session reads and changes and warns one when another's
+a Workspace. It records what each Session reads and changes and warns one when another's
 work touches its own. When the Task's checkout is attached to it, the Worklet sets five
 variables on your adapter: `SUPERTAG_MASCC` (the executable), `SUPERTAG_MASCC_REPO`,
 `SUPERTAG_MASCC_WORKSPACE`, `SUPERTAG_MASCC_AGENT`, and `SUPERTAG_MASCC_TASK`. Without all of
 them, report nothing. With them come `SUPERTAG_MASCC_HOME` and `SUPERTAG_MASCC_PATH`, the
-Worker Host's own `HOME` and `PATH`.
+Worker Host's own `HOME` and `PATH`. For a remote Workspace that Worker Hosts coordinate
+through its remote, two more name the Worker Host's mascc store: `SUPERTAG_MASCC_STORE` and
+`SUPERTAG_MASCC_MACHINE`.
 
 Run `$SUPERTAG_MASCC hook --agent generic` once per event, in `$SUPERTAG_MASCC_REPO`, with one
 JSON object on standard input. Give it `HOME` from `$SUPERTAG_MASCC_HOME` and `PATH` from
 `$SUPERTAG_MASCC_PATH`, never your adapter's own: mascc keeps its records under the operator's
 home and needs the host's git, and your adapter is started with a home only when its harness
 signs in from one. Give it `MASCC_REPO`, `MASCC_WORKSPACE`, `MASCC_AGENT`, and `MASCC_TASK`
-from the four variables, plus `MASCC_STRICT=1` and `MASCC_ANSWER=full`. Do not pass any of
-these variables on to your harness or to a tool it runs.
+from the four variables, plus `MASCC_STRICT=1` and `MASCC_ANSWER=full`. When the store
+variables are set, also give it `MASCC_STORE` and `MASCC_MACHINE` from them; when they are not,
+give it neither. Do not pass any of these variables on to your harness or to a tool it runs.
+Never sync mascc yourself: the Worklet exchanges the store with the other Worker Hosts.
 
 ```json
 {"event": "pre", "session": "my-harness-3f9c2a", "harness": "My Harness",

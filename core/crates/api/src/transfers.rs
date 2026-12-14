@@ -300,6 +300,9 @@ impl workspace_git_access_server::WorkspaceGitAccess for ApiTransfers {
             (WorkspaceGitPermission::Read, true) if !request.get_ref().review_id.is_empty() => {
                 return self.mint_review(request).await;
             }
+            (WorkspaceGitPermission::Coordination, true) => {
+                return self.mint_coordination(request).await;
+            }
             (WorkspaceGitPermission::Read, true) => {}
             _ => {
                 return Err(Status::invalid_argument(
@@ -342,6 +345,61 @@ impl workspace_git_access_server::WorkspaceGitAccess for ApiTransfers {
 }
 
 impl ApiTransfers {
+    /// The credential that fetches and pushes mascc's coordination refs, `refs/mascc/*`, for a
+    /// live Attempt of a remote Workspace that opted in with `mascc`. The same authoritative
+    /// source check as a read names the Attempt's Workspace. The credential can push anything
+    /// the Workspace's push credential can: the Worker Host pushes only its own mascc refs, as
+    /// it pushes only its landing's branches.
+    async fn mint_coordination(
+        &self,
+        request: Request<MintWorkspaceGitAccessRequest>,
+    ) -> Result<Response<WorkspaceGitGrant>, Status> {
+        let (metadata, _, input) = request.into_parts();
+        if input.attempt.is_none()
+            || input.merge
+            || !input.reference.is_empty()
+            || !input.review_id.is_empty()
+            || !input.landing_lease_token.is_empty()
+        {
+            return Err(Status::invalid_argument(
+                "coordination access is for an Attempt's own Workspace only",
+            ));
+        }
+        let mut source = Request::new(DownloadWorkspaceSourceRequest {
+            attempt: input.attempt,
+            merge: false,
+            reference: String::new(),
+        });
+        *source.metadata_mut() = metadata;
+        let source = self.get_source(source).await?;
+        let workspace = source
+            .workspace
+            .ok_or_else(|| Status::internal("Workspace source is incomplete"))?;
+        if workspace.mascc.is_none() {
+            return Err(Status::failed_precondition(format!(
+                "Workspace {} does not coordinate through mascc; set mascc on the Workspace",
+                workspace.workspace_id
+            )));
+        }
+        let (credential, expires_at_ms) =
+            timeout(Duration::from_secs(30), self.git()?.grant(&workspace, true))
+                .await
+                .map_err(|_| Status::deadline_exceeded("Workspace Credential lookup timed out"))?
+                .map_err(|error| {
+                    Status::failed_precondition(format!(
+                        "the Workspace's remote cannot be pushed from a Worker Host: {error:#}"
+                    ))
+                })?;
+        Self::enforce_minted_only(source.minted_credentials_only, &credential, expires_at_ms)?;
+        Ok(Response::new(WorkspaceGitGrant {
+            workspace: Some(workspace),
+            commit: String::new(),
+            credential,
+            expires_at_ms,
+            branch: String::new(),
+        }))
+    }
+
     /// The read credential for the delivery of a review request the calling Attempt reviews: the
     /// review's authorization at the state owner is the check, and names the delivery, its remote
     /// Workspace, and the Session branch holding it.

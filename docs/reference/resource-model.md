@@ -749,6 +749,7 @@ spec:
   credential: handbook-rw       # or credentials: { read: NAME, push: NAME }; omit for none
   land: { merge: drafts }       # optional: { merge: TARGET } or { review: { base: BRANCH } }
   forge: github                 # optional: a self-hosted GitHub; github.com needs no forge
+  mascc: { content: full }      # optional: coordinate Sessions across Worker Hosts through mascc
 ```
 
 | Field | Rules |
@@ -758,6 +759,7 @@ spec:
 | `credential`, `credentials` | Names of [Workspace Credentials](#workspace-credentials) that must exist. `read` reads the source; `push` lands changes |
 | `land` | Every delivered Task updates the Session's branch `supertag/session/HASH`, with or without `land`. `{merge: TARGET}` also merges a finished Session into `TARGET`, a branch outside `supertag/`. `{review: {base: BRANCH}}` also opens or updates the Session's draft pull request against `BRANCH`; it needs a GitHub forge and a GitHub App or HTTPS token push credential. |
 | `forge` | `github` for GitHub Enterprise Server, whose API is `/api/v3/` on the remote's host. A github.com remote is GitHub without it; any other remote is a plain git server, which has no review |
+| `mascc` | `{}` or `{content: full}` (the default), or `{content: metadata}`. Worker Hosts that map the Workspace with mascc share what each Session reads and writes through `refs/mascc/*` on the remote, so a Session is warned about work on other hosts. `full` puts prompts, commands, tool output, and uncommitted changes on the remote; `metadata` puts no content there. See [mascc across Worker Hosts](supertag-yaml.md#mascc-across-worker-hosts) |
 
 A Tag names its Workspace in `spec.workspace`:
 

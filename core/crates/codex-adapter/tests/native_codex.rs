@@ -2366,6 +2366,8 @@ esac
         // The Worker Host's own home, as the Worker names it: not the one Codex runs with.
         home: Some(home.clone().into()),
         path: std::env::var_os("PATH"),
+        store: None,
+        machine: None,
     });
     let checkout = options.workspace.clone();
     let server =
@@ -2494,6 +2496,8 @@ esac
         task: "native-tag/native-session".into(),
         home: None,
         path: None,
+        store: None,
+        machine: None,
     });
     let server =
         HarnessProcess::start(&["files:read", "files:write", "commands:execute", "web:fetch"])

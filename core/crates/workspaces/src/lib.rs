@@ -1590,6 +1590,12 @@ impl Workspace {
     }
 }
 
+/// The bare repository of the Workspace state directory `state_dir`: its base commit, the
+/// Session's deliveries, and a merge follow-up's merge commit. Others may read it, never write.
+pub fn repository_path(state_dir: &Path) -> PathBuf {
+    state_dir.join("repository.git")
+}
+
 /// The complete bundle of a delivered commit from the Workspace state directory that holds it,
 /// for a reader that lacks the delivery's start commit. Another process may own the state: this
 /// only reads its repository. The bundle names the commit as the delivery's own ref, so it reads

@@ -26,6 +26,10 @@ pub const TASK: &str = "SUPERTAG_MASCC_TASK";
 /// The Worker Host's own `HOME` and `PATH`, which every call to mascc runs with.
 pub const HOME: &str = "SUPERTAG_MASCC_HOME";
 pub const PATH: &str = "SUPERTAG_MASCC_PATH";
+/// A remote Workspace's mascc store on the Worker Host, and the host as mascc names it on that
+/// remote; unset for a local Workspace.
+pub const STORE: &str = "SUPERTAG_MASCC_STORE";
+pub const MACHINE: &str = "SUPERTAG_MASCC_MACHINE";
 
 /// The most of one answer's message that reaches the model, in UTF-8 bytes.
 pub const MAX_CONTEXT_BYTES: usize = 8 * 1024;
@@ -56,6 +60,10 @@ pub struct Attachment {
     /// hold neither. Every call to mascc runs with them, and nothing else gets them.
     pub home: Option<OsString>,
     pub path: Option<OsString>,
+    /// A remote Workspace's store and this host's name in it, `MASCC_STORE` and
+    /// `MASCC_MACHINE` on every call; none for a local Workspace.
+    pub store: Option<PathBuf>,
+    pub machine: Option<String>,
 }
 
 impl Attachment {
@@ -82,9 +90,17 @@ impl Attachment {
             task: text(TASK)?,
             home: variable(HOME).filter(|value| !value.is_empty()),
             path: variable(PATH).filter(|value| !value.is_empty()),
+            store: variable(STORE)
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from),
+            machine: text(MACHINE).filter(|value| !value.is_empty()),
         };
         (attachment.executable.is_absolute()
             && attachment.repository.is_absolute()
+            && attachment
+                .store
+                .as_ref()
+                .is_none_or(|store| store.is_absolute())
             && !attachment.workspace.is_empty()
             && !attachment.task.is_empty())
         .then_some(attachment)
@@ -343,11 +359,20 @@ impl Recorder {
             ("MASCC_STRICT", OsStr::new("1")),
             ("MASCC_ANSWER", OsStr::new("full")),
         ];
-        // The Worker Host's own, as the Worker named them, over this adapter's.
+        // The Worker Host's own, as the Worker named them, over this adapter's; and a remote
+        // Workspace's store, which mascc creates at the first call that names it.
         environment.extend(
             [
                 ("HOME", self.attachment.home.as_deref()),
                 ("PATH", self.attachment.path.as_deref()),
+                (
+                    "MASCC_STORE",
+                    self.attachment.store.as_deref().map(Path::as_os_str),
+                ),
+                (
+                    "MASCC_MACHINE",
+                    self.attachment.machine.as_deref().map(OsStr::new),
+                ),
             ]
             .into_iter()
             .filter_map(|(name, value)| Some((name, value?))),
@@ -553,6 +578,9 @@ mod tests {
         )
         .unwrap();
         std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // A process another test forks while this file is open for writing holds it open until it
+        // execs; executing the stub meanwhile fails with ETXTBSY on Linux. Let that pass.
+        std::thread::sleep(std::time::Duration::from_millis(50));
         Attachment {
             executable,
             repository: directory.to_owned(),
@@ -562,6 +590,8 @@ mod tests {
             // The Worker Host's own, which are not this process's.
             home: Some(home.into()),
             path: Some("/usr/bin:/bin".into()),
+            store: None,
+            machine: None,
         }
     }
 
@@ -602,6 +632,8 @@ mod tests {
                 task: "builder/work/1".into(),
                 home: None,
                 path: None,
+                store: None,
+                machine: None,
             })
         );
         // The Worker Host's own home and `PATH`, when the Worker named them.
@@ -613,6 +645,26 @@ mod tests {
         let hosted = named(&hosted).unwrap();
         assert_eq!(hosted.home.as_deref(), Some(OsStr::new("/home/operator")));
         assert_eq!(hosted.path.as_deref(), Some(OsStr::new("/usr/bin")));
+        assert_eq!((hosted.store, hosted.machine), (None, None));
+        // A remote Workspace's store and this host's name in it.
+        let remote = named(
+            &[
+                &complete[..],
+                &[(STORE, "/state/mascc/abc/store"), (MACHINE, "st-1.2")],
+            ]
+            .concat(),
+        )
+        .unwrap();
+        assert_eq!(
+            remote.store.as_deref(),
+            Some(Path::new("/state/mascc/abc/store"))
+        );
+        assert_eq!(remote.machine.as_deref(), Some("st-1.2"));
+        assert_eq!(
+            named(&[&complete[..], &[(STORE, "store")]].concat()),
+            None,
+            "a relative store"
+        );
         // A Tag without a name still reports; anything else missing or relative does not.
         assert!(
             named(
@@ -790,6 +842,26 @@ mod tests {
                    "tool": "read", "name": "view", "paths": ["src/app.rs"], "lines": [[10, 40]]})
         );
         assert!(lines.borrow().is_empty());
+        // A remote Workspace's calls also name its store and this host.
+        std::fs::remove_file(root.join("log")).unwrap();
+        let mut remote = Recorder::new(Attachment {
+            store: Some(root.join("store")),
+            machine: Some("st-0123abcd.0123456789abcdef".into()),
+            ..attachment.clone()
+        });
+        remote.event(&read, &report).await;
+        let log = std::fs::read_to_string(root.join("log")).unwrap();
+        let variables: Vec<&str> = log
+            .lines()
+            .filter(|line| line.starts_with("MASCC_STORE=") || line.starts_with("MASCC_MACHINE="))
+            .collect();
+        assert_eq!(
+            variables,
+            [
+                "MASCC_MACHINE=st-0123abcd.0123456789abcdef".to_owned(),
+                format!("MASCC_STORE={repository}/store"),
+            ]
+        );
 
         // A failing call says so once with mascc's reason; only the first five get a line.
         let failing = stub(

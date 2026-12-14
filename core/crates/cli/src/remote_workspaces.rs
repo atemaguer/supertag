@@ -40,6 +40,14 @@ pub enum Forge {
     Github,
 }
 
+#[derive(Clone, Copy, ValueEnum)]
+pub enum MasccContent {
+    /// Tool calls, command output and uncommitted file content.
+    Full,
+    /// Paths, line ranges, blob ids and symbol names; no file content.
+    Metadata,
+}
+
 #[derive(Subcommand)]
 pub enum WorkspaceCommand {
     /// Add a git repository on this machine as a Workspace of its local Worker Host, in
@@ -77,6 +85,10 @@ pub enum WorkspaceCommand {
         /// The forge that reviews changes, for a self-hosted forge. A github.com remote is GitHub.
         #[arg(long, value_enum)]
         forge: Option<Forge>,
+        /// Coordinate Sessions across Worker Hosts through mascc's refs on the remote, sharing
+        /// full content or metadata only.
+        #[arg(long, value_enum)]
+        mascc: Option<MasccContent>,
         /// The revision you last read. If given, the change is refused when the resource has changed since.
         #[arg(long)]
         expected_revision: Option<u64>,
@@ -248,6 +260,7 @@ pub async fn run(connection: Connection, command: WorkspaceCommand) -> Result<()
             target,
             base,
             forge,
+            mascc,
             expected_revision,
             operation_id,
         } => {
@@ -292,6 +305,12 @@ pub async fn run(connection: Connection, command: WorkspaceCommand) -> Result<()
                             credentials: Some(credentials),
                             land,
                             forge: forge as i32,
+                            mascc: mascc.map(|content| WorkspaceMascc {
+                                content: match content {
+                                    MasccContent::Full => WorkspaceMasccContent::Full,
+                                    MasccContent::Metadata => WorkspaceMasccContent::Metadata,
+                                } as i32,
+                            }),
                             ..Default::default()
                         }),
                     },
@@ -571,9 +590,16 @@ pub(crate) fn describe(value: Workspace) -> Value {
         WorkspaceForge::Github => json!("github"),
         WorkspaceForge::Unspecified => Value::Null,
     };
+    let mascc = value.mascc.map(|mascc| match mascc.content() {
+        WorkspaceMasccContent::Metadata => json!({"content": "metadata"}),
+        WorkspaceMasccContent::Full | WorkspaceMasccContent::Unspecified => {
+            json!({"content": "full"})
+        }
+    });
     let credentials = value.credentials.unwrap_or_default();
     json!({
         "forge": forge,
+        "mascc": mascc,
         "workspace_id": value.workspace_id,
         "revision": value.revision,
         "remote": value.remote,

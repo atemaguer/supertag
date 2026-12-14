@@ -1000,6 +1000,13 @@ Options:
           Possible values:
           - github: GitHub or GitHub Enterprise Server
 
+      --mascc <MASCC>
+          Coordinate Sessions across Worker Hosts through mascc's refs on the remote, sharing full content or metadata only
+
+          Possible values:
+          - full:     Tool calls, command output and uncommitted file content
+          - metadata: Paths, line ranges, blob ids and symbol names; no file content
+
       --expected-revision <EXPECTED_REVISION>
           The revision you last read. If given, the change is refused when the resource has changed since
 
@@ -2793,7 +2800,7 @@ Options:
           ID=COMMAND: a shell command, such as `npm ci`, that prepares each new Task checkout of a local Workspace. It runs on this host, outside any harness sandbox, in the checkout on the Workspace's base commit, with a 10-minute limit
 
       --workspace-mascc <ID=PATH>
-          ID=PATH: the absolute path of a mascc executable on this host. Each Task checkout of the local Workspace is attached to it (`mascc workspace attach`), and Claude Code reports its tool calls there, so mascc can tell where Sessions' work overlaps
+          ID=PATH: the absolute path of a mascc executable on this host. Each Task checkout of the Workspace is attached to it (`mascc workspace attach`), and the harness reports its tool calls there, so mascc can tell where Sessions' work overlaps. For a remote Workspace whose Workspace resource sets `mascc`, this host also exchanges mascc's records with the other Worker Hosts through the remote
 
       --workspace-mascc-target <ID=BRANCH>
           ID=BRANCH: the branch the local Workspace's Sessions merge into on this machine, which its --workspace-mascc is told with each Task checkout

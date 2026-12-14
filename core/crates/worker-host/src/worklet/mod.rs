@@ -15,6 +15,7 @@ pub(crate) mod finish;
 pub(crate) mod journal;
 pub(crate) mod landing;
 pub(crate) mod launch;
+pub(crate) mod mascc_sync;
 pub(crate) mod pool;
 pub(crate) mod readiness;
 pub(crate) mod recovery;

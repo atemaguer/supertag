@@ -50,7 +50,7 @@ use crate::{
     worklet::{
         HostToken, checkpoints, cleanup_failure, enrollment,
         journal::{Attempt, Entry, Journal, SLOTS},
-        landing, readiness, workspaces,
+        landing, mascc_sync, readiness, workspaces,
     },
 };
 
@@ -91,6 +91,8 @@ struct Worklet {
     transfers: checkpoints::Transfers,
     storage: HostStorage,
     landings: landing::Landings,
+    /// mascc across Worker Hosts, for the remote Workspaces this host maps with mascc.
+    mascc_sync: Option<mascc_sync::MasccSync>,
     slots: Arc<readiness::Slots>,
     /// The running Workers, as `supertag ps` lists them.
     workers: workers::Workers,
@@ -461,6 +463,36 @@ pub(crate) async fn run(
             &registration.host_id,
         ))
         .with_volumes(Arc::new(options.volumes.clone()));
+    // Remote Workspaces this host maps with mascc are coordinated with the other Worker Hosts
+    // through their remotes. A mascc that can't be used leaves them uncoordinated, never the host
+    // stopped.
+    let mascc_sync = {
+        let executables: std::collections::BTreeSet<PathBuf> = options
+            .workspaces
+            .iter()
+            .filter(|mapping| matches!(mapping.source, workspaces::WorkspaceSource::ControlPlane))
+            .filter_map(|mapping| mapping.mascc.clone())
+            .collect();
+        let grants = Arc::new(mascc_sync::ControlPlaneGrants {
+            access: supertag_protocol::v2::workspace_git_access_client::WorkspaceGitAccessClient::with_interceptor(
+                channel.clone(),
+                headers.clone(),
+            ),
+            token: token.clone(),
+        });
+        mascc_sync::MasccSync::start(
+            &options.state_directory,
+            mascc_sync::machine(&options.control_plane.url(), &registration.host_id),
+            executables,
+            grants,
+            shutdown.clone(),
+        )
+        .await
+        .unwrap_or_else(|error| {
+            failures::note("mascc is not coordinated across Worker Hosts", &error);
+            None
+        })
+    };
     // This host lands the Workspace deliveries it holds: right after each one, and queued ones
     // (retries, merges after their Work Session closed) in the background. A `--once` host lands
     // only what it may claim before it exits.
@@ -470,6 +502,7 @@ pub(crate) async fn run(
         headers.clone(),
         &token,
         serving.storage.clone(),
+        mascc_sync.clone(),
     )?;
     if !options.once {
         landings.spawn(shutdown.clone());
@@ -562,6 +595,7 @@ pub(crate) async fn run(
         transfers,
         storage,
         landings,
+        mascc_sync,
         slots: slots.clone(),
         workers: workers::Workers::open(&options.state_directory),
         mcp: mcp.clone(),
@@ -673,7 +707,9 @@ async fn pool(worklet: Arc<Worklet>) -> Result<(), SlotFailure> {
                  running: &mut HashMap<String, (CancellationToken, tokio::task::AbortHandle)>,
                  number: u32|
      -> Result<(), SlotFailure> {
-        let slot = Slot::open(options, &worklet.journal, number).map_err(|error| (error, None))?;
+        let mut slot =
+            Slot::open(options, &worklet.journal, number).map_err(|error| (error, None))?;
+        slot.workspaces.set_mascc_sync(worklet.mascc_sync.clone());
         let (name, retire) = (slot.name.clone(), slot.retire.clone());
         worklet.set(&slot, readiness::State::Pending);
         let worklet = worklet.clone();
@@ -1522,6 +1558,11 @@ async fn slot_loop(worklet: &Worklet, slot: &Slot) -> Result<()> {
                     write_session_branch(&mut host, workspaces, &attempt, token, pending, shutdown)
                         .await;
                 }
+                // This Attempt's last events and work in progress reach the other Worker Hosts
+                // before it is reported; it exchanges no more after.
+                if let Some(sync) = &worklet.mascc_sync {
+                    sync.finish(&attempt.attempt_id).await;
+                }
                 let outcome = host
                     .finish_task(lifecycle_request(
                         FinishTaskRequest {
@@ -1632,6 +1673,9 @@ async fn slot_loop(worklet: &Worklet, slot: &Slot) -> Result<()> {
                 supertag_protocol::crash_point("worker-host.terminal", "journaled");
             }
             Entry::Terminal { attempt, prepared } => {
+                if let Some(sync) = &worklet.mascc_sync {
+                    sync.forget(&attempt.attempt_id);
+                }
                 let discarded = cleanup_terminal(
                     journal,
                     workspaces,
