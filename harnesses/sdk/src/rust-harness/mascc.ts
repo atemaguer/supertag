@@ -708,6 +708,26 @@ export type GenericCall = Pick<
   "tool" | "name" | "paths" | "lines" | "command" | "pattern" | "glob"
 >;
 
+/** The most files of one patch that are named to mascc. */
+const MAX_PATCH_PATHS = 256;
+
+/**
+ * The files a patch in the `*** Begin Patch` form changes, each once and as the patch writes
+ * them: every file it adds, updates or deletes, and where it moves one to. Harnesses whose
+ * models write files with an `apply_patch` tool name the files nowhere else.
+ */
+export function patchPaths(patch: string): string[] {
+  const paths = new Set<string>();
+  for (const line of patch.split("\n")) {
+    // A header starts its line: the same words inside a file's added or kept lines follow a
+    // `+`, `-` or space.
+    const header = /^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+)$/.exec(line.trimEnd());
+    const path = header?.[1]?.trim();
+    if (path && paths.size < MAX_PATCH_PATHS) paths.add(path);
+  }
+  return [...paths];
+}
+
 /**
  * What one of SuperTag's own workspace tools does, for mascc: `read` with the lines it asks
  * for, `write` and `edit` as a write, `command` as shell text, `grep` as a search. Listing a

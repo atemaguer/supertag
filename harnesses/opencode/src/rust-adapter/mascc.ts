@@ -1,7 +1,8 @@
-import type {
-  GenericCall,
-  GenericEvent,
-  GenericRecorder,
+import {
+  type GenericCall,
+  type GenericEvent,
+  type GenericRecorder,
+  patchPaths,
 } from "@supertag/worker-sdk/internal/rust-harness";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -9,10 +10,16 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * What one of OpenCode's own tools does, for mascc: `read` of a file, `edit`, `write` and
- * `patch` as a write, `bash` as shell text, `grep` as a search. `glob` and `list` read no file's
- * content, so they are `other`, as is every tool that touches no file: mascc records that the
- * call happened. OpenCode's stream does not say which lines a `read` took, so none are named.
+ * What one of OpenCode's own tools does, for mascc: `read` of a file, `bash` as shell text,
+ * `grep` as a search, and every tool that changes files as a write of those files. Which tools
+ * those are depends on the model: OpenCode gives some `edit` and `write`, each naming one file,
+ * and others `apply_patch`, whose files are named only in the patch's text. `multiedit` and
+ * `patch` are what older versions called the same two. A file is named as the tool was given
+ * it, absolute or relative to the checkout.
+ *
+ * `glob` and `list` read no file's content, so they are `other`, as is every tool that touches
+ * no file and a call that names none: mascc records that the call happened. OpenCode's stream
+ * does not say which lines a `read` took, so none are named.
  */
 export function openCodeToolCall(name: string, input: unknown): GenericCall {
   const given = isRecord(input) ? input : {};
@@ -20,10 +27,15 @@ export function openCodeToolCall(name: string, input: unknown): GenericCall {
     const value = given[key];
     return typeof value === "string" && value ? value : undefined;
   };
-  const path = text("filePath");
+  // `filePath` in the tools `opencode run` gives a model; `path` in OpenCode's newer ones.
+  const path = text("filePath") ?? text("path");
   if (name === "read" && path) return { tool: "read", name, paths: [path] };
-  if ((name === "edit" || name === "write" || name === "patch") && path)
+  if ((name === "edit" || name === "write" || name === "multiedit") && path)
     return { tool: "write", name, paths: [path] };
+  if (name === "apply_patch" || name === "patch") {
+    const paths = patchPaths(text("patchText") ?? "");
+    return paths.length > 0 ? { tool: "write", name, paths } : { tool: "other", name };
+  }
   const command = text("command");
   if (name === "bash" && command) return { tool: "exec", name, command };
   const pattern = text("pattern");

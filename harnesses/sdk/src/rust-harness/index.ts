@@ -72,6 +72,7 @@ export {
   masccSession,
   masccSummaryLine,
   observedExecutor,
+  patchPaths,
   type RecordedConflict,
   type ReportConflict,
   readAnswer,

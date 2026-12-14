@@ -532,6 +532,11 @@ relative path or one that is no executable file is refused. With it:
   | Codex | The turn's start and end; each command and each file change when Codex starts it and when it ends. Codex reads files with commands, so a read is a command. A start is reported as Codex begins, not before | With the prompt, and as input to the running turn |
   | OpenCode | The turn's start and end; each tool call once it has ended, and each model step's calls together. Nothing is reported before a call runs, so mascc records a write as the whole file: it finds an OpenCode Session's line-level conflicts when `supertag up` has it check, and at landing, not at the tool call | With the prompt only. An answer to a later event reaches nobody; a conflict in it is still recorded, and the Session's next turn is told of it |
 
+  Every tool that changes files is reported as a write of each file it names. For a tool that
+  takes a patch, such as OpenCode's `apply_patch`, those are the files the patch adds, updates,
+  deletes, or moves a file to. Codex's file changes name their files, a move's new path
+  included, and a patch Codex applies through a shell command is reported the same way.
+
   Codex, Cursor, and OpenCode need a mascc that has the generic hook (`mascc hook --agent
   generic`); Claude Code does not. With an older mascc their calls fail: the Worker Host's log
   gets a line for each of a Task Attempt's first five failing calls and counts the rest, and

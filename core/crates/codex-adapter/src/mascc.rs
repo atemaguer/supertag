@@ -3,7 +3,7 @@
 //!
 //! Codex's app server shows the adapter each command and each file change when it starts and
 //! when it ends, so mascc hears `pre` and `post` for both, with the command's text or the
-//! changed files. Codex reads files with commands, so there is no `read` of its own. The
+//! changed files. A command that applies a patch is told as a change of the patch's files. Codex reads files with commands, so there is no `read` of its own. The
 //! adapter answers no request before a call runs (Codex is never asked for approval), so a `pre`
 //! is a notice, not a gate: Codex may already be at work when mascc hears it. mascc also hears
 //! the turn start (`start`, `prompt`) and end (`stop`), all in one session per SuperTag Session. Codex has no moment between a model
@@ -30,6 +30,39 @@ fn log(line: &str) {
     eprintln!("{line}");
 }
 
+/// The most files of one patch that are named to mascc.
+const MAX_PATCH_PATHS: usize = 256;
+
+/// The files a shell command changes by running `apply_patch` on a patch in the
+/// `*** Begin Patch` form, each once and as the patch writes them: every file it adds, updates
+/// or deletes, and where it moves one to. Empty for any other command.
+fn patched_by(command: &str) -> Vec<&str> {
+    let mut paths: Vec<&str> = Vec::new();
+    if !command.contains("apply_patch") || !command.contains("*** Begin Patch") {
+        return paths;
+    }
+    // A header starts its line: the same words inside a file's lines follow a `+`, `-` or space.
+    for line in command.lines() {
+        let path = [
+            "*** Add File: ",
+            "*** Update File: ",
+            "*** Delete File: ",
+            "*** Move to: ",
+        ]
+        .into_iter()
+        .find_map(|header| line.strip_prefix(header))
+        .map(str::trim)
+        .filter(|path| !path.is_empty());
+        if let Some(path) = path
+            && !paths.contains(&path)
+            && paths.len() < MAX_PATCH_PATHS
+        {
+            paths.push(path);
+        }
+    }
+    paths
+}
+
 /// What one of Codex's items does, for mascc, and whether it succeeded once it has ended. None
 /// for an item that is no tool call of Codex's own: a message, a plan, or one of SuperTag's
 /// coordination tools.
@@ -39,21 +72,31 @@ pub(crate) fn item_fields(item: &Value) -> Option<Fields> {
     match name {
         "commandExecution" => {
             let command = item["command"].as_str().filter(|text| !text.is_empty())?;
-            fields.insert("tool", json!("exec"));
-            fields.insert("command", json!(command));
-            if let Some(output) = item["aggregatedOutput"].as_str() {
-                fields.insert("output", json!(output));
+            // A patch applied through the shell changes the files it names, like a file change.
+            let patched = patched_by(command);
+            if patched.is_empty() {
+                fields.insert("tool", json!("exec"));
+                fields.insert("command", json!(command));
+                if let Some(output) = item["aggregatedOutput"].as_str() {
+                    fields.insert("output", json!(output));
+                }
+            } else {
+                fields.insert("tool", json!("write"));
+                fields.insert("paths", json!(patched));
             }
         }
         "fileChange" => {
-            let mut paths: Vec<&str> = item["changes"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|change| change["path"].as_str())
-                .filter(|path| !path.is_empty())
-                .collect();
-            paths.dedup();
+            // Every file the change touches, and where it moves one to, each once.
+            let mut paths: Vec<&str> = Vec::new();
+            for change in item["changes"].as_array().into_iter().flatten() {
+                for path in [&change["path"], &change["kind"]["move_path"]] {
+                    if let Some(path) = path.as_str().filter(|path| !path.is_empty())
+                        && !paths.contains(&path)
+                    {
+                        paths.push(path);
+                    }
+                }
+            }
             if paths.is_empty() {
                 fields.insert("tool", json!("other"));
             } else {
@@ -222,11 +265,13 @@ mod tests {
                 ("output", json!("fn main() {}")),
             ]))
         );
-        // A file change, with every file it touches, each once.
+        // A file change, with every file it touches and where it moves one to, each once.
         let change = json!({"type": "fileChange", "id": "item-2", "status": "inProgress", "changes": [
-            {"path": "src/billing.rs", "kind": {"type": "update"}},
-            {"path": "src/billing.rs", "kind": {"type": "update"}},
+            {"path": "src/billing.rs", "kind": {"type": "update", "move_path": null}},
             {"path": "src/tax.rs", "kind": {"type": "add"}},
+            {"path": "src/billing.rs", "kind": {"type": "update"}},
+            {"path": "src/old.rs", "kind": {"type": "update", "move_path": "src/new.rs"}},
+            {"path": "src/gone.rs", "kind": {"type": "delete"}},
             {"kind": {"type": "delete"}}]});
         assert_eq!(
             item_fields(&change),
@@ -234,9 +279,59 @@ mod tests {
                 ("tool", json!("write")),
                 ("name", json!("fileChange")),
                 ("call", json!("item-2")),
-                ("paths", json!(["src/billing.rs", "src/tax.rs"])),
+                (
+                    "paths",
+                    json!([
+                        "src/billing.rs",
+                        "src/tax.rs",
+                        "src/old.rs",
+                        "src/new.rs",
+                        "src/gone.rs"
+                    ])
+                ),
             ]))
         );
+        // A patch applied through the shell is a write of the files the patch names, not a
+        // command mascc has to guess the files of.
+        let patch = "*** Begin Patch\n*** Update File: docs/words.txt\n@@\n-two\n+2\n+*** Add File: not/a/header.txt\n*** Add File: docs/more.txt\n+more\n*** Delete File: docs/old.txt\n*** Update File: src/a.rs\n*** Move to: src/b.rs\n@@\n-a\n+b\n*** End Patch";
+        for command in [
+            format!("/bin/zsh -lc \"apply_patch <<'PATCH'\n{patch}\nPATCH\""),
+            format!("apply_patch '{patch}'"),
+        ] {
+            let shell = json!({"type": "commandExecution", "id": "item-10", "command": command,
+                "status": "completed", "exitCode": 0, "aggregatedOutput": "Success."});
+            assert_eq!(
+                item_fields(&shell),
+                Some(Fields::from([
+                    ("tool", json!("write")),
+                    ("name", json!("commandExecution")),
+                    ("call", json!("item-10")),
+                    (
+                        "paths",
+                        json!([
+                            "docs/words.txt",
+                            "docs/more.txt",
+                            "docs/old.txt",
+                            "src/a.rs",
+                            "src/b.rs"
+                        ])
+                    ),
+                ]))
+            );
+        }
+        // A command that only mentions a patch, or applies none, stays a command.
+        for command in [
+            "cat fix.patch | grep '*** Begin Patch'",
+            "apply_patch --help",
+            "apply_patch <<'PATCH'\n*** Begin Patch\n*** End Patch\nPATCH",
+        ] {
+            let fields = item_fields(
+                &json!({"type": "commandExecution", "id": "item-11", "command": command}),
+            )
+            .expect("a call");
+            assert_eq!(fields["tool"], json!("exec"), "{command}");
+            assert_eq!(fields["command"], json!(command));
+        }
         // A change that names no file, and a web search, are calls with no files.
         for (item, name) in [
             (

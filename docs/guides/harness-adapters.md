@@ -133,7 +133,9 @@ these variables on to your harness or to a tool it runs.
   `post` for mascc to tell which lines changed.
 - `tool` is `read` (with `paths`, and `lines` per path when known), `write` (`paths`), `exec`
   (`command`, the shell text), `search` (`pattern`), or `other`. `ok: false` at `post` says the
-  call failed.
+  call failed. Report every tool that changes files as a `write` with each file it changes,
+  absolute or relative to `cwd`: mascc records no change for a tool it hears of as `other`. A
+  tool that takes a patch names its files only in the patch's text.
 - mascc answers with one JSON object: `context`, the text for the model, and `warnings`. Give
   the model `context` where your harness takes extra text, and nothing else. Ignore `decision`:
   the Task's Permission Sets decide every tool call, not mascc.
