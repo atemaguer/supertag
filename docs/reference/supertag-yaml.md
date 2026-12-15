@@ -500,9 +500,12 @@ instead. `timeout-seconds` is 1 through 14400, 1800 by default. `COMMAND` gets
 `$$SUPERTAG_SESSION_KEY`, because this file [interpolates](#interpolation) a single `$`. See
 [Check a merge before it lands](../guides/workspaces.md#check-a-merge-before-it-lands).
 
-`mascc: /ABSOLUTE/PATH` names the executable of mascc, a separate tool that records what each
-agent reads and writes in a repository and reports overlapping work. It is off unless set, and a
-relative path or one that is no executable file is refused. With it:
+`mascc` turns on mascc, a separate tool that records what each agent reads and writes in a
+repository and reports overlapping work. It is off unless set. `mascc: true` uses the mascc that
+SuperTag's release archive installs beside `supertag`, the version the release pins; `supertag up`
+refuses `true` when that file is missing, as in a build from source. `mascc: /ABSOLUTE/PATH` uses
+another mascc executable instead. A relative path, or one that is no executable file, is refused.
+With it:
 
 - The Worklet attaches each Attempt's checkout of the Workspace to its Session's work in mascc
   (`mascc workspace attach CHECKOUT --repo PATH --base COMMIT --task TAG_ID/SESSION_ID --agent
@@ -539,10 +542,8 @@ relative path or one that is no executable file is refused. With it:
   deletes, or moves a file to. Codex's file changes name their files, a move's new path
   included, and a patch Codex applies through a shell command is reported the same way.
 
-  Codex, Cursor, and OpenCode need a mascc that has the generic hook (`mascc hook --agent
-  generic`); Claude Code does not. With an older mascc their calls fail: the Worker Host's log
-  gets a line for each of an Attempt's first five failing calls and counts the rest, and
-  the Attempt runs as it would without mascc.
+  If a call to mascc fails, the Worker Host's log gets a line for each of an Attempt's first five
+  failing calls and counts the rest, and the Attempt runs as it would without mascc.
 
   Codex, Cursor, and OpenCode report as one mascc session per Session, the same in every turn,
   so a warning mascc holds when a turn ends reaches the Session's next turn. A harness in a sandbox
@@ -594,7 +595,7 @@ Workspace's own git remote. It needs two settings:
 
   ```yaml
       workspaces:
-        handbook: { remote: true, mascc: /usr/local/bin/mascc }
+        handbook: { remote: true, mascc: true }
   ```
 
   A host without `mascc` attaches nothing and exchanges nothing, so its Sessions are invisible
@@ -648,13 +649,19 @@ one per remote, and `HOST` is `st-` and a hash of the Control Plane's address, t
 the Worker Host's ID. Checkouts attach with the Workspace's own copy of the repository on the
 host as `--repo`, and with the Workspace's `land.merge` branch as the target. When the host lands
 a Session's merge, it tells mascc (`mascc land --record COMMIT --task TAG_ID/SESSION_ID --target
-BRANCH`), when its mascc says it can record a commit it doesn't hold
-(`land-record-unknown-commit`). With an older mascc the Session's work ends by mascc's own expiry
-instead. A remote Workspace gets no mascc landing check.
+BRANCH`). A remote Workspace gets no mascc landing check.
 
-At start, the Worklet runs `mascc version --json` once for each mascc a remote Workspace names.
-A mascc whose git is unusable is not used for them. A mascc without that command is used
-without its optional features, and the log says so once.
+At start, the Worklet runs `mascc version --json` once for each mascc a remote Workspace names,
+whether `true` or a path. It does not use a mascc for them, and logs one line, when its git is
+unusable or it lacks a feature SuperTag uses: `sync-remote-id`, `sync-refs-in-git-dir`, and
+`land-record-unknown-commit`. The mascc that ships with SuperTag has all three.
+
+The store holds this host's own records, and the other hosts know this host by them. Keep the
+Worker Host's state directory on lasting storage. When the host runs in a container, put the
+state directory on a Docker volume, such as `docker run -v supertag-host:/var/lib/supertag-host
+...` with `--state-directory /var/lib/supertag-host`, so the store survives a restart or a new
+container. Keep it off the container's own filesystem: overlayfs can reuse an inode at once, so
+mascc can't tell a new directory from one it already knows.
 
 ## Secrets
 

@@ -104,10 +104,10 @@ impl Fixture {
 }
 
 #[tokio::test]
-async fn a_host_fetches_every_host_s_refs_and_hands_its_store_only_what_is_new() {
+async fn a_host_fetches_every_host_s_refs_and_the_remote_s_branches() {
     let fixture = Fixture::new();
     let cancel = CancellationToken::new();
-    // Another host's log and work in progress, and a branch mascc must not fetch.
+    // Another host's log and work in progress, and a branch.
     let other = batch(&fixture.remote, "{\"seq\": 1}\n", None);
     git(
         &fixture.remote,
@@ -134,7 +134,6 @@ async fn a_host_fetches_every_host_s_refs_and_hands_its_store_only_what_is_new()
             None,
             &exchange,
             std::slice::from_ref(&state),
-            false,
             &cancel,
         )
         .await
@@ -153,36 +152,6 @@ async fn a_host_fetches_every_host_s_refs_and_hands_its_store_only_what_is_new()
         std::fs::read_to_string(exchange.join("objects/info/alternates")).unwrap(),
         format!("{}\n", state.join("objects").display())
     );
-    // The store gets the refs and a bundle of what it has not taken yet.
-    let refs_in = fixture.path("in");
-    coordination::write_refs_in(&exchange, &state, &refs_in, &cancel)
-        .await
-        .unwrap();
-    let listed: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(refs_in.join("refs.json")).unwrap()).unwrap();
-    assert_eq!(
-        listed,
-        serde_json::json!([
-            {"ref": "refs/mascc/hosts/st-other.0000000000000000/log", "value": other},
-            {"ref": "refs/mascc/wip/ws-other", "value": other},
-        ])
-    );
-    let bundle = refs_in.join("fetched.bundle");
-    assert!(
-        git(
-            &exchange,
-            &["bundle", "list-heads", bundle.to_str().unwrap()]
-        )
-        .contains(&other)
-    );
-    // Once the store took them, the next hand-in has no bundle.
-    coordination::confirm(&exchange, &cancel).await.unwrap();
-    let again = fixture.path("again");
-    coordination::write_refs_in(&exchange, &state, &again, &cancel)
-        .await
-        .unwrap();
-    assert!(again.join("refs.json").exists());
-    assert!(!again.join("fetched.bundle").exists());
     // A ref gone from the remote is gone from the exchange repository too.
     git(
         &fixture.remote,
@@ -190,26 +159,19 @@ async fn a_host_fetches_every_host_s_refs_and_hands_its_store_only_what_is_new()
     );
     let fetched = fixture
         .delivery
-        .fetch_coordination(&fixture.workspace, None, &exchange, &[], false, &cancel)
+        .fetch_coordination(&fixture.workspace, None, &exchange, &[], &cancel)
         .await
         .unwrap();
     assert_eq!(fetched.len(), 1);
     assert!(!exchange.join("objects/info/alternates").exists());
-    // The remote's branches only for a mascc that reads the exchange repository itself.
-    let branches = |exchange: &Path| {
+    // mascc reads the remote's branches from the exchange repository too.
+    assert_eq!(
         git(
-            exchange,
+            &exchange,
             &["for-each-ref", "--format=%(refname)", "refs/heads"],
-        )
-    };
-    assert_eq!(branches(&exchange), "");
-    let fetched = fixture
-        .delivery
-        .fetch_coordination(&fixture.workspace, None, &exchange, &[], true, &cancel)
-        .await
-        .unwrap();
-    assert_eq!(fetched.len(), 1);
-    assert_eq!(branches(&exchange), "refs/heads/main");
+        ),
+        "refs/heads/main"
+    );
 }
 
 #[tokio::test]
@@ -219,7 +181,7 @@ async fn a_host_pushes_only_its_own_log_and_work_in_progress_and_never_forces() 
     let exchange = fixture.path("exchange.git");
     fixture
         .delivery
-        .fetch_coordination(&fixture.workspace, None, &exchange, &[], false, &cancel)
+        .fetch_coordination(&fixture.workspace, None, &exchange, &[], &cancel)
         .await
         .unwrap();
     // mascc's export: a log batch and a work in progress, as push.bundle and refs.json.
@@ -285,7 +247,6 @@ async fn a_host_pushes_only_its_own_log_and_work_in_progress_and_never_forces() 
     coordination::record_pushed(&exchange, &updates, &cancel)
         .await
         .unwrap();
-    coordination::confirm(&exchange, &cancel).await.unwrap();
 
     // Another host's log, a branch, or a lock: refused before anything is pushed, all or none.
     for refused in [

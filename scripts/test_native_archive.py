@@ -20,6 +20,16 @@ def elf():
     return bytes(data)
 
 
+def stage_release_mascc(stage):
+    """A complete release's mascc and license files, written into STAGE."""
+    (stage / "mascc").write_bytes(elf() + b"mascc")
+    (stage / "mascc").chmod(0o755)
+    (stage / "licenses/mascc").mkdir(parents=True)
+    for name in ("LICENSE", "THIRD-PARTY-LICENSES"):
+        (stage / "licenses/mascc" / name).write_text(name + "\n")
+        (stage / "licenses/mascc" / name).chmod(0o644)
+
+
 class ArchiveContract(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -28,6 +38,11 @@ class ArchiveContract(unittest.TestCase):
         self.tui = self.root / "tui"
         self.cli.write_bytes(elf() + b"cli")
         self.tui.write_bytes(elf() + b"tui")
+        self.mascc = self.root / "mascc"
+        self.mascc.mkdir()
+        (self.mascc / "mascc").write_bytes(elf() + b"mascc")
+        (self.mascc / "LICENSE").write_text("MIT License\n")
+        (self.mascc / "THIRD-PARTY-LICENSES").write_text("third parties\n")
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -36,7 +51,7 @@ class ArchiveContract(unittest.TestCase):
         output = output or f"out-{len(list(self.root.iterdir()))}"
         with patch.object(archive, "check_versions"):
             return archive.create_archive(
-                self.cli, self.tui if archive.SHIP_TUI else None, self.root / output,
+                self.cli, self.tui if archive.SHIP_TUI else None, self.root / output, mascc=self.mascc,
                 version="0.1.0", platform="linux-arm64", profile="dev",
                 features=["test-fixtures"], source={"commit": "a" * 40, "dirty": True},
             )
@@ -71,21 +86,36 @@ class ArchiveContract(unittest.TestCase):
             self.assertEqual((destination / "supertag-tui").read_bytes(), self.tui.read_bytes())
         else:
             self.assertFalse((destination / "supertag-tui").exists())
-            self.assertEqual(manifest["files"].keys(), {"supertag"})
+            self.assertEqual(manifest["files"].keys(), {"supertag", *archive.MASCC_MEMBERS})
         self.assertEqual((destination / "supertag").stat().st_mode & 0o777, 0o755)
         self.assertEqual((self.root / "fresh").stat().st_mode & 0o777, 0o700)
+        # mascc sits beside supertag, with its license files.
+        self.assertEqual((destination / "mascc").read_bytes(), (self.mascc / "mascc").read_bytes())
+        self.assertEqual((destination / "mascc").stat().st_mode & 0o777, 0o755)
+        self.assertEqual((destination / "mascc-LICENSE").read_text(), "MIT License\n")
+        self.assertEqual((destination / "mascc-THIRD-PARTY-LICENSES").stat().st_mode & 0o777, 0o644)
+        self.assertEqual(set(manifest["files"]), {*archive.BINARIES, *archive.MASCC_MEMBERS})
+
+    def test_a_mascc_for_another_architecture_or_without_licenses_is_refused(self):
+        (self.mascc / "mascc").write_bytes(b"\xcf\xfa\xed\xfe" + bytes(60))
+        with self.assertRaisesRegex(archive.ArchiveError, "architecture"):
+            self.package("other-architecture")
+        (self.mascc / "mascc").write_bytes(elf() + b"mascc")
+        (self.mascc / "LICENSE").unlink()
+        with self.assertRaises((archive.ArchiveError, OSError)):
+            self.package("no-license")
 
     def test_mismatched_versions_fail_before_emitting_archive(self):
         with patch.object(archive, "check_versions", side_effect=archive.ArchiveError("version mismatch")):
             with self.assertRaises(archive.ArchiveError):
-                archive.create_archive(self.cli, self.tui if archive.SHIP_TUI else None, self.root / "out", version="0.1.0",
+                archive.create_archive(self.cli, self.tui if archive.SHIP_TUI else None, self.root / "out", mascc=self.mascc, version="0.1.0",
                     platform="linux-arm64", profile="release", features=[], source={"commit": None, "dirty": True})
         self.assertFalse(list((self.root / "out").glob("*.tar.gz")))
 
     def test_the_terminal_ui_goes_in_exactly_when_it_ships(self):
         wrong = None if archive.SHIP_TUI else self.tui
         with patch.object(archive, "check_versions"), self.assertRaisesRegex(archive.ArchiveError, "exactly when it ships"):
-            archive.create_archive(self.cli, wrong, self.root / "out", version="0.1.0", platform="linux-arm64",
+            archive.create_archive(self.cli, wrong, self.root / "out", mascc=self.mascc, version="0.1.0", platform="linux-arm64",
                                    profile="dev", features=[], source={"commit": None, "dirty": True})
         self.assertEqual(archive.BINARIES, ("supertag", "supertag-tui") if archive.SHIP_TUI else ("supertag",))
 
@@ -373,3 +403,81 @@ class TerminalUIBuild(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MasccPin(unittest.TestCase):
+    """mascc.lock and the tarballs it pins, without the network."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.repo = self.root / "repo"
+        self.repo.mkdir()
+        self.assets = self.root / "assets"
+        self.assets.mkdir()
+        self.tarball = self.assets / "mascc-0.1.0-aarch64-unknown-linux-musl.tar.gz"
+        self.write_tarball({"mascc": elf() + b"mascc", "LICENSE": b"MIT\n", "THIRD-PARTY-LICENSES": b"deps\n"})
+
+    def write_tarball(self, files):
+        with tarfile.open(self.tarball, "w:gz") as target:
+            for name, data in files.items():
+                info = tarfile.TarInfo(name)
+                info.size, info.mode = len(data), 0o755 if name == "mascc" else 0o644
+                target.addfile(info, io.BytesIO(data))
+        self.lock({"target": "aarch64-unknown-linux-musl", "file": self.tarball.name,
+                   "sha256": hashlib.sha256(self.tarball.read_bytes()).hexdigest(),
+                   "size": self.tarball.stat().st_size})
+
+    def lock(self, *targets):
+        (self.repo / archive.MASCC_LOCK).write_text(json.dumps(
+            {"version": "0.1.0", "commit": "7" * 40, "features": [], "targets": list(targets)}))
+
+    def test_the_repository_pins_one_build_for_every_platform(self):
+        lock = archive.mascc_lock()
+        for platform in archive.PLATFORMS:
+            target = archive.mascc_target(lock, platform)
+            self.assertEqual(target["file"], f"mascc-{lock['version']}-{archive.MASCC_TARGETS[platform]}.tar.gz")
+        self.assertTrue(all(target.endswith("-linux-musl") for platform, target in archive.MASCC_TARGETS.items()
+                            if platform.startswith("linux-")))
+
+    def test_a_tarball_that_matches_the_lock_is_unpacked_and_checked(self):
+        with patch.object(archive, "native_platform", return_value="darwin-arm64"):
+            unpacked = archive.stage_mascc("linux-arm64", self.root / "staged", self.assets, self.repo)
+        self.assertEqual(sorted(path.name for path in unpacked.iterdir()), sorted(archive.MASCC_TARBALL_FILES))
+        self.assertEqual((unpacked / "mascc").stat().st_mode & 0o777, 0o755)
+        self.assertEqual((unpacked / "LICENSE").read_bytes(), b"MIT\n")
+
+    def test_a_tarball_that_differs_from_the_lock_refuses_the_build(self):
+        lock = archive.mascc_lock(self.repo)
+        self.tarball.write_bytes(self.tarball.read_bytes() + b"tampered")
+        with self.assertRaisesRegex(archive.ArchiveError, "does not match mascc.lock"):
+            archive.fetch_mascc(lock, "linux-arm64", self.root / "fetched", self.assets)
+        with self.assertRaisesRegex(archive.ArchiveError, "no single"):
+            archive.fetch_mascc(lock, "linux-amd64", self.root / "other", self.assets)
+
+    def test_a_tarball_with_anything_else_is_refused(self):
+        for files in ({"mascc": elf(), "LICENSE": b"MIT\n"},
+                      {"mascc": elf(), "LICENSE": b"MIT\n", "THIRD-PARTY-LICENSES": b"x", "../escape": b"x"}):
+            with self.subTest(files=sorted(files)):
+                self.write_tarball(files)
+                with patch.object(archive, "native_platform", return_value="darwin-arm64"), \
+                     self.assertRaises(archive.ArchiveError):
+                    archive.stage_mascc("linux-arm64", self.root / f"staged-{len(files)}", self.assets, self.repo)
+        self.assertFalse((self.root / "escape").exists())
+
+    def test_mascc_must_report_the_locked_version(self):
+        lock = archive.mascc_lock(self.repo)
+        binary = self.root / "mascc"
+        revision = "7" * 40
+        for output, accepted in (('{"version": "0.1.0", "commit": "%s"}' % revision, True),
+                                 ('{"version": "0.0.9", "commit": "%s"}' % revision, False),
+                                 ("not json", False)):
+            with self.subTest(output=output):
+                binary.write_text(f"#!/bin/sh\necho '{output}'\n")
+                binary.chmod(0o755)
+                if accepted:
+                    self.assertEqual(archive.check_mascc(binary, lock), {"version": "0.1.0", "commit": revision})
+                else:
+                    with self.assertRaises(archive.ArchiveError):
+                        archive.check_mascc(binary, lock)

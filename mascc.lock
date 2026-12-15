@@ -1,0 +1,55 @@
+{
+  "version": "0.1.0",
+  "commit": "723105458e16675ed8482003abf07f1435600ebd",
+  "store_schema": 19,
+  "log_format": "mascc-log/1",
+  "min_git": "2.38",
+  "features": [
+    "attach-no-dir",
+    "board",
+    "board-tasks",
+    "board-tcp",
+    "content-policy",
+    "events",
+    "findings",
+    "findings-hosts",
+    "land-record",
+    "land-record-unknown-commit",
+    "shared-store",
+    "state",
+    "sync",
+    "sync-adopt",
+    "sync-have",
+    "sync-refs-in",
+    "sync-refs-in-git-dir",
+    "sync-remote-id",
+    "task-handoff",
+    "workspace-hold"
+  ],
+  "targets": [
+    {
+      "target": "aarch64-apple-darwin",
+      "file": "mascc-0.1.0-aarch64-apple-darwin.tar.gz",
+      "sha256": "4ba56a4b8e55a5b966f13f4ce6d3487ec1743ab509d8fc9c25d7584bce3631c8",
+      "size": 17070235
+    },
+    {
+      "target": "aarch64-unknown-linux-musl",
+      "file": "mascc-0.1.0-aarch64-unknown-linux-musl.tar.gz",
+      "sha256": "63e8af4a654917c04c0e52bc0f003234f21944cc72a2d825e588ee794df522e8",
+      "size": 17999053
+    },
+    {
+      "target": "x86_64-apple-darwin",
+      "file": "mascc-0.1.0-x86_64-apple-darwin.tar.gz",
+      "sha256": "5f71f828c64837e85a866c87b0bfd061d84190840e42a7f537b6e99c1509fa51",
+      "size": 17894555
+    },
+    {
+      "target": "x86_64-unknown-linux-musl",
+      "file": "mascc-0.1.0-x86_64-unknown-linux-musl.tar.gz",
+      "sha256": "a9e32ba8cd98c10b18058f55296c14bb836b5ceb248e56f1ea26042691a94937",
+      "size": 18816635
+    }
+  ]
+}

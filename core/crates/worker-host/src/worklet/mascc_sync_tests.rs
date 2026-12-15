@@ -26,8 +26,9 @@ fn git(directory: &Path, args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
 
-/// A stand-in mascc: no `version`, and a sync that adds one batch to this host's log in its own
-/// database and writes it for the host to push, after copying the refs.json it was handed.
+/// A stand-in mascc with every feature SuperTag uses, mascc's identity of a `file://` remote, and
+/// a sync that adds one batch to this host's log in its own database and writes it for the host
+/// to push, after listing the mascc refs of the git directory it was handed.
 fn stub(directory: &Path) -> PathBuf {
     let executable = directory.join("mascc");
     std::fs::write(
@@ -36,9 +37,10 @@ fn stub(directory: &Path) -> PathBuf {
             r#"#!/bin/sh
 echo "$* store=$MASCC_STORE machine=$MASCC_MACHINE remote=$MASCC_REMOTE_ID content=$MASCC_SYNC_CONTENT" >> '{log}'
 export GIT_AUTHOR_NAME=mascc GIT_AUTHOR_EMAIL=mascc@localhost GIT_COMMITTER_NAME=mascc GIT_COMMITTER_EMAIL=mascc@localhost GIT_CONFIG_GLOBAL=/dev/null
-case "$1" in
-version) echo "mascc: unknown command 'version'" >&2; exit 1 ;;
-sync) ;;
+case "$1 $2" in
+"version --json") printf '{{"version": "0.1.0", "git": {{"ok": true}}, "features": ["land-record-unknown-commit", "sync-refs-in-git-dir", "sync-remote-id"]}}'; exit 0 ;;
+"sync remote-id") echo "$3" | sed -e 's|^file://||' -e 's|\.git$||'; exit 0 ;;
+sync*) ;;
 *) exit 2 ;;
 esac
 if [ "$3" = "--ack" ]; then printf '{{"updated": [], "already": [], "moved": []}}'; exit 0; fi
@@ -47,7 +49,7 @@ refs_in="$4"; out="$6"
 mkdir -p "$MASCC_STORE"; db="$MASCC_STORE/db.git"
 [ -d "$db" ] || git init --bare --quiet "$db"
 count=$(ls "$MASCC_STORE" | grep -c seen)
-cp "$refs_in/refs.json" "$MASCC_STORE/seen-$count.json"
+git --git-dir="$refs_in" for-each-ref --format='%(refname)' refs/mascc > "$MASCC_STORE/seen-$count.json"
 ref="refs/mascc/hosts/$MASCC_MACHINE/log"
 old=$(git --git-dir="$db" rev-parse -q --verify "$ref")
 tree=$(git --git-dir="$db" mktree </dev/null)
@@ -136,7 +138,7 @@ async fn host(machine: &str, mascc: &Path, workspace: &Workspace) -> Host {
     )
     .await
     .unwrap()
-    .expect("a mascc without `version` is used");
+    .expect("a mascc with every feature SuperTag uses is used");
     let store = sync.store(mascc, workspace).await.unwrap();
     let repository = state.join("repository.git");
     std::fs::create_dir(&repository).unwrap();
@@ -303,9 +305,13 @@ async fn two_hosts_exchange_their_logs_through_the_remote() {
             a.store.machine, b.store.machine
         )
     );
-    // Every call named the store, the host and the remote.
+    // Every sync and acknowledgement named the store, the host and the remote; naming the
+    // remote needs no store.
     let calls = std::fs::read_to_string(root.join("calls")).unwrap();
-    for line in calls.lines().filter(|line| line.starts_with("sync")) {
+    for line in calls
+        .lines()
+        .filter(|line| line.starts_with("sync") && !line.starts_with("sync remote-id"))
+    {
         assert!(
             line.contains("store=/")
                 && line.contains("machine=st-")
@@ -328,6 +334,35 @@ async fn two_hosts_exchange_their_logs_through_the_remote() {
     a.sync.finish("a-2").await;
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(remote_log(&remote, &a.store.machine).unwrap(), second);
+}
+
+#[tokio::test]
+async fn a_mascc_without_a_feature_supertag_uses_is_not_used() {
+    let directory = tempfile::tempdir().unwrap();
+    let state = directory.path().canonicalize().unwrap();
+    let older = state.join("older-mascc");
+    std::fs::write(
+        &older,
+        r#"#!/bin/sh
+[ "$1" = version ] && printf '{"version": "0.0.9", "git": {"ok": true}, "features": ["sync-remote-id"]}'
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&older, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let grants = Arc::new(Granting {
+        workspace: Workspace::default(),
+        calls: AtomicUsize::new(0),
+    });
+    let started = MasccSync::start(
+        &state,
+        "st-aaaaaaaa.0000000000000001".into(),
+        BTreeSet::from([older]),
+        grants,
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    assert!(started.is_none());
 }
 
 #[tokio::test]

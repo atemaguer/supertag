@@ -3,11 +3,10 @@
 //! mascc store, and pushes back only its own log and work in progress, with a credential the
 //! Control Plane granted for the Attempt. mascc itself never touches the network or a credential.
 //!
-//! The exchange repository is a private bare repository beside the store. It borrows the objects
-//! of the Workspace state repositories this host holds (`objects/info/alternates`), so a fetch
-//! brings mascc's objects and not the repository's history again. It also keeps, as
-//! `refs/supertag/confirmed/*`, the values the store last took, so what it hands the store holds
-//! only what is new. It is a cache: deleting it costs one larger exchange.
+//! The exchange repository is a private bare repository beside the store, which mascc reads
+//! itself (`--refs-in`). It borrows the objects of the Workspace state repositories this host
+//! holds (`objects/info/alternates`), so a fetch brings mascc's objects and not the repository's
+//! history again. It is a cache: deleting it costs one larger exchange.
 use std::{
     io::Write as _,
     path::{Path, PathBuf},
@@ -26,15 +25,12 @@ pub const FETCH_REFSPECS: [&str; 2] = [
     "+refs/mascc/hosts/*:refs/mascc/hosts/*",
     "+refs/mascc/wip/*:refs/mascc/wip/*",
 ];
-/// The remote's branches, which a mascc reading the exchange repository itself also needs.
+/// The remote's branches, which mascc reads from the exchange repository to leave out the base
+/// history.
 const BRANCH_REFSPEC: &str = "+refs/heads/*:refs/heads/*";
-/// Where the exchange repository keeps the values the store last took.
-const CONFIRMED: &str = "refs/supertag/confirmed/";
 const FETCH_TIMEOUT: Duration = Duration::from_secs(60);
 const PUSH_TIMEOUT: Duration = Duration::from_secs(60);
 const LOCAL_TIMEOUT: Duration = Duration::from_secs(60);
-/// The most of the store's repositories' tips that bound a bundle.
-const MAX_TIPS: usize = 512;
 /// The most refs read from the exchange repository.
 const MAX_REFS: usize = 4096;
 
@@ -139,87 +135,6 @@ pub async fn fetched_refs(
     list_refs(exchange, "refs/mascc/", cancel).await
 }
 
-/// Writes what mascc reads as `--refs-in` into the directory `into`: `refs.json`, the remote's
-/// refs as fetched, and `fetched.bundle`, the objects of those that changed since the store last
-/// took them, without what `repository` (the store repository mascc is given) holds. No bundle
-/// when nothing is new.
-pub async fn write_refs_in(
-    exchange: &Path,
-    repository: &Path,
-    into: &Path,
-    cancel: &CancellationToken,
-) -> Result<Vec<(String, String)>> {
-    let refs = fetched_refs(exchange, cancel).await?;
-    std::fs::create_dir_all(into)?;
-    let listed: Vec<serde_json::Value> = refs
-        .iter()
-        .map(|(name, value)| serde_json::json!({"ref": name, "value": value}))
-        .collect();
-    std::fs::write(into.join("refs.json"), serde_json::to_vec(&listed)?)?;
-    let confirmed = list_refs(exchange, CONFIRMED, cancel).await?;
-    let unchanged = |(name, value): &(String, String)| {
-        confirmed.iter().any(|(kept, held)| {
-            kept.strip_prefix(CONFIRMED) == name.strip_prefix("refs/") && held == value
-        })
-    };
-    if refs.iter().all(unchanged) {
-        return Ok(refs);
-    }
-    // The tips of the store repository bound what is sent: mascc reads it as an alternate.
-    let tips: Vec<String> = list_refs(repository, "refs/", cancel)
-        .await
-        .unwrap_or_default()
-        .into_iter()
-        .map(|(_, value)| value)
-        .take(MAX_TIPS)
-        .collect();
-    let bundle = into.join("fetched.bundle");
-    let mut command = git::command(exchange, None, &git::Settings::default());
-    command
-        .args(["bundle", "create", "--quiet"])
-        .arg(&bundle)
-        .args([
-            "--glob=refs/mascc/*",
-            "--not",
-            "--glob=refs/supertag/confirmed/*",
-        ])
-        .args(&tips);
-    let output = git::run(command, exchange, cancel, 64 * 1024, LOCAL_TIMEOUT).await?;
-    if !output.success {
-        // Every changed ref's objects are already the store's: refs.json alone says it.
-        if String::from_utf8_lossy(&output.stderr).contains("empty bundle") {
-            let _ = std::fs::remove_file(&bundle);
-            return Ok(refs);
-        }
-        anyhow::bail!("bundling mascc's refs failed: {}", output.explanation());
-    }
-    Ok(refs)
-}
-
-/// Records that the store took the exchange repository's mascc refs as they are now: after a
-/// sync that read them, and after an acknowledged push ([`record_pushed`] first).
-pub async fn confirm(exchange: &Path, cancel: &CancellationToken) -> Result<()> {
-    let mut command = git::command(
-        exchange,
-        Some(supertag_protocol::git_remote::RemoteTransport::File),
-        &git::Settings::default(),
-    );
-    command.args([
-        "fetch",
-        "--prune",
-        "--no-tags",
-        "--no-auto-maintenance",
-        "--no-write-fetch-head",
-        "--quiet",
-        ".",
-        "+refs/mascc/*:refs/supertag/confirmed/mascc/*",
-    ]);
-    git::run(command, exchange, cancel, 16_384, LOCAL_TIMEOUT)
-        .await?
-        .require("recording mascc's confirmed refs")?;
-    Ok(())
-}
-
 /// Moves the exchange repository's mascc refs to what was just pushed.
 pub async fn record_pushed(
     exchange: &Path,
@@ -240,20 +155,17 @@ pub async fn record_pushed(
 }
 
 impl GitDelivery {
-    /// Fetches the remote's mascc refs into the exchange repository `exchange`, created if
-    /// missing, with the credential the Control Plane granted. `alternates` are the Workspace
-    /// state repositories of the store this host holds; the exchange repository borrows their
-    /// objects. With `branches`, the remote's `refs/heads/*` too, which a mascc that reads the
-    /// exchange repository itself needs to leave out the base history; their objects come mostly
-    /// through the alternates. Returns the mascc refs as fetched; refs the remote no longer has
-    /// are pruned.
+    /// Fetches the remote's mascc refs and its branches into the exchange repository
+    /// `exchange`, created if missing, with the credential the Control Plane granted.
+    /// `alternates` are the Workspace state repositories of the store this host holds; the
+    /// exchange repository borrows their objects, so the branches' objects come mostly through
+    /// them. Returns the mascc refs as fetched; refs the remote no longer has are pruned.
     pub async fn fetch_coordination(
         &self,
         workspace: &Workspace,
         credential: Option<Credential>,
         exchange: &Path,
         alternates: &[PathBuf],
-        branches: bool,
         cancel: &CancellationToken,
     ) -> Result<Vec<(String, String)>> {
         open_exchange(exchange, alternates, cancel).await?;
@@ -272,10 +184,8 @@ impl GitDelivery {
                 "--",
                 &session.url,
             ])
-            .args(FETCH_REFSPECS);
-        if branches {
-            fetch.arg(BRANCH_REFSPEC);
-        }
+            .args(FETCH_REFSPECS)
+            .arg(BRANCH_REFSPEC);
         git::run(fetch, exchange, cancel, 16_384, FETCH_TIMEOUT)
             .await?
             .require("fetching mascc's refs")?;

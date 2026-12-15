@@ -91,7 +91,7 @@ def smoke_release(archive, fixture, node, opencode_fixture=None):
             "installed_opencode_run": True, "synthetic_native_fixture_sha256": digest(opencode_fixture),
             "fixture_adapter_sha256": round_trip["fixture_adapter_sha256"],
             "real_cli_run_round_trip": round_trip["real_cli_run_round_trip"],
-            "terminal_ui": round_trip["terminal_ui"],
+            "terminal_ui": round_trip["terminal_ui"], "mascc": round_trip["mascc"],
             "clean_service_shutdown": round_trip["clean_service_shutdown"], "isolated_home_and_state": True}
 
 

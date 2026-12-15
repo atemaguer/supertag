@@ -1825,8 +1825,8 @@ skipped.
 
 ## Conflict warnings
 
-[mascc](supertag-yaml.md#workspaces) is a separate tool an operator can run beside a local
-Workspace. It records what each Session reads and changes in the repository, and warns a turn
+[mascc](supertag-yaml.md#workspaces) is a separate tool that ships with SuperTag and that an
+operator can turn on for a local Workspace. It records what each Session reads and changes in the repository, and warns a turn
 when another Session's work touches its own. A remote Workspace can opt in too: then each Worker
 Host, a machine that runs Runs, exchanges mascc's records with the others through the
 Workspace's git remote, and a Session is warned about work on other hosts

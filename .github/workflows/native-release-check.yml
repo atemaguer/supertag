@@ -3,7 +3,8 @@ name: Verify native releases
 # Builds and verifies the four native archives: Linux on amd64 and arm64, and macOS on Apple
 # silicon and Intel, each on a runner of its own architecture. On its own this uploads nothing.
 # release.yml calls it with upload_artifacts and sign_macos to produce the
-# archives it attaches to a GitHub Release.
+# archives it attaches to a GitHub Release. Each build downloads the mascc tarball mascc.lock
+# pins from mascc's public GitHub Release, no token needed, and stops if its sha256 differs.
 on:
   workflow_call:
     inputs:

@@ -39,6 +39,7 @@ fn fake_cli(broken: bool) -> String {
     )
 }
 const FAKE_TUI: &str = "#!/bin/sh\necho 9.9.9\n";
+const FAKE_MASCC: &str = "#!/bin/sh\necho \"mascc 0.1.0 (fixture)\"\n";
 
 fn sha256(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
@@ -71,6 +72,7 @@ fn release_of(directory: &Path, version: &str, broken: bool) -> Result<Vec<(Stri
         fs::create_dir_all(package.join("node-bridges"))?;
         write_executable(&package.join("supertag"), &fake_cli(broken))?;
         write_executable(&package.join("supertag-tui"), FAKE_TUI)?;
+        write_executable(&package.join("mascc"), FAKE_MASCC)?;
         fs::write(
             package.join("manifest.json"),
             serde_json::to_vec(&json!({"version": version, "source": {"commit": COMMIT}}))?,
