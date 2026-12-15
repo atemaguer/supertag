@@ -238,10 +238,12 @@ struct WakeLimitsSpec {
 }
 
 /// A recurring Schedule that wakes a Tag in the applying operator's conversation with it, or
-/// a Project in its own conversation. It names exactly one of `tag` and `project`.
+/// a Project in its own conversation. A Role duty can also receive it.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct ScheduleSpec {
+    role: Option<String>,
+    responsibility: Option<String>,
     tag: Option<String>,
     project: Option<String>,
     every: String,
@@ -250,10 +252,12 @@ struct ScheduleSpec {
 }
 
 /// A Trigger: another system wakes a Tag, or a Project's conversation, by posting a signed
-/// event to the Gateway. It names exactly one of `tag` and `project`.
+/// event to the Gateway. A Role duty can also receive it.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct TriggerSpec {
+    role: Option<String>,
+    responsibility: Option<String>,
     tag: Option<String>,
     /// The Project whose conversation every event continues, in place of `tag` and `session`.
     project: Option<String>,
@@ -524,20 +528,43 @@ fn manifest(value: Value, source: &str, directory: Option<&Path>) -> Result<Mani
         Kind::Schedule => {
             let value: ScheduleSpec = typed(spec, kind)?;
             ensure!(
-                value.tag.is_some() != value.project.is_some(),
-                "Schedule/{name} names exactly one of spec.tag and spec.project"
+                value.role.is_some() == value.responsibility.is_some()
+                    && [
+                        value.tag.is_some(),
+                        value.project.is_some(),
+                        value.role.is_some()
+                    ]
+                    .into_iter()
+                    .filter(|v| *v)
+                    .count()
+                        == 1,
+                "Schedule/{name} names exactly one of spec.tag and spec.project or a duty (spec.role with spec.responsibility)"
             );
             Resource::Schedule(value)
         }
         Kind::Trigger => {
             let mut value: TriggerSpec = typed(spec, kind)?;
-            match (&value.tag, &value.project) {
-                (Some(_), None) => {}
-                (None, Some(_)) => ensure!(
-                    value.session.is_none(),
-                    "Trigger/{name} names a Project, whose conversation its events continue: remove spec.session"
-                ),
-                _ => bail!("Trigger/{name} names exactly one of spec.tag and spec.project"),
+            if value.role.is_some() || value.responsibility.is_some() {
+                ensure!(
+                    value.role.is_some()
+                        && value.responsibility.is_some()
+                        && value.tag.is_none()
+                        && value.project.is_none()
+                        && value.session.is_none()
+                        && value.dedupe.is_some(),
+                    "Trigger/{name} for a duty requires spec.role, spec.responsibility and spec.dedupe without a Tag, Project or Session"
+                );
+            } else {
+                match (&value.tag, &value.project) {
+                    (Some(_), None) => {}
+                    (None, Some(_)) => ensure!(
+                        value.session.is_none(),
+                        "Trigger/{name} names a Project, whose conversation its events continue: remove spec.session"
+                    ),
+                    _ => bail!(
+                        "Trigger/{name} names exactly one of spec.tag and spec.project or a duty (spec.role with spec.responsibility)"
+                    ),
+                }
             }
             if let TriggerSecretSpec::File(file) = &mut value.secret
                 && file.is_relative()
@@ -908,7 +935,7 @@ mod tests {
             (
                 "Role",
                 json!({"purpose": "p", "success": "s", "responsibilities":
-                       ["plain", {"text": "t", "standing": true}, {"id": "k", "text": "u"}]}),
+                       ["plain", {"text": "t", "standing": true, "paused": false, "taskLimit": 10, "budgetLimitMinor": 123, "budgetCurrency": "USD", "runtimeActions": []}, {"id": "k", "text": "u"}]}),
             ),
             (
                 "PermissionSet",
@@ -1031,6 +1058,19 @@ mod tests {
         for (kind, spec) in refused {
             assert!(parse(kind, spec.clone()).is_err(), "{kind} accepted {spec}");
         }
+    }
+
+    #[test]
+    fn a_duty_replaces_the_tag_or_project_and_needs_a_stable_event_id() {
+        let schedule = json!({"role":"sales", "responsibility":"follow-up", "every":"0 * * * *", "note":"Flag overdue leads"});
+        assert!(parse("Schedule", schedule.clone()).is_ok());
+        let mut ambiguous = schedule;
+        ambiguous["tag"] = json!("alpha");
+        assert!(parse("Schedule", ambiguous).is_err());
+        let mut trigger = json!({"role":"sales", "responsibility":"follow-up", "secret":{"file":"/crm.secret"}, "prompt":"Check lead", "dedupe":"$.id"});
+        assert!(parse("Trigger", trigger.clone()).is_ok());
+        trigger["dedupe"] = Value::Null;
+        assert!(parse("Trigger", trigger).is_err());
     }
 
     #[test]

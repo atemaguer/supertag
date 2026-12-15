@@ -82,7 +82,7 @@ it("picks a Tag's approval requests out of the inbox, and words outcomes and chi
     item("approval", pending),
     item("approval", { ...pending, approvalId: "apr_2", tagId: "finch" }),
   ];
-  expect(tagApprovals(inbox, "moss")).toEqual([pending]);
+  expect(tagApprovals(inbox, "moss")).toEqual([{ ...pending, runId: "t" }]);
   expect(tagApprovals(inbox, "kite")).toEqual([]);
   expect(outcomeLine({ state: "approved", byYou: true })).toBe("Approved once by you");
   expect(outcomeLine({ state: "denied", byYou: true, reason: "not on main" })).toBe(

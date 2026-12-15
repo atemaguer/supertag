@@ -144,24 +144,32 @@ const taskNumber = z
   .positive()
   .max(2 ** 32 - 1)
   .describe("The Task's number, as the list names it.");
-const taskStates = ["open", "in_progress", "blocked", "done"] as const;
+const taskRevision = z
+  .number()
+  .int()
+  .positive()
+  .safe()
+  .describe("The revision of the Task you read.");
+const workTaskStates = ["open", "in_progress", "blocked", "done"] as const;
+const taskStates = [...workTaskStates, "cancelled"] as const;
 const taskState: Record<(typeof taskStates)[number], ProjectTaskState> = {
   open: ProjectTaskState.OPEN,
   in_progress: ProjectTaskState.IN_PROGRESS,
   blocked: ProjectTaskState.BLOCKED,
   done: ProjectTaskState.DONE,
+  cancelled: ProjectTaskState.CANCELLED,
 };
 
 export const LIST_TASKS_DESCRIPTION =
-  "List this Project's Tasks in order: each with its number, title, state (open, in_progress, blocked, or done), the Work Session that claimed it, and its note. Done Tasks are left out unless includeDone is set. Each turn of the Project starts with the list in brief.";
+  "List active Tasks with number, revision, title, state, holder history and note. Set includeDone to see done and cancelled Tasks too. After a stale revision, read the Task again and reconsider the change.";
 export const CREATE_TASK_DESCRIPTION =
-  "Add a Task to this Project's list: a title of up to 200 characters, a note of up to 500, and its place (position, from 1; last by default). Work Sessions of the Project claim open Tasks and work on them. A title that matches a Task not done returns that Task. A Project holds at most 200 Tasks that are not done.";
+  "Add a Task with a title of up to 200 characters, an optional note of up to 500 and a position starting at 1 (last by default). A matching active title returns the existing Task. A Project holds at most 200 active Tasks.";
 export const UPDATE_TASK_DESCRIPTION =
-  "Change a Task of this Project's list by its number: its title, state (open, in_progress, blocked, or done), note, or place (position, from 1), or remove it. Moving a Task to open releases the Work Session that claimed it.";
+  "Change a Task's title, state, note or position (from 1). Use the revision you read as expectedRevision. Setting open releases the claim. Setting cancelled permanently cancels the Task and keeps its history.";
 export const WORK_UPDATE_TASK_DESCRIPTION =
-  "Change the state (open, in_progress, blocked, or done) or note of a Task you claimed, by its number. open gives it back to the list for another Session; blocked tells the Project's conversation, with your note, so say there what you need; done finishes it.";
+  "Change the state or note of your claimed Task. Use the latest returned revision as expectedRevision. open releases it, blocked tells the Project's conversation what you need in your note, and done finishes it.";
 export const CLAIM_TASK_DESCRIPTION =
-  "Claim an open Task of this Project's list by its number before you work on it. The first claim wins: a Task another Session holds is refused. A claimed Task is in progress and yours until you move it to open or done with update_task.";
+  "Claim one open Task before working on it. Use the revision you read as expectedRevision. Use the returned revision for the next update. Blocking keeps the claim. Opening or finishing releases it.";
 
 const schemas = {
   find_artifacts: z.strictObject({
@@ -223,6 +231,12 @@ const schemas = {
   read_workstream: z
     .strictObject({ afterSequence, limit, cursor })
     .refine((input) => input.afterSequence === undefined || input.cursor === undefined),
+  delegate_project: z.strictObject({
+    project: tagId.optional(),
+    to: tagId,
+    statement: nonblankText(8000).refine((value) => Buffer.byteLength(value) <= 8000),
+    budgetMinor: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  }),
   read_mailbox: z.strictObject({ limit, cursor }),
   read_review_patch: reviewPatchInput,
   // `to` another Tag, or, from the inbox Session, `project`: one of this Tag's Projects that
@@ -238,7 +252,7 @@ const schemas = {
     .refine((input) =>
       input.project === undefined
         ? input.to !== undefined && (input.replyTo === undefined || input.review === undefined)
-        : input.to === undefined && input.review === undefined && input.replyTo === undefined,
+        : input.to === undefined && input.review === undefined,
     ),
   ask_tag: z.strictObject({ text: nonblankText(8000) }),
   // `session` is `TAG_ID/SESSION_ID`, as a conflict warning or a received message gave it.
@@ -323,15 +337,15 @@ const schemas = {
   }),
   update_task: z.strictObject({
     number: taskNumber,
+    expectedRevision: taskRevision,
     title: nonblankText(200)
       .regex(/^[^\p{Cc}]*$/u)
       .optional(),
     state: z.enum(taskStates).optional(),
     note: z.string().max(500).optional(),
     position: z.number().int().positive().safe().optional(),
-    remove: z.boolean().optional(),
   }),
-  claim_task: z.strictObject({ number: taskNumber }),
+  claim_task: z.strictObject({ number: taskNumber, expectedRevision: taskRevision }),
   schedule: z
     .strictObject({
       note: nonblankText(4000),
@@ -594,12 +608,15 @@ const taskStateName: Record<number, string> = {
   [ProjectTaskState.IN_PROGRESS]: "in_progress",
   [ProjectTaskState.BLOCKED]: "blocked",
   [ProjectTaskState.DONE]: "done",
+  [ProjectTaskState.CANCELLED]: "cancelled",
 };
 
 /** A Task as the task tools and `read_project` return it, the same shape as Codex's. */
 function taskView(task: ProjectTask, safeText: (text: string) => string) {
   return {
     number: task.number,
+    revision: Number(task.revision),
+    holderSessionIds: task.holderSessionIds.map((id) => safeText(id)),
     title: safeText(task.title),
     state: taskStateName[task.state] ?? "open",
     position: task.position,
@@ -968,7 +985,7 @@ export function registerCoordinationTools(
       {
         description: asksChild
           ? "Record one question for the parent Session. Finish this turn so the parent can receive it and relay an answer."
-          : "Record one question for the Project's creator, or for this Tag's Sponsor (the person accountable for it). After it is recorded, finish this turn. The answer can arrive in a later turn.",
+          : "Record one question for the operator for a duty event, the Project's creator for a Project, or this Tag's Sponsor otherwise. After it is recorded, finish this turn. The answer can arrive in a later turn.",
         inputSchema: askSchema,
         _meta: meta,
       },
@@ -1029,6 +1046,7 @@ export function registerCoordinationTools(
   }
   if (
     !asksChild &&
+    !parentSession?.startsWith("trigger/duty/") &&
     (harnessAttempt.coordination?.mayAskProjectQuestion ?? harnessAttempt.mayAskProjectQuestion)
   ) {
     const ongoing = harnessAttempt.coordination?.projectOngoing === true;
@@ -1470,13 +1488,19 @@ export function registerCoordinationTools(
   }
   // The inbox Session's answer to one of its Tag's Projects: text only, and it runs as the
   // Project's next turn.
-  const answerProject = async (project: string, text: string, signal: AbortSignal) => {
+  const answerProject = async (
+    project: string,
+    text: string,
+    signal: AbortSignal,
+    replyTo?: string,
+  ) => {
     if (safeText(project) !== project) return response("Provide a valid Project ID.", true);
     try {
       const { message, duplicate } = await call(signal, (config) =>
         mailbox.sendMessage(
           {
-            operationId: operationKey("answer", [project, text]),
+            operationId: operationKey("answer", [project, text, ...(replyTo ? [replyTo] : [])]),
+            replyTo: replyTo ?? "",
             recipientProjectId: project,
             text,
           },
@@ -1498,11 +1522,76 @@ export function registerCoordinationTools(
       return failed(
         "send_message",
         error,
-        retrySame("send_message", "sent the answer", "project and text"),
+        retrySame("send_message", "sent the answer", "project, text and replyTo"),
       );
     }
     return response("The answer could not be verified.", true);
   };
+  if (harnessAttempt.coordination?.mayDelegateProject) {
+    tools.push("delegate_project");
+    server.registerTool(
+      "delegate_project",
+      {
+        description:
+          "Request sustained work from another Tag. Give the requesting Project ID (omit only for this turn's duty), recipient Tag ID, statement and positive budget in minor currency units. A proposal awaits an operator decision. Use messaging for short requests.",
+        inputSchema: schemas.delegate_project,
+        _meta: meta,
+      },
+      (input, tool) =>
+        write(async () => {
+          if (asked)
+            return response("Finish this turn and wait for the Project answer first.", true);
+          const { project, to, budgetMinor } = input;
+          const statement = safeText(input.statement);
+          if (
+            !schemas.delegate_project.safeParse({ ...input, statement }).success ||
+            (project && safeText(project) !== project) ||
+            safeText(to) !== to
+          )
+            return response("Provide a valid request for another Tag.", true);
+          try {
+            const receipt = await call(tool.signal, (config) =>
+              mailbox.delegateProject(
+                {
+                  operationId: operationKey("delegate", [project, to, statement, budgetMinor]),
+                  projectId: project ?? "",
+                  tagId: to,
+                  statement,
+                  budgetMinor: BigInt(budgetMinor),
+                },
+                config,
+              ),
+            );
+            if (
+              !receipt.delegationId ||
+              !receipt.state ||
+              (project && receipt.projectId !== project) ||
+              receipt.tagId !== to ||
+              receipt.budgetMinor !== BigInt(budgetMinor)
+            )
+              return response("The delegation receipt could not be verified.", true);
+            return response(
+              JSON.stringify({
+                delegationId: receipt.delegationId,
+                state: receipt.state,
+                childProjectId: receipt.childProjectId,
+                reason: safeText(receipt.reason),
+              }),
+            );
+          } catch (error) {
+            return failed(
+              "delegate_project",
+              error,
+              retrySame(
+                "delegate_project",
+                "requested work",
+                "project, to, statement and budgetMinor",
+              ),
+            );
+          }
+        }),
+    );
+  }
   // A Project's Session reaches no other Tag: it asks its own Tag's inbox Session, whose answer
   // runs as the Project's next turn. Asking does not end the turn.
   if (harnessAttempt.coordination?.mayAskTag) {
@@ -1552,7 +1641,7 @@ export function registerCoordinationTools(
       "send_message",
       {
         description:
-          "Send a private message that another Tag handles in a later turn of its own; it wakes the Tag. When it answers a message, give that message's id as replyTo. Record progress and decisions with post instead. At most 3 new messages per Run. In this Tag's inbox, answer one of this Tag's Projects that asked with project instead of to; the answer runs as the Project's next turn. To request review of a Project's verified commit, provide the full commit hash. To record a verdict, provide the review request ID and verdict. If approval is pending, finish this turn and wait for the decision.",
+          "Send a private message that another Tag handles in a later turn of its own; it wakes the Tag. When it answers a message, give that message's id as replyTo. Record progress and decisions with post instead. At most 3 new messages per Run. In this Tag's inbox, answer one of this Tag's Projects that asked with project instead of to and the project-message id as replyTo; the answer runs as the Project's next turn. To request review of a Project's verified commit, provide the full commit hash. To record a verdict, provide the review request ID and verdict. If approval is pending, finish this turn and wait for the decision.",
         inputSchema: schemas.send_message,
         _meta: meta,
       },
@@ -1571,7 +1660,7 @@ export function registerCoordinationTools(
             }).success
           )
             return response("Provide valid direct message text.", true);
-          if (project !== undefined) return answerProject(project, safe, tool.signal);
+          if (project !== undefined) return answerProject(project, safe, tool.signal, replyTo);
           const to = recipient ?? "";
           const kind = reviewSubmission(review);
           if (!harnessAttempt.coordination?.maySendTagMessage && kind?.case !== "commit")
@@ -2222,18 +2311,23 @@ export function registerCoordinationTools(
       server.registerTool(
         "claim_task",
         { description: CLAIM_TASK_DESCRIPTION, inputSchema: schemas.claim_task, _meta: meta },
-        ({ number }, tool) =>
+        ({ number, expectedRevision }, tool) =>
           write(async () => {
             if (asked) return response("This turn is waiting for an answer.", true);
             try {
               return changed(
-                await call(tool.signal, (config) => tagSessions.claimTask({ number }, config)),
+                await call(tool.signal, (config) =>
+                  tagSessions.claimTask(
+                    { number, expectedRevision: BigInt(expectedRevision) },
+                    config,
+                  ),
+                ),
               );
             } catch (error) {
               return failed(
                 "claim_task",
                 error,
-                "claim_task got no answer from SuperTag. Call it again: claiming a Task you hold is harmless.",
+                "claim_task got no answer from SuperTag. Check list_tasks with includeDone before retrying.",
               );
             }
           }),
@@ -2274,7 +2368,9 @@ export function registerCoordinationTools(
       {
         description: work ? WORK_UPDATE_TASK_DESCRIPTION : UPDATE_TASK_DESCRIPTION,
         inputSchema: work
-          ? schemas.update_task.pick({ number: true, state: true, note: true })
+          ? schemas.update_task
+              .pick({ number: true, expectedRevision: true, state: true, note: true })
+              .extend({ state: z.enum(workTaskStates).optional() })
           : schemas.update_task,
         _meta: meta,
       },
@@ -2294,7 +2390,7 @@ export function registerCoordinationTools(
                         : taskState[input.state],
                     ...(input.note === undefined ? {} : { note: safeText(input.note.trim()) }),
                     position: input.position ?? 0,
-                    remove: input.remove ?? false,
+                    expectedRevision: BigInt(input.expectedRevision),
                   },
                   config,
                 ),
@@ -2304,7 +2400,7 @@ export function registerCoordinationTools(
             return failed(
               "update_task",
               error,
-              "update_task got no answer from SuperTag. Call it again with the same arguments.",
+              "update_task got no answer from SuperTag. Check list_tasks with includeDone before retrying.",
             );
           }
         }),

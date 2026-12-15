@@ -5,6 +5,7 @@
  */
 import type {
   ApprovalDetails,
+  GuidanceReceipt,
   InboxItem,
   NewProject,
   Project,
@@ -13,6 +14,8 @@ import type {
   WorkSession,
   WorkstreamPost,
 } from "./coordination";
+
+import type { ProjectOverview } from "./project-overview";
 
 export interface Tag {
   tagId: string;
@@ -160,6 +163,7 @@ export interface Gateway {
   changeSchedule?(scheduleId: string, action: ScheduleAction): Promise<Schedule>;
   /** Every Project the caller can see, open and closed. */
   projects?(): Promise<Project[]>;
+  projectOverview?(projectId: string): Promise<ProjectOverview>;
   project?(projectId: string): Promise<Project>;
   /** Creates a Project, which starts its owner's first turn; the same ID again retries it. */
   createProject?(created: NewProject): Promise<Project>;
@@ -189,6 +193,21 @@ export interface Gateway {
   workstreamPosts?(teamId: string): Promise<WorkstreamPost[]>;
   /** The Work Sessions the turns of a Tag's Session started. */
   workSessions?(tagId: string, sessionId: string): Promise<WorkSession[]>;
+  /** Operator view across the Tag's visible conversations, Projects and inbox. */
+  openWorkSessions?(tagId: string): Promise<WorkSession[]>;
+  workSession?(workSessionId: string): Promise<WorkSession>;
+  /** Retry an unchanged message to the same running Run with the same operation ID. */
+  steerRun?(runId: string, text: string, operationId: string): Promise<GuidanceReceipt>;
+  /** Ask the originating parent to relay a fact or instruction, never permission. */
+  continueWorkSession?(
+    work: Pick<WorkSession, "workSessionId">,
+    text: string,
+    operationId: string,
+  ): Promise<{ runId: string }>;
+  /** Cancel this Run without closing its Work Session. */
+  cancelRun?(runId: string): Promise<void>;
+  /** Closing can start landing. Discard closes without landing. */
+  closeWorkSession?(workSessionId: string, discard: boolean): Promise<WorkSession>;
   /** Where a Work Session's delivery is; nothing before it delivered a commit. */
   workBranch?(work: WorkSession): Promise<WorkBranch | undefined>;
   /** The commands and tools a Run ran, oldest first. */

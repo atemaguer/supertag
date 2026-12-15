@@ -474,7 +474,7 @@ def _role_instruction_inputs(spec: AttemptSpec) -> tuple[InstructionInput, ...]:
                 raise ValueError("Role snapshot is invalid")
             standing = item.get("standing") is True
             details.append(
-                f"- {text} (standing: an ongoing Project you own tracks it)"
+                f"- {text} (standing: act when assigned an event for this duty)"
                 if standing
                 else f"- {text}"
             )

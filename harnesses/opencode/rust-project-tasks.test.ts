@@ -69,7 +69,7 @@ it("offers no task tools outside a Project", async () => {
   await service.close();
 });
 
-it("lets the Project's conversation list, create, order and remove Tasks, and never claim", async () => {
+it("lets the Project's conversation list, create, order and cancel Tasks, and never claim", async () => {
   const { bridge, service, client, tool } = await connect(
     ProjectTaskAccess.COORDINATE,
     "project/site",
@@ -82,6 +82,8 @@ it("lets the Project's conversation list, create, order and remove Tasks, and ne
           {
             projectId: "site",
             number: 1,
+            revision: 7n,
+            holderSessionIds: [grpcToken, "work/1"],
             title: `Parser ${grpcToken}`,
             state: ProjectTaskState.BLOCKED,
             ownerSessionId: "work/1",
@@ -100,6 +102,8 @@ it("lets the Project's conversation list, create, order and remove Tasks, and ne
       tasks: [
         {
           number: 1,
+          revision: 7,
+          holderSessionIds: ["[REDACTED]", "work/1"],
           title: "Parser [REDACTED]",
           state: "blocked",
           claimedBy: "work/1",
@@ -118,6 +122,7 @@ it("lets the Project's conversation list, create, order and remove Tasks, and ne
       create(ProjectTaskSchema, {
         projectId: "site",
         number: 2,
+        revision: 1n,
         title: "Docs",
         state: ProjectTaskState.OPEN,
         position: 1,
@@ -137,7 +142,14 @@ it("lets the Project's conversation list, create, order and remove Tasks, and ne
           }),
         ),
       ),
-    ).toEqual({ number: 2, title: "Docs", state: "open", position: 1 });
+    ).toEqual({
+      number: 2,
+      revision: 1,
+      holderSessionIds: [],
+      title: "Docs",
+      state: "open",
+      position: 1,
+    });
     expect(createTask).toHaveBeenCalledWith(
       { title: "Docs", note: "[REDACTED]", position: 1 },
       expect.anything(),
@@ -145,18 +157,29 @@ it("lets the Project's conversation list, create, order and remove Tasks, and ne
 
     const updateTask = vi.spyOn(bridge.tagSessions, "updateTask").mockImplementation(async () =>
       create(UpdateProjectTaskResponseSchema, {
-        task: { projectId: "site", number: 2, title: "Docs", state: ProjectTaskState.DONE },
+        task: {
+          projectId: "site",
+          number: 2,
+          title: "Docs",
+          state: ProjectTaskState.CANCELLED,
+          revision: 2n,
+        },
       }),
     );
-    await client.callTool({
+    const cancelled = await client.callTool({
       name: "update_task",
-      arguments: { number: 2, state: "done", position: 3, remove: false },
+      arguments: { number: 2, state: "cancelled", position: 3, expectedRevision: 1 },
+    });
+    expect(JSON.parse(text(cancelled))).toMatchObject({
+      task: { number: 2, revision: 2, state: "cancelled" },
     });
     expect(updateTask).toHaveBeenCalledWith(
-      { number: 2, state: ProjectTaskState.DONE, position: 3, remove: false },
+      { number: 2, state: ProjectTaskState.CANCELLED, position: 3, expectedRevision: 1n },
       expect.anything(),
     );
-    expect(await client.callTool({ name: "claim_task", arguments: { number: 1 } })).toMatchObject({
+    expect(
+      await client.callTool({ name: "claim_task", arguments: { number: 1, expectedRevision: 1 } }),
+    ).toMatchObject({
       isError: true,
     });
   } finally {
@@ -171,7 +194,12 @@ it("lets a Work Session claim a Task and change only its state and note", async 
     expect(tool.operations).toEqual(["list_tasks", "claim_task", "update_task"]);
     const listed = await client.listTools();
     const update = listed.tools.find(({ name }) => name === "update_task");
-    expect(Object.keys(update?.inputSchema.properties ?? {})).toEqual(["number", "state", "note"]);
+    expect(Object.keys(update?.inputSchema.properties ?? {})).toEqual([
+      "number",
+      "expectedRevision",
+      "state",
+      "note",
+    ]);
     expect(update?.description).toContain("blocked tells the Project's conversation");
 
     const claimTask = vi
@@ -184,6 +212,8 @@ it("lets a Work Session claim a Task and change only its state and note", async 
           task: {
             projectId: "site",
             number: 3,
+            revision: 3n,
+            holderSessionIds: ["work/1"],
             title: "Docs",
             state: ProjectTaskState.IN_PROGRESS,
             ownerSessionId: "work/1",
@@ -191,21 +221,50 @@ it("lets a Work Session claim a Task and change only its state and note", async 
           },
         }),
       );
-    const lost = await client.callTool({ name: "claim_task", arguments: { number: 1 } });
+    for (const args of [{ number: 3 }, { number: 3, expectedRevision: 0 }]) {
+      expect(await client.callTool({ name: "claim_task", arguments: args })).toMatchObject({
+        isError: true,
+      });
+    }
+    expect(claimTask).not.toHaveBeenCalled();
+    const lost = await client.callTool({
+      name: "claim_task",
+      arguments: { number: 1, expectedRevision: 1 },
+    });
     expect(lost).toMatchObject({ isError: true });
     expect(text(lost)).toBe("claim_task was refused: Task 1 is claimed by Session work/2");
     expect(
-      JSON.parse(text(await client.callTool({ name: "claim_task", arguments: { number: 3 } }))),
+      JSON.parse(
+        text(
+          await client.callTool({
+            name: "claim_task",
+            arguments: { number: 3, expectedRevision: 2 },
+          }),
+        ),
+      ),
     ).toEqual({
-      task: { number: 3, title: "Docs", state: "in_progress", position: 2, claimedBy: "work/1" },
+      task: {
+        number: 3,
+        revision: 3,
+        holderSessionIds: ["work/1"],
+        title: "Docs",
+        state: "in_progress",
+        position: 2,
+        claimedBy: "work/1",
+      },
     });
-    expect(claimTask).toHaveBeenLastCalledWith({ number: 3 }, expect.anything());
+    expect(claimTask).toHaveBeenLastCalledWith(
+      { number: 3, expectedRevision: 2n },
+      expect.anything(),
+    );
 
-    // A title, a place, or a removal is the conversation's to change.
+    // A title, a place, or a cancellation is the conversation's to change.
     for (const args of [
-      { number: 3, title: "Mine" },
-      { number: 3, position: 1 },
-      { number: 3, remove: true },
+      { number: 3, expectedRevision: 3, title: "Mine" },
+      { number: 3, expectedRevision: 3, position: 1 },
+      { number: 3, expectedRevision: 3, state: "cancelled" },
+      { number: 3, expectedRevision: 3, remove: true },
+      { number: 3, state: "done" },
     ])
       expect(await client.callTool({ name: "update_task", arguments: args })).toMatchObject({
         isError: true,
@@ -217,6 +276,7 @@ it("lets a Work Session claim a Task and change only its state and note", async 
           number: 3,
           title: "Docs",
           state: ProjectTaskState.BLOCKED,
+          revision: 4n,
           ownerSessionId: "work/1",
           note: "Needs the deploy token",
           position: 2,
@@ -229,11 +289,19 @@ it("lets a Work Session claim a Task and change only its state and note", async 
         text(
           await client.callTool({
             name: "update_task",
-            arguments: { number: 3, state: "blocked", note: "Needs the deploy token" },
+            arguments: {
+              number: 3,
+              expectedRevision: 3,
+              state: "blocked",
+              note: "Needs the deploy token",
+            },
           }),
         ),
       ),
-    ).toMatchObject({ wake: "The Project's conversation takes this as its next turn." });
+    ).toMatchObject({
+      task: { revision: 4 },
+      wake: "The Project's conversation takes this as its next turn.",
+    });
     expect(updateTask).toHaveBeenCalledTimes(1);
     expect(updateTask).toHaveBeenCalledWith(
       {
@@ -241,8 +309,23 @@ it("lets a Work Session claim a Task and change only its state and note", async 
         state: ProjectTaskState.BLOCKED,
         note: "Needs the deploy token",
         position: 0,
-        remove: false,
+        expectedRevision: 3n,
       },
+      expect.anything(),
+    );
+    updateTask.mockRejectedValueOnce(
+      new ConnectError("Stale Task 3 revision 3.", Code.FailedPrecondition),
+    );
+    const stale = await client.callTool({
+      name: "update_task",
+      arguments: { number: 3, expectedRevision: 3, state: "done" },
+    });
+    expect(stale.isError).toBe(true);
+    expect(text(stale)).toContain("Stale Task 3 revision 3.");
+    // A stale write must never be automatically rebased onto a newer revision.
+    expect(updateTask).toHaveBeenCalledTimes(2);
+    expect(updateTask).toHaveBeenLastCalledWith(
+      expect.objectContaining({ expectedRevision: 3n }),
       expect.anything(),
     );
     expect(await client.callTool({ name: "create_task", arguments: { title: "x" } })).toMatchObject(

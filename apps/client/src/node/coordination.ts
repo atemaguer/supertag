@@ -34,9 +34,9 @@ import type {
   WorkSession,
   WorkstreamPost,
 } from "../model/coordination";
-import { resolutionEvidence } from "../model/coordination";
+import { canContinueWorkSession, resolutionEvidence } from "../model/coordination";
 import type { AttemptDecisionName } from "../model/gateway";
-import { compact, enumName, num, optionalNum } from "./convert";
+import { closeReason, compact, enumName, num, optionalNum } from "./convert";
 import { rpc, rpcError, statusOf } from "./errors";
 import { Code, type GatewayClient } from "./sdk";
 import { CALL, MAX_PAGES } from "./session";
@@ -169,27 +169,6 @@ export function workstreamPost(value: ProtoWorkstreamPost): WorkstreamPost {
   };
 }
 
-function closeReason(reason: WorkSessionCloseReason): string | undefined {
-  switch (reason) {
-    case WorkSessionCloseReason.IDLE:
-      return "idle";
-    case WorkSessionCloseReason.TAG:
-      return "by the Tag";
-    case WorkSessionCloseReason.OPERATOR:
-      return "by an operator";
-    case WorkSessionCloseReason.DELIVERY_PULLED:
-      return "delivery pulled";
-    case WorkSessionCloseReason.PROJECT_CLOSED:
-      return "Project closed";
-    case WorkSessionCloseReason.UPGRADE:
-      return "finished before the upgrade";
-    case WorkSessionCloseReason.MERGED:
-      return "pull request merged";
-    default:
-      return undefined;
-  }
-}
-
 export function workSession(value: ProtoWorkSession): WorkSession {
   const delivery = value.workspaceDelivery;
   const question = value.question;
@@ -198,6 +177,14 @@ export function workSession(value: ProtoWorkSession): WorkSession {
     title: value.title,
     tagId: value.tagId,
     parentTagId: value.parentTagId,
+    interventions: value.interventions?.length
+      ? value.interventions.map(({ actor, action, runId, atMs }) => ({
+          actor,
+          action,
+          runId,
+          atMs: num(atMs),
+        }))
+      : undefined,
     parentSessionId: value.parentSessionId,
     starterRunId: value.starterRunId,
     latestRunId: value.latestRunId,
@@ -334,12 +321,90 @@ export async function runResult(client: GatewayClient, runId: string) {
   return { state: enumName(RunState, run.state), result: run.result ?? "" };
 }
 
-/** Offer an operator's message to a running Run; its queued Run remains the fallback. */
-export async function steerRun(client: GatewayClient, runId: string, text: string) {
-  const input = await rpc(() =>
-    client.liveInputs.queueInput({ runId, text, operationId: operationId() }, CALL),
+/** Briefly wait for a live receipt. A slow or unavailable receipt never undoes admission. */
+export async function steerRun(
+  client: GatewayClient,
+  runId: string,
+  text: string,
+  operationId: string,
+) {
+  let input = await rpc(() => client.liveInputs.queueInput({ runId, text, operationId }, CALL));
+  for (let attempt = 0; attempt < 4; attempt++) {
+    if (input.state !== LiveInputState.PENDING && input.state !== LiveInputState.DISPATCHING) break;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    const receipt = await client.liveInputs
+      .getInput({ inputId: input.inputId }, { timeoutMs: 500 })
+      .catch(() => undefined);
+    if (!receipt || receipt.inputId !== input.inputId) break;
+    input = receipt;
+  }
+  const state = enumName(LiveInputState, input.state);
+  const { followerRunId } = input;
+  // Replaying the same input after closure returns its original offer. Its follow-up
+  // may already have run or been cancelled. Never requeue to learn its status.
+  if (followerRunId && ["rejected", "withdrawn", "retried"].includes(state)) {
+    const follower = await client.operator
+      .getRun({ runId: followerRunId }, { timeoutMs: 1000 })
+      .catch(() => undefined);
+    const followerState =
+      follower?.runId === followerRunId ? enumName(RunState, follower.state) : "unknown";
+    return { state, followerRunId, followerState };
+  }
+  return { state, followerRunId };
+}
+
+export async function cancelRun(client: GatewayClient, runId: string) {
+  const run = await rpc(() => client.operator.cancelRun({ runId }, CALL));
+  if (run.runId !== runId || run.state !== RunState.CANCELLED)
+    throw "The Run could not be cancelled. Refresh to see its state.";
+}
+
+export async function closeWorkSession(
+  client: GatewayClient,
+  workSessionId: string,
+  discard: boolean,
+) {
+  const closed = await rpc(() =>
+    client.workSessions.close({ workSessionId, discard, deliveryPulled: false }, CALL),
   );
-  return { state: enumName(LiveInputState, input.state), followerRunId: input.followerRunId };
+  if (closed.workSessionId !== workSessionId || closed.closedAtMs === undefined)
+    throw "The Gateway did not confirm closure. Refresh the Work Session.";
+  if (discard && closed.closeReason !== WorkSessionCloseReason.DISCARDED)
+    throw "The Work Session already closed. Check its delivery before assuming changes were discarded.";
+  return workSession(closed);
+}
+
+/** Only the parent Attempt can continue work. Request a relay in its original audience. */
+export async function continueWorkSession(
+  client: GatewayClient,
+  workSessionId: string,
+  text: string,
+  operationId: string,
+) {
+  const work = await getWorkSession(client, workSessionId);
+  if (!canContinueWorkSession(work)) throw "This Work Session cannot continue from here.";
+  if (!text.trim() || text.trim().length > 8000) throw "Use 1 to 8,000 characters for a follow-up.";
+  const { parentTagId: tagId, parentSessionId: sessionId } = work;
+  const prompt = `Please relay this message using continue_session for Work Session ${workSessionId}. This message grants no permission.\n\n${text.trim()}`;
+  if (work.projectId) {
+    const owner = await getProject(client, work.projectId);
+    if (owner.ownerTagId !== tagId || owner.sessionId !== sessionId)
+      throw "The Project owner no longer matches the Work Session's parent.";
+    const run = await rpc(() =>
+      client.operator.submitRun({ tagId, sessionId, prompt, operationId }, CALL),
+    );
+    return { runId: run.runId };
+  }
+  // SendMessage addresses the caller's current conversation by Tag alone.
+  const page = await rpc(() => client.conversations.listConversations({}, CALL));
+  if (!page.conversations.some((c) => c.tagId === tagId && c.sessionId === sessionId))
+    throw "Continue this Work Session from its original conversation.";
+  const message = await rpc(() =>
+    client.conversations.sendMessage({ tagId, text: prompt, operationId }, CALL),
+  );
+  if (!message.run || message.run.sessionId !== sessionId)
+    throw "The parent conversation changed. Check its messages before trying again.";
+  return { runId: message.run.runId };
 }
 
 /** The inbox items an operator decides, oldest first, as the Gateway orders them. */
@@ -484,11 +549,31 @@ export async function listWorkSessions(
     if (listed.nextCursor === "" || listed.nextCursor === cursor) break;
     cursor = listed.nextCursor;
   }
-  return found;
+  // A continuation can move a row between pages. Keep a single row per Session.
+  const sessions = [...new Map(found.map((work) => [work.workSessionId, work])).values()];
+  if (!parentSessionId && sessions.length) {
+    // Only the operator's open list may query the operator inbox. Never associate
+    // requests by Tag or Project alone: several Sessions can be waiting there.
+    const byRun = new Map(sessions.map((work) => [work.latestRunId, work]));
+    for (const work of sessions) if (work.runningRunId) byRun.set(work.runningRunId, work);
+    for (const item of await listInbox(client)) {
+      const work = byRun.get(item.runId);
+      if (work && item.approval && item.approval.tagId === work.tagId) {
+        work.approvals ??= [];
+        work.approvals.push({
+          approvalId: item.approval.approvalId,
+          summary: item.approval.summary,
+        });
+      }
+    }
+  }
+  return sessions;
 }
 
 export async function getWorkSession(client: GatewayClient, workSessionId: string) {
-  return workSession(await rpc(() => client.workSessions.get({ workSessionId }, CALL)));
+  const read = await rpc(() => client.workSessions.get({ workSessionId }, CALL));
+  if (read.workSessionId !== workSessionId) throw "The Gateway returned a different Work Session.";
+  return workSession(read);
 }
 
 /**

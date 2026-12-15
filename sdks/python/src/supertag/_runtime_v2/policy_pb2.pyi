@@ -491,14 +491,30 @@ class Role(_message.Message):
     def __init__(self, role_id: _Optional[str] = ..., name: _Optional[str] = ..., purpose: _Optional[str] = ..., instructions: _Optional[str] = ..., permission_set_ids: _Optional[_Iterable[str]] = ..., context_set_ids: _Optional[_Iterable[str]] = ..., status: _Optional[_Union[RoleStatus, str]] = ..., revision: _Optional[int] = ..., execution: _Optional[_Union[PolicyExecutionSettings, _Mapping]] = ..., responsibilities: _Optional[_Iterable[_Union[RoleResponsibility, _Mapping]]] = ..., success: _Optional[str] = ..., resource_sets: _Optional[_Union[ResourceSetReferences, _Mapping]] = ...) -> None: ...
 
 class RoleResponsibility(_message.Message):
-    __slots__ = ("id", "text", "standing")
+    __slots__ = ("id", "text", "standing", "paused", "budget_limit_minor", "budget_currency", "task_limit", "runtime_actions")
     ID_FIELD_NUMBER: _ClassVar[int]
     TEXT_FIELD_NUMBER: _ClassVar[int]
     STANDING_FIELD_NUMBER: _ClassVar[int]
+    PAUSED_FIELD_NUMBER: _ClassVar[int]
+    BUDGET_LIMIT_MINOR_FIELD_NUMBER: _ClassVar[int]
+    BUDGET_CURRENCY_FIELD_NUMBER: _ClassVar[int]
+    TASK_LIMIT_FIELD_NUMBER: _ClassVar[int]
+    RUNTIME_ACTIONS_FIELD_NUMBER: _ClassVar[int]
     id: str
     text: str
     standing: bool
-    def __init__(self, id: _Optional[str] = ..., text: _Optional[str] = ..., standing: _Optional[bool] = ...) -> None: ...
+    paused: bool
+    budget_limit_minor: int
+    budget_currency: str
+    task_limit: int
+    runtime_actions: DutyRuntimeActions
+    def __init__(self, id: _Optional[str] = ..., text: _Optional[str] = ..., standing: _Optional[bool] = ..., paused: _Optional[bool] = ..., budget_limit_minor: _Optional[int] = ..., budget_currency: _Optional[str] = ..., task_limit: _Optional[int] = ..., runtime_actions: _Optional[_Union[DutyRuntimeActions, _Mapping]] = ...) -> None: ...
+
+class DutyRuntimeActions(_message.Message):
+    __slots__ = ("actions",)
+    ACTIONS_FIELD_NUMBER: _ClassVar[int]
+    actions: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, actions: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class RoleAssignment(_message.Message):
     __slots__ = ("assignment_id", "role_id", "tag_id", "status", "revision")

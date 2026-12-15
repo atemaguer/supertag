@@ -5,7 +5,7 @@ import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from 
 import { Button } from "./ui/button";
 
 /** An approval request of the open Tag that still waits, as the operator inbox lists it. */
-export type PendingApproval = NonNullable<InboxItem["approval"]>;
+export type PendingApproval = NonNullable<InboxItem["approval"]> & { runId?: string };
 
 /** What the composer's next message answers: shown as a chip the person can dismiss. */
 export interface ReplyTarget {
@@ -33,7 +33,9 @@ export interface ApprovalCardState {
 /** The pending approval requests of the open Tag, out of everything waiting on an operator. */
 export function tagApprovals(inbox: readonly InboxItem[], tagId: string): PendingApproval[] {
   return inbox.flatMap((item) =>
-    item.kind === "approval" && item.approval?.tagId === tagId ? [item.approval] : [],
+    item.kind === "approval" && item.approval?.tagId === tagId
+      ? [{ ...item.approval, runId: item.runId }]
+      : [],
   );
 }
 
@@ -123,7 +125,7 @@ export function ApprovalCard({
   /** The composer is answering this card. */
   replying?: boolean;
   decide(approvalId: string, approve: boolean, reason: string): Promise<void>;
-  onReply(target: ReplyTarget): void;
+  onReply?(target: ReplyTarget): void;
 }) {
   const { approvalId, summary, outcome } = card;
   const id = useId();
@@ -136,9 +138,18 @@ export function ApprovalCard({
   useEffect(() => {
     if (decided || !gateway.approval) return;
     let current = true;
+    setDetails(undefined);
     gateway.approval(approvalId).then(
-      (read) => current && setDetails(read),
-      () => {},
+      (read) => {
+        if (!current) return;
+        if (read.approvalId !== approvalId) {
+          setProblem("These details belong to a different request.");
+          return;
+        }
+        setDetails(read);
+        if (!read.pending) setProblem("This request is no longer pending.");
+      },
+      (error) => current && setProblem(describe(error)),
     );
     return () => {
       current = false;
@@ -178,7 +189,13 @@ export function ApprovalCard({
     run(false, reason.trim());
   };
   return (
-    <section className="needs-you" aria-labelledby={`${id}-label`} aria-describedby={`${id}-ask`}>
+    <section
+      className="needs-you"
+      id={onReply ? `approval-${approvalId}` : undefined}
+      tabIndex={-1}
+      aria-labelledby={`${id}-label`}
+      aria-describedby={`${id}-ask`}
+    >
       <p className="needs-you-label" id={`${id}-label`}>
         Needs you <span aria-hidden>·</span> Approval
       </p>
@@ -225,7 +242,7 @@ export function ApprovalCard({
         <div className="needs-you-actions">
           <Button
             className="pill primary"
-            disabled={busy !== undefined}
+            disabled={busy !== undefined || !details?.pending}
             onClick={() => run(true, "")}
           >
             {busy === "approve" ? "Approving…" : "Approve once"}
@@ -233,20 +250,22 @@ export function ApprovalCard({
           <Button
             variant="outline"
             className="pill"
-            disabled={busy !== undefined}
+            disabled={busy !== undefined || !details?.pending}
             onClick={() => setDenying(true)}
           >
             Deny
           </Button>
-          <Button
-            variant="ghost"
-            className="pill quiet"
-            aria-pressed={Boolean(replying)}
-            disabled={busy !== undefined}
-            onClick={() => onReply({ key: approvalId, text: summary })}
-          >
-            Reply
-          </Button>
+          {onReply && (
+            <Button
+              variant="ghost"
+              className="pill quiet"
+              aria-pressed={Boolean(replying)}
+              disabled={busy !== undefined}
+              onClick={() => onReply({ key: approvalId, text: summary })}
+            >
+              Reply
+            </Button>
+          )}
         </div>
       )}
       {problem && (

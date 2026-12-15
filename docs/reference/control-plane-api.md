@@ -137,11 +137,11 @@ name in `supertag audit`.
 | `Operator` | Tags, Runs, Worker Hosts, Auth Keys, Run events and usage, reply deliveries, recovery decisions, the organization directory, and server information |
 | `Conversations` | Your conversation with each Tag: its messages, sending one, following it as it changes, and how far you have read |
 | `OperatorEvents` | `Watch`: change notices with a resume token |
-| `Projects` | Create a Project, read and list them, change limits, instructions and runtime actions, pause, resume, cancel, review, and complete |
+| `Projects` | Manage Projects and Tasks, decide on delegation requests, and [measure results](../guides/projects.md#measure-a-result) |
 | `ProjectOverviews` | The readable progress overview that `describe project` prints |
 | `Inbox` | Inbox items, questions and their answers, and approval decisions |
 | `WorkSessions` | Work Sessions started from a parent Session, how many their Tag has open, and closing one |
-| `Schedules` | [Schedules](coordination.md#schedules) that wake a Tag in your conversation: create, read, list, pause, resume, and delete |
+| `Schedules` | [Schedules](coordination.md#schedules) for a conversation, Project or Role duty. Create, read, list, pause, resume and delete |
 | `Triggers` | [Triggers](resource-model.md#declared-triggers) that let another system wake a Tag: put, read, list, delete, and their recent deliveries. Gateways read them and deliver events |
 | `Memories` | Operators only: drop all of a Tag's [memory](coordination.md#memory) on every Worker Host |
 | `Teams` | Teams and their Workstream posts |
@@ -175,7 +175,7 @@ rather than guessing from a deployment's address or release. `supertag get serve
 | `organization-directory` | `Operator.GetOrganization` |
 | `report-turn-close` | A report turn closing the Work Session it reports |
 | `resource-sets` | Operator-managed shared limits, Tag, Role and Team bindings, and `GetResourceUsage` |
-| `role-responsibilities` | A Role's `responsibilities` and `success`, and a Project per standing responsibility for each Tag that holds the Role |
+| `role-responsibilities` | A Role's `responsibilities` and `success`, including standing duties that can receive scheduled checks and events |
 | `tag-policy-sets` | Permission Sets and Context Sets a Tag holds itself: `PutTagRequest.permission_sets` and `context_sets`, and `Tag.permission_set_ids` and `context_set_ids` |
 | `tag-sponsors` | A Sponsor on shared Tags |
 | `trace-search` | A full-text index of turn traces: `ArtifactVolumes.SearchTraces` and a Tag's `search_traces` tool |
@@ -206,6 +206,21 @@ exposes messages and gRPC stubs.
 - Many updates take an `expected_revision`. The Control Plane refuses the change when the
   resource changed since you read that revision.
 - A refused call returns a gRPC status with a plain message. Messages never echo secrets.
+
+### Submit measurements
+
+An operator can configure one success criterion for `project:ID` or
+`duty:ROLE:RESPONSIBILITY` through the `Projects` service.
+
+1. Call `SetSuccessCriterion` with revision zero to create the definition. To replace it,
+   pass the revision you last read. After an uncertain write, use `GetOutcome` to check
+   the current definition before retrying.
+2. Call `RecordObservation` with the returned revision, the same source label, a unique
+   event ID and a timestamp in Unix milliseconds. The label identifies a collector.
+   Authentication comes from the Operator Token. Omit the optional value to mark a gap.
+3. Call `GetOutcome` for the current revision and its latest 50 readings. The status can
+   become `unknown` as readings age. Repeating a reading returns the current result without
+   recording it again. Reusing an event ID with changed data is a conflict.
 
 ## Read a conversation
 

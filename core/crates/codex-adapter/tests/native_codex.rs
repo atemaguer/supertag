@@ -504,6 +504,13 @@ impl HarnessWorkstreams for HarnessFixture {
 
 #[tonic::async_trait]
 impl HarnessMailbox for HarnessFixture {
+    async fn delegate_project(
+        &self,
+        _: tonic::Request<supertag_protocol::v2::DelegateProjectRequest>,
+    ) -> Result<Response<supertag_protocol::v2::ProjectDelegation>, Status> {
+        Err(Status::unimplemented("no delegation in this fixture"))
+    }
+
     async fn ask_tag(
         &self,
         request: Request<HarnessAskTagRequest>,
@@ -950,6 +957,7 @@ impl HarnessTagSessions for HarnessFixture {
     ) -> Result<Response<supertag_protocol::v2::UpdateProjectTaskResponse>, Status> {
         self.authenticate(&request)?;
         let input = request.get_ref();
+        assert_eq!(input.expected_revision, 2);
         assert_eq!(
             (
                 input.number,
@@ -981,6 +989,7 @@ impl HarnessTagSessions for HarnessFixture {
         request: Request<supertag_protocol::v2::ClaimProjectTaskRequest>,
     ) -> Result<Response<supertag_protocol::v2::UpdateProjectTaskResponse>, Status> {
         self.authenticate(&request)?;
+        assert_eq!(request.get_ref().expected_revision, 1);
         if request.get_ref().number == 1 {
             return Err(Status::failed_precondition(
                 "Task 1 is claimed by Session work/other",
@@ -1008,6 +1017,7 @@ fn fixture_task(title: &str, number: u32) -> supertag_protocol::v2::ProjectTask 
         state: supertag_protocol::v2::ProjectTaskState::InProgress as i32,
         owner_session_id: "work/codex".into(),
         position: number,
+        revision: 2,
         ..Default::default()
     }
 }
@@ -4016,7 +4026,7 @@ async fn native_project_task_tools_follow_the_turns_access() -> Result<()> {
     let saved = outcome.checkpoint.clone().context("checkpoint")?;
     assert!(
         String::from_utf8_lossy(&saved.payload)
-            .contains(r#""tool_manifest":"none-v1+project-tasks-work-v1""#)
+            .contains(r#""tool_manifest":"none-v1+project-tasks-work-v2""#)
     );
     assert_eq!(
         observed.tag_session_calls,

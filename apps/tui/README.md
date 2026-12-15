@@ -33,11 +33,13 @@ client, transcript rules and React hooks with the desktop app through `@supertag
   the next launch; another can be sent meanwhile, and Ctrl-R sends every one not delivered
   again, oldest first. `/` as a message's first character lists the commands above the composer
   (see [Commands](#commands)). `/project OUTCOME` goes to the conversation like any message, and
-  the Gateway creates a Project the Tag owns; `/project` alone opens the new Project form. ↑ on
-  an empty message opens Work Sessions.
+  the Gateway creates a Project the Tag owns. `/project` alone asks for a draft outcome.
+  You can edit the outcome in the suggested confirmation command before sending it.
+  Use `/new-project` to set a budget. ↑ on an empty message opens Work Sessions.
 - **A Project** (selected in the list): what `supertag describe project` shows, kept current.
+  `v` shows the Runs behind the overview. Use ↑ and ↓ to move between Runs and Esc to return.
   `m` sends its owner a follow-up in the Project's Session and shows the reply (Esc keeps the
-  draft); while it is ready for review, `a` approves it and `c` asks for changes.
+  draft). During review, `c` requests changes. When there are no blockers, `a` approves it.
 - **The new Project form**: the outcome and a budget such as `300 USD` or `$12.50` (empty:
   none). It starts the owner's
   first turn; when that could not start, `r` starts it once the cause is fixed, with the same ID.
@@ -51,6 +53,13 @@ client, transcript rules and React hooks with the desktop app through `@supertag
   terminal UI started in (the Gateway keeps no repository contents; a missing branch is fetched
   from `origin`, never with a prompt, and the pane says why when it cannot diff). `o` opens its
   pull request with `open` or `xdg-open`.
+  Use `s` to guide the running Run. If the reply is lost, press Enter again with the same
+  text to retry. Once a turn finishes, use `f` to ask its parent conversation or Project to
+  continue with a fact or follow-up. Messages cannot grant approval. Operators can use `i`
+  to open the matching approval in the Inbox and `a` to browse all open work for the Tag.
+  Confirm with Enter or back out with Esc when stopping work. `c` cancels just the running
+  Run. `e` closes the Session, stops queued turns and may start landing changes. `x` discards
+  pending changes and stops active and queued work. It cannot undo changes already landed.
 - **New Tag** (Ctrl-N): a name, from which the ID is derived as `supertag init` names Tags; a
   harness and a Workspace from what the connected Worker Hosts offer; Work Sessions open at once;
   and Web access, on unless the harness's hosts have no network (the desktop app's rules, from
@@ -144,7 +153,8 @@ popup, the palette, the keys outside a panel, and the Keyboard shortcuts screen 
 
 | Command | Key | Does |
 | --- | --- | --- |
-| `/project <outcome>` | | With an outcome, sends `/project OUTCOME` to the conversation; alone, opens the new Project form |
+| `/project <outcome>` | | With an outcome, sends `/project OUTCOME` to the conversation; alone, requests a draft from the conversation |
+| `/new-project` | | Opens the form for an outcome and optional budget |
 | `/new` | Ctrl-N | New Tag |
 | `/inbox` | | Opens the first inbox item |
 | `/work` | ↑ on an empty message | Work Sessions |

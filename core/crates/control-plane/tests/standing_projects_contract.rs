@@ -1,4 +1,4 @@
-//! A Role's standing responsibilities keep one open, ongoing Project per Tag that holds it.
+//! A Role duty routes events without opening or owning a Project.
 use sqlx::{Connection, Executor};
 use supertag_control_plane::{Store, StoreError};
 use supertag_protocol::v2::*;
@@ -11,6 +11,8 @@ fn item(id: &str, text: &str, standing: bool) -> RoleResponsibility {
         id: id.into(),
         text: text.into(),
         standing,
+        task_limit: standing.then_some(20),
+        ..Default::default()
     }
 }
 
@@ -95,7 +97,6 @@ async fn contract(url: String) {
     assert_eq!(saved.responsibilities[0].id, "");
     assert_eq!(saved.responsibilities[1].text, "Keep main green");
     assert_eq!(saved.responsibilities[1].id.len(), 12);
-    let green = saved.responsibilities[1].id.clone();
     for (n, bad) in [
         vec![item("x", "One", false), item("x", "Two", false)],
         vec![item("", "Same", false), item("", "Same", true)],
@@ -113,7 +114,7 @@ async fn contract(url: String) {
         ));
     }
 
-    // Assigning the Role opens one Project per standing responsibility, once.
+    // Assigning a Role is configuration. It starts no work.
     let assignment = store
         .assign_role(
             OP,
@@ -125,10 +126,7 @@ async fn contract(url: String) {
         )
         .await
         .unwrap();
-    assert_eq!(open(&store, "lead").await, ["Keep main green"]);
-    let first = all(&store, "lead").await.remove(0);
-    assert!(first.ongoing);
-    assert_eq!(first.created_by, OP);
+    assert!(all(&store, "lead").await.is_empty());
     store
         .assign_role(
             OP,
@@ -154,7 +152,7 @@ async fn contract(url: String) {
         )
         .await
         .unwrap();
-    assert_eq!(all(&store, "lead").await.len(), 1);
+    assert!(all(&store, "lead").await.is_empty());
 
     // The Tag reads the job description on every Run.
     let run = store
@@ -171,11 +169,24 @@ async fn contract(url: String) {
         .await
         .unwrap();
     assert!(run.instructions.contains(
-        "You are acting in the Maintainer Role.\nPurpose: Keep the repository healthy\nResponsibilities:\n- Answer new issues\n- Keep main green (standing: an ongoing Project you own tracks it)\nHow you work:\nRead the CI logs first.\nWhat success looks like:\nMain stays green and issues get an answer within a day."
+        "You are acting in the Maintainer Role.\nPurpose: Keep the repository healthy\nResponsibilities:\n- Answer new issues\n- Keep main green (standing: act when assigned an event for this duty)\nHow you work:\nRead the CI logs first.\nWhat success looks like:\nMain stays green and issues get an answer within a day."
     ));
 
-    // Adding a standing responsibility opens its Project for every holder; unmarking one closes
-    // its Project without deleting it. An explicit ID keeps the Project through rewording.
+    // An explicitly created ongoing Project remains independent, even with identical text.
+    let explicit = store
+        .create_project(
+            OP,
+            &CreateProjectRequest {
+                project_id: "explicit".into(),
+                operation_id: "create".into(),
+                owner_tag_id: "lead".into(),
+                outcome: "Triage new issues".into(),
+                ongoing: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
     store
         .assign_role(
             OP,
@@ -202,16 +213,7 @@ async fn contract(url: String) {
         .await
         .unwrap();
     assert_eq!(open(&store, "lead").await, ["Triage new issues"]);
-    assert_eq!(open(&store, "peer").await, ["Triage new issues"]);
-    let closed = all(&store, "lead")
-        .await
-        .into_iter()
-        .find(|o| o.project_id == first.project_id)
-        .unwrap();
-    assert_eq!(closed.status, ProjectStatus::Cancelled as i32);
-    assert!(closed.cancellation_reason.unwrap().contains(&format!(
-        "standing responsibility {green} of Role maintainer"
-    )));
+    assert!(all(&store, "peer").await.is_empty());
     store
         .put_role(
             OP,
@@ -225,7 +227,7 @@ async fn contract(url: String) {
         .unwrap();
     assert_eq!(open(&store, "lead").await, ["Triage new issues"]);
 
-    // Removing the Role closes the Tag's standing Projects; assigning it again opens new ones.
+    // Removing and restoring an assignment leaves work outside the duty alone.
     store
         .deactivate_role_assignment(
             OP,
@@ -237,8 +239,8 @@ async fn contract(url: String) {
         )
         .await
         .unwrap();
-    assert!(open(&store, "lead").await.is_empty());
-    assert_eq!(open(&store, "peer").await, ["Triage new issues"]);
+    assert_eq!(open(&store, "lead").await, ["Triage new issues"]);
+    assert!(all(&store, "peer").await.is_empty());
     store
         .assign_role(
             OP,
@@ -250,14 +252,28 @@ async fn contract(url: String) {
         )
         .await
         .unwrap();
-    assert_eq!(open(&store, "lead").await, ["Triage and label new issues"]);
-    assert_eq!(all(&store, "lead").await.len(), 3);
-
-    // A standing Project does not itself keep its Tag from retiring.
-    let blockers = store.retire_tag("peer", true).await.unwrap().blockers;
+    let projects = all(&store, "lead").await;
+    assert_eq!(projects.len(), 1);
+    assert_eq!(projects[0].project_id, explicit.project_id);
+    assert!(projects[0].ongoing);
+    assert_eq!(projects[0].status, ProjectStatus::Working as i32);
     assert!(
-        blockers.iter().all(|b| !b.starts_with("Project ")),
-        "{blockers:?}"
+        store
+            .retire_tag("peer", false)
+            .await
+            .unwrap()
+            .blockers
+            .is_empty()
+    );
+    assert!(all(&store, "peer").await.is_empty());
+    assert!(
+        store
+            .retire_tag("lead", true)
+            .await
+            .unwrap()
+            .blockers
+            .iter()
+            .any(|reason| reason == "Project explicit (owner)")
     );
 }
 

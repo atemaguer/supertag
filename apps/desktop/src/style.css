@@ -2788,3 +2788,74 @@ button.sidebar-update:not(:disabled):hover {
   height: 22px;
   border-radius: 50%;
 }
+
+.work-list {
+  width: min(100%, 440px);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.work-item + .work-item {
+  border-top: 1px solid var(--line);
+}
+.work-toggle {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 6px;
+  text-align: left;
+  padding: 7px 2px;
+}
+.work-toggle > svg {
+  flex-shrink: 0;
+}
+.work-toggle[aria-expanded="true"] > svg {
+  transform: rotate(90deg);
+}
+.work-toggle:hover {
+  background: var(--hover);
+}
+.work-toggle span {
+  flex: 1;
+}
+.work-toggle small {
+  max-width: 42%;
+  color: var(--mint);
+}
+.work-detail {
+  margin: 0 0 10px 8px;
+  border-left: 1px solid var(--line);
+  padding-left: 12px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+.work-detail > p {
+  margin: 6px 0;
+  white-space: pre-wrap;
+  color: var(--text);
+}
+.work-links {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+.work-links button {
+  color: var(--mint);
+}
+.work-links button:hover {
+  text-decoration: underline;
+}
+.work-detail .needs-you {
+  max-width: 100%;
+  min-width: 0;
+}
+.work-detail > p[role="alert"] {
+  color: var(--accent);
+}
+.work-controls button {
+  color: var(--text-2);
+}
+.work-events {
+  white-space: pre-wrap;
+}

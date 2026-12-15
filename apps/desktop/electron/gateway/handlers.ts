@@ -89,6 +89,16 @@ type GatewayChannels =
   | "startConversationFollow"
   | "stopConversationFollow"
   | "listTags"
+  | "listProjects"
+  | "projectOverview"
+  | "listWorkSessions"
+  | "runActivity"
+  | "workSession"
+  | "steerRun"
+  | "continueWorkSession"
+  | "cancelRun"
+  | "closeWorkSession"
+  | "runResult"
   | "tagActivity"
   | "listTagOptions"
   | "hostPhases"
@@ -168,6 +178,37 @@ export function gatewayHandlers(
       state.stopFollow(text(args.followId));
     },
     listTags: (args) => state.tags(text(args.connectionId)),
+    listProjects: (args) => state.projects(text(args.connectionId)),
+    projectOverview: (args) => state.projectOverview(text(args.connectionId), text(args.projectId)),
+    listWorkSessions: (args) =>
+      state.workSessions(text(args.connectionId), text(args.tagId), text(args.sessionId)),
+    runActivity: (args) => state.runActivity(text(args.connectionId), text(args.runId)),
+    workSession: (args) => state.workSession(text(args.connectionId), text(args.workSessionId)),
+    steerRun: (args) =>
+      state.steerRun(
+        text(args.connectionId),
+        text(args.runId),
+        text(args.text),
+        text(args.operationId),
+      ),
+    continueWorkSession: (args) =>
+      state.continueWorkSession(
+        text(args.connectionId),
+        { workSessionId: text(args.workSessionId) },
+        text(args.text),
+        text(args.operationId),
+      ),
+    cancelRun: (args) => state.cancelRun(text(args.connectionId), text(args.runId)),
+    closeWorkSession(args) {
+      // Both choices have consequences. Never infer landing or discard from a missing flag.
+      if (typeof args.discard !== "boolean") throw INVALID_REQUEST;
+      return state.closeWorkSession(
+        text(args.connectionId),
+        text(args.workSessionId),
+        args.discard,
+      );
+    },
+    runResult: (args) => state.runResult(text(args.connectionId), text(args.runId)),
     tagActivity: (args) => state.tagActivity(text(args.connectionId), text(args.tagId)),
     listTagOptions: (args) => state.tagOptions(text(args.connectionId)),
     hostPhases: (args) => state.hostPhases(text(args.connectionId)),

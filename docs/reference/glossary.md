@@ -22,8 +22,8 @@ whole system rather than another first-class resource.
   [the Tag fields](resource-model.md).
 - <a id="role"></a>**Role** — a reusable job description a Tag holds. It can include a purpose,
   responsibilities, instructions (how the Tag works), what success looks like, reusable knowledge,
-  and allowed actions. Each Tag that holds it owns an ongoing Project for each of its standing
-  responsibilities. A Tag can hold several Roles. See [Roles](../concepts/roles.md).
+  and allowed actions. One active holder handles each event for a standing
+  responsibility. A Tag can hold several Roles. See [Roles](../concepts/roles.md).
 - <a id="project"></a>**Project** — an outcome a Tag owns, with a budget, a deadline and a
   status. It talks in the thread it was created in, and the work happens in Sessions started
   beneath it. It can carry instructions of its own and name the Workspace its work happens in. Its Sessions share a [context](coordination.md#project-context), a folder of plain files that outlasts a change of harness. Ongoing responsibilities can be declared in a [manifest](#manifest). See

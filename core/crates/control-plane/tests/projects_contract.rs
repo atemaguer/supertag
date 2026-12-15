@@ -860,6 +860,15 @@ async fn pause_and_recovery(url: &str, clock: &Arc<AtomicI64>, host: &HostAuthor
         .finish_run(host, &finish(&replacement, ProjectSignal::Completed))
         .await
         .unwrap();
+    // A queued summary of the resume is redundant once the owner succeeds.
+    assert_eq!(
+        store
+            .get_project(OPERATOR, "pause-race")
+            .await
+            .unwrap()
+            .status(),
+        ProjectStatus::Completed
+    );
     assert_no_claim(&store, host).await;
     store.close().await;
 

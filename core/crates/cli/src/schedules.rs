@@ -22,12 +22,18 @@ pub enum ScheduleCommand {
     /// The note is what the Tag is asked to do when it wakes.
     Create {
         /// The Tag to wake, in your conversation with it.
-        #[arg(long, required_unless_present = "project", conflicts_with = "project")]
+        #[arg(long, required_unless_present_any = ["project","role"], conflicts_with_all = ["project","role"])]
         tag: Option<String>,
         /// The Project to wake instead: the Schedule fires in its conversation, counts against
         /// its budget, and is cancelled when it closes.
         #[arg(long)]
         project: Option<String>,
+        /// Role whose duty receives the wake-up.
+        #[arg(long, requires = "responsibility", conflicts_with = "project")]
+        role: Option<String>,
+        /// Standing responsibility ID within the Role.
+        #[arg(long, requires = "role")]
+        responsibility: Option<String>,
         /// Once: a duration ahead such as 90m, 2h, or 3d, or a time such as 2026-11-17T09:00.
         #[arg(long, required_unless_present = "every", conflicts_with = "every")]
         at: Option<String>,
@@ -120,6 +126,8 @@ pub async fn run(connection: Connection, command: ScheduleCommand) -> Result<()>
         ScheduleCommand::Create {
             tag,
             project,
+            role,
+            responsibility,
             at,
             every,
             time_zone,
@@ -135,6 +143,8 @@ pub async fn run(connection: Connection, command: ScheduleCommand) -> Result<()>
                     every: every.unwrap_or_default(),
                     time_zone,
                     project_id: project,
+                    role_id: role,
+                    responsibility_id: responsibility,
                 },
                 &token,
             )?)
@@ -246,6 +256,8 @@ fn schedule_json(schedule: &Schedule) -> Value {
         "created_by": schedule.created_by,
         "created_at": at(Some(schedule.created_at_ms)),
         "project_id": schedule.project_id,
+        "role_id": schedule.role_id,
+        "responsibility_id": schedule.responsibility_id,
         "fire_count": schedule.fire_count,
         "missed_count": schedule.missed_count,
         "last_run_id": schedule.last_run_id,

@@ -32,6 +32,7 @@ mod notifications;
 mod observe;
 mod operator_access;
 mod organization;
+mod outcomes;
 mod output_policy;
 mod placement;
 mod policy;
@@ -344,7 +345,7 @@ enum Command {
         #[command(subcommand)]
         command: placement::PlacementCommand,
     },
-    /// Answer questions Project Runs ask the operator.
+    /// Answer questions a Tag sends to your inbox.
     Question {
         #[command(flatten)]
         connection: Connection,
@@ -728,6 +729,13 @@ enum Command {
         connection: Connection,
         #[command(flatten)]
         args: observe::WatchArgs,
+    },
+    /// Set a measurable goal, record observations and check the result.
+    Outcome {
+        #[command(flatten)]
+        connection: Connection,
+        #[command(subcommand)]
+        command: outcomes::OutcomeCommand,
     },
     /// Manage a Project and inspect its owner's work.
     Project {
@@ -1214,6 +1222,10 @@ async fn run(command: Command) -> Result<()> {
             connection,
             command,
         } => work_sessions::run(connection, command).await?,
+        Command::Outcome {
+            connection,
+            command,
+        } => outcomes::run(connection, command).await?,
         Command::Project {
             connection,
             command,

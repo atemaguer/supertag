@@ -51,6 +51,18 @@ const states: State[] = [
     ],
   },
   {
+    name: "work-guidance",
+    query: "work",
+    size: narrow,
+    act: async (page) => {
+      await page.click(".timeline .work-toggle", { timeout: 5_000 });
+      await page.fill('.work-detail input[aria-label="Guide Run"]', "Start with SQLite.", {
+        timeout: 5_000,
+      });
+    },
+    expect: [".work-detail .work-controls", ".work-detail form"],
+  },
+  {
     name: "inspector",
     act: (page) => page.click("button.identity-pill"),
     expect: ["#tag-details", "#tag-details .avatar"],

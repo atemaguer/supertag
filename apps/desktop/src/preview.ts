@@ -9,6 +9,7 @@ import type {
   RunEvent,
   Tag,
   TagAdmin,
+  WorkSession,
 } from "@supertag/client/model";
 import type { UpdateStatus } from "../electron/update-state";
 import type { UpdateSource } from "./components/update";
@@ -206,7 +207,30 @@ let approvals: ApprovalDetails[] = [
 ];
 const approvalTag = "moss";
 
+const previewWork: WorkSession = {
+  workSessionId: "deadline-tests",
+  title: "Check deadline coverage",
+  tagId: "finch",
+  parentTagId: "finch",
+  parentSessionId: "preview/finch",
+  starterRunId: "ci-health-3",
+  runningRunId: "tests",
+  latestRunId: "next",
+  latestRunState: "queued",
+};
+
 export const previewGateway: Gateway = {
+  ...(typeof location !== "undefined" && new URLSearchParams(location.search).has("work")
+    ? {
+        workSessions: async (_tagId: string, sessionId: string) =>
+          sessionId === previewWork.parentSessionId ? [previewWork] : [],
+        openWorkSessions: async (tagId: string) =>
+          tagId === previewWork.tagId ? [previewWork] : [],
+        steerRun: async () => ({ state: "accepted" }),
+        cancelRun: async () => {},
+        closeWorkSession: async () => ({ ...previewWork, closedAtMs: Date.now() }),
+      }
+    : {}),
   async hostPhases() {
     return { ready: 1, busy: 1, unreachable: 1 };
   },

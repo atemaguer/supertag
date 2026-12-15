@@ -155,14 +155,11 @@ for _ in 1 2; do
   fi
   sleep 0.5
 done
-# /project from the composer's commands: Enter writes `/project `, and Enter with no outcome opens
-# the form; the Project starts and m messages its owner.
+# Create a Project with a budget, then message its owner.
 palette planner
 wait_for "Message planner"
-t send-keys -t e2e -l "/proj"
-wait_for "/project <outcome>"
-t send-keys -t e2e Enter
-wait_for "/project <outcome> · "
+t send-keys -t e2e -l "/new-project"
+wait_for "/new-project"
 t send-keys -t e2e Enter
 wait_for "New Project for planner"
 t send-keys -t e2e -l "Check the e2e $$"

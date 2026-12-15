@@ -23,6 +23,7 @@ import {
   PolicyCatalog,
   SurfacePolicyCatalog,
 } from "../../../harnesses/sdk/src/rust-harness/gen/supertag/runtime/v2/policy_pb.js";
+import { ProjectOverviews } from "../../../harnesses/sdk/src/rust-harness/gen/supertag/runtime/v2/project_overview_pb.js";
 import {
   Conversations,
   Inbox,
@@ -84,12 +85,12 @@ const PROTOCOL_HEADER = "x-supertag-protocol";
  * The SuperTag protocol version this client speaks, `MAJOR.MINOR.PATCH`. Before 1.0.0, 0.MINOR
  * is the unit of compatibility; from 1.0.0, MAJOR is.
  */
-const PROTOCOL = "0.3.1";
+const PROTOCOL = "0.4.0";
 /**
  * The legacy major of this version's compatibility unit, which Gateways before protocol versions
  * read. It changes only when the unit does.
  */
-const LEGACY_PROTOCOL_MAJOR = 10;
+const LEGACY_PROTOCOL_MAJOR = 11;
 /** The legacy minor this client sends, frozen at the last legacy minor. */
 const LEGACY_PROTOCOL_MINOR = 8;
 const legacyProtocolVersions: readonly number[] = Object.freeze([LEGACY_PROTOCOL_MAJOR]);
@@ -779,6 +780,7 @@ export function createGatewayClient(options: GatewayClientOptions) {
     operator: createClient(Operator, transport),
     conversations: createClient(Conversations, transport),
     events: createClient(OperatorEvents, transport),
+    projectOverviews: createClient(ProjectOverviews, transport),
     projects: createClient(Projects, transport),
     inbox: createClient(Inbox, transport),
     workSessions: createClient(WorkSessions, transport),

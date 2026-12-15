@@ -4,11 +4,14 @@
 //! allowlisted human's own message text, never history, quotes, or model output.
 //! `/project <outcome>`, after a mention of the app where the provider requires one, makes the
 //! thread the new Project's home.
-//! In a home thread, `@SuperTag approve`, `pause`, and `resume` act on that
+//! In a home thread, `@SuperTag status` shows progress. `@SuperTag approve`, `pause`, and `resume` act on that
 //! Project, and any other message is the Project's next turn. Every
 //! Project turn answers in the home thread. Each action on a Project is
 //! audited under the person who wrote the message, in the transaction that
 //! accepts the message.
+pub(crate) mod handoff;
+mod status;
+
 use sqlx::{Acquire, Any, Row, Transaction};
 use supertag_protocol::v2::{
     ProjectActionRequest, ProjectStatus, ReplyDeliveryAudit, ReplyState, ReviewProjectRequest, Run,
@@ -27,10 +30,18 @@ use crate::{
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Command {
     Create(String),
-    Invalid,
+    Propose,
+    Confirm(String, String),
+    Status,
     Approve,
     Pause,
     Resume,
+}
+
+impl Command {
+    pub(crate) fn starts_project(&self) -> bool {
+        matches!(self, Self::Create(_) | Self::Propose | Self::Confirm(..))
+    }
 }
 
 /// The explicit Project command: `/project <outcome>` as the start of a message.
@@ -46,6 +57,9 @@ pub(crate) fn parse(text: &str) -> Option<Command> {
         let trimmed = trimmed.strip_suffix(['.', '!']).unwrap_or(trimmed);
         trimmed.eq_ignore_ascii_case(name)
     };
+    if word("status") {
+        return Some(Command::Status);
+    }
     if word("approve") {
         return Some(Command::Approve);
     }
@@ -61,7 +75,16 @@ pub(crate) fn parse(text: &str) -> Option<Command> {
     }
     let outcome = after.trim();
     if outcome.is_empty() {
-        return Some(Command::Invalid);
+        return Some(Command::Propose);
+    }
+    if let Some(rest) = strip_prefix_ignore_case(outcome, "--confirm")
+        && (rest.is_empty() || rest.starts_with(char::is_whitespace))
+    {
+        let mut parts = rest.trim().splitn(2, char::is_whitespace);
+        return Some(Command::Confirm(
+            parts.next().unwrap_or_default().into(),
+            parts.next().unwrap_or_default().trim().into(),
+        ));
     }
     Some(Command::Create(outcome.to_owned()))
 }
@@ -69,6 +92,10 @@ pub(crate) fn parse(text: &str) -> Option<Command> {
 /// Recognize a command only at the start of a Slack message, right after a mention of the app:
 /// `@SuperTag /project <outcome>`.
 pub(crate) fn parse_mentioned(text: &str) -> Option<Command> {
+    parse(mentioned_body(text)?)
+}
+
+fn mentioned_body(text: &str) -> Option<&str> {
     let text = text.trim_start();
     let rest = if let Some(rest) = strip_prefix_ignore_case(text, "@SuperTag") {
         rest
@@ -90,7 +117,7 @@ pub(crate) fn parse_mentioned(text: &str) -> Option<Command> {
     if !rest.starts_with(char::is_whitespace) {
         return None;
     }
-    parse(rest)
+    Some(rest)
 }
 
 /// A readable, unguessable Project ID: up to three words of the outcome and a random suffix.
@@ -132,6 +159,8 @@ fn strip_prefix_ignore_case<'a>(text: &'a str, prefix: &str) -> Option<&'a str> 
 /// A verified surface message in one thread.
 pub(crate) struct Message<'a> {
     pub origin: VerifiedConnectorOrigin<'a>,
+    /// The ordinary thread Session before this thread starts a Project.
+    pub session_id: &'a str,
     pub conversation_id: &'a str,
     pub thread_id: &'a str,
     pub event_id: &'a str,
@@ -233,13 +262,13 @@ pub(crate) async fn handle_in(
     let mut home = home_in(tx, account, message.conversation_id, message.thread_id).await?;
     let command = message.command.take();
     // A thread chosen for a Project's notices may still start a Project of its own.
-    if matches!(command, Some(Command::Create(_) | Command::Invalid))
+    if command.as_ref().is_some_and(Command::starts_project)
         && home.as_ref().is_some_and(|home| !home.started)
     {
         home = None;
     }
     // Directives outside a home thread are ordinary messages.
-    if home.is_none() && !matches!(command, Some(Command::Create(_) | Command::Invalid)) {
+    if home.is_none() && !command.as_ref().is_some_and(Command::starts_project) {
         return Ok(Handled::Ordinary);
     }
     // Every Project action and every Control Plane answer is admitted like
@@ -255,28 +284,50 @@ pub(crate) async fn handle_in(
         return Ok(Handled::Work(None));
     };
     let Some(home) = home.as_ref() else {
-        return match command {
-            Some(Command::Create(outcome)) => {
-                create_in(tx, order, &message, surface, &outcome, now_ms).await
-            }
-            _ => Ok(Handled::Status(
-                message_status_in(
-                    tx,
+        let answer = handoff::prepare_in(
+            tx,
+            handoff::Home::Thread(&message),
+            command.expect("creation command"),
+            now_ms,
+        )
+        .await?;
+        let text = match answer {
+            handoff::Answer::Reply(text) => text,
+            handoff::Answer::Start { outcome, source } => {
+                let mut savepoint = tx.begin().await?;
+                let result = create_in(
+                    &mut savepoint,
                     order,
                     &message,
-                    message.origin.tag_id,
-                    "Say which outcome the Project should achieve: @SuperTag /project <outcome>.",
+                    surface,
+                    &outcome,
+                    source.as_ref(),
                     now_ms,
                 )
-                .await?,
-            )),
+                .await?;
+                if let Handled::Refused(reason) = result {
+                    savepoint.rollback().await?;
+                    reason
+                } else {
+                    savepoint.commit().await?;
+                    return Ok(result);
+                }
+            }
         };
+        return Ok(Handled::Status(
+            message_status_in(tx, order, &message, message.origin.tag_id, &text, now_ms).await?,
+        ));
     };
     let id = home.project_id.as_str();
     let text = match command {
-        Some(Command::Create(_) | Command::Invalid) => format!(
+        Some(Command::Create(_) | Command::Propose | Command::Confirm(..)) => format!(
             "This thread already directs Project {id}. Reply here to steer it, or start another Project in a new thread."
         ),
+        Some(Command::Status) => {
+            let text = Box::pin(status::read_in(tx, id, now_ms)).await?;
+            audit_in(tx, &message, "status", id, None, now_ms).await?;
+            text
+        }
         Some(Command::Pause) => directive_in(tx, &message, id, "pause", now_ms).await?,
         Some(Command::Resume) => directive_in(tx, &message, id, "resume", now_ms).await?,
         Some(Command::Approve) => directive_in(tx, &message, id, "approve", now_ms).await?,
@@ -337,6 +388,7 @@ async fn create_in(
     message: &Message<'_>,
     surface: Option<AdmissionSurface>,
     outcome: &str,
+    source: Option<&(String, String)>,
     now_ms: i64,
 ) -> Result<Handled> {
     // The Project's authority is what this surface grants the Tag: the
@@ -376,6 +428,11 @@ async fn create_in(
     crate::artifact_context::resolve_in(tx, &mut run, now_ms).await?;
     projects::project_link_run_in(tx, &run).await?;
     projects::set_starting_run_in(tx, &project_id, &run.run_id).await?;
+    if let Some((source_id, token)) = source
+        && !handoff::link_in(tx, source_id, token, &project_id).await?
+    {
+        return Ok(Handled::Refused(handoff::POLICY_CHANGED.to_owned()));
+    }
     // The person's `/project` message is the new Project Session's first input.
     crate::surface_policy::surface_input_in(
         tx,
@@ -390,10 +447,13 @@ async fn create_in(
         .bind(message.origin.connector_account_id).bind(message.conversation_id).bind(message.thread_id)
         .bind(&project_id).bind(tag).bind(message.event_id).execute(&mut **tx).await?;
     // Acknowledge in the thread at once; the owner's first turn answers there when it ends.
-    let text = format!(
-        "Started Project {project_id}: {}\n{tag} owns it, and this thread is its home. Reply here to steer it, or say @SuperTag approve, pause, or resume.",
+    let mut text = format!(
+        "Started Project {project_id}: {}\n{tag} owns it, and this thread is its home. Reply here to steer it, or say @SuperTag status, approve, pause, or resume.",
         outcome_headline(outcome)
     );
+    if let Some((source_id, _)) = source {
+        text.push_str(&format!("\nContinued from Run {source_id} in this thread."));
+    }
     Box::pin(home_report_in(
         tx,
         &project_id,
@@ -775,8 +835,19 @@ mod tests {
             parse("  /PROJECT  Validate scheduling "),
             Some(Command::Create("Validate scheduling".into()))
         );
-        assert_eq!(parse("/project"), Some(Command::Invalid));
-        assert_eq!(parse("/project   "), Some(Command::Invalid));
+        assert_eq!(parse("/project"), Some(Command::Propose));
+        assert_eq!(parse("/project   "), Some(Command::Propose));
+        assert_eq!(
+            parse("/project --confirm abc Start here"),
+            Some(Command::Confirm("abc".into(), "Start here".into()))
+        );
+        assert_eq!(
+            parse("/project --confirm"),
+            Some(Command::Confirm(String::new(), String::new()))
+        );
+        assert_eq!(parse("status!"), Some(Command::Status));
+        assert_eq!(parse_mentioned("<@U1> Status"), Some(Command::Status));
+        assert_eq!(parse_mentioned("<@U1> status of this?"), None);
         assert_eq!(parse("approve."), Some(Command::Approve));
         assert_eq!(parse("Pause!"), Some(Command::Pause));
         for text in [
@@ -808,11 +879,11 @@ mod tests {
         );
         assert_eq!(
             parse_mentioned("@SuperTag /project"),
-            Some(Command::Invalid)
+            Some(Command::Propose)
         );
         assert_eq!(
             parse_mentioned("@SuperTag /project   "),
-            Some(Command::Invalid)
+            Some(Command::Propose)
         );
         assert_eq!(parse_mentioned("<@U1> approve."), Some(Command::Approve));
         assert_eq!(parse_mentioned("@SuperTag Pause!"), Some(Command::Pause));

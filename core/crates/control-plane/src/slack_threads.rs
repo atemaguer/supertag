@@ -261,6 +261,7 @@ async fn admit(
         order,
         crate::surface_projects::Message {
             origin,
+            session_id: session,
             conversation_id: &input.channel_id,
             thread_id: &input.thread_ts,
             event_id: &input.event_id,

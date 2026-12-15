@@ -1072,15 +1072,10 @@ async fn contract(url: &str) {
         store.send_message(ALICE, &changed).await,
         Err(StoreError::Conflict(_))
     ));
-    // `/project` without an outcome creates nothing.
+    // A bare command proposes a draft from the earlier exchange without starting another Project.
     let empty = say(&store, ALICE, "/project").await;
     assert_eq!(empty.state(), RunState::Succeeded);
-    assert!(
-        empty
-            .result
-            .unwrap()
-            .starts_with("Say which outcome the Project should achieve: /project <outcome>.")
-    );
+    assert!(empty.result.unwrap().starts_with("Proposed Project"));
     let created = project.clone();
 
     // The new Project's own turn reads only its own Project.

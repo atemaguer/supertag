@@ -427,7 +427,10 @@ async fn exercise(database: &str) {
         .unwrap();
     let conversation = &listed.conversations[0];
     assert!(conversation.preview_from_tag, "{conversation:?}");
-    assert!(conversation.preview.starts_with("Say which outcome"));
+    assert!(
+        conversation.preview.starts_with("Proposed Project"),
+        "{conversation:?}"
+    );
     assert!(conversation.unread_count >= 1, "{conversation:?}");
     let read = store
         .mark_conversation_read(
@@ -472,6 +475,66 @@ async fn exercise(database: &str) {
             .await,
         Err(StoreError::NotFound(_))
     ));
+    // A draft refers only to this person's prompt. Confirming creates a separate
+    // coordinating Session once, even when two different sends race.
+    let proposal = command.run.unwrap().result.unwrap();
+    assert!(proposal.contains("Alice newest"), "{proposal}");
+    assert!(!proposal.contains("Bob private"));
+    let token = proposal
+        .split_once("--confirm ")
+        .unwrap()
+        .1
+        .split_whitespace()
+        .next()
+        .unwrap();
+    let confirmation = format!("/project --confirm {token} Compare lost opportunities");
+    let copied = store
+        .send_message(BOB, &send(&confirmation, "copied"))
+        .await
+        .unwrap();
+    assert!(
+        copied
+            .run
+            .unwrap()
+            .result
+            .unwrap()
+            .starts_with("No current proposal")
+    );
+    let one = send(&confirmation, "confirm-one");
+    let two = send(&confirmation, "confirm-two");
+    let (first, second) = tokio::join!(
+        store.send_message(ALICE, &one),
+        store.send_message(ALICE, &two)
+    );
+    let answers = [first.unwrap(), second.unwrap()].map(|msg| msg.run.unwrap().result.unwrap());
+    assert_eq!(
+        answers
+            .iter()
+            .filter(|answer| answer.starts_with("Created Project "))
+            .count(),
+        1,
+        "{answers:?}"
+    );
+    assert!(
+        answers
+            .iter()
+            .any(|answer| answer.contains(&newest.run.as_ref().unwrap().run_id))
+    );
+    let listed = store
+        .list_projects(ALICE, &ListProjectsRequest::default())
+        .await
+        .unwrap();
+    assert_eq!(listed.projects.len(), 1);
+    let project = &listed.projects[0];
+    assert_eq!(project.outcome, "Compare lost opportunities");
+    let start = store.get_run(&project.starting_run_id).await.unwrap();
+    assert_ne!(start.session_id, alice.session_id);
+    assert!(!start.prompt.contains("Alice newest"));
+    let follow = store
+        .send_message(ALICE, &send("What day is it?", "unrelated"))
+        .await
+        .unwrap();
+    assert_eq!(follow.run.unwrap().session_id, alice.session_id);
     store.close().await;
 }
 

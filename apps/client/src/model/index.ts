@@ -9,6 +9,7 @@ export * from "./gateway";
 export * from "./history";
 export * from "./notifications";
 export * from "./preview-line";
+export * from "./project-overview";
 export * from "./tag-admin";
 export * from "./transcript";
 export * from "./turn";

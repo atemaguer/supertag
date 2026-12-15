@@ -707,11 +707,33 @@ async fn report_lifecycle(
         .await
         .unwrap();
     let attempt = start(&store, other, &work.latest_run_id).await;
-    store.cancel_run(&attempt.run_id).await.unwrap();
+    assert!(matches!(
+        store
+            .cancel_run_as("client:outsider", &attempt.run_id)
+            .await,
+        Err(StoreError::NotFound(_))
+    ));
+    store
+        .cancel_run_as(OPERATOR, &attempt.run_id)
+        .await
+        .unwrap();
     store.sweep_work_sessions().await.unwrap();
     assert!(report(pool, &attempt.run_id).await.is_none());
     store.close().await;
     let store = open(url, clock).await;
+    store
+        .cancel_run_as(OPERATOR, &attempt.run_id)
+        .await
+        .unwrap();
+    let detail = store
+        .get_work_session(OPERATOR, &work.work_session_id)
+        .await
+        .unwrap();
+    assert!(detail.closed_at_ms.is_none());
+    assert_eq!(detail.interventions.len(), 1);
+    assert_eq!(detail.interventions[0].actor, OPERATOR);
+    assert_eq!(detail.interventions[0].action, "cancelled");
+    assert_eq!(detail.interventions[0].run_id, attempt.run_id);
     store.sweep_work_sessions().await.unwrap();
     assert!(report(pool, &attempt.run_id).await.is_none());
     assert_eq!(

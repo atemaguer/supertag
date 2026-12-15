@@ -9,6 +9,7 @@ import type {
 } from "@supertag/client/model";
 import {
   conversationSummary,
+  createdProjectId,
   deliveryStatus,
   describe,
   earlierHistory,
@@ -18,6 +19,7 @@ import {
   joinedReplies,
   lastOperatorMessage,
   latestHistory,
+  projectOutcome,
   receivedMessage,
   refreshRequest,
   shownMessages,
@@ -67,6 +69,7 @@ import {
   type ReplyTarget,
   useApprovalCards,
 } from "./needs-you";
+import { ProjectRow } from "./project-overview";
 import { clamp, ResizeHandle, useStoredWidth } from "./resize";
 import { RunFiles } from "./run-files";
 import { onMac } from "./sidebar";
@@ -75,6 +78,7 @@ import { TagDetails } from "./tag-details";
 import { Button } from "./ui/button";
 import { Textarea } from "./ui/textarea";
 import { WhereItRuns } from "./where-it-runs";
+import { useConversationWork, WorkRows } from "./work-sessions";
 
 const interval = 2_500;
 
@@ -351,6 +355,7 @@ export function ConversationPane({
   const activityShown = activityLive ?? clamp(activityWidth, ACTIVITY_WIDTH.min, activityMax());
 
   const messages = useMemo(() => shownMessages(history.messages), [history.messages]);
+  const work = useConversationWork(gateway, watch, tagId, messages, approvals);
   const dividers = useMemo(() => timeDividers(messages), [messages]);
   const joined = useMemo(() => joinedReplies(messages), [messages]);
   const reportSummary = useRef(onSummary);
@@ -416,7 +421,12 @@ export function ConversationPane({
                 {messages.map((message) => {
                   // A turn that later messages joined shows its reply after the last of them.
                   const answers = joined.answeredBy.get(message.run.runId);
-                  const turnId = (answers ?? message).run.runId;
+                  const turn = (answers ?? message).run;
+                  const projectId =
+                    projectOutcome(turn.prompt ?? "") === undefined
+                      ? undefined
+                      : createdProjectId(turn.result ?? "");
+                  const turnId = turn.runId;
                   return (
                     <LiveConversationEntry
                       key={message.run.runId}
@@ -431,6 +441,24 @@ export function ConversationPane({
                         message.run.runId === lastSent ? deliveryStatus(message) : undefined
                       }
                       divider={dividers.get(message.run.runId)}
+                      work={
+                        <>
+                          {projectId && gateway.projectOverview && (
+                            <ProjectRow
+                              projectId={projectId}
+                              gateway={gateway}
+                              watch={watch}
+                              onActivity={viewActivity}
+                            />
+                          )}
+                          <WorkRows
+                            gateway={gateway}
+                            sessions={work.get(turnId) ?? []}
+                            approvals={approvalCards.cards}
+                            onActivity={viewActivity}
+                          />
+                        </>
+                      }
                       onActivity={viewActivity}
                       resolveAttempt={gateway.resolveAttempt}
                     />
@@ -548,7 +576,9 @@ export function ConversationPane({
                 runId={activeRun}
                 run={messages.find((message) => message.run.runId === activeRun)?.run}
                 latest={latestEvent(messages, activeRun)}
-                pushed={follow.connected}
+                pushed={
+                  follow.connected && messages.some((message) => message.run.runId === activeRun)
+                }
                 onClose={() => {
                   setActiveRun(undefined);
                   activityTrigger.current?.focus();
@@ -556,6 +586,7 @@ export function ConversationPane({
               />
             ) : (
               <TagDetails
+                onActivity={viewActivity}
                 gateway={gateway}
                 watch={watch}
                 tag={tag}

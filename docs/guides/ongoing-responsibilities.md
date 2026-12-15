@@ -88,10 +88,10 @@ supertag project create support-policy \
 **Check:** `supertag describe project support-policy` shows `working` and the manager's first
 turn under **Work**. `supertag get team support` lists both members.
 
-### When every Tag in a job keeps the same responsibility
+### When one Tag should handle each event
 
-If every Tag that holds a Role should keep the same responsibility, mark it **standing** in the
-Role instead of declaring one Project per Tag:
+For routine checks, mark the responsibility **standing** in the Role. Give it a stable ID
+and a limit on turns.
 
 ```yaml
 apiVersion: supertag/v1
@@ -105,11 +105,11 @@ spec:
     - id: response-policy
       text: Maintain the support response policy as overdue tickets reveal gaps.
       standing: true
+      taskLimit: 100
 ```
 
-Each Tag that holds the Role then owns one ongoing Project for it, opened when it gets the Role
-and cancelled when it loses it. Such a Project has no budget or deadline; declare the Project
-yourself, as above, when it needs them. See
+Point a Schedule or Trigger at this duty. One active holder handles each event. Assigning
+the Role leaves the Tag at rest until work arrives. See
 [standing responsibilities](../concepts/roles.md#standing-responsibilities).
 
 ## 2. Deliver evidence to the Project

@@ -346,6 +346,7 @@ class ProjectTaskState(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     PROJECT_TASK_STATE_IN_PROGRESS: _ClassVar[ProjectTaskState]
     PROJECT_TASK_STATE_BLOCKED: _ClassVar[ProjectTaskState]
     PROJECT_TASK_STATE_DONE: _ClassVar[ProjectTaskState]
+    PROJECT_TASK_STATE_CANCELLED: _ClassVar[ProjectTaskState]
 
 class GithubEventKind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
@@ -599,6 +600,7 @@ PROJECT_TASK_STATE_OPEN: ProjectTaskState
 PROJECT_TASK_STATE_IN_PROGRESS: ProjectTaskState
 PROJECT_TASK_STATE_BLOCKED: ProjectTaskState
 PROJECT_TASK_STATE_DONE: ProjectTaskState
+PROJECT_TASK_STATE_CANCELLED: ProjectTaskState
 GITHUB_EVENT_KIND_UNSPECIFIED: GithubEventKind
 GITHUB_EVENT_KIND_ISSUE_COMMENT: GithubEventKind
 GITHUB_EVENT_KIND_ISSUE: GithubEventKind
@@ -821,6 +823,64 @@ class WatchChange(_message.Message):
     changed_at_ms: int
     reason: WatchReason
     def __init__(self, kind: _Optional[_Union[WatchKind, str]] = ..., id: _Optional[str] = ..., tag_id: _Optional[str] = ..., session_id: _Optional[str] = ..., project_id: _Optional[str] = ..., team_id: _Optional[str] = ..., changed_at_ms: _Optional[int] = ..., reason: _Optional[_Union[WatchReason, str]] = ...) -> None: ...
+
+class SuccessCriterion(_message.Message):
+    __slots__ = ("subject", "source", "revision", "baseline", "target", "at_most", "max_age_ms", "consecutive", "wake_limit", "measure")
+    SUBJECT_FIELD_NUMBER: _ClassVar[int]
+    SOURCE_FIELD_NUMBER: _ClassVar[int]
+    REVISION_FIELD_NUMBER: _ClassVar[int]
+    BASELINE_FIELD_NUMBER: _ClassVar[int]
+    TARGET_FIELD_NUMBER: _ClassVar[int]
+    AT_MOST_FIELD_NUMBER: _ClassVar[int]
+    MAX_AGE_MS_FIELD_NUMBER: _ClassVar[int]
+    CONSECUTIVE_FIELD_NUMBER: _ClassVar[int]
+    WAKE_LIMIT_FIELD_NUMBER: _ClassVar[int]
+    MEASURE_FIELD_NUMBER: _ClassVar[int]
+    subject: str
+    source: str
+    revision: int
+    baseline: float
+    target: float
+    at_most: bool
+    max_age_ms: int
+    consecutive: int
+    wake_limit: int
+    measure: str
+    def __init__(self, subject: _Optional[str] = ..., source: _Optional[str] = ..., revision: _Optional[int] = ..., baseline: _Optional[float] = ..., target: _Optional[float] = ..., at_most: _Optional[bool] = ..., max_age_ms: _Optional[int] = ..., consecutive: _Optional[int] = ..., wake_limit: _Optional[int] = ..., measure: _Optional[str] = ...) -> None: ...
+
+class CriterionObservation(_message.Message):
+    __slots__ = ("subject", "source", "revision", "observed_at_ms", "value", "event_id")
+    SUBJECT_FIELD_NUMBER: _ClassVar[int]
+    SOURCE_FIELD_NUMBER: _ClassVar[int]
+    REVISION_FIELD_NUMBER: _ClassVar[int]
+    OBSERVED_AT_MS_FIELD_NUMBER: _ClassVar[int]
+    VALUE_FIELD_NUMBER: _ClassVar[int]
+    EVENT_ID_FIELD_NUMBER: _ClassVar[int]
+    subject: str
+    source: str
+    revision: int
+    observed_at_ms: int
+    value: float
+    event_id: str
+    def __init__(self, subject: _Optional[str] = ..., source: _Optional[str] = ..., revision: _Optional[int] = ..., observed_at_ms: _Optional[int] = ..., value: _Optional[float] = ..., event_id: _Optional[str] = ...) -> None: ...
+
+class GetOutcomeRequest(_message.Message):
+    __slots__ = ("subject",)
+    SUBJECT_FIELD_NUMBER: _ClassVar[int]
+    subject: str
+    def __init__(self, subject: _Optional[str] = ...) -> None: ...
+
+class Outcome(_message.Message):
+    __slots__ = ("criterion", "observations", "status", "wakes")
+    CRITERION_FIELD_NUMBER: _ClassVar[int]
+    OBSERVATIONS_FIELD_NUMBER: _ClassVar[int]
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    WAKES_FIELD_NUMBER: _ClassVar[int]
+    criterion: SuccessCriterion
+    observations: _containers.RepeatedCompositeFieldContainer[CriterionObservation]
+    status: str
+    wakes: int
+    def __init__(self, criterion: _Optional[_Union[SuccessCriterion, _Mapping]] = ..., observations: _Optional[_Iterable[_Union[CriterionObservation, _Mapping]]] = ..., status: _Optional[str] = ..., wakes: _Optional[int] = ...) -> None: ...
 
 class ListInboxItemsRequest(_message.Message):
     __slots__ = ("project_id", "kind", "page_size", "cursor")
@@ -1119,7 +1179,7 @@ class AskQuestionRequest(_message.Message):
     def __init__(self, operation_id: _Optional[str] = ..., text: _Optional[str] = ...) -> None: ...
 
 class AttemptCapabilities(_message.Message):
-    __slots__ = ("may_ask_project_question", "may_use_workstream", "may_read_mailbox", "may_send_tag_message", "may_start_work_session", "may_continue_work_session", "may_ask_work_session_question", "may_request_commit_review", "may_read_tag_sessions", "tag_portfolio", "project_ongoing", "may_schedule", "time_zone", "open_work_sessions", "max_work_sessions", "memory_trusted", "may_stay_quiet", "may_read_own_session", "may_ask_tag", "delivery_note", "may_close_work_session", "may_set_session_summary", "may_message_session", "project_tasks")
+    __slots__ = ("may_ask_project_question", "may_use_workstream", "may_read_mailbox", "may_send_tag_message", "may_start_work_session", "may_continue_work_session", "may_ask_work_session_question", "may_request_commit_review", "may_read_tag_sessions", "tag_portfolio", "project_ongoing", "may_schedule", "time_zone", "open_work_sessions", "max_work_sessions", "memory_trusted", "may_stay_quiet", "may_read_own_session", "may_ask_tag", "delivery_note", "may_close_work_session", "may_set_session_summary", "may_message_session", "project_tasks", "may_delegate_project")
     MAY_ASK_PROJECT_QUESTION_FIELD_NUMBER: _ClassVar[int]
     MAY_USE_WORKSTREAM_FIELD_NUMBER: _ClassVar[int]
     MAY_READ_MAILBOX_FIELD_NUMBER: _ClassVar[int]
@@ -1144,6 +1204,7 @@ class AttemptCapabilities(_message.Message):
     MAY_SET_SESSION_SUMMARY_FIELD_NUMBER: _ClassVar[int]
     MAY_MESSAGE_SESSION_FIELD_NUMBER: _ClassVar[int]
     PROJECT_TASKS_FIELD_NUMBER: _ClassVar[int]
+    MAY_DELEGATE_PROJECT_FIELD_NUMBER: _ClassVar[int]
     may_ask_project_question: bool
     may_use_workstream: bool
     may_read_mailbox: bool
@@ -1168,7 +1229,8 @@ class AttemptCapabilities(_message.Message):
     may_set_session_summary: bool
     may_message_session: bool
     project_tasks: ProjectTaskAccess
-    def __init__(self, may_ask_project_question: _Optional[bool] = ..., may_use_workstream: _Optional[bool] = ..., may_read_mailbox: _Optional[bool] = ..., may_send_tag_message: _Optional[bool] = ..., may_start_work_session: _Optional[bool] = ..., may_continue_work_session: _Optional[bool] = ..., may_ask_work_session_question: _Optional[bool] = ..., may_request_commit_review: _Optional[bool] = ..., may_read_tag_sessions: _Optional[bool] = ..., tag_portfolio: _Optional[str] = ..., project_ongoing: _Optional[bool] = ..., may_schedule: _Optional[bool] = ..., time_zone: _Optional[str] = ..., open_work_sessions: _Optional[int] = ..., max_work_sessions: _Optional[int] = ..., memory_trusted: _Optional[bool] = ..., may_stay_quiet: _Optional[bool] = ..., may_read_own_session: _Optional[bool] = ..., may_ask_tag: _Optional[bool] = ..., delivery_note: _Optional[str] = ..., may_close_work_session: _Optional[bool] = ..., may_set_session_summary: _Optional[bool] = ..., may_message_session: _Optional[bool] = ..., project_tasks: _Optional[_Union[ProjectTaskAccess, str]] = ...) -> None: ...
+    may_delegate_project: bool
+    def __init__(self, may_ask_project_question: _Optional[bool] = ..., may_use_workstream: _Optional[bool] = ..., may_read_mailbox: _Optional[bool] = ..., may_send_tag_message: _Optional[bool] = ..., may_start_work_session: _Optional[bool] = ..., may_continue_work_session: _Optional[bool] = ..., may_ask_work_session_question: _Optional[bool] = ..., may_request_commit_review: _Optional[bool] = ..., may_read_tag_sessions: _Optional[bool] = ..., tag_portfolio: _Optional[str] = ..., project_ongoing: _Optional[bool] = ..., may_schedule: _Optional[bool] = ..., time_zone: _Optional[str] = ..., open_work_sessions: _Optional[int] = ..., max_work_sessions: _Optional[int] = ..., memory_trusted: _Optional[bool] = ..., may_stay_quiet: _Optional[bool] = ..., may_read_own_session: _Optional[bool] = ..., may_ask_tag: _Optional[bool] = ..., delivery_note: _Optional[str] = ..., may_close_work_session: _Optional[bool] = ..., may_set_session_summary: _Optional[bool] = ..., may_message_session: _Optional[bool] = ..., project_tasks: _Optional[_Union[ProjectTaskAccess, str]] = ..., may_delegate_project: _Optional[bool] = ...) -> None: ...
 
 class CloseWorkSessionRequest(_message.Message):
     __slots__ = ("work_session_id", "delivery_pulled", "discard")
@@ -1189,7 +1251,7 @@ class CloseAttemptWorkSessionRequest(_message.Message):
     def __init__(self, work_session_id: _Optional[str] = ..., discard: _Optional[bool] = ...) -> None: ...
 
 class WorkSession(_message.Message):
-    __slots__ = ("work_session_id", "title", "parent_tag_id", "parent_session_id", "starter_run_id", "tag_id", "latest_run_id", "latest_run_state", "report_run_id", "report_run_state", "project_id", "workspace_delivery", "created_order", "question", "closed_at_ms", "close_reason", "steering_offered", "running_run_id")
+    __slots__ = ("work_session_id", "title", "parent_tag_id", "parent_session_id", "starter_run_id", "tag_id", "latest_run_id", "latest_run_state", "report_run_id", "report_run_state", "project_id", "workspace_delivery", "created_order", "question", "closed_at_ms", "close_reason", "steering_offered", "running_run_id", "interventions")
     WORK_SESSION_ID_FIELD_NUMBER: _ClassVar[int]
     TITLE_FIELD_NUMBER: _ClassVar[int]
     PARENT_TAG_ID_FIELD_NUMBER: _ClassVar[int]
@@ -1208,6 +1270,7 @@ class WorkSession(_message.Message):
     CLOSE_REASON_FIELD_NUMBER: _ClassVar[int]
     STEERING_OFFERED_FIELD_NUMBER: _ClassVar[int]
     RUNNING_RUN_ID_FIELD_NUMBER: _ClassVar[int]
+    INTERVENTIONS_FIELD_NUMBER: _ClassVar[int]
     work_session_id: str
     title: str
     parent_tag_id: str
@@ -1226,7 +1289,20 @@ class WorkSession(_message.Message):
     close_reason: WorkSessionCloseReason
     steering_offered: bool
     running_run_id: str
-    def __init__(self, work_session_id: _Optional[str] = ..., title: _Optional[str] = ..., parent_tag_id: _Optional[str] = ..., parent_session_id: _Optional[str] = ..., starter_run_id: _Optional[str] = ..., tag_id: _Optional[str] = ..., latest_run_id: _Optional[str] = ..., latest_run_state: _Optional[_Union[RunState, str]] = ..., report_run_id: _Optional[str] = ..., report_run_state: _Optional[_Union[RunState, str]] = ..., project_id: _Optional[str] = ..., workspace_delivery: _Optional[_Union[WorkspaceDeliveryReference, _Mapping]] = ..., created_order: _Optional[int] = ..., question: _Optional[_Union[WorkSessionQuestion, _Mapping]] = ..., closed_at_ms: _Optional[int] = ..., close_reason: _Optional[_Union[WorkSessionCloseReason, str]] = ..., steering_offered: _Optional[bool] = ..., running_run_id: _Optional[str] = ...) -> None: ...
+    interventions: _containers.RepeatedCompositeFieldContainer[WorkSessionIntervention]
+    def __init__(self, work_session_id: _Optional[str] = ..., title: _Optional[str] = ..., parent_tag_id: _Optional[str] = ..., parent_session_id: _Optional[str] = ..., starter_run_id: _Optional[str] = ..., tag_id: _Optional[str] = ..., latest_run_id: _Optional[str] = ..., latest_run_state: _Optional[_Union[RunState, str]] = ..., report_run_id: _Optional[str] = ..., report_run_state: _Optional[_Union[RunState, str]] = ..., project_id: _Optional[str] = ..., workspace_delivery: _Optional[_Union[WorkspaceDeliveryReference, _Mapping]] = ..., created_order: _Optional[int] = ..., question: _Optional[_Union[WorkSessionQuestion, _Mapping]] = ..., closed_at_ms: _Optional[int] = ..., close_reason: _Optional[_Union[WorkSessionCloseReason, str]] = ..., steering_offered: _Optional[bool] = ..., running_run_id: _Optional[str] = ..., interventions: _Optional[_Iterable[_Union[WorkSessionIntervention, _Mapping]]] = ...) -> None: ...
+
+class WorkSessionIntervention(_message.Message):
+    __slots__ = ("actor", "action", "run_id", "at_ms")
+    ACTOR_FIELD_NUMBER: _ClassVar[int]
+    ACTION_FIELD_NUMBER: _ClassVar[int]
+    RUN_ID_FIELD_NUMBER: _ClassVar[int]
+    AT_MS_FIELD_NUMBER: _ClassVar[int]
+    actor: str
+    action: str
+    run_id: str
+    at_ms: int
+    def __init__(self, actor: _Optional[str] = ..., action: _Optional[str] = ..., run_id: _Optional[str] = ..., at_ms: _Optional[int] = ...) -> None: ...
 
 class WorkSessionQuestion(_message.Message):
     __slots__ = ("work_session_id", "run_id", "attempt_id", "text", "asked_at_ms", "published_at_ms", "answer_run_id")
@@ -4921,7 +4997,7 @@ class SetProjectInstructionsRequest(_message.Message):
     def __init__(self, project_id: _Optional[str] = ..., operation_id: _Optional[str] = ..., expected_revision: _Optional[int] = ..., instructions: _Optional[str] = ...) -> None: ...
 
 class ProjectTask(_message.Message):
-    __slots__ = ("project_id", "number", "title", "state", "owner_session_id", "note", "position", "updated_at_ms")
+    __slots__ = ("project_id", "number", "title", "state", "owner_session_id", "note", "position", "updated_at_ms", "revision", "holder_session_ids")
     PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
     NUMBER_FIELD_NUMBER: _ClassVar[int]
     TITLE_FIELD_NUMBER: _ClassVar[int]
@@ -4930,6 +5006,8 @@ class ProjectTask(_message.Message):
     NOTE_FIELD_NUMBER: _ClassVar[int]
     POSITION_FIELD_NUMBER: _ClassVar[int]
     UPDATED_AT_MS_FIELD_NUMBER: _ClassVar[int]
+    REVISION_FIELD_NUMBER: _ClassVar[int]
+    HOLDER_SESSION_IDS_FIELD_NUMBER: _ClassVar[int]
     project_id: str
     number: int
     title: str
@@ -4938,7 +5016,9 @@ class ProjectTask(_message.Message):
     note: str
     position: int
     updated_at_ms: int
-    def __init__(self, project_id: _Optional[str] = ..., number: _Optional[int] = ..., title: _Optional[str] = ..., state: _Optional[_Union[ProjectTaskState, str]] = ..., owner_session_id: _Optional[str] = ..., note: _Optional[str] = ..., position: _Optional[int] = ..., updated_at_ms: _Optional[int] = ...) -> None: ...
+    revision: int
+    holder_session_ids: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, project_id: _Optional[str] = ..., number: _Optional[int] = ..., title: _Optional[str] = ..., state: _Optional[_Union[ProjectTaskState, str]] = ..., owner_session_id: _Optional[str] = ..., note: _Optional[str] = ..., position: _Optional[int] = ..., updated_at_ms: _Optional[int] = ..., revision: _Optional[int] = ..., holder_session_ids: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class ListProjectTasksRequest(_message.Message):
     __slots__ = ("project_id", "include_done")
@@ -4969,22 +5049,22 @@ class CreateProjectTaskRequest(_message.Message):
     def __init__(self, project_id: _Optional[str] = ..., title: _Optional[str] = ..., note: _Optional[str] = ..., position: _Optional[int] = ...) -> None: ...
 
 class UpdateProjectTaskRequest(_message.Message):
-    __slots__ = ("project_id", "number", "title", "state", "note", "position", "remove")
+    __slots__ = ("project_id", "number", "title", "state", "note", "position", "expected_revision")
     PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
     NUMBER_FIELD_NUMBER: _ClassVar[int]
     TITLE_FIELD_NUMBER: _ClassVar[int]
     STATE_FIELD_NUMBER: _ClassVar[int]
     NOTE_FIELD_NUMBER: _ClassVar[int]
     POSITION_FIELD_NUMBER: _ClassVar[int]
-    REMOVE_FIELD_NUMBER: _ClassVar[int]
+    EXPECTED_REVISION_FIELD_NUMBER: _ClassVar[int]
     project_id: str
     number: int
     title: str
     state: ProjectTaskState
     note: str
     position: int
-    remove: bool
-    def __init__(self, project_id: _Optional[str] = ..., number: _Optional[int] = ..., title: _Optional[str] = ..., state: _Optional[_Union[ProjectTaskState, str]] = ..., note: _Optional[str] = ..., position: _Optional[int] = ..., remove: _Optional[bool] = ...) -> None: ...
+    expected_revision: int
+    def __init__(self, project_id: _Optional[str] = ..., number: _Optional[int] = ..., title: _Optional[str] = ..., state: _Optional[_Union[ProjectTaskState, str]] = ..., note: _Optional[str] = ..., position: _Optional[int] = ..., expected_revision: _Optional[int] = ...) -> None: ...
 
 class UpdateProjectTaskResponse(_message.Message):
     __slots__ = ("task", "wake")
@@ -4995,10 +5075,12 @@ class UpdateProjectTaskResponse(_message.Message):
     def __init__(self, task: _Optional[_Union[ProjectTask, _Mapping]] = ..., wake: _Optional[str] = ...) -> None: ...
 
 class ClaimProjectTaskRequest(_message.Message):
-    __slots__ = ("number",)
+    __slots__ = ("number", "expected_revision")
     NUMBER_FIELD_NUMBER: _ClassVar[int]
+    EXPECTED_REVISION_FIELD_NUMBER: _ClassVar[int]
     number: int
-    def __init__(self, number: _Optional[int] = ...) -> None: ...
+    expected_revision: int
+    def __init__(self, number: _Optional[int] = ..., expected_revision: _Optional[int] = ...) -> None: ...
 
 class ProjectActionRequest(_message.Message):
     __slots__ = ("project_id", "operation_id", "reason")
@@ -5023,16 +5105,18 @@ class ReviewProjectRequest(_message.Message):
     def __init__(self, project_id: _Optional[str] = ..., operation_id: _Optional[str] = ..., approved: _Optional[bool] = ..., feedback: _Optional[str] = ...) -> None: ...
 
 class CompleteProjectRequest(_message.Message):
-    __slots__ = ("project_id", "operation_id", "summary", "expected_revision")
+    __slots__ = ("project_id", "operation_id", "summary", "expected_revision", "override_reason")
     PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
     OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
     SUMMARY_FIELD_NUMBER: _ClassVar[int]
     EXPECTED_REVISION_FIELD_NUMBER: _ClassVar[int]
+    OVERRIDE_REASON_FIELD_NUMBER: _ClassVar[int]
     project_id: str
     operation_id: str
     summary: str
     expected_revision: int
-    def __init__(self, project_id: _Optional[str] = ..., operation_id: _Optional[str] = ..., summary: _Optional[str] = ..., expected_revision: _Optional[int] = ...) -> None: ...
+    override_reason: str
+    def __init__(self, project_id: _Optional[str] = ..., operation_id: _Optional[str] = ..., summary: _Optional[str] = ..., expected_revision: _Optional[int] = ..., override_reason: _Optional[str] = ...) -> None: ...
 
 class ReplyDestination(_message.Message):
     __slots__ = ("conversation_id", "thread_id")
@@ -5419,3 +5503,63 @@ class ConnectorLease(_message.Message):
     valid_for_ms: int
     retry_after_ms: int
     def __init__(self, granted: _Optional[bool] = ..., lease_token: _Optional[str] = ..., fence: _Optional[int] = ..., valid_for_ms: _Optional[int] = ..., retry_after_ms: _Optional[int] = ...) -> None: ...
+
+class DelegateProjectRequest(_message.Message):
+    __slots__ = ("operation_id", "project_id", "tag_id", "statement", "budget_minor")
+    OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
+    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
+    TAG_ID_FIELD_NUMBER: _ClassVar[int]
+    STATEMENT_FIELD_NUMBER: _ClassVar[int]
+    BUDGET_MINOR_FIELD_NUMBER: _ClassVar[int]
+    operation_id: str
+    project_id: str
+    tag_id: str
+    statement: str
+    budget_minor: int
+    def __init__(self, operation_id: _Optional[str] = ..., project_id: _Optional[str] = ..., tag_id: _Optional[str] = ..., statement: _Optional[str] = ..., budget_minor: _Optional[int] = ...) -> None: ...
+
+class DecideDelegationRequest(_message.Message):
+    __slots__ = ("operation_id", "delegation_id", "approve", "reason", "preauthorize_minor")
+    OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
+    DELEGATION_ID_FIELD_NUMBER: _ClassVar[int]
+    APPROVE_FIELD_NUMBER: _ClassVar[int]
+    REASON_FIELD_NUMBER: _ClassVar[int]
+    PREAUTHORIZE_MINOR_FIELD_NUMBER: _ClassVar[int]
+    operation_id: str
+    delegation_id: str
+    approve: bool
+    reason: str
+    preauthorize_minor: int
+    def __init__(self, operation_id: _Optional[str] = ..., delegation_id: _Optional[str] = ..., approve: _Optional[bool] = ..., reason: _Optional[str] = ..., preauthorize_minor: _Optional[int] = ...) -> None: ...
+
+class ProjectDelegation(_message.Message):
+    __slots__ = ("delegation_id", "project_id", "tag_id", "statement", "budget_minor", "state", "child_project_id", "reason")
+    DELEGATION_ID_FIELD_NUMBER: _ClassVar[int]
+    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
+    TAG_ID_FIELD_NUMBER: _ClassVar[int]
+    STATEMENT_FIELD_NUMBER: _ClassVar[int]
+    BUDGET_MINOR_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    CHILD_PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
+    REASON_FIELD_NUMBER: _ClassVar[int]
+    delegation_id: str
+    project_id: str
+    tag_id: str
+    statement: str
+    budget_minor: int
+    state: str
+    child_project_id: str
+    reason: str
+    def __init__(self, delegation_id: _Optional[str] = ..., project_id: _Optional[str] = ..., tag_id: _Optional[str] = ..., statement: _Optional[str] = ..., budget_minor: _Optional[int] = ..., state: _Optional[str] = ..., child_project_id: _Optional[str] = ..., reason: _Optional[str] = ...) -> None: ...
+
+class ListDelegationsRequest(_message.Message):
+    __slots__ = ("project_id",)
+    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
+    project_id: str
+    def __init__(self, project_id: _Optional[str] = ...) -> None: ...
+
+class ListDelegationsResponse(_message.Message):
+    __slots__ = ("delegations",)
+    DELEGATIONS_FIELD_NUMBER: _ClassVar[int]
+    delegations: _containers.RepeatedCompositeFieldContainer[ProjectDelegation]
+    def __init__(self, delegations: _Optional[_Iterable[_Union[ProjectDelegation, _Mapping]]] = ...) -> None: ...

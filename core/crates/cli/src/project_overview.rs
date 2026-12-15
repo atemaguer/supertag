@@ -39,24 +39,25 @@ fn plural(count: u64, noun: &str) -> String {
     format!("{count} {noun}{}", if count == 1 { "" } else { "s" })
 }
 
-/// The first line of agent-authored text, bounded for one terminal row.
 fn task_state(state: ProjectTaskState) -> &'static str {
     match state {
         ProjectTaskState::InProgress => "in progress",
         ProjectTaskState::Blocked => "blocked",
         ProjectTaskState::Done => "done",
+        ProjectTaskState::Cancelled => "cancelled",
         ProjectTaskState::Open | ProjectTaskState::Unspecified => "open",
     }
 }
 
+/// The first line of agent-authored text, bounded for one terminal row.
 fn first_line(text: &str) -> String {
     let line = text.trim().lines().next().unwrap_or("").trim();
     if line.chars().count() > 100 {
         let mut cut: String = line.chars().take(99).collect();
         cut.push('…');
-        cut
+        terminal_text(&cut)
     } else {
-        line.to_owned()
+        terminal_text(line)
     }
 }
 
@@ -202,6 +203,51 @@ pub(crate) fn text(view: &ProjectOverview) -> String {
         }
     }
 
+    // Keep the plan and available results visible even for long Session lists.
+    let summaries = view
+        .sessions
+        .iter()
+        .filter(|s| !s.owner && !s.summary.trim().is_empty())
+        .count();
+    if summaries > 0 {
+        let scope = if view.total_sessions as usize > view.sessions.len() {
+            " among the Sessions shown"
+        } else {
+            ""
+        };
+        lines.push(String::new());
+        let noun = if summaries == 1 {
+            "summary"
+        } else {
+            "summaries"
+        };
+        lines.push(format!("Results: {summaries} work Session {noun}{scope}"));
+    }
+
+    if !view.tasks.is_empty() || view.done_tasks > 0 {
+        lines.push(String::new());
+        lines.push(format!(
+            "Planned work — Tasks: {} to do, {} done",
+            view.tasks.len(),
+            view.done_tasks
+        ));
+        for task in &view.tasks {
+            let mut line = format!(
+                "  {}. [{}] {}",
+                task.number,
+                task_state(task.state()),
+                first_line(&task.title)
+            );
+            if !task.owner_session_id.is_empty() {
+                line.push_str(&format!(" ({})", task.owner_session_id));
+            }
+            lines.push(line);
+            if !task.note.is_empty() {
+                lines.push(format!("     {}", block(&task.note, "     ")));
+            }
+        }
+    }
+
     lines.push(String::new());
     lines.push(format!(
         "Work: {}",
@@ -233,30 +279,6 @@ pub(crate) fn text(view: &ProjectOverview) -> String {
             "  … {} more",
             view.total_sessions as usize - view.sessions.len()
         ));
-    }
-
-    if !view.tasks.is_empty() || view.done_tasks > 0 {
-        lines.push(String::new());
-        lines.push(format!(
-            "Tasks: {} to do, {} done",
-            view.tasks.len(),
-            view.done_tasks
-        ));
-        for task in &view.tasks {
-            let mut line = format!(
-                "  {}. [{}] {}",
-                task.number,
-                task_state(task.state()),
-                first_line(&task.title)
-            );
-            if !task.owner_session_id.is_empty() {
-                line.push_str(&format!(" ({})", task.owner_session_id));
-            }
-            lines.push(line);
-            if !task.note.is_empty() {
-                lines.push(format!("     {}", block(&task.note, "     ")));
-            }
-        }
     }
 
     if !view.conversation.is_empty() {
@@ -636,6 +658,7 @@ mod tests {
     fn lists_the_tasks_that_are_not_done_with_who_holds_them() {
         let mut planned = view(ProjectStatus::Working);
         assert!(!text(&planned).contains("Tasks:"));
+        assert_eq!(task_state(ProjectTaskState::Cancelled), "cancelled");
         planned.tasks = vec![
             supertag_protocol::v2::ProjectTask {
                 number: 2,
@@ -819,6 +842,7 @@ mod tests {
             .extend([landed, review, asked, question, child, idle]);
         view.total_sessions = 7;
         let text = text(&view);
+        assert!(text.contains("Results: 1 work Session summary"));
         let work = &text[text.find("Work: 7 Sessions").unwrap()..];
         assert!(
             work.starts_with(

@@ -3,7 +3,7 @@
 //! Who writes what, enforced here:
 //!
 //! - The Project's coordinating conversation (every turn of its Session) and an operator create,
-//!   edit, order and remove Tasks.
+//!   edit, order and cancel Tasks.
 //! - A turn of a Work Session of the Project claims a Task, and changes the state and note of a
 //!   Task it claimed. Claims are atomic: the first wins, and a claimed Task is claimed again only
 //!   once its holder moved it to open (which releases it) or done.
@@ -32,6 +32,7 @@ const COMPACT_TITLE: usize = 120;
 const COMPACT_NOTE: usize = 200;
 
 const OPEN: i64 = ProjectTaskState::Open as i64;
+// The database constrains state to 1..=5. The unfinished states are 1..=3.
 const DONE: i64 = ProjectTaskState::Done as i64;
 const IN_PROGRESS: i64 = ProjectTaskState::InProgress as i64;
 
@@ -97,6 +98,7 @@ fn state_name(state: ProjectTaskState) -> &'static str {
         ProjectTaskState::InProgress => "in_progress",
         ProjectTaskState::Blocked => "blocked",
         ProjectTaskState::Done => "done",
+        ProjectTaskState::Cancelled => "cancelled",
     }
 }
 
@@ -112,20 +114,21 @@ fn task_row(row: &AnyRow) -> Result<ProjectTask> {
         note: row.try_get("note")?,
         position: row.try_get::<i64, _>("position")? as u32,
         updated_at_ms: row.try_get("updated_at_ms")?,
+        revision: row.try_get::<i64, _>("revision")? as u64,
+        holder_session_ids: serde_json::from_str(&row.try_get::<String, _>("holder_session_ids")?)?,
     })
 }
 
-const COLUMNS: &str = "project_id,number,title,state,owner_session_id,note,position,updated_at_ms";
+const COLUMNS: &str = "project_id,number,title,state,owner_session_id,note,position,updated_at_ms,revision,holder_session_ids";
 
-/// The Project's Tasks in list order, the done ones only with `include_done`, and how many are
-/// done.
+/// Include done and cancelled Tasks only with `include_done`. Count only completed work.
 pub(crate) async fn list_in(
     tx: &mut Transaction<'_, Any>,
     project: &str,
     include_done: bool,
 ) -> Result<ListProjectTasksResponse> {
     let rows = sqlx::query(&format!(
-        "SELECT {COLUMNS} FROM supertag_v2_project_tasks WHERE project_id=$1 AND (state<>$2 OR $3=1)
+        "SELECT {COLUMNS} FROM supertag_v2_project_tasks WHERE project_id=$1 AND (state<$2 OR $3=1)
          ORDER BY position, number"
     ))
     .bind(project)
@@ -190,7 +193,7 @@ pub(crate) async fn open_in(tx: &mut Transaction<'_, Any>, project: &str) -> Res
 
 async fn open_count_in(tx: &mut Transaction<'_, Any>, project: &str) -> Result<i64> {
     Ok(sqlx::query_scalar(
-        "SELECT COUNT(*) FROM supertag_v2_project_tasks WHERE project_id=$1 AND state<>$2",
+        "SELECT COUNT(*) FROM supertag_v2_project_tasks WHERE project_id=$1 AND state<$2",
     )
     .bind(project)
     .bind(DONE)
@@ -200,7 +203,7 @@ async fn open_count_in(tx: &mut Transaction<'_, Any>, project: &str) -> Result<i
 
 fn full() -> StoreError {
     StoreError::FailedPrecondition(format!(
-        "A Project holds at most {MAX_OPEN} Tasks that are not done: finish or remove one first"
+        "A Project holds at most {MAX_OPEN} Tasks in open, in progress or blocked states: finish or cancel one first"
     ))
 }
 
@@ -234,10 +237,10 @@ async fn reorder_in(
     to: i64,
 ) -> Result<()> {
     if to < from {
-        sqlx::query("UPDATE supertag_v2_project_tasks SET position=position+1 WHERE project_id=$1 AND position>=$2 AND position<$3")
+        sqlx::query("UPDATE supertag_v2_project_tasks SET revision=revision+1,position=position+1 WHERE project_id=$1 AND position>=$2 AND position<$3")
             .bind(project).bind(to).bind(from).execute(&mut **tx).await?;
     } else if to > from {
-        sqlx::query("UPDATE supertag_v2_project_tasks SET position=position-1 WHERE project_id=$1 AND position>$2 AND position<=$3")
+        sqlx::query("UPDATE supertag_v2_project_tasks SET revision=revision+1,position=position-1 WHERE project_id=$1 AND position>$2 AND position<=$3")
             .bind(project).bind(from).bind(to).execute(&mut **tx).await?;
     }
     sqlx::query(
@@ -275,7 +278,7 @@ async fn create_in(
     open_project_in(tx, project).await?;
     // A retried create finds the Task it made.
     let same: Option<i64> = sqlx::query_scalar(
-        "SELECT number FROM supertag_v2_project_tasks WHERE project_id=$1 AND title=$2 AND state<>$3",
+        "SELECT number FROM supertag_v2_project_tasks WHERE project_id=$1 AND title=$2 AND state<$3",
     )
     .bind(project)
     .bind(&title)
@@ -299,7 +302,7 @@ async fn create_in(
         0 => last,
         requested => requested.min(last),
     };
-    sqlx::query("UPDATE supertag_v2_project_tasks SET position=position+1 WHERE project_id=$1 AND position>=$2")
+    sqlx::query("UPDATE supertag_v2_project_tasks SET revision=revision+1,position=position+1 WHERE project_id=$1 AND position>=$2")
         .bind(project).bind(position).execute(&mut **tx).await?;
     sqlx::query(
         "INSERT INTO supertag_v2_project_tasks
@@ -318,6 +321,23 @@ async fn create_in(
     task_in(tx, project, number as u32).await
 }
 
+// All mutations run under Store::write, which serializes this comparison with the write.
+fn check_revision(task: &ProjectTask, expected: u64) -> Result<()> {
+    if expected != task.revision {
+        return Err(StoreError::FailedPrecondition(format!(
+            "Stale Task {} revision {expected}. Read the current Task (revision {}) before retrying.",
+            task.number, task.revision
+        )));
+    }
+    if task.state() == ProjectTaskState::Cancelled {
+        return Err(StoreError::FailedPrecondition(format!(
+            "Task {} is cancelled",
+            task.number
+        )));
+    }
+    Ok(())
+}
+
 /// Changes a Task as `writer` may, and returns it with whether it moved to blocked.
 async fn update_in(
     tx: &mut Transaction<'_, Any>,
@@ -331,7 +351,8 @@ async fn update_in(
     open_project_in(tx, project).await?;
     let task = task_in(tx, project, input.number).await?;
     if let Writer::Work(session) = writer {
-        if input.title.is_some() || input.position != 0 || input.remove {
+        if input.title.is_some() || input.position != 0 || requested == ProjectTaskState::Cancelled
+        {
             return Err(StoreError::FailedPrecondition(
                 "A Work Session changes only the state and note of a Task it claimed".into(),
             ));
@@ -343,16 +364,7 @@ async fn update_in(
             )));
         }
     }
-    if input.remove {
-        sqlx::query("DELETE FROM supertag_v2_project_tasks WHERE project_id=$1 AND number=$2")
-            .bind(project)
-            .bind(i64::from(task.number))
-            .execute(&mut **tx)
-            .await?;
-        sqlx::query("UPDATE supertag_v2_project_tasks SET position=position-1 WHERE project_id=$1 AND position>$2")
-            .bind(project).bind(i64::from(task.position)).execute(&mut **tx).await?;
-        return Ok((task, false));
-    }
+    check_revision(&task, input.expected_revision)?;
     let title = input.title.as_deref().map(title).transpose()?;
     let note = input.note.as_deref().map(note).transpose()?;
     let current = task.state();
@@ -361,20 +373,40 @@ async fn update_in(
     } else {
         requested
     };
+    // The holder recorded on a done Task is attribution, not authority. Accept exact retries.
+    if current == ProjectTaskState::Done && matches!(writer, Writer::Work(_)) {
+        if state == current && note.as_ref().is_none_or(|n| n == &task.note) {
+            return Ok((task, false));
+        }
+        return Err(StoreError::FailedPrecondition(format!(
+            "Task {} is done",
+            task.number
+        )));
+    }
+    if state == ProjectTaskState::InProgress
+        && (task.owner_session_id.is_empty() || current == ProjectTaskState::Done)
+    {
+        return Err(StoreError::FailedPrecondition(
+            "Only a claimed Task can be in progress: open it and have a Work Session claim it"
+                .into(),
+        ));
+    }
     if current == ProjectTaskState::Done
-        && state != ProjectTaskState::Done
+        && !matches!(state, ProjectTaskState::Done | ProjectTaskState::Cancelled)
         && open_count_in(tx, project).await? >= MAX_OPEN
     {
         return Err(full());
     }
     // Open releases a claim. The holder of a Task done or blocked stays recorded.
-    let owner = if state == ProjectTaskState::Open {
+    let owner = if matches!(state, ProjectTaskState::Open | ProjectTaskState::Cancelled)
+        || (current == ProjectTaskState::Done && state != current)
+    {
         None
     } else {
         Some(task.owner_session_id.clone()).filter(|owner| !owner.is_empty())
     };
     sqlx::query(
-        "UPDATE supertag_v2_project_tasks SET title=$1,state=$2,owner_session_id=$3,note=$4,updated_at_ms=$5
+        "UPDATE supertag_v2_project_tasks SET revision=revision+1,title=$1,state=$2,owner_session_id=$3,note=$4,updated_at_ms=$5
          WHERE project_id=$6 AND number=$7",
     )
     .bind(title.as_deref().unwrap_or(&task.title))
@@ -395,29 +427,51 @@ async fn update_in(
     Ok((task_in(tx, project, task.number).await?, blocked))
 }
 
-/// The first claim of a Task no Session holds and that is not done wins.
+/// Only an open Task and a free Work Session can form a new claim.
 async fn claim_in(
     tx: &mut Transaction<'_, Any>,
     project: &str,
     session: &str,
     number: u32,
+    expected_revision: u64,
     now: i64,
 ) -> Result<ProjectTask> {
     open_project_in(tx, project).await?;
     let task = task_in(tx, project, number).await?;
+    check_revision(&task, expected_revision)?;
     if task.owner_session_id == session && task.state() != ProjectTaskState::Done {
         return Ok(task);
     }
+    // Store::write serializes this check with acquisition on both databases.
+    let held: Option<i64> = sqlx::query_scalar(
+        "SELECT number FROM supertag_v2_project_tasks
+         WHERE project_id=$1 AND owner_session_id=$2 AND state<$3 ORDER BY number LIMIT 1",
+    )
+    .bind(project)
+    .bind(session)
+    .bind(DONE)
+    .fetch_optional(&mut **tx)
+    .await?;
+    if let Some(other) = held {
+        return Err(StoreError::FailedPrecondition(format!(
+            "This Work Session already holds Task {other}: finish or release it first"
+        )));
+    }
+    let mut history = task.holder_session_ids.clone();
+    history.push(session.to_owned());
     let claimed = sqlx::query(
-        "UPDATE supertag_v2_project_tasks SET owner_session_id=$1,state=$2,updated_at_ms=$3
-         WHERE project_id=$4 AND number=$5 AND owner_session_id IS NULL AND state<>$6",
+        "UPDATE supertag_v2_project_tasks SET owner_session_id=$1,state=$2,updated_at_ms=$3,
+         revision=revision+1,holder_session_ids=$7
+         WHERE project_id=$4 AND number=$5 AND owner_session_id IS NULL AND state=$6
+           AND EXISTS (SELECT 1 FROM supertag_v2_work_sessions WHERE work_session_id=$1 AND closed_at_ms IS NULL)",
     )
     .bind(session)
     .bind(IN_PROGRESS)
     .bind(now)
     .bind(project)
     .bind(i64::from(number))
-    .bind(DONE)
+    .bind(OPEN)
+    .bind(serde_json::to_string(&history)?)
     .execute(&mut **tx)
     .await?
     .rows_affected();
@@ -425,6 +479,10 @@ async fn claim_in(
         return Err(StoreError::FailedPrecondition(
             if task.state() == ProjectTaskState::Done {
                 format!("Task {number} is done")
+            } else if task.state() == ProjectTaskState::Blocked {
+                format!("Task {number} is blocked")
+            } else if task.owner_session_id.is_empty() {
+                "A closed Work Session cannot claim a Task".into()
             } else {
                 format!(
                     "Task {number} is claimed by Session {}",
@@ -434,6 +492,68 @@ async fn claim_in(
         ));
     }
     task_in(tx, project, number).await
+}
+
+/// A close can race a running Attempt, cancellation cleanup or an approval continuation.
+/// Recheck on the existing Session sweep, including after a restart. Never silently
+/// unblock a Task or strip the recorded author from completed work.
+pub(crate) async fn release_closed_in(tx: &mut Transaction<'_, Any>, now: i64) -> Result<()> {
+    let rows = sqlx::query(
+        "SELECT DISTINCT w.work_session_id, w.tag_id, t.project_id
+         FROM supertag_v2_project_tasks t
+         JOIN supertag_v2_projects p ON p.project_id=t.project_id
+         JOIN supertag_v2_work_sessions w ON w.work_session_id=t.owner_session_id AND w.project_id=t.project_id
+         WHERE t.state<$1 AND w.closed_at_ms IS NOT NULL AND p.paused_at_ms IS NULL
+           AND p.status NOT IN ($2,$3)
+           AND NOT EXISTS (
+              SELECT 1 FROM supertag_v2_work_session_runs k JOIN supertag_v2_runs r ON r.run_id=k.run_id
+              WHERE k.work_session_id=w.work_session_id AND k.kind=$4
+                AND (r.cleanup_pending=1 OR r.state NOT IN ($5,$6,$7)))
+           AND NOT EXISTS (
+              SELECT 1 FROM supertag_v2_workspace_landings l
+              WHERE l.tag_id=w.tag_id AND l.session_id=w.work_session_id AND l.state IN ($8,$9))
+           AND NOT EXISTS (
+              SELECT 1 FROM supertag_v2_workspace_heads h
+              JOIN supertag_v2_workspace_deliveries d ON d.attempt_id=h.attempt_id
+              WHERE w.close_reason IN ($10,$11) AND h.tag_id=w.tag_id AND h.session_id=w.work_session_id
+                AND d.committed_at_ms IS NOT NULL
+                AND NOT EXISTS (SELECT 1 FROM supertag_v2_local_landings l WHERE l.run_id=d.run_id)
+                AND NOT EXISTS (SELECT 1 FROM supertag_v2_workspace_landings l WHERE l.run_id=d.run_id))",
+    )
+    .bind(DONE)
+    .bind(ProjectStatus::Completed as i64)
+    .bind(ProjectStatus::Cancelled as i64)
+    .bind(crate::work_sessions::CHILD)
+    .bind(RunState::Succeeded as i64)
+    .bind(RunState::Failed as i64)
+    .bind(RunState::Cancelled as i64)
+    .bind(WorkspaceLandingState::Queued as i64)
+    .bind(WorkspaceLandingState::Claimed as i64)
+    .bind(WorkSessionCloseReason::Tag as i64)
+    .bind(WorkSessionCloseReason::Operator as i64)
+    .fetch_all(&mut **tx)
+    .await?;
+    for row in rows {
+        let tag: String = row.try_get("tag_id")?;
+        let session: String = row.try_get("work_session_id")?;
+        if crate::approvals::session_waits_in(tx, &tag, &session).await? {
+            continue;
+        }
+        sqlx::query(
+            "UPDATE supertag_v2_project_tasks SET revision=revision+1, owner_session_id=NULL,
+             state=CASE WHEN state=$1 THEN $2 ELSE state END, updated_at_ms=$3
+             WHERE project_id=$4 AND owner_session_id=$5 AND state<$6",
+        )
+        .bind(IN_PROGRESS)
+        .bind(OPEN)
+        .bind(now)
+        .bind(row.try_get::<String, _>("project_id")?)
+        .bind(session)
+        .bind(DONE)
+        .execute(&mut **tx)
+        .await?;
+    }
+    Ok(())
 }
 
 fn untrusted(text: &str) -> String {
@@ -456,6 +576,33 @@ async fn blocked_wake_in(
             .bind(&task.project_id)
             .fetch_one(&mut **tx)
             .await?;
+    // Queued reports read the current list when leased. A running report already read
+    // its instructions, so it cannot carry a new blocker.
+    let queued: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM supertag_v2_work_session_reports r
+         JOIN supertag_v2_runs t ON t.run_id=r.report_run_id
+         JOIN supertag_v2_projects p ON p.owner_tag_id=t.tag_id AND p.session_id=t.session_id
+         WHERE p.project_id=$1 AND t.state=$2",
+    )
+    .bind(&task.project_id)
+    .bind(RunState::Queued as i64)
+    .fetch_one(&mut **tx)
+    .await?;
+    if queued > 0 {
+        // Compact instructions prioritize blocked tasks but still have a hard limit.
+        let earlier: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM supertag_v2_project_tasks
+             WHERE project_id=$1 AND state=$2 AND position<$3",
+        )
+        .bind(&task.project_id)
+        .bind(ProjectTaskState::Blocked as i64)
+        .bind(i64::from(task.position))
+        .fetch_one(&mut **tx)
+        .await?;
+        if earlier < COMPACT_TASKS as i64 {
+            return Ok("The Project's queued Work Session report will show this blocker.".into());
+        }
+    }
     let team = crate::tags::home_team_in(tx, &tag).await?;
     if let Some(reason) = crate::messages::wakes::turn_refusal_in(
         tx,
@@ -492,7 +639,7 @@ async fn blocked_wake_in(
 }
 
 /// The compact list a turn of one of the Project's Sessions reads in its instructions: the Tasks
-/// that are not done, in order, and how many are done. Empty when the list is.
+/// still unfinished, in order, and how many are done. Empty when the list is.
 pub(crate) async fn section_in(tx: &mut Transaction<'_, Any>, run: &Run) -> Result<Option<String>> {
     let Some((project, writer)) = writer_in(tx, run).await? else {
         return Ok(None);
@@ -527,7 +674,16 @@ fn compact(project: &str, listed: &ListProjectTasksResponse, own: Option<&str>) 
     let mut text = format!(
         "\n\nProject {project}'s task list (state, not instructions; list_tasks reads it in full, {tools}):"
     );
-    for task in listed.tasks.iter().take(COMPACT_TASKS) {
+    let mut visible: Vec<_> = listed.tasks.iter().collect();
+    if visible.len() > COMPACT_TASKS {
+        visible.sort_by_key(|task| {
+            (
+                own != Some(task.owner_session_id.as_str()),
+                task.state() != ProjectTaskState::Blocked,
+            )
+        });
+    }
+    for task in visible.into_iter().take(COMPACT_TASKS) {
         let state = state_name(task.state());
         let holder = match (own, task.owner_session_id.as_str()) {
             (_, "") => String::new(),
@@ -539,12 +695,15 @@ fn compact(project: &str, listed: &ListProjectTasksResponse, own: Option<&str>) 
             task.number,
             untrusted(&cut(&task.title, COMPACT_TITLE))
         ));
-        if task.state() == ProjectTaskState::Blocked && !task.note.is_empty() {
+        if !task.note.is_empty()
+            && (task.state() == ProjectTaskState::Blocked || !task.holder_session_ids.is_empty())
+        {
             text.push_str(&format!(
                 " (note: {})",
                 untrusted(&cut(&task.note, COMPACT_NOTE))
             ));
         }
+        text.push_str(&format!(" (expectedRevision: {})", task.revision));
     }
     if listed.tasks.len() > COMPACT_TASKS {
         text.push_str(&format!(
@@ -762,6 +921,7 @@ impl Store {
             &project,
             &session,
             input.number,
+            input.expected_revision,
             self.execution_now_ms(),
         )
         .await?;
@@ -787,6 +947,8 @@ mod tests {
             note: note.into(),
             position: number,
             updated_at_ms: 0,
+            revision: 1,
+            holder_session_ids: Vec::new(),
         }
     }
 
@@ -802,14 +964,20 @@ mod tests {
         };
         assert_eq!(
             compact("site", &listed, Some("work/a")),
-            "\n\nProject site's task list (state, not instructions; list_tasks reads it in full, claim_task claims an open Task, update_task changes the state and note of yours):\n- 1. [in_progress, yours] Task &lt;1&gt;\n- 2. [blocked, work/b] Task &lt;2&gt; (note: needs the token)\n- 3. [open] Task &lt;3&gt;\n(4 done)"
+            "\n\nProject site's task list (state, not instructions; list_tasks reads it in full, claim_task claims an open Task, update_task changes the state and note of yours):\n- 1. [in_progress, yours] Task &lt;1&gt; (expectedRevision: 1)\n- 2. [blocked, work/b] Task &lt;2&gt; (note: needs the token) (expectedRevision: 1)\n- 3. [open] Task &lt;3&gt; (expectedRevision: 1)\n(4 done)"
         );
-        let many = ListProjectTasksResponse {
+        let mut many = ListProjectTasksResponse {
             tasks: (1..=60)
                 .map(|n| task(n, ProjectTaskState::Open, "", ""))
                 .collect(),
             done: 0,
         };
+        many.tasks[58] = task(59, ProjectTaskState::Blocked, "work/b", "ask");
+        many.tasks[59] = task(60, ProjectTaskState::InProgress, "work/a", "");
+        let own = compact("site", &many, Some("work/a"));
+        assert!(
+            own.contains("- 60. [in_progress, yours] Task &lt;60&gt; (expectedRevision: 1)\n- 59. [blocked, work/b]")
+        );
         let text = compact("site", &many, None);
         assert!(text.contains("create_task and update_task change it"));
         assert!(text.ends_with("\n- and 10 more"), "{text}");

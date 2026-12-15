@@ -54,7 +54,9 @@ its lead; the form says when it reads and edits files only.
 To give `lead` a **Project**, an outcome it owns, send `/project` followed by the outcome and how
 to verify it. The message goes to the conversation like any other, and the Control Plane creates
 the Project, answers with its ID, and starts its first turn. `supertag describe project ID`
-shows its progress. To choose a Team or budget before starting, use `supertag project create`.
+shows its progress. Send `/project` alone to [preview and edit a goal](projects.md#1-create-the-project)
+from your conversation. To choose a Team or budget before starting, use `supertag project create`.
+In the terminal UI, `/new-project` opens the form with budget options.
 `/project` works the same way in the desktop app, where selecting a Tag opens your conversation with
 it. A currency budget stops a Claude Code turn when it is spent; with other
 [harnesses](../concepts/workers.md) it stops the next turn.
@@ -119,6 +121,16 @@ it can start a **work Session**, a separate thread that runs the work as its own
 tells you when it starts and reports back when the work finishes or needs a decision.
 `supertag get session --parent-tag lead --parent-session SESSION_ID` lists the conversation's
 work Sessions, and `supertag run events RUN_ID` shows a Run's commands, tool calls, and result.
+
+In the terminal UI, press ↑ in an empty message field or type `/work`. Press Enter to inspect a
+work Session's activity and report. Operators can press `a` to switch between this conversation
+and the Tag's open work across conversations, Projects and its inbox. Press `p` on work with a
+Project to open that Project. An open work Session can be waiting or have already reported.
+
+In the desktop app, expand the work under the message that started it. Operators can also open
+the Tag's details and look under **Open work**. Expand a row to see its source, questions,
+pending approvals you can decide, and recent activity. **View parent Run** shows the turn that
+started the work.
 
 You don't need to wait while work runs: `supertag message --no-wait` returns once the message is
 accepted. The report appears in the conversation when you return.

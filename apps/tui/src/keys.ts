@@ -17,6 +17,8 @@ export const SHORTCUTS: readonly { keys: string; does: string }[] = [
   { keys: "Tab", does: "Move between the list and the pane" },
   { keys: "↑ ↓, k j", does: "Move in the list: Tags, Projects, the inbox, Teams" },
   { keys: "↑ on an empty message", does: "Work Sessions: Enter expands, d diff, o pull request" },
+  { keys: "s, f, i in Work Sessions", does: "Steer a Run, ask the parent, open an approval" },
+  { keys: "c, e, x in Work Sessions", does: "Cancel a Run, close a Session, discard changes" },
   { keys: "m", does: "Message a Project's owner (a approve, c request changes)" },
   { keys: "a, d", does: "Approve once or deny an approval request" },
   { keys: "[ ]", does: "Narrow or widen the Tag list (from the list)" },

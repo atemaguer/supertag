@@ -966,6 +966,8 @@ impl Client {
                                 value
                             }).collect::<Vec<_>>(),
                             "totalSessions": view.total_sessions,
+                            "tasks": view.tasks.iter().map(crate::project_tasks::task_view).collect::<Vec<_>>(),
+                            "doneTasks": view.done_tasks,
                         })
                     })
             }

@@ -156,7 +156,11 @@ belongs to one Tag, such as its Schedules and activity, stays in its inspector.
 ## Inspector
 
 - Header: the avatar at `--avatar-lg`, the name, and "Lead Tag" or the Tag's ID under it.
-- Label and value rows for the harness, Work Sessions and instructions.
+- Label and value rows for the harness and instructions.
+- Open work uses the same expandable rows as the conversation. Guidance goes to the current
+  Run. An answer or continuation goes through the parent. Approval requires its own decision.
+  Show the delivery receipt beside the input. Ask for confirmation with the consequences before
+  cancelling a Run, closing a Session or discarding work.
 - Disclosures for Permissions and Activity. Permissions starts open, because the list is short
   and is what the panel is opened for; Activity loads when opened.
 

@@ -9,7 +9,7 @@ import type {
 } from "@supertag/client/model";
 import { describe, harnessLabel } from "@supertag/client/model";
 import { useWatchRefresh, type WatchFeed } from "@supertag/client/react";
-import { Activity, ShieldCheck, X } from "lucide-react";
+import { Activity, ListTree, ShieldCheck, X } from "lucide-react";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   useCallback,
@@ -19,10 +19,12 @@ import {
   useState,
 } from "react";
 import { DetailsDisclosure } from "./details-disclosure";
+import { TagProjects } from "./project-overview";
 import { ScheduleList } from "./schedules";
 import { relativeTime } from "./sidebar";
 import { TagAvatar } from "./tag-avatar";
 import { Button } from "./ui/button";
+import { OpenWork, type ViewActivity } from "./work-sessions";
 
 type InspectorTab = "overview" | "network";
 interface InspectorProps {
@@ -31,6 +33,7 @@ interface InspectorProps {
   tag: Tag;
   /** Attaches or detaches the Tag's Workspace, when this connection may. */
   admin?: TagAdmin;
+  onActivity?: ViewActivity;
   onClose(): void;
 }
 
@@ -38,7 +41,7 @@ export function TagDetails(props: InspectorProps) {
   return <Inspector key={JSON.stringify([props.gateway.scope, props.tag.tagId])} {...props} />;
 }
 
-function Inspector({ gateway, watch, tag, admin, onClose }: InspectorProps) {
+function Inspector({ gateway, watch, tag, admin, onActivity, onClose }: InspectorProps) {
   const id = useId();
   const [tab, select] = useState<InspectorTab>("overview");
   const tabs: InspectorTab[] = ["overview"];
@@ -154,7 +157,13 @@ function Inspector({ gateway, watch, tag, admin, onClose }: InspectorProps) {
               tabIndex={0}
             >
               {selected === item && item === "overview" && (
-                <Overview gateway={gateway} watch={watch} tag={tag} admin={admin} />
+                <Overview
+                  onActivity={onActivity}
+                  gateway={gateway}
+                  watch={watch}
+                  tag={tag}
+                  admin={admin}
+                />
               )}
               {selected === item && item === "network" && (
                 <NetworkSection gateway={gateway} watch={watch} tag={tag} />
@@ -164,7 +173,13 @@ function Inspector({ gateway, watch, tag, admin, onClose }: InspectorProps) {
         </>
       ) : (
         <div className="inspector-content">
-          <Overview gateway={gateway} watch={watch} tag={tag} admin={admin} />
+          <Overview
+            onActivity={onActivity}
+            gateway={gateway}
+            watch={watch}
+            tag={tag}
+            admin={admin}
+          />
         </div>
       )}
     </aside>
@@ -176,7 +191,8 @@ function Overview({
   watch,
   tag,
   admin,
-}: Pick<InspectorProps, "gateway" | "watch" | "tag" | "admin">) {
+  onActivity,
+}: Pick<InspectorProps, "gateway" | "watch" | "tag" | "admin" | "onActivity">) {
   return (
     <>
       <dl className="inspector-facts">
@@ -234,6 +250,16 @@ function Overview({
         )}
       </DetailsDisclosure>
       <ScheduleList gateway={gateway} watch={watch} tagId={tag.tagId} />
+      {gateway.projects && gateway.projectOverview && (
+        <DetailsDisclosure title="Projects" icon={<ListTree size={16} aria-hidden />}>
+          <TagProjects gateway={gateway} tagId={tag.tagId} watch={watch} onActivity={onActivity} />
+        </DetailsDisclosure>
+      )}
+      {gateway.openWorkSessions && (
+        <DetailsDisclosure title="Open work" icon={<ListTree size={16} aria-hidden />} defaultOpen>
+          <OpenWork gateway={gateway} tagId={tag.tagId} watch={watch} onActivity={onActivity} />
+        </DetailsDisclosure>
+      )}
       <ActivitySection gateway={gateway} watch={watch} tag={tag} />
     </>
   );

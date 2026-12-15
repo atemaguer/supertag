@@ -554,8 +554,8 @@ function Workspace({
     // ← and → with nothing held: Ctrl, Alt and Shift with them move and select by words.
     const plain = !key.ctrl && !key.meta && !key.option && !key.shift;
     if (overlay) {
-      // Work Sessions and the Tag panels have no text: ← closes them, back to the list.
-      if (plain && key.name === "left" && (overlay === "work" || overlay in PANELS)) {
+      // The Tag panels have no text: ← closes them, back to the list.
+      if (plain && key.name === "left" && overlay in PANELS) {
         setOverlay(undefined);
         setFocus("rail");
       }
@@ -762,6 +762,28 @@ function Workspace({
       {overlay === "work" && tag ? (
         <Centered>
           <WorkSessions
+            key={JSON.stringify([tag.tagId, principal])}
+            operator={principal?.startsWith("operator:") ?? false}
+            onRail={() => {
+              closeOverlay();
+              setFocus("rail");
+            }}
+            inbox={coordination.inbox}
+            onApproval={(id) => {
+              const item = coordination.inbox.find((entry) => entry.approval?.approvalId === id);
+              if (!item) {
+                coordination.refresh();
+                return false;
+              }
+              closeOverlay();
+              setView(railKey.inbox(item.key));
+              setFocus("composer");
+              return true;
+            }}
+            onProject={(id) => {
+              closeOverlay();
+              setView(railKey.project(id));
+            }}
             gateway={gateway}
             watch={watch}
             tagId={tag.tagId}

@@ -11,6 +11,7 @@ import {
   projectOutcome,
   shortMoney,
   type WorkSession,
+  workOrigin,
   workState,
 } from "./coordination";
 import { newTagNotes, newTagRules, offeredHarnesses } from "./tag-admin";
@@ -75,7 +76,7 @@ describe("Projects", () => {
     expect(
       projectHomeLine(project({ status: "ready_for_review", completionSummary: "Live.\nMore" })),
     ).toBe(
-      "Project ship-sso is ready for your review: Live. · open it under Projects to approve or request changes",
+      "Project ship-sso is ready for your review: Live. · open it under Projects to check the evidence",
     );
     expect(projectHomeLine(project({ status: "completed" }))).toBe("Project ship-sso is complete");
     expect(projectHomeLine(project({ status: "cancelled" }))).toBe(
@@ -105,7 +106,21 @@ it("says how a Work Session stands", () => {
     latestRunState: "running",
   };
   expect(workState(work)).toBe("working");
-  expect(workState({ ...work, question: "Which region?" })).toBe("waiting on you");
+  expect(workState({ ...work, question: "Which region?" })).toBe("waiting for an answer");
+  expect(workOrigin(work)).toBe("Session conversation/lead");
+  expect(workOrigin({ ...work, projectId: "sales" })).toBe("Project sales");
+  expect(workOrigin({ ...work, parentSessionId: "inbox:lead" })).toBe("Tag inbox");
+  expect(workState({ ...work, latestRunState: "queued" })).toBe("queued");
+  expect(workState({ ...work, latestRunState: "queued", runningRunId: "prior" })).toBe(
+    "working · follow-up queued",
+  );
+  expect(workState({ ...work, latestRunState: "failed", reportRunState: "succeeded" })).toBe(
+    "failed",
+  );
+  expect(workState({ ...work, latestRunState: "unspecified" })).toBe("unknown");
+  expect(workState({ ...work, approvals: [{ approvalId: "a", summary: "Send" }] })).toBe(
+    "waiting for approval",
+  );
   expect(workState({ ...work, reportRunState: "succeeded" })).toBe("reported");
   expect(workState({ ...work, closedAtMs: 1, closeReason: "idle" })).toBe("closed: idle");
 });

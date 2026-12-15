@@ -205,7 +205,7 @@ export function newProjectId(outcome: string, random: () => number = Math.random
 
 /**
  * Whether `text` is the `/project` command, and its outcome: `/project Ship it` is `"Ship it"`, and
- * `/project` alone is `""` (it opens the form). Anything else is `undefined`.
+ * `/project` alone is `""` (it requests a draft). Anything else is `undefined`.
  */
 export function projectOutcome(text: string): string | undefined {
   const trimmed = text.trim();
@@ -232,7 +232,7 @@ export function projectHomeLine(project: Project): string | undefined {
   const said = (text: string) => (summary ? `${text}: ${summary}` : text);
   switch (project.status) {
     case "ready_for_review":
-      return `${said(`Project ${id} is ready for your review`)} · open it under Projects to approve or request changes`;
+      return `${said(`Project ${id} is ready for your review`)} · open it under Projects to check the evidence`;
     case "completed":
       return said(`Project ${id} is complete`);
     case "cancelled":
@@ -364,19 +364,77 @@ export interface WorkSession {
   delivery?: WorkDelivery;
   /** The question it waits on. */
   question?: string;
+  /** Pending requests this operator can decide, matched by Run. */
+  approvals?: { approvalId: string; summary: string }[];
   closedAtMs?: number;
   closeReason?: string;
+  /** Recent interventions, newest first, when reading this Work Session in detail. */
+  interventions?: { actor: string; action: string; runId: string; atMs: number }[];
+}
+
+/** A conversation or Project parent can relay a message once the turn finishes. */
+export function canContinueWorkSession(work: WorkSession): boolean {
+  return (
+    (work.closedAtMs === undefined || work.closeReason === "idle") &&
+    work.tagId === work.parentTagId &&
+    !work.runningRunId &&
+    !work.approvals?.length &&
+    (work.latestRunState === "succeeded" || work.latestRunState === "failed") &&
+    (!!work.projectId || work.parentSessionId.startsWith("conversation/"))
+  );
+}
+
+export interface GuidanceReceipt {
+  state: string;
+  followerRunId?: string | undefined;
+  followerState?: string;
+}
+
+/** An offer is not a delivery confirmation. A rejected live offer keeps its queued Run. */
+export function guidanceReceipt({ state, followerRunId, followerState }: GuidanceReceipt): string {
+  switch (state) {
+    case "accepted":
+      return "The running Run accepted your guidance.";
+    case "pending":
+    case "dispatching":
+      return "Guidance offered to the running Run. Delivery is pending.";
+    case "rejected":
+    case "withdrawn":
+    case "retried":
+      if (!followerRunId) return "The running Run did not accept your guidance.";
+      if (followerState && followerState !== "queued")
+        return `Guidance assigned to follow-up Run ${followerRunId} · ${followerState}.`;
+      return `Guidance queued for follow-up Run ${followerRunId}.`;
+    case "failed":
+      return "Guidance delivery failed.";
+    default:
+      return "Guidance delivery is uncertain. Check the Run before sending again.";
+  }
+}
+
+export function workOrigin(work: WorkSession): string {
+  if (work.projectId) return `Project ${work.projectId}`;
+  if (work.parentSessionId === `inbox:${work.parentTagId}`) return "Tag inbox";
+  return `Session ${work.parentSessionId}`;
 }
 
 /** A Work Session's state in a few words: `working`, `waiting on you`, `closed: idle`… */
 export function workState(work: WorkSession): string {
   if (work.closedAtMs !== undefined)
     return work.closeReason ? `closed: ${work.closeReason}` : "closed";
-  if (work.question) return "waiting on you";
+  if (work.approvals?.length) return "waiting for approval";
+  if (work.question) return "waiting for an answer";
+  if (work.runningRunId)
+    return work.runningRunId === work.latestRunId ? "working" : "working · follow-up queued";
+  if (work.latestRunState === "queued") return "queued";
+  if (work.latestRunState === "claimed") return "starting";
+  if (["failed", "cancelled", "uncertain"].includes(work.latestRunState))
+    return work.latestRunState;
   const report = work.reportRunState;
   if (report === "succeeded") return "reported";
   const state = work.latestRunState;
-  if (state === "queued" || state === "running") return "working";
+  if (state === "running") return "working";
+  if (state === "unspecified" || !state) return "unknown";
   return state;
 }
 

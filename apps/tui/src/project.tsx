@@ -1,7 +1,7 @@
 /**
  * Projects: the view of one (what `supertag describe project` shows, kept current), where
  * `m` sends its owner a follow-up and, while it is ready for review, `a` approves it and `c` asks
- * for changes; and the form `/project` opens to create one owned by the selected Tag, with a
+ * for changes; and the form `/new-project` opens to create one owned by the selected Tag, with a
  * budget. A created Project starts its owner's first turn; when it could not start, `r`
  * starts it once that is fixed.
  */
@@ -13,13 +13,12 @@ import {
   parseBudget,
   projectHold,
   statusLabel,
-  type WatchUpdate,
 } from "@supertag/client/model";
-import { useWatchRefresh, type WatchFeed } from "@supertag/client/react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useProjectOverview, type WatchFeed } from "@supertag/client/react";
+import { useEffect, useRef, useState } from "react";
 import type { TuiGateway } from "./connection";
 import { clip, safe } from "./text";
-import { color, type KeyEvent, pasteOnOneLine, useKeyboard } from "./ui";
+import { color, type KeyEvent, pasteOnOneLine, type ScrollBoxRenderable, useKeyboard } from "./ui";
 
 const date = (ms: number) =>
   new Date(ms).toLocaleString("en-US", {
@@ -65,6 +64,25 @@ interface Exchange {
   error?: string;
 }
 
+function RunResult({ gateway, runId }: { gateway: TuiGateway; runId: string }) {
+  const [result, setResult] = useState("Loading Run…");
+  useEffect(() => {
+    let current = true;
+    void gateway.runResult(runId).then(
+      (run) => {
+        if (current) setResult([run.state, run.result].filter(Boolean).join("\n"));
+      },
+      (error) => {
+        if (current) setResult(describe(error));
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [gateway, runId]);
+  return <text fg={color.text}>{safe(result)}</text>;
+}
+
 export function ProjectView({
   gateway,
   watch,
@@ -81,6 +99,17 @@ export function ProjectView({
   onChanged(): void;
 }) {
   const id = listed.projectId;
+  const { view, error: overviewError, refresh } = useProjectOverview(gateway, watch, id);
+  const scroll = useRef<ScrollBoxRenderable>(null);
+  const [selectedRun, selectRun] = useState<string>();
+  const runs = [
+    ...new Set(
+      view?.sections.flatMap((section) =>
+        section.lines.flatMap((line) => (line.runId ? [line.runId] : [])),
+      ),
+    ),
+  ];
+  const selectedIndex = selectedRun ? runs.indexOf(selectedRun) : -1;
   const [project, setProject] = useState(listed);
   const [mode, setMode] = useState<"view" | "message" | "changes">("view");
   const [draft, setDraft] = useState("");
@@ -89,22 +118,9 @@ export function ProjectView({
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
   useEffect(() => setProject(listed), [listed]);
-  const read = useCallback(
-    async (signal: AbortSignal) => {
-      try {
-        const fresh = await gateway.project(id);
-        if (!signal.aborted) setProject(fresh);
-      } catch {
-        return false;
-      }
-    },
-    [gateway, id],
-  );
-  const changed = useCallback(
-    (update: WatchUpdate) => update.kind === "project" && update.projectId === id,
-    [id],
-  );
-  useWatchRefresh(read, 5_000, watch, changed);
+  useEffect(() => {
+    if (view) setProject(view.project);
+  }, [view]);
 
   // The follow-up's reply: read until its turn finishes.
   const runId = exchange?.runId;
@@ -143,6 +159,7 @@ export function ProjectView({
     setProblem("");
     try {
       const sent = await gateway.messageProject(id, trimmed);
+      refresh();
       setExchange({ text: trimmed, runId: sent.runId, state: "queued" });
       setDraft("");
       setMode("view");
@@ -159,6 +176,7 @@ export function ProjectView({
     setProblem("");
     try {
       setProject(await gateway.reviewProject(id, approved, text.trim()));
+      refresh();
       setFeedback("");
       setMode("view");
       onChanged();
@@ -170,16 +188,40 @@ export function ProjectView({
   }
 
   const reviewable = project.status === "ready_for_review";
+  const canApprove = reviewable && view?.canApprove;
   useKeyboard((key: KeyEvent) => {
     if (!focused || key.ctrl || key.meta) return;
     if (mode !== "view") {
       if (key.name === "escape") setMode("view");
       return;
     }
+    const page = Math.max(1, (scroll.current?.viewport.height ?? 2) - 2);
+    if (key.name === "pagedown") scroll.current?.scrollBy(page);
+    if (key.name === "pageup") scroll.current?.scrollBy(-page);
+    if (selectedIndex >= 0) {
+      if (key.name === "escape" || key.name === "v") selectRun(undefined);
+      if (key.name === "down") selectRun(runs[(selectedIndex + 1) % runs.length]);
+      if (key.name === "up") selectRun(runs[(selectedIndex + runs.length - 1) % runs.length]);
+      return;
+    }
+    if (key.name === "v") selectRun(runs[0]);
     if (key.name === "m") setMode("message");
-    else if (reviewable && key.name === "a") void review(true, "");
+    else if (canApprove && key.name === "a") void review(true, "");
     else if (reviewable && key.name === "c") setMode("changes");
   });
+
+  if (selectedRun && selectedIndex >= 0)
+    return (
+      <box flexDirection="column" minHeight={0} flexGrow={1}>
+        <text fg={color.strong}>
+          Run {safe(selectedRun)} · {selectedIndex + 1} of {runs.length}
+        </text>
+        <scrollbox key={selectedRun} ref={scroll} flexGrow={1} minHeight={0}>
+          <RunResult gateway={gateway} runId={selectedRun} />
+        </scrollbox>
+        <text fg={color.faint}>↑ ↓ other Runs · PgUp/PgDn scroll · Esc back</text>
+      </box>
+    );
 
   const owner = tagName(project.ownerTagId);
   return (
@@ -191,18 +233,32 @@ export function ProjectView({
       paddingLeft={1}
       paddingRight={1}
     >
-      <text fg={color.strong}>{safe(project.outcome)}</text>
-      {projectLines(project, tagName).map((line) => (
-        <text key={line} fg={color.muted}>
-          {safe(line)}
-        </text>
-      ))}
-      {project.completionSummary ? (
-        <box flexDirection="column" marginTop={1}>
-          <text fg={color.faint}>{reviewable ? "Ready for review" : "Summary"}</text>
-          <text fg={color.text}>{safe(project.completionSummary)}</text>
-        </box>
-      ) : null}
+      <scrollbox ref={scroll} flexGrow={1} minHeight={0}>
+        <text fg={color.strong}>{safe(project.outcome)}</text>
+        {projectLines(project, tagName).map((line) => (
+          <text key={line} fg={color.muted}>
+            {safe(line)}
+          </text>
+        ))}
+        {overviewError && <text fg={color.error}>{safe(overviewError)}</text>}
+        {view?.sections.map(({ heading, lines }) => (
+          <box key={heading} flexDirection="column" marginTop={1}>
+            <text fg={color.strong}>{heading}</text>
+            {lines.map(({ text, runId }) => (
+              <text key={JSON.stringify([text, runId])} fg={color.text}>
+                {safe(text)}
+                {runId ? ` · Run ${safe(runId)}` : ""}
+              </text>
+            ))}
+          </box>
+        ))}
+        {!view && project.completionSummary ? (
+          <box flexDirection="column" marginTop={1}>
+            <text fg={color.faint}>{reviewable ? "Ready for review" : "Summary"}</text>
+            <text fg={color.text}>{safe(project.completionSummary)}</text>
+          </box>
+        ) : null}
+      </scrollbox>
       {exchange ? (
         <box flexDirection="column" marginTop={1}>
           <text fg={color.you}>You: {safe(exchange.text)}</text>
@@ -217,7 +273,6 @@ export function ProjectView({
           )}
         </box>
       ) : null}
-      <box flexGrow={1} />
       {problem ? <text fg={color.error}>{safe(problem)}</text> : null}
       {mode === "message" || mode === "changes" ? (
         <box
@@ -245,7 +300,7 @@ export function ProjectView({
         {busy
           ? "Waiting for the Gateway…"
           : mode === "view"
-            ? `m message ${clip(owner, 20)}${reviewable ? " · a approve · c request changes" : ""}${draft ? " (draft kept)" : ""}`
+            ? `PgUp/PgDn scroll · m message ${clip(owner, 20)}${canApprove ? " · a approve" : ""}${reviewable ? " · c request changes" : ""}${runs.length ? " · v view Runs" : ""}${draft ? " (draft kept)" : ""}`
             : "Enter send · Esc back (the draft is kept)"}
       </text>
     </box>

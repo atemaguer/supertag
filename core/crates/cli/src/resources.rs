@@ -90,6 +90,8 @@ pub enum Kind {
     WorkstreamPost,
     #[value(alias = "approvals")]
     Approval,
+    #[value(alias = "outcomes")]
+    Outcome,
     #[value(alias = "questions")]
     Question,
     #[value(alias = "inbox-items")]
@@ -270,6 +272,7 @@ pub(crate) const KINDS: &[KindSpec] = &[
         [false, true, false, true],
     ),
     kind(Kind::Approval, "approval", "approvals", "Approval", LIST),
+    kind(Kind::Outcome, "outcome", "outcomes", "Outcome", READ),
     kind(Kind::Question, "question", "questions", "Question", READ),
     kind(
         Kind::InboxItem,
@@ -543,7 +546,13 @@ pub enum GetCommand {
         #[command(flatten)]
         list: inbox::ApprovalListArgs,
     },
-    /// Read the full question a Project Run asked.
+    /// Read a measured result and up to 50 recent observations.
+    #[command(visible_alias = "outcomes")]
+    Outcome {
+        /// Use project:ID or duty:ROLE:RESPONSIBILITY.
+        id: String,
+    },
+    /// Read the full question a Run asked.
     #[command(visible_alias = "questions")]
     Question {
         /// The ID of the Run that asked.
@@ -828,6 +837,7 @@ pub async fn get(connection: Connection, command: GetCommand) -> Result<()> {
         GetCommand::Approval { id: None, list } => {
             return print(inbox::list_approvals(connection, list)).await;
         }
+        GetCommand::Outcome { id } => (Kind::Outcome, id),
         GetCommand::Question { id } => (Kind::Question, id),
         GetCommand::InboxItem { list } => return print(inbox::list_items(connection, list)).await,
         GetCommand::Schedule { id: Some(id), .. } => (Kind::Schedule, id),
@@ -918,6 +928,7 @@ async fn fetch(channel: ProtocolChannel, token: &str, kind: Kind, id: String) ->
         Kind::SurfaceAccount => surface_policy::fetch_account(channel, token, id).await,
         Kind::SurfaceLocation => surface_policy::fetch_location(channel, token, id).await,
         Kind::Approval => inbox::fetch_approval(channel, token, id).await,
+        Kind::Outcome => crate::outcomes::fetch(channel, token, id).await,
         Kind::Question => inbox::fetch_question(channel, token, id).await,
         Kind::Schedule => schedules::fetch(channel, token, id).await,
         Kind::Trigger => triggers::fetch(channel, token, id).await,

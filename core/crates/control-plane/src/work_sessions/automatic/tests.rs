@@ -60,7 +60,7 @@ async fn contract(url: &str) {
         .unwrap();
     let reg = s.register_host("budget-auto", "one").await.unwrap();
     let h = HostAuthority::new("host:budget-auto", reg.generation).unwrap();
-    for scenario in ["allowed", "budget", "permissions"] {
+    for scenario in ["allowed", "denied", "budget", "permissions"] {
         s.put_tag_spec(PutTagRequest {
             tag_id: "lead".into(),
             instructions: "Coordinate".into(),
@@ -160,17 +160,68 @@ async fn contract(url: &str) {
         .approval
         .unwrap();
         tx.commit().await.unwrap();
+        assert!(matches!(
+            s.queue_input(OP, &QueueInputRequest {
+                run_id: ca.run_id.clone(),
+                operation_id: format!("chat:{scenario}"),
+                text: "Approved in chat".into(),
+            }).await,
+            Err(StoreError::FailedPrecondition(reason)) if reason.contains("approval decision")
+        ));
         finish(&s, &h, &ca, vec![approval.approval_id.clone()]).await;
         if scenario == "permissions" {
             s.put_tag("lead", "Revoked", vec![]).await.unwrap();
         }
         s.close().await;
         s = Store::open(url).await.unwrap().with_execution_clock(|| NOW);
+        let previous_report = s
+            .get_work_session(OP, &work.work_session_id)
+            .await
+            .unwrap()
+            .report_run_id
+            .unwrap();
+        if scenario == "allowed" {
+            let r = run(&s, &h, &previous_report).await;
+            finish(&s, &h, &r, vec![]).await;
+            let follow = s
+                .submit_run(
+                    OP,
+                    &SubmitRunRequest {
+                        tag_id: "lead".into(),
+                        session_id: scenario.into(),
+                        operation_id: "parent-message".into(),
+                        prompt: "Approved in chat".into(),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap();
+            let a = run(&s, &h, &follow.run_id).await;
+            assert!(matches!(
+                s.continue_work_session(
+                    &crate::AttemptAccess::new(&h, &a),
+                    &ContinueWorkSessionRequest {
+                        work_session_id: work.work_session_id.clone(),
+                        operation_id: "manual".into(),
+                        message: "Approved in chat".into(),
+                    }
+                ).await,
+                Err(StoreError::FailedPrecondition(reason)) if reason.contains("approval decision")
+            ));
+            finish(&s, &h, &a, vec![]).await;
+            let unchanged = s.get_work_session(OP, &work.work_session_id).await.unwrap();
+            assert_eq!(unchanged.latest_run_id, ca.run_id);
+            assert!(unchanged.interventions.is_empty());
+        }
         let request = DecideApprovalRequest {
             approval_id: approval.approval_id.clone(),
             operation_id: format!("decide:{scenario}"),
-            approve: true,
-            scope: ApprovalScope::Once.into(),
+            approve: scenario != "denied",
+            scope: if scenario == "denied" {
+                ApprovalScope::Unspecified.into()
+            } else {
+                ApprovalScope::Once.into()
+            },
             reason: "Checked".into(),
             ..Default::default()
         };
@@ -182,23 +233,20 @@ async fn contract(url: &str) {
         two.unwrap();
         s.sweep_approvals().await.unwrap();
         let latest = s.get_work_session(OP, &work.work_session_id).await.unwrap();
-        let previous_report = {
-            let mut tx = s.pool.begin().await.unwrap();
-            let id: String = sqlx::query_scalar(
-                "SELECT report_run_id FROM supertag_v2_work_session_reports WHERE child_run_id=$1",
-            )
-            .bind(&ca.run_id)
-            .fetch_one(&mut *tx)
-            .await
-            .unwrap();
-            tx.commit().await.unwrap();
-            id
-        };
-        let r = run(&s, &h, &previous_report).await;
-        finish(&s, &h, &r, vec![]).await;
-        if scenario == "allowed" {
+        if scenario != "allowed" {
+            let r = run(&s, &h, &previous_report).await;
+            finish(&s, &h, &r, vec![]).await;
+        }
+        if matches!(scenario, "allowed" | "denied") {
             assert_ne!(latest.latest_run_id, ca.run_id);
             let next = s.get_run(&latest.latest_run_id).await.unwrap();
+            if scenario == "denied" {
+                assert!(next.prompt.contains(&format!(
+                    "{}: {}",
+                    approval.approval_id,
+                    ApprovalState::Denied.as_str_name()
+                )));
+            }
             assert_eq!(next.execution_limits, Some(limits(5000, 250)));
             assert_eq!(next.allowed_actions, parent.allowed_actions);
             assert_eq!(next.approval_rules, parent.approval_rules);

@@ -58,6 +58,7 @@ fn projection(row: &AnyRow) -> Result<WorkSession> {
         closed_at_ms: row.try_get("closed_at_ms")?,
         close_reason: row.try_get::<i64, _>("close_reason")? as i32,
         steering_offered: false,
+        interventions: vec![],
         running_run_id: row.try_get("running_run_id")?,
     })
 }
@@ -113,8 +114,8 @@ impl Store {
     ) -> Result<WorkSession> {
         crate::store::actor(principal)?;
         name("Work Session ID", &input.work_session_id)?;
-        let (mut tx, _) = self.write().await?;
-        read_in(&mut tx, &input.work_session_id, Some(principal), None).await?;
+        let (mut tx, order) = self.write().await?;
+        let before = read_in(&mut tx, &input.work_session_id, Some(principal), None).await?;
         let reason = if input.delivery_pulled {
             WorkSessionCloseReason::DeliveryPulled
         } else if input.discard {
@@ -122,13 +123,27 @@ impl Store {
         } else {
             WorkSessionCloseReason::Operator
         };
-        crate::work_sessions::close_in(
-            &mut tx,
-            &input.work_session_id,
-            reason,
-            self.execution_now_ms(),
-        )
-        .await?;
+        let now = self.execution_now_ms();
+        crate::work_sessions::close_in(&mut tx, &input.work_session_id, reason, now).await?;
+        if before.closed_at_ms.is_none()
+            || (reason == WorkSessionCloseReason::Discarded && before.close_reason() != reason)
+        {
+            let action = match reason {
+                WorkSessionCloseReason::Discarded => "discarded",
+                WorkSessionCloseReason::DeliveryPulled => "pulled",
+                _ => "closed",
+            };
+            crate::work_sessions::interventions::record_in(
+                &mut tx,
+                order,
+                &before.work_session_id,
+                &before.latest_run_id,
+                principal,
+                action,
+                now,
+            )
+            .await?;
+        }
         let value = read_in(&mut tx, &input.work_session_id, Some(principal), None).await?;
         tx.commit().await?;
         Ok(value)
@@ -150,7 +165,9 @@ impl Store {
             name("report Run ID", report_id)?;
         }
         let mut tx = self.pool.begin().await?;
-        let value = read_in(&mut tx, id, Some(principal), report_id).await?;
+        let mut value = read_in(&mut tx, id, Some(principal), report_id).await?;
+        value.interventions =
+            crate::work_sessions::interventions::recent_in(&mut tx, id, principal).await?;
         tx.commit().await?;
         Ok(value)
     }
@@ -213,7 +230,8 @@ impl Store {
 }
 
 /// Open Work Sessions from the Work Session record alone, as `open_count_in` counts them: one
-/// whose latest Run or its relation is missing still shows.
+/// whose latest Run or its relation is missing still shows to readers of its original parent.
+/// A missing audience must never turn a private conversation into shared work.
 const OPEN_VIEW: &str = "SELECT ws.work_session_id, ws.title, ws.parent_tag_id, ws.parent_session_id,
     ws.tag_id, ws.project_id, COALESCE(k.starter_run_id, ws.starter_run_id) AS starter_run_id,
     ws.latest_run_id AS latest_run_id, COALESCE(child.state, 0) AS latest_run_state,
@@ -248,9 +266,14 @@ impl Store {
         let limit = page_size(input.limit);
         let cursor = order_cursor(&input.cursor)?;
         let owner2 = crate::store::sees_owner_sql("audience.owner", "$2");
+        let starter2 = crate::store::sees_owner_sql("starter.owner", "$2");
         let rows = sqlx::query(&format!(
             "{OPEN_VIEW} WHERE ws.parent_tag_id=$1 AND ws.closed_at_ms IS NULL
-            AND ws.created_order<$3 AND (audience.owner IS NULL OR {owner2})
+            AND ws.created_order<$3 AND ({owner2} OR (audience.owner IS NULL AND EXISTS (
+                SELECT 1 FROM supertag_v2_run_audience starter
+                WHERE starter.run_id=ws.starter_run_id AND starter.tag_id=ws.parent_tag_id
+                    AND starter.session_id=ws.parent_session_id AND {starter2}
+            )))
             ORDER BY ws.created_order DESC LIMIT $4"
         ))
         .bind(&input.parent_tag_id)

@@ -92,7 +92,7 @@ pub(super) fn entry(project_id: &str, row: &AnyRow) -> Result<String> {
         .replace('<', "&lt;")
         .replace('>', "&gt;");
     Ok(format!(
-        "<project-message project={project} id=\"{id}\" via=\"ask_tag\">\n{}\n</project-message>\nThis Tag's Project {project} asked this and waits for the answer: answer it with send_message and project {project}. The answer runs as the Project's next turn.\n",
+        "<project-message project={project} id=\"{id}\" via=\"ask_tag\">\n{}\n</project-message>\nThis Tag's Project {project} asked this and waits for the answer: answer it with send_message, project {project} and replyTo \"{id}\". The answer runs as the Project's next turn.\n",
         untrusted(&text)
     ))
 }
@@ -278,7 +278,7 @@ impl Store {
     }
 
     /// `send_message` with `project`: an inbox turn answers one of its Tag's Projects that
-    /// asked it. The answer settles every open ask of that Project and runs as its next turn.
+    /// asked it. The answer settles one open ask of that Project and runs as its next turn.
     pub(super) async fn answer_attempt_project(
         &self,
         authority: &AttemptAccess,
@@ -296,7 +296,13 @@ impl Store {
         }
         let text = message_text(&input.text)?;
         let project_id = input.recipient_project_id.as_str();
-        let digest = digest(&("project", project_id, text))?;
+        let digest = if input.reply_to.is_empty() {
+            // Preserve receipts for inbox turns that sent an answer before the upgrade.
+            digest(&("project", project_id, text))?
+        } else {
+            name("replyTo message ID", &input.reply_to)?;
+            digest(&("project", project_id, text, &input.reply_to))?
+        };
         let (mut tx, _) = self.write().await?;
         let now = self.execution_now_ms();
         let row = owned(
@@ -355,11 +361,27 @@ impl Store {
                 "this Tag owns no Project {project_id}"
             )));
         }
-        if !waiting_in(&mut tx, project_id).await? {
-            return Err(StoreError::FailedPrecondition(format!(
-                "Project {project_id} has asked nothing that waits for an answer"
-            )));
-        }
+        let asks: Vec<String> = sqlx::query_scalar(
+            "SELECT message_id FROM supertag_v2_project_asks
+             WHERE project_id=$1 AND answered_at_ms IS NULL AND ($2='' OR message_id=$2) LIMIT 2",
+        )
+        .bind(project_id)
+        .bind(&input.reply_to)
+        .fetch_all(&mut *tx)
+        .await?;
+        let ask = match asks.as_slice() {
+            [id] => id,
+            [] => {
+                return Err(StoreError::FailedPrecondition(format!(
+                    "Project {project_id} has no matching unanswered question"
+                )));
+            }
+            _ => {
+                return Err(StoreError::FailedPrecondition(format!(
+                    "Project {project_id} has several unanswered questions. Set replyTo to the message ID of the one you are answering."
+                )));
+            }
+        };
         let conversation =
             messages::project_conversation_in(&mut tx, &run.tag_id, project_id, now).await?;
         let stored = messages::insert_message_in(
@@ -379,20 +401,32 @@ impl Store {
             },
         )
         .await?;
-        let turn =
-            crate::projects::answer_turn_in(&mut tx, project_id, &stored.message_id, text, now)
-                .await?;
-        sqlx::query(
+        let turn = crate::projects::answer_turn_in(
+            &mut tx,
+            project_id,
+            ask,
+            &stored.message_id,
+            text,
+            now,
+        )
+        .await?;
+        let changed = sqlx::query(
             "UPDATE supertag_v2_project_asks SET answer_message_id=$1,answer_run_id=$2,
                 answered_at_ms=$3
-             WHERE project_id=$4 AND answered_at_ms IS NULL",
+             WHERE project_id=$4 AND message_id=$5 AND answered_at_ms IS NULL",
         )
         .bind(&stored.message_id)
         .bind(&turn)
         .bind(now)
         .bind(project_id)
+        .bind(ask)
         .execute(&mut *tx)
         .await?;
+        if changed.rows_affected() != 1 {
+            return Err(StoreError::Conflict(
+                "Project question already answered".into(),
+            ));
+        }
         messages::record_operation_in(
             &mut tx,
             OperationScope::Mailbox,

@@ -629,8 +629,13 @@ under "How you work". An entry is plain text, or an object with these fields:
 | Field | Value | Meaning |
 | --- | --- | --- |
 | `text` | Up to 1,000 characters | The duty. Required, and unique within the Role. |
-| `standing` | `true` or `false` (default) | Each Tag that holds the Role owns an ongoing Project for it. |
+| `standing` | `true` or `false` (default) | A Schedule or Trigger can route an event to one active holder. |
 | `id` | A [resource ID](#resource-ids) | The responsibility's key within the Role. Unique. |
+| `paused` | Boolean, default `false` | Stop accepting events for this duty. |
+| `taskLimit` | Positive integer | Maximum accepted turns across all holders of this duty, including work Sessions and reports. |
+| `budgetLimitMinor` | Positive integer | Maximum reported spend in US cents. Requires a harness that reports cost. |
+| `budgetCurrency` | `USD` | Required with `budgetLimitMinor`. |
+| `runtimeActions` | List of action names | Narrow the holder's allowed actions. Omit to inherit them. An empty list permits none. |
 
 ```yaml
 apiVersion: supertag/v1
@@ -644,23 +649,39 @@ spec:
     - id: main-green
       text: Keep main green.
       standing: true
+      taskLimit: 100
   instructions: Read the CI logs before changing code.
   success: Main stays green and no issue waits a day for an answer.
 ```
 
 A Role takes at most 64 responsibilities, and `success` at most 8 KiB.
 
-For each Tag that holds an active Role, the Control Plane keeps one open, ongoing Project per
-standing responsibility, owned by the Tag and created by whoever changed the Role or its holders.
-It reconciles in the same transaction as the change: assigning or removing the Role, putting or
-applying the Role, and retiring the Tag. A new standing responsibility opens a Project, and one
-that is removed or no longer standing has its Project cancelled, which keeps it as history.
-The Control Plane links each Project to the Role's ID and the responsibility's `id`, so repeating
-a change opens nothing new. A standing responsibility without an `id` gets the first 12 hex digits
-of the SHA-256 of its text, which `supertag get role` shows; rewording it then replaces its
-Project, so give it an `id` to keep one. An open standing Project does not block retiring its
-Tag; retiring cancels it. The `role-responsibilities` capability in `GetServerInfo` says a Control
-Plane supports these fields.
+A standing duty needs a turn limit or a spending limit to receive events. The Control Plane
+counts usage by Role ID and responsibility ID across edits and reassignments. Removing an
+established limit blocks the duty. Changing the Role revision cancels outstanding duty Runs.
+A monetary limit requires a harness that enforces the remaining allowance. Concurrent Runs
+can spend past that limit before they report costs. An unpriced finished attempt blocks
+further spending. A standing duty without an `id` gets the first 12 hex digits
+of the SHA-256 of its text. Give it an explicit ID to keep its event sources and usage history
+connected when you reword it. Check the ID with `supertag get role`.
+
+A spending limit uses the cost each active Run has reported so far. Concurrent Runs can
+spend before their next cost reports arrive. An accepted delegated Project reserves its
+budget against the duty. If a finished or stopped Attempt has unknown cost, the Control
+Plane blocks further spending from this duty.
+
+The active holder with the lexicographically smallest Tag ID takes the next event. A retired
+Tag is ineligible. When there is no eligible holder, the duty cannot dispatch work.
+Assigning a Role alone starts no Run and creates no Project.
+
+On upgrade, SuperTag moves unambiguous Schedules and Triggers from automatic Projects to
+their duties and waits for previously accepted Runs to finish. Set a limit and resume
+the migrated Schedules after the old Project closes. A one-time Schedule retains its due time.
+Check Control Plane startup output for Projects that need review.
+For example, two automatic Projects for the same duty may have overlapping Schedules.
+SuperTag pauses active Schedules and disables Triggers on those Projects. Review their
+settings, choose the event sources and limits to keep, and close the old Projects before
+routing events to the duty. Explicitly created ongoing Projects are unchanged.
 
 ## Execution settings
 
@@ -1087,7 +1108,8 @@ spec:
 | Field | Meaning |
 | --- | --- |
 | `metadata.name` | The Schedule ID: 1 to 63 lowercase letters, digits, and hyphens. |
-| `spec.tag` | The Tag's ID. Exactly one of `spec.tag` and `spec.project` is required, and neither can change once the Schedule exists. |
+| `spec.tag` | The Tag's ID. Choose one fixed target for the Schedule, either a Tag, a Project or a Role duty. |
+| `spec.role` and `spec.responsibility` | Role ID and standing responsibility ID. Each occurrence starts a fresh Session for one active holder. |
 | `spec.project` | The ID of an open Project. The Schedule wakes the Project's owner Tag in the Project's conversation. |
 | `spec.every` | Required. A cron expression. Occurrences are at least an hour apart. |
 | `spec.timeZone` | An IANA name. Omitted: the Control Plane's time zone. |
@@ -1126,7 +1148,8 @@ spec:
 | Field | Meaning |
 | --- | --- |
 | `metadata.name` | The Trigger ID: 1 to 63 lowercase letters, digits, and hyphens. |
-| `spec.tag` | The ID of the Tag it wakes. Exactly one of `spec.tag` and `spec.project` is required. |
+| `spec.tag` | The ID of the Tag it wakes. Choose one target, either a Tag, a Project or a Role duty. |
+| `spec.role` and `spec.responsibility` | Role ID and standing responsibility ID. Requires `spec.dedupe`. Each event starts a fresh Session for one active holder. See the [CRM example](../guides/triggers.md#route-crm-events-and-scheduled-checks-to-one-duty). |
 | `spec.project` | The ID of an open Project. Every event is a turn of the Project's conversation, for its owner Tag; see [Triggers that name a Project](#triggers-that-name-a-project). |
 | `spec.session` | With `spec.tag`: the Session ID every event continues. Omitted: each event starts a new Session. |
 | `spec.secret` | Required. Where the Gateway reads the shared secret, at least 16 bytes, for each event: exactly one of `{file: PATH}` or `{credential: NAME}`. The Control Plane stores where the secret is, never the secret. |

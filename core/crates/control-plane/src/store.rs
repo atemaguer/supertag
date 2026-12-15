@@ -146,7 +146,7 @@ pub const CAPABILITIES: &[&str] = &[
 /// The line the Control Plane writes to standard error as it starts migrating an existing database.
 pub const MIGRATING: &str = "Migrating the database schema from version";
 
-pub const SCHEMA_VERSION: i64 = 162;
+pub const SCHEMA_VERSION: i64 = 170;
 
 impl Store {
     pub async fn open(url: &str) -> anyhow::Result<Self> {
@@ -436,6 +436,14 @@ impl Store {
                 include_str!("../migrations/sqlite/0160_resource_sets.sql"),
                 include_str!("../migrations/sqlite/0161_rename_tasks_to_runs.sql"),
                 include_str!("../migrations/sqlite/0162_project_tasks.sql"),
+                include_str!("../migrations/sqlite/0163_project_task_history.sql"),
+                include_str!("../migrations/sqlite/0164_work_session_interventions.sql"),
+                include_str!("../migrations/sqlite/0165_project_handoffs.sql"),
+                include_str!("../migrations/sqlite/0166_role_duties.sql"),
+                include_str!("../migrations/sqlite/0167_duty_events.sql"),
+                include_str!("../migrations/sqlite/0168_duty_limits.sql"),
+                include_str!("../migrations/sqlite/0169_delegation.sql"),
+                include_str!("../migrations/sqlite/0170_success_criteria.sql"),
             ]
         } else {
             [
@@ -603,6 +611,14 @@ impl Store {
                 include_str!("../migrations/postgresql/0160_resource_sets.sql"),
                 include_str!("../migrations/postgresql/0161_rename_tasks_to_runs.sql"),
                 include_str!("../migrations/postgresql/0162_project_tasks.sql"),
+                include_str!("../migrations/postgresql/0163_project_task_history.sql"),
+                include_str!("../migrations/postgresql/0164_work_session_interventions.sql"),
+                include_str!("../migrations/postgresql/0165_project_handoffs.sql"),
+                include_str!("../migrations/postgresql/0166_role_duties.sql"),
+                include_str!("../migrations/postgresql/0167_duty_events.sql"),
+                include_str!("../migrations/postgresql/0168_duty_limits.sql"),
+                include_str!("../migrations/postgresql/0169_delegation.sql"),
+                include_str!("../migrations/postgresql/0170_success_criteria.sql"),
             ]
         };
         if version < SCHEMA_VERSION {
@@ -614,6 +630,9 @@ impl Store {
             }
             for migration in &migrations[version as usize..] {
                 sqlx::raw_sql(migration).execute(&mut *transaction).await?;
+            }
+            if version < 166 {
+                Box::pin(crate::standing_projects::migrate_in(&mut transaction)).await?;
             }
             if version < 52 {
                 Box::pin(crate::artifact_volumes::backfill_file_paths(
@@ -1228,9 +1247,23 @@ impl Store {
     }
 
     pub async fn cancel_run(&self, run_id: &str) -> Result<Run> {
+        self.cancel_run_for(None, run_id).await
+    }
+
+    pub async fn cancel_run_as(&self, principal: &str, run_id: &str) -> Result<Run> {
+        actor(principal)?;
+        self.cancel_run_for(Some(principal), run_id).await
+    }
+
+    async fn cancel_run_for(&self, principal: Option<&str>, run_id: &str) -> Result<Run> {
         let _wake = self.hint_after_commit();
         name("Run ID", run_id)?;
-        let (mut transaction, _) = self.write().await?;
+        let (mut transaction, order) = self.write().await?;
+        if let Some(actor) = principal
+            && !crate::conversations::run_access_in(&mut transaction, actor, run_id).await?
+        {
+            return Err(StoreError::NotFound("Run was not found".into()));
+        }
         let run = run_in(&mut transaction, run_id).await?;
         if [
             RunState::Queued as i32,
@@ -1244,6 +1277,23 @@ impl Store {
                 .bind(run_id)
                 .execute(&mut *transaction)
                 .await?;
+            if let Some(actor) = principal
+                && crate::work_sessions::reserved_session(&run.session_id)
+                && let Some(scope) =
+                    crate::work_sessions::run_scope_in(&mut transaction, run_id).await?
+                && scope.kind == crate::work_sessions::CHILD
+            {
+                crate::work_sessions::interventions::record_in(
+                    &mut transaction,
+                    order,
+                    &scope.work_session_id,
+                    run_id,
+                    actor,
+                    "cancelled",
+                    self.execution_now_ms(),
+                )
+                .await?;
+            }
         }
         // Cancelling a Run a halt stopped keeps it cancelled after its Attempt stops.
         sqlx::query("UPDATE supertag_v2_runs SET halt_requeue = 0 WHERE run_id = $1")
@@ -1575,6 +1625,10 @@ impl Store {
             transaction.commit().await?;
             return Ok(None);
         };
+        if !crate::duty_limits::claim_in(&mut transaction, &id, harness, now).await? {
+            transaction.commit().await?;
+            return Ok(None);
+        }
         let attempt = Uuid::new_v4().to_string();
         let lease = Uuid::new_v4().to_string();
         let attempt_execution = attempt_execution.encode_to_vec();
@@ -1678,7 +1732,12 @@ impl Store {
                     "accepted Workspace Volume changed before start".into(),
                 ));
             }
-            if !crate::projects::project_run_can_start_in(&mut transaction, &run_row(&row)?, now)
+            if !crate::duty_limits::can_start_in(&mut transaction, &run_row(&row)?).await?
+                || !crate::projects::project_run_can_start_in(
+                    &mut transaction,
+                    &run_row(&row)?,
+                    now,
+                )
                 .await?
                 || crate::teams::halted_team_in(&mut transaction, &run_row(&row)?.tag_id)
                     .await?
@@ -1693,7 +1752,7 @@ impl Store {
                     .execute(&mut *transaction).await?;
                 transaction.commit().await?;
                 return Err(StoreError::FailedPrecondition(
-                    "its Project or Team does not allow this Run to start".into(),
+                    "its Project, duty or Team does not allow this Run to start".into(),
                 ));
             }
             let deadline = crate::projects::project_lease_deadline_in(
@@ -2074,8 +2133,14 @@ impl Store {
         }
         crate::work_sessions::reports::settle_in(&mut transaction, &run, now).await?;
         if state == RunState::Running && run.state() == RunState::Succeeded {
-            crate::projects::project_finish_in(&mut transaction, &run, input.project_signal, now)
-                .await?;
+            // Project settlement can admit a continuation under the owner's policy.
+            Box::pin(crate::projects::project_finish_in(
+                &mut transaction,
+                &run,
+                input.project_signal,
+                now,
+            ))
+            .await?;
         }
         if state == RunState::Running && run.state() == RunState::Failed {
             crate::projects::project_failed_in(&mut transaction, &run, now).await?;
@@ -2399,11 +2464,35 @@ pub(crate) fn validate_workspace_binding(spec: &WorkspaceSpec) -> Result<()> {
 
 #[derive(Default)]
 struct RunAdmission<'a> {
+    duty: Option<(&'a str, &'a str)>,
     surface: Option<&'a crate::surface_policy::AdmissionSurface>,
     execution_limits: Option<&'a ExecutionLimits>,
     output_policy: Option<&'a supertag_protocol::v2::RunOutputPolicy>,
     requested_execution: Option<&'a ExecutionSelection>,
     owed: bool,
+}
+
+pub(crate) async fn insert_duty_run(
+    transaction: &mut Transaction<'_, Any>,
+    order: i64,
+    tag_id: &str,
+    session_id: &str,
+    prompt: &str,
+    role: &str,
+    id: &str,
+) -> Result<Run> {
+    Box::pin(insert_run_options(
+        transaction,
+        order,
+        tag_id,
+        session_id,
+        prompt,
+        RunAdmission {
+            duty: Some((role, id)),
+            ..Default::default()
+        },
+    ))
+    .await
 }
 
 async fn insert_run_options(
@@ -2415,6 +2504,11 @@ async fn insert_run_options(
     options: RunAdmission<'_>,
 ) -> Result<Run> {
     let surface = options.surface;
+    if session_id.starts_with("trigger/duty/") && options.duty.is_none() {
+        return Err(invalid(
+            "a duty Session only accepts work for its original duty",
+        ));
+    }
     if crate::work_sessions::reserved_session(session_id) {
         return Err(invalid(
             "Work Session IDs are reserved for internal admission",
@@ -2448,6 +2542,9 @@ async fn insert_run_options(
         project_workspace,
     )
     .await?;
+    if let Some((role, id)) = options.duty {
+        crate::policy::apply_duty_runtime(&mut accepted.policy, role, id)?;
+    }
     if let Some(project) = project {
         let project_id: String = project.try_get("project_id")?;
         crate::policy::apply_project_runtime(
@@ -2634,6 +2731,19 @@ pub(crate) async fn surface_runtime_actions_in(
         .actions)
 }
 
+/// A standing delegation grant cannot bypass a new approval rule.
+pub(crate) async fn delegation_sender_in(tx: &mut Transaction<'_, Any>, tag: &str) -> Result<bool> {
+    let policy = tag_policy_in(tx, tag, None, None).await?.policy;
+    Ok(policy
+        .allowed_actions
+        .iter()
+        .any(|a| a == MAILBOX_SEND_ACTION)
+        && !policy
+            .approval_rules
+            .iter()
+            .any(|r| r.action == MAILBOX_SEND_ACTION))
+}
+
 pub(crate) async fn owner_runtime_actions_in(
     transaction: &mut Transaction<'_, Any>,
     tag_id: &str,
@@ -2712,6 +2822,9 @@ pub(crate) async fn current_work_policy_in(
     let mut accepted =
         tag_policy_in(tx, &source.tag_id, surface.as_ref(), project_workspace).await?;
     crate::artifact_context::inherit(source, &mut accepted.policy)?;
+    if let Some((role, id)) = crate::duty_limits::by_run_in(tx, &source.run_id).await? {
+        crate::policy::apply_duty_runtime(&mut accepted.policy, &role, &id)?;
+    }
     if let Some(id) = project {
         let row = sqlx::query(
             "SELECT revision,runtime_actions FROM supertag_v2_projects WHERE project_id=$1",
@@ -2798,6 +2911,7 @@ pub(crate) async fn insert_run_from_snapshot(
     )
     .bind(&id).bind(session_id).bind(prompt).bind(RunState::Queued as i64).bind(order)
     .bind(&source.run_id).bind(authority::system_now_ms()).execute(&mut **transaction).await?;
+    crate::duty_limits::inherit_in(transaction, &source.run_id, &id).await?;
     sqlx::query("INSERT INTO supertag_v2_artifact_context_grants(run_id,artifact_id) SELECT $1,artifact_id FROM supertag_v2_artifact_context_grants WHERE run_id=$2").bind(&id).bind(&source.run_id).execute(&mut **transaction).await?;
     bounded_run_in(transaction, &id).await
 }

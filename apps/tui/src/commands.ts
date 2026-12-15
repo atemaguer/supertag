@@ -88,10 +88,18 @@ const panel = (
 
 export const COMMANDS: readonly Command[] = [
   {
-    id: "newProject",
+    id: "project",
     title: "Create Project",
-    description: "A Project the Tag owns; alone, the form",
+    description: "A Project the Tag owns · omit outcome for a draft",
     slash: { name: "project", argument: { hint: "<outcome>", message: true } },
+    available: withTag,
+    run: (actions) => actions.send("/project"),
+  },
+  {
+    id: "newProject",
+    title: "New Project with budget",
+    description: "Set the outcome and an optional budget",
+    slash: { name: "new-project" },
     available: withTag,
     run: (actions) => actions.open("newProject"),
   },

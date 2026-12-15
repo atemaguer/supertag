@@ -9,7 +9,7 @@ other terms.
 
 A Project is a conversation with a goal. You can direct it from the CLI or its home
 thread. Its owner Tag asks you a question when it needs a decision. Work happens in work Sessions
-of the owner Tag started beneath it. When it needs another Tag, it asks its own Tag's inbox.
+of the owner Tag started beneath it. For a short question to another Tag, it asks its own Tag's inbox.
 
 Use this guide to record an outcome, follow the owner's work, and close the Project with an
 explicit assessment. Ordinary questions and small requests do not need a Project. See
@@ -70,6 +70,18 @@ supertag message lead "/project Customers are billed for metered usage. Done whe
 The Control Plane creates the Project, answers in the conversation with its ID, and starts the
 owner's first turn. `supertag describe project ID` shows its progress. The owner's turns work in
 the owner Tag's [Workspace](../reference/resource-model.md#workspaces).
+
+Already discussing a goal? Send `/project` by itself to preview a statement based on a recent
+request. For example, after asking a Tag to compare lost sales opportunities, you might want to
+limit the work to one quarter. Use the confirmation code from the reply and append the revised
+statement. For example, send `/project --confirm 3a14761af395 Compare lost opportunities in Q3`.
+Omit the statement to accept the draft as written. Only you can confirm it, in the same
+conversation, within 30 minutes.
+
+People who can view the Project can read the confirmed statement. SuperTag links the original
+turn in place and keeps the conversation history private. You can keep asking unrelated questions
+in your direct conversation. In Slack and Microsoft Teams, mention the app before both commands.
+The thread becomes the Project's home, so later replies there steer it.
 
 Use `supertag project create` when scripting creation, choosing the Project's ID, or setting a
 budget or a deadline. You can also [declare the Project in a manifest](../operations/resources.md#declare-projects).
@@ -274,18 +286,28 @@ Tag in the Project's conversation: its `read_project` tool returns the same Sess
 call, and its `list_sessions` tool lists the Project's own work Sessions, not everything else
 the Tag is doing.
 
-The owner keeps the plan as a **task list**, a list of Tasks, the steps of the plan. Its
-conversation adds, orders, and edits Tasks; each work Session claims one, and marks it done or
-blocked with a note. Every turn of the Project starts with the list, and a work Session that
-marks a Task blocked wakes the conversation with its note. Read or change the list yourself:
+The owner can break the plan into steps called **Tasks**. Each work Session claims one at
+a time. If a Session marks a Task blocked, its note tells the owner what it needs.
+
+You can also add a Task and check the list yourself. Each Task has a stable number and a
+revision that changes when someone edits it.
 
 ```sh
-supertag project task list usage-billing
 supertag project task create usage-billing "Backfill last month's usage" --position 1
-supertag project task update usage-billing 3 --state open
+supertag project task list usage-billing
 ```
 
-Moving a Task to `open` takes it back from the work Session that claimed it. See
+Suppose the customer already sent the records and Task 3 is at revision 2. Cancel it and
+check the history.
+
+```sh
+supertag project task update usage-billing 3 --expected-revision 2 --state cancelled
+supertag project task list usage-billing --all
+```
+
+Cancellation is permanent. To release a claim so another work Session can take over,
+use `--state open` instead. If the revision changed, read the list again before deciding
+whether to make the change. See
 [Task lists](../reference/coordination.md#task-lists).
 
 Three rules shape what the owner can do:
@@ -293,10 +315,12 @@ Three rules shape what the owner can do:
 - **One budget pool.** The owner's turns and every Session beneath it draw on the same budget. A
   turn may spend at most what the budget has left; below a small floor, no new turn or Session
   starts and the Project becomes `limited`.
-- **Other Tags go through the Tag's inbox.** A Project's turns know only their own Tag. To
+- **A short question goes through the Tag's inbox.** To
   get help from another Tag, a turn calls `ask_tag` and goes on working. The Tag's inbox turn
   messages the other Tag, which takes the work in a turn of its own, then answers the Project.
   The answer is the Project's next turn, and while it is due the Project is not idle.
+  For work that needs its own owner, an authorized Project can instead
+  [delegate part of its budget](tag-messaging.md#delegate-sustained-work).
 - **The Project keeps moving or stops.** When a turn ends with nothing running and no question
   asked while the Project is still `working`, SuperTag wakes the owner once and asks it to
   continue or to report the Project's status. If that woken turn also ends that way, the Project
@@ -317,12 +341,59 @@ When the owner needs a decision, it asks and ends its turn. Answer it with
 next turn. You can also answer in the Project's home thread. See
 [Respond to a Project](project-decisions.md).
 
+## Measure a result
+
+A success criterion is one optional numerical test for a Project or a
+[Role responsibility](../reference/resource-model.md#role-responsibilities). An operator
+sets the target and supplies readings. The Control Plane compares each reading with the
+target without calling a model. Keep the collector, source files and credentials on your host.
+
+Suppose the marketing Tag owns a Project called `launch`. The campaign started with 40
+conversions and needs 100. A daily reading stays current for 24 hours. Allow the owner
+one turn to assess the evidence when the goal is reached.
+
+```sh
+supertag outcome set project:launch --measure conversions --source analytics \
+  --baseline 40 --target 100 --max-age-ms 86400000 --wake-limit 1
+supertag outcome observe project:launch --source analytics --revision 1 \
+  --event-id daily-1 --observed-at-ms "$(date +%s)000" --value 103
+supertag get outcome project:launch
+```
+
+Use the time the measurement was taken, in Unix milliseconds. A retry must repeat the
+same time, event ID and value. Each new reading must be later than the last one. Use
+`--missing` in place of `--value` when the collector has no result. The response includes
+up to 50 readings, newest first. The latest reading determines `met` or `missed`.
+A missing or stale reading gives `unknown`. Reaching a finite target invites an assessment.
+The owner still has to finish the work.
+
+For an operations Role called `support` with a standing duty called `response-time`,
+investigate after three consecutive readings above 15 minutes. Allow two investigations.
+
+```sh
+supertag outcome set duty:support:response-time --measure "response minutes" \
+  --source helpdesk --baseline 22 --target 15 --at-most --max-age-ms 3600000 \
+  --consecutive 3 --wake-limit 2
+```
+
+Ongoing Projects and duties stay quiet while healthy. A missing or stale reading breaks
+the streak. A continuous breach wakes the holder once, subject to the duty's own limits.
+The wake limit defaults to zero and applies across the whole revision. To replace a
+criterion, pass its current revision to `--expected-revision` on `supertag outcome set`.
+Use the returned revision for future readings. A new revision starts with no evidence
+and its own wake limit.
+
 ## 5. Complete it, or review it first
 
 The owner reports its assessment, with the evidence for each condition, in the Project's
-conversation. When the outcome is met, it calls `report_project` with `completed` or
-`ready_for_review` and a summary, and the Project finishes with that summary. The owner can also
-report `blocked`. You can record the result yourself with `supertag project complete`.
+conversation. It calls `report_project` with a summary and either `completed` or
+`ready_for_review`. The owner can also report `blocked`.
+
+A Project needs no Tasks. If you added any, finish or cancel them before completion.
+For example, a renewal can look complete while a Task to confirm payment remains open.
+SuperTag keeps the owner's result and leaves the Project open. Check
+`supertag describe project ID` for outstanding work, decisions, deliveries and any
+unmet success criterion. The owner can continue once the missing information arrives.
 
 If the owner stopped at `ready_for_review`, run `supertag describe project ID` to read the
 owner's assessment and the branch each Session delivered. Request changes with
@@ -338,8 +409,11 @@ printf '%s\n' "Reconciliation suite passed in CI run 1482; billing review approv
   supertag project complete usage-billing --summary-file -
 ```
 
-Completion records an assessment; it does not verify the claims automatically. Once the Project
-completes, SuperTag cancels what is left beneath it.
+SuperTag checks its records. You still need to verify claims in the assessment.
+If a requirement no longer applies, an operator can add `--override-reason TEXT` to
+`project complete`. Explain why the remaining work can end. SuperTag records the
+reason with the assessment and sends a report to the Project's home thread, if it has one.
+Use text everyone in that thread can read. Completion cancels remaining Runs.
 
 **Check:** `supertag describe project usage-billing` shows `completed` and your summary as its
 **Result**.

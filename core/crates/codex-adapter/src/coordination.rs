@@ -35,6 +35,7 @@ pub(crate) enum Arguments {
     ReadReviewPatch(ReviewPage),
     Send(DirectMessage),
     MessageSession(SessionMessage),
+    DelegateProject(Delegation),
     Start(StartSession),
     Continue(ContinueSession),
     TagSessions(crate::tag_sessions::Call),
@@ -362,7 +363,7 @@ pub(crate) fn arguments(params: &Value, inventory: Inventory, reach: Reach) -> R
                 Some(project) => {
                     message.to.is_empty()
                         && message.review.is_none()
-                        && message.reply_to.is_none()
+                        && message.reply_to.as_deref().is_none_or(bounded_identity)
                         && bounded_identity(project)
                 }
                 None => {
@@ -486,6 +487,45 @@ pub(crate) fn close_arguments(params: &Value) -> Result<Option<(String, bool)>> 
 }
 
 const POST_DESCRIPTION: &str = "Record progress, findings, or a decision in the Team Workstream, the Team's shared record. A post wakes nobody: every member sees it at the start of its next inbox turn. Optional Tag IDs in to mark the post as addressed to them. A pending approval requires ending the turn and waiting for a decision.";
+
+#[derive(Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub(crate) struct Delegation {
+    project: Option<String>,
+    to: String,
+    statement: String,
+    budget_minor: u64,
+}
+
+pub(crate) fn delegation(params: &Value) -> Result<Delegation> {
+    ensure!(
+        params["namespace"] == "supertag" && params["tool"] == "delegate_project",
+        "unexpected delegation tool"
+    );
+    let input: Delegation = serde_json::from_value(params["arguments"].clone())?;
+    ensure!(
+        input.project.as_deref().is_none_or(bounded_identity)
+            && bounded_identity(&input.to)
+            && bounded_text(&input.statement, 8000)
+            && input.statement.len() <= 8000
+            && (1..=9_007_199_254_740_991).contains(&input.budget_minor),
+        "invalid delegate_project arguments"
+    );
+    Ok(input)
+}
+
+pub(crate) fn delegation_spec() -> Value {
+    json!({
+        "type":"function", "name":"delegate_project",
+        "description":"Request sustained work from another Tag. Give the requesting Project ID (omit only for this turn's duty), recipient Tag ID, statement and positive budget in minor currency units. A proposal awaits an operator decision. Use messaging for short requests.",
+        "inputSchema":{"type":"object","properties":{
+            "project":{"type":"string","minLength":1,"maxLength":256},
+            "to":{"type":"string","minLength":1,"maxLength":256},
+            "statement":{"type":"string","minLength":1,"maxLength":8000},
+            "budgetMinor":{"type":"integer","minimum":1,"maximum":9007199254740991_u64}
+        },"required":["to","statement","budgetMinor"],"additionalProperties":false}
+    })
+}
 
 /// `message_session`: a message to the one Session a conflict lets this turn reach.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
@@ -614,7 +654,7 @@ fn messaging_specs(inventory: Inventory) -> Vec<Value> {
     if inventory >= Inventory::Direct {
         let mut send = json!({
             "type":"function", "name":"send_message",
-            "description":"Send a private message to another Tag; it wakes the Tag for a turn of its own. When it answers a message, give that message's id as replyTo. Record progress and decisions with post instead. In this Tag's inbox, answer one of this Tag's Projects that asked with project instead of to. A pending approval requires ending the turn and waiting for a decision.",
+            "description":"Send a private message to another Tag; it wakes the Tag for a turn of its own. When it answers a message, give that message's id as replyTo. Record progress and decisions with post instead. In this Tag's inbox, answer one of this Tag's Projects that asked with project instead of to and the project-message id as replyTo. A pending approval requires ending the turn and waiting for a decision.",
             "inputSchema":{"type":"object","properties":{
                 "to":{"type":"string","minLength":1,"maxLength":256},
                 "project":{"type":"string","minLength":1,"maxLength":256},
@@ -624,7 +664,7 @@ fn messaging_specs(inventory: Inventory) -> Vec<Value> {
         });
         if inventory.supports_reviews() {
             send["description"] = json!(
-                "Send a private message that another Tag handles in a later turn of its own; it wakes the Tag. When it answers a message, give that message's id as replyTo. Record progress and decisions with post instead. At most 3 new messages per Run. In this Tag's inbox, answer one of this Tag's Projects that asked with project instead of to. To request review of a Project's verified commit, provide the full commit hash. To record a verdict, provide the review request ID and verdict. A pending approval requires ending the turn and waiting for a decision."
+                "Send a private message that another Tag handles in a later turn of its own; it wakes the Tag. When it answers a message, give that message's id as replyTo. Record progress and decisions with post instead. At most 3 new messages per Run. In this Tag's inbox, answer one of this Tag's Projects that asked with project instead of to and the project-message id as replyTo. To request review of a Project's verified commit, provide the full commit hash. To record a verdict, provide the review request ID and verdict. A pending approval requires ending the turn and waiting for a decision."
             );
             send["inputSchema"]["properties"]["review"] = json!({
                 "type":"object", "additionalProperties":false, "properties":{
@@ -1033,7 +1073,7 @@ impl Client {
                 let unknown = retry_same(
                     "send_message",
                     "sent the message",
-                    "to, project, text, review and type",
+                    "to, project, text, review and replyTo",
                 );
                 return Ok(failed("send_message", failure, &unknown, secrets));
             }
@@ -1130,6 +1170,63 @@ impl Client {
                 Ok(refused())
             }
             _ => bail!("invalid direct message receipt"),
+        }
+    }
+
+    pub(crate) async fn delegate_project(
+        &mut self,
+        request: &Delegation,
+        operation_id: String,
+        token: &str,
+        secrets: &[String],
+    ) -> Result<Value> {
+        let statement = crate::auth::redact(request.statement.clone(), secrets);
+        let project_id = request.project.clone().unwrap_or_default();
+        if statement.len() > 8000
+            || crate::auth::redact(project_id.clone(), secrets) != project_id
+            || crate::auth::redact(request.to.clone(), secrets) != request.to
+        {
+            return Ok(refused());
+        }
+        let input = supertag_protocol::v2::DelegateProjectRequest {
+            operation_id,
+            project_id,
+            tag_id: request.to.clone(),
+            statement,
+            budget_minor: request.budget_minor,
+        };
+        let result = confirm(self.budget, async || {
+            self.mailbox
+                .delegate_project(
+                    crate::request(input.clone(), token)
+                        .map_err(|_| Status::unauthenticated("invalid execution credential"))?,
+                )
+                .await
+        })
+        .await;
+        match result {
+            Ok(receipt) => {
+                ensure!(
+                    bounded_identity(&receipt.delegation_id)
+                        && (input.project_id.is_empty() || receipt.project_id == input.project_id)
+                        && receipt.tag_id == input.tag_id
+                        && receipt.budget_minor == input.budget_minor
+                        && !receipt.state.is_empty(),
+                    "invalid delegation receipt"
+                );
+                Ok(response(json!({"delegationId":receipt.delegation_id, "state":receipt.state,
+                    "childProjectId":receipt.child_project_id, "reason":crate::auth::redact(receipt.reason, secrets)}).to_string(), true))
+            }
+            Err(failure) => Ok(failed(
+                "delegate_project",
+                failure,
+                &retry_same(
+                    "delegate_project",
+                    "requested work",
+                    "project, to, statement and budgetMinor",
+                ),
+                secrets,
+            )),
         }
     }
 
@@ -1704,6 +1801,23 @@ mod tests {
     /// The Control Plane's answers to `message_session`, by the Session named.
     #[tonic::async_trait]
     impl HarnessMailbox for WorkerHost {
+        async fn delegate_project(
+            &self,
+            request: tonic::Request<supertag_protocol::v2::DelegateProjectRequest>,
+        ) -> Result<Response<supertag_protocol::v2::ProjectDelegation>, Status> {
+            let input = request.into_inner();
+            assert_eq!(input.operation_id, "op");
+            assert!(!input.statement.contains("secret"));
+            Ok(Response::new(supertag_protocol::v2::ProjectDelegation {
+                delegation_id: "proposal".into(),
+                project_id: input.project_id,
+                tag_id: input.tag_id,
+                budget_minor: input.budget_minor,
+                state: "proposed".into(),
+                ..Default::default()
+            }))
+        }
+
         async fn message_session(
             &self,
             request: tonic::Request<MessageSessionRequest>,
@@ -1768,6 +1882,27 @@ mod tests {
         ) -> Result<Response<AskTagResponse>, Status> {
             Err(Status::unimplemented("ask_tag"))
         }
+    }
+
+    #[tokio::test]
+    async fn delegation_returns_the_proposal_without_exposing_secrets() -> Result<()> {
+        let host = WorkerHost::default();
+        host.reachable.store(true, Ordering::SeqCst);
+        let mut client = client(host).await?;
+        let input = Delegation {
+            project: Some("sales".into()),
+            to: "finance".into(),
+            statement: "Compare secret costs".into(),
+            budget_minor: 50,
+        };
+        let sent = client
+            .delegate_project(&input, "op".into(), "token", &["secret".into()])
+            .await?;
+        assert_eq!(sent["success"], true);
+        let receipt: Value = serde_json::from_str(text(&sent))?;
+        assert_eq!(receipt["state"], "proposed");
+        assert_eq!(receipt["delegationId"], "proposal");
+        Ok(())
     }
 
     #[tokio::test]
@@ -1847,6 +1982,18 @@ mod tests {
             .await?;
         assert_eq!(leaked, super::refused());
         Ok(())
+    }
+
+    #[test]
+    fn delegation_requires_a_bounded_budget_and_rejects_claimed_authority() {
+        let mut params = json!({"namespace":"supertag","tool":"delegate_project","arguments":{
+            "project":"sales","to":"finance","statement":"Compare costs","budgetMinor":50}});
+        assert_eq!(delegation(&params).unwrap().budget_minor, 50);
+        params["arguments"]["budgetMinor"] = json!(0);
+        assert!(delegation(&params).is_err());
+        params["arguments"]["budgetMinor"] = json!(50);
+        params["arguments"]["approve"] = json!(true);
+        assert!(delegation(&params).is_err());
     }
 
     #[test]
@@ -2043,7 +2190,7 @@ mod tests {
         let typed = json!({"namespace":"supertag","tool":"send_message",
             "arguments":{"to":"other","text":"Typed.","type":"question"}});
         assert!(arguments(&typed, Inventory::DirectReview, Reach::Tags).is_err());
-        // A reply names the message it answers; a Project answer and a review do not.
+        // A reply names the message it answers; a review cannot be a reply.
         let reply = |extra: Value| {
             let mut call = json!({"namespace":"supertag","tool":"send_message",
                 "arguments":{"text":"Yes.","replyTo":"message-1"}});
@@ -2054,7 +2201,8 @@ mod tests {
             arguments(&call, Inventory::DirectReview, Reach::Tags)
         };
         assert!(reply(json!({"to":"other"})).is_ok());
-        assert!(reply(json!({"project":"goal"})).is_err());
+        assert!(reply(json!({"project":"goal"})).is_ok());
+        assert!(reply(json!({"project":"goal","replyTo":""})).is_err());
         assert!(reply(json!({"to":"other","replyTo":"two\nlines"})).is_err());
         assert!(reply(json!({"to":"other","review":{"commit":"ab".repeat(20)}})).is_err());
         let send_schema = |inventory| {

@@ -22,7 +22,7 @@ use crate::{
         ID_BATCH, Result, insert_run_with_requirements, invalid, name, next_order,
         output_policy_digest, placeholders, runs_in, text,
     },
-    surface_projects::Command,
+    surface_projects::{Command, handoff},
 };
 
 const SESSION_PREFIX: &str = "conversation/";
@@ -35,15 +35,6 @@ pub(crate) fn private_session(session_id: &str) -> bool {
     session_id.starts_with(SESSION_PREFIX)
 }
 
-/// The outcome of a `/project` message, or `Some(None)` for `/project` without one.
-fn project_command(text: &str) -> Option<Option<String>> {
-    match crate::surface_projects::parse(text)? {
-        Command::Create(outcome) => Some(Some(outcome)),
-        Command::Invalid => Some(None),
-        Command::Approve | Command::Pause | Command::Resume => None,
-    }
-}
-
 /// Creates the Project a `/project` message asks for, owned by the conversation's Tag and homed in
 /// the message's Run, and returns the Control Plane's answer to the message. A request the
 /// Control Plane refuses is answered with the reason, and nothing is created.
@@ -51,19 +42,20 @@ async fn answer_project_command(
     tx: &mut Transaction<'_, Any>,
     principal: &str,
     run: &Run,
-    outcome: Option<&str>,
+    command: Command,
     now_ms: i64,
 ) -> Result<String> {
-    let Some(outcome) = outcome else {
-        return Ok(format!(
-            "Say which outcome the Project should achieve: {} <outcome>.",
-            crate::surface_projects::PROJECT
-        ));
-    };
+    let (outcome, source) =
+        match handoff::prepare_in(tx, handoff::Home::Direct(principal, run), command, now_ms)
+            .await?
+        {
+            handoff::Answer::Reply(text) => return Ok(text),
+            handoff::Answer::Start { outcome, source } => (outcome, source),
+        };
     let request = CreateProjectRequest {
-        project_id: crate::surface_projects::new_project_id(outcome),
+        project_id: crate::surface_projects::new_project_id(&outcome),
         owner_tag_id: run.tag_id.clone(),
-        outcome: outcome.to_owned(),
+        outcome,
         ..Default::default()
     };
     let mut savepoint = tx.begin().await?;
@@ -79,10 +71,18 @@ async fn answer_project_command(
     .await;
     match created {
         Ok(project) => {
-            savepoint.commit().await?;
             let id = &project.project_id;
+            let mut link = String::new();
+            if let Some((source_id, token)) = source {
+                if !handoff::link_in(&mut savepoint, &source_id, &token, id).await? {
+                    savepoint.rollback().await?;
+                    return Ok(handoff::POLICY_CHANGED.into());
+                }
+                link = format!("\nContinued from Run {source_id} in this conversation.");
+            }
+            savepoint.commit().await?;
             Ok(format!(
-                "Created Project {id}: {}\n{} owns it, and its first turn has started. This conversation is its home. Follow it with supertag describe project {id}.",
+                "Created Project {id}: {}\n{} owns it, and its first turn has started. This conversation is its home. Follow it with supertag describe project {id}.{link}",
                 crate::surface_projects::outcome_headline(&project.outcome),
                 project.owner_tag_id,
             ))
@@ -267,10 +267,11 @@ impl Store {
         };
         // `/project <outcome>` creates the Project here: the Tag owns it, this conversation is its
         // home, and the Control Plane answers the message itself.
-        if let Some(outcome) = project_command(&input.text) {
+        if let Some(command) =
+            crate::surface_projects::parse(&input.text).filter(Command::starts_project)
+        {
             crate::session_inputs::admit_bound_in(&mut tx, &run, own, now).await?;
-            let answer =
-                answer_project_command(&mut tx, principal, &run, outcome.as_deref(), now).await?;
+            let answer = answer_project_command(&mut tx, principal, &run, command, now).await?;
             crate::surface_projects::settle_in(&mut tx, &run.run_id, &answer, now).await?;
             let entry = HistoryEntry {
                 run_id: run.run_id,

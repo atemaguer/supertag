@@ -729,6 +729,34 @@ async fn verify_other_providers(store: &Store, pool: &AnyPool) {
         "",
     )
     .await;
+    // Teams strips the app mention before forwarding a command. A colleague
+    // in the same home receives a compact answer without a second owner turn.
+    activity.activity_id = "1741000000002".into();
+    activity.prompt = "/project Compare renewal offers".into();
+    let start = store
+        .accept_microsoft_teams_activity("connector:teams/surface", &activity)
+        .await
+        .unwrap()
+        .run
+        .unwrap();
+    assert_eq!(start.state(), RunState::Queued);
+    activity.actor_id = FIRST.into();
+    activity.activity_id = "1741000000003".into();
+    activity.prompt = "status".into();
+    let reply = store
+        .accept_microsoft_teams_activity("connector:teams/surface", &activity)
+        .await
+        .unwrap()
+        .run
+        .unwrap();
+    assert_eq!(reply.state(), RunState::Succeeded);
+    assert_ne!(start.session_id, reply.session_id);
+    let text = reply.result.unwrap();
+    assert!(text.contains("Needs attention: none"), "{text}");
+    assert!(
+        text.contains("Results: no work Session summaries"),
+        "{text}"
+    );
 }
 
 #[tokio::test]

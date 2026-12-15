@@ -567,7 +567,7 @@ impl Resource for Role {
     }
 }
 /// A Role's responsibilities, trimmed, in order. A standing one without an ID gets the first 12
-/// hex digits of its text's SHA-256, which is how its Projects find it again.
+/// hex digits of its text's SHA-256, so events can refer to it by a stable key.
 fn responsibilities(input: Vec<RoleResponsibility>) -> Result<Vec<RoleResponsibility>> {
     if input.len() > 64 {
         return Err(invalid("a Role may have at most 64 responsibilities"));
@@ -577,6 +577,7 @@ fn responsibilities(input: Vec<RoleResponsibility>) -> Result<Vec<RoleResponsibi
     input
         .into_iter()
         .map(|mut item| {
+            crate::duty_limits::validate(&item)?;
             item.text = bounded(&item.text, "Role responsibility", 1000, false)?;
             item.id = item.id.trim().into();
             if item.id.is_empty() && item.standing {
@@ -609,7 +610,7 @@ pub(crate) fn role_instructions(role: &Role) -> String {
         for item in &role.responsibilities {
             text.push_str(&format!("\n- {}", item.text));
             if item.standing {
-                text.push_str(" (standing: an ongoing Project you own tracks it)");
+                text.push_str(" (standing: act when assigned an event for this duty)");
             }
         }
     }
@@ -1366,13 +1367,8 @@ impl Store {
             }
         }
         check_role_holders_in(&mut tx, &value.role_id).await?;
-        crate::standing_projects::reconcile_role_in(
-            &mut tx,
-            principal,
-            &value.role_id,
-            self.execution_now_ms(),
-        )
-        .await?;
+        crate::duty_limits::remember_in(&mut tx, &value).await?;
+        crate::duty_limits::reconcile_in(&mut tx, &value.role_id, self.execution_now_ms()).await?;
         receipt(&mut tx, principal, &input.operation_id, &hash, &value).await?;
         tx.commit().await?;
         Ok(value)
@@ -1543,7 +1539,7 @@ impl Store {
             )
             .await?;
         }
-        save_assignment(&mut tx, &assignment, principal, self.execution_now_ms()).await?;
+        save_assignment(&mut tx, &assignment, self.execution_now_ms()).await?;
         check_tag_execution_in(&mut tx, &assignment.tag_id).await?;
         receipt(&mut tx, principal, &input.operation_id, &hash, &assignment).await?;
         tx.commit().await?;
@@ -1576,7 +1572,7 @@ impl Store {
         if assignment.status != RoleAssignmentStatus::Inactive as i32 {
             assignment.status = RoleAssignmentStatus::Inactive as i32;
             assignment.revision = increment(assignment.revision)?;
-            save_assignment(&mut tx, &assignment, principal, self.execution_now_ms()).await?;
+            save_assignment(&mut tx, &assignment, self.execution_now_ms()).await?;
             crate::manifest_relationships::imperative_change(
                 &mut tx,
                 &assignment.tag_id,
@@ -1654,7 +1650,7 @@ pub(crate) fn assignment_row(row: &AnyRow) -> Result<RoleAssignment> {
 /// its User is invited. `Ok(false)` when the Role does not exist and `required` is false.
 pub(crate) async fn assign_new_tag_role_in(
     tx: &mut Transaction<'_, Any>,
-    (principal, now_ms): (&str, i64),
+    now_ms: i64,
     role_id: &str,
     tag_id: &str,
     required: bool,
@@ -1681,7 +1677,6 @@ pub(crate) async fn assign_new_tag_role_in(
             status: RoleAssignmentStatus::Active as i32,
             revision: 1,
         },
-        principal,
         now_ms,
     )
     .await?;
@@ -1689,16 +1684,14 @@ pub(crate) async fn assign_new_tag_role_in(
     Ok(true)
 }
 
-/// Saves a Role assignment and opens or closes the Tag's standing Projects to match, creating
-/// any new one as `principal`.
+/// Save the assignment and recheck outstanding duty work in the same transaction.
 pub(crate) async fn save_assignment(
     tx: &mut Transaction<'_, Any>,
     a: &RoleAssignment,
-    principal: &str,
     now_ms: i64,
 ) -> Result<()> {
     sqlx::query("INSERT INTO supertag_v2_role_assignments (assignment_id,role_id,tag_id,status,revision) VALUES ($1,$2,$3,$4,$5) ON CONFLICT(assignment_id) DO UPDATE SET status=excluded.status,revision=excluded.revision").bind(&a.assignment_id).bind(&a.role_id).bind(&a.tag_id).bind(a.status as i64).bind(a.revision as i64).execute(&mut **tx).await?;
-    crate::standing_projects::reconcile_tag_in(tx, principal, &a.tag_id, now_ms).await
+    crate::duty_limits::reconcile_in(tx, &a.role_id, now_ms).await
 }
 
 pub(crate) struct AdmissionBase<'a> {
@@ -2220,10 +2213,43 @@ pub(crate) fn runtime_authority(run: &Run) -> RunRuntimeAuthority {
     }
 }
 
+pub(crate) fn apply_duty_runtime(policy: &mut AdmissionPolicy, role: &str, id: &str) -> Result<()> {
+    let item = policy
+        .snapshot
+        .roles
+        .iter()
+        .filter_map(|entry| entry.role.as_ref())
+        .find(|r| r.role_id == role)
+        .and_then(|r| {
+            r.responsibilities
+                .iter()
+                .find(|d| d.id == id && d.standing && !d.paused)
+        })
+        .ok_or_else(|| StoreError::FailedPrecondition("Tag no longer holds this duty".into()))?;
+    let Some(allowed) = &item.runtime_actions else {
+        return Ok(());
+    };
+    let actions = policy
+        .allowed_actions
+        .iter()
+        .filter(|a| allowed.actions.contains(a))
+        .cloned()
+        .collect();
+    apply_runtime(policy, None, actions)
+}
+
 pub(crate) fn apply_project_runtime(
     policy: &mut AdmissionPolicy,
     project_id: &str,
     revision: u64,
+    actions: Vec<String>,
+) -> Result<()> {
+    apply_runtime(policy, Some((project_id, revision)), actions)
+}
+
+fn apply_runtime(
+    policy: &mut AdmissionPolicy,
+    project: Option<(&str, u64)>,
     actions: Vec<String>,
 ) -> Result<()> {
     let mut authority = policy.snapshot.runtime_authority.take().unwrap_or_default();
@@ -2242,8 +2268,8 @@ pub(crate) fn apply_project_runtime(
     }
     authority.actions = actions;
     authority.approvals = requirements.into_values().collect();
-    authority.project_id = Some(project_id.to_owned());
-    authority.project_revision = Some(revision);
+    authority.project_id = project.map(|(id, _)| id.to_owned());
+    authority.project_revision = project.map(|(_, revision)| revision);
     project_runtime(policy, authority)
 }
 

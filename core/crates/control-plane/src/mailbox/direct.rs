@@ -79,7 +79,11 @@ async fn exists_in(tx: &mut Transaction<'_, Any>, tag: &str) -> Result<()> {
     }
     Ok(())
 }
-async fn may_send_in(tx: &mut Transaction<'_, Any>, sender: &str, recipient: &str) -> Result<bool> {
+pub(crate) async fn may_send_in(
+    tx: &mut Transaction<'_, Any>,
+    sender: &str,
+    recipient: &str,
+) -> Result<bool> {
     let shared: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_team_members a JOIN supertag_v2_team_members b ON a.team_id=b.team_id WHERE a.tag_id=$1 AND b.tag_id=$2")
         .bind(sender).bind(recipient).fetch_one(&mut **tx).await?;
     if shared > 0 {

@@ -8,7 +8,7 @@ import {
   ProjectStatus,
   RunState,
 } from "../../../../harnesses/sdk/src/rust-harness/gen/supertag/runtime/v2/runtime_pb";
-import { project, sessionBranch, workSession } from "./coordination";
+import { listWorkSessions, project, sessionBranch, workSession } from "./coordination";
 import { deliveryDiff, validRef } from "./review";
 
 const made: string[] = [];
@@ -160,4 +160,46 @@ it("converts Projects and Work Sessions for the views", () => {
   } as never);
   expect(work).toMatchObject({ latestRunState: "running", question: "Which region?" });
   expect(work.delivery).toBeUndefined();
+});
+
+it("deduplicates pages and attaches only eligible approvals for this Session's active Run", async () => {
+  const row = {
+    workSessionId: "work/1",
+    tagId: "lead",
+    latestRunId: "next",
+    latestRunState: RunState.QUEUED,
+    runningRunId: "live",
+    createdOrder: 1n,
+  };
+  const calls: string[] = [];
+  const client = {
+    workSessions: {
+      list: async ({ cursor }: { cursor: string }) => {
+        calls.push(cursor);
+        return { workSessions: [row], nextCursor: cursor ? "" : "page2" };
+      },
+    },
+    inbox: {
+      listItems: async () => {
+        calls.push("inbox");
+        return {
+          items: ["live", "other", "live"].map((runId, i) => ({
+            runId,
+            operatorEligible: i !== 2,
+            actionableSinceMs: 0n,
+            approval: { tagId: "lead", approvalId: String(i), action: "Send proposal" },
+          })),
+          nextCursor: "",
+        };
+      },
+    },
+  } as unknown as Parameters<typeof listWorkSessions>[0];
+  const all = await listWorkSessions(client, "lead", "");
+  expect(all).toHaveLength(1);
+  expect(all[0]?.approvals).toEqual([{ approvalId: "0", summary: "Send proposal" }]);
+  expect(calls).toEqual(["", "page2", "inbox"]);
+  calls.length = 0;
+  const scoped = await listWorkSessions(client, "lead", "my-session");
+  expect(scoped[0]?.approvals).toBeUndefined();
+  expect(calls).toEqual(["", "page2"]);
 });
