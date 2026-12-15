@@ -660,7 +660,8 @@ The store holds this host's own records, and the other hosts know this host by t
 Worker Host's state directory on lasting storage. When the host runs in a container, put the
 state directory on a Docker volume, such as `docker run -v supertag-host:/var/lib/supertag-host
 ...` with `--state-directory /var/lib/supertag-host`, so the store survives a restart or a new
-container.
+container. Keep it off the container's own filesystem: overlayfs can reuse an inode at once, so
+mascc can't tell a new directory from one it already knows.
 
 ## Secrets
 
