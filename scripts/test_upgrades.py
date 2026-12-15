@@ -125,6 +125,11 @@ class Machine:
         return result.stdout
 
 
+def predates_run_rename(version: str) -> bool:
+    """Whether `version` predates 0.3.40, which renamed Task to Run."""
+    return tuple(int(part) for part in version.split(".")[:3]) < (0, 3, 40)
+
+
 @unittest.skipUnless(BINARY, "set SUPERTAG_UPGRADE_BINARY to the supertag to upgrade to")
 class Upgrades(unittest.TestCase):
     def test_every_supported_release_upgrades_with_its_data(self):
@@ -138,12 +143,13 @@ class Upgrades(unittest.TestCase):
                 machine.run(old, "up")
                 try:
                     machine.run(old, "tag", "put", "lead", "--instructions", "Lead the work.")
-                    # Releases before the rename call a Run a Task.
+                    # Releases before 0.3.40 call a Run a Task.
+                    noun = "task" if predates_run_rename(version) else "run"
                     run = json.loads(
                         machine.run(
-                            old, "task", "submit", "--tag", "lead", "--session", "upgrade", "Hello."
+                            old, noun, "submit", "--tag", "lead", "--session", "upgrade", "Hello."
                         )
-                    )["task_id"]
+                    )[f"{noun}_id"]
                 finally:
                     machine.run(old, "down", "--force")
                 # This build starts on the older release's state and migrates it.
