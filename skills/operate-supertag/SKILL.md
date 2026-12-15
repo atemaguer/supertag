@@ -93,8 +93,10 @@ supertag get inbox-item --project PROJECT_ID
 supertag spend --by project --output json
 ```
 
-`describe project` prints what was delivered, what needs the user, and each Session's state;
-`--output json` gives the full record. Compare observed state with the previous check-in. Keep
+`describe project` prints what was delivered, what needs the user, each Session's state, and
+the Project's task list (its Tasks, the steps of its plan, with the Session that claimed each);
+`--output json` gives the full record. `supertag project task list PROJECT_ID` reads the list;
+`supertag project task create` and `supertag project task update` change it when the user asks. Compare observed state with the previous check-in. Keep
 each Project's evidence, decisions, budget, and deadline separate. This thread's model usage is
 separate from SuperTag's Project budgets; preserve warnings about missing team spend.
 

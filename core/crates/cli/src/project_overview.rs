@@ -6,7 +6,7 @@ use supertag_control_plane::project_limits::Timestamp;
 use supertag_protocol::v2::{
     HarnessKind, ProjectAttentionKind, ProjectBudgetMeasure, ProjectOverview,
     ProjectSessionDelivery, ProjectSessionFailure, ProjectSessionStage, ProjectSessionStatus,
-    ProjectSessionView, ProjectStatus, ProjectTurn, RunState,
+    ProjectSessionView, ProjectStatus, ProjectTaskState, ProjectTurn, RunState,
 };
 
 use crate::observe::money;
@@ -40,6 +40,15 @@ fn plural(count: u64, noun: &str) -> String {
 }
 
 /// The first line of agent-authored text, bounded for one terminal row.
+fn task_state(state: ProjectTaskState) -> &'static str {
+    match state {
+        ProjectTaskState::InProgress => "in progress",
+        ProjectTaskState::Blocked => "blocked",
+        ProjectTaskState::Done => "done",
+        ProjectTaskState::Open | ProjectTaskState::Unspecified => "open",
+    }
+}
+
 fn first_line(text: &str) -> String {
     let line = text.trim().lines().next().unwrap_or("").trim();
     if line.chars().count() > 100 {
@@ -224,6 +233,30 @@ pub(crate) fn text(view: &ProjectOverview) -> String {
             "  … {} more",
             view.total_sessions as usize - view.sessions.len()
         ));
+    }
+
+    if !view.tasks.is_empty() || view.done_tasks > 0 {
+        lines.push(String::new());
+        lines.push(format!(
+            "Tasks: {} to do, {} done",
+            view.tasks.len(),
+            view.done_tasks
+        ));
+        for task in &view.tasks {
+            let mut line = format!(
+                "  {}. [{}] {}",
+                task.number,
+                task_state(task.state()),
+                first_line(&task.title)
+            );
+            if !task.owner_session_id.is_empty() {
+                line.push_str(&format!(" ({})", task.owner_session_id));
+            }
+            lines.push(line);
+            if !task.note.is_empty() {
+                lines.push(format!("     {}", block(&task.note, "     ")));
+            }
+        }
     }
 
     if !view.conversation.is_empty() {
@@ -496,6 +529,8 @@ pub(crate) fn json(view: &ProjectOverview) -> Value {
             })),
         })).collect::<Vec<_>>(),
         "total_sessions": view.total_sessions,
+        "tasks": view.tasks.iter().map(crate::projects::task_output).collect::<Vec<_>>(),
+        "done_tasks": view.done_tasks,
         "conversation": view.conversation.iter().map(turn_json).collect::<Vec<_>>(),
         "runs": view.runs.iter().map(turn_json).collect::<Vec<_>>(),
         "total_runs": view.total_runs,
@@ -595,6 +630,42 @@ mod tests {
         ));
         assert!(text.contains("Work: 1 Session\n"));
         assert!(text.contains("Follow it: supertag watch project"));
+    }
+
+    #[test]
+    fn lists_the_tasks_that_are_not_done_with_who_holds_them() {
+        let mut planned = view(ProjectStatus::Working);
+        assert!(!text(&planned).contains("Tasks:"));
+        planned.tasks = vec![
+            supertag_protocol::v2::ProjectTask {
+                number: 2,
+                title: "Write the docs".into(),
+                state: ProjectTaskState::Blocked as i32,
+                owner_session_id: "work/1".into(),
+                note: "Needs the API token".into(),
+                position: 1,
+                ..Default::default()
+            },
+            supertag_protocol::v2::ProjectTask {
+                number: 3,
+                title: "Pick a theme".into(),
+                state: ProjectTaskState::Open as i32,
+                position: 2,
+                ..Default::default()
+            },
+        ];
+        planned.done_tasks = 4;
+        let rendered = text(&planned);
+        assert!(
+            rendered.contains(
+                "Tasks: 2 to do, 4 done\n  2. [blocked] Write the docs (work/1)\n     Needs the API token\n  3. [open] Pick a theme\n"
+            ),
+            "{rendered}"
+        );
+        let output = json(&planned);
+        assert_eq!(output["tasks"][0]["state"], "blocked");
+        assert_eq!(output["tasks"][0]["owner_session_id"], "work/1");
+        assert_eq!(output["done_tasks"], 4);
     }
 
     #[test]

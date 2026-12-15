@@ -348,6 +348,40 @@ Tag. When it needs something from another Tag, it asks its own Tag's inbox Sessi
   [idle rule](#the-idle-rule) does not fire while an answer is due. An answer stays due until the
   inbox Session answers.
 
+### Task lists
+
+A Project keeps a list of **Tasks**, the steps of its plan, so its conversation and its work
+Sessions agree on who does what. A Task has a number, a title (up to 200 characters), a state
+(`open`, `in_progress`, `blocked`, or `done`), the work Session that claimed it, a note (up to
+500 characters), and a place in the list. The Control Plane stores the list and enforces who
+changes it:
+
+- The Project's conversation, on every turn, and an operator create, edit, order, and remove
+  Tasks with `create_task` and `update_task`, or `supertag project task create` and
+  `supertag project task update`.
+- A work Session of the Project claims a Task with `claim_task` and changes only the state and
+  note of a Task it claimed. It cannot add, rename, move, or remove Tasks.
+- Claims are atomic: when two work Sessions claim one Task, the first wins and the other is
+  refused with the Session that holds it. A claimed Task is `in_progress` and stays its
+  Session's until that Session, the conversation, or an operator moves it to `open`, which
+  releases it, or `done`. A done Task is not claimed again.
+- A Project holds at most 200 Tasks that are not done. Creating a Task whose title matches one
+  that is not done returns that Task, so a retried call adds nothing. A removed Task's number is
+  not used again.
+- A closed Project's list no longer changes.
+
+Every turn of the Project's conversation and of its work Sessions starts with the list in its
+instructions, in compact form: each Task that is not done, in order, with its state, its
+holder (`yours` for the reading work Session), and a blocked Task's note, then how many are
+done. At most 50 Tasks are shown. `list_tasks` reads the whole list, and `read_project`,
+`supertag describe project`, and `supertag project task list` show it too.
+
+Tasks wake nobody, with one exception: when a work Session or an operator moves a Task to
+`blocked`, the Project's conversation takes it as its next turn, with the Task's note. The
+notice counts against the [wake limits](#wake-limits) as a Tag's message does; over a limit the
+Task is still blocked, nobody is woken, and the conversation reads it at its next turn.
+`update_task` says which happened.
+
 ### Open work Sessions
 
 A Tag may have at most `maxWorkSessions` work Sessions **open** at once, 8 by default. The count
@@ -617,12 +651,12 @@ tool the turn does not get; it does not only leave it out of the list.
 
 | Turn | Tools |
 | --- | --- |
-| Every turn of a Project's conversation, a report or notice too | `start_session`, `continue_session`, `close_session`, `ask`, `ask_tag`, `report_project`, `schedule` and `cancel_schedule` (with `schedule:create`), and the [Session reads](#recalling-other-sessions) |
+| Every turn of a Project's conversation, a report or notice too | `start_session`, `continue_session`, `close_session`, `ask`, `ask_tag`, `report_project`, `list_tasks`, `create_task`, `update_task`, `schedule` and `cancel_schedule` (with `schedule:create`), and the [Session reads](#recalling-other-sessions) |
 | A conversation with a person, or a surface thread | `start_session`, `continue_session`, `send_message`, `read_mailbox`, `post`, `read_workstream`, `read_review_patch`, `schedule` and `cancel_schedule` (with `schedule:create`), and the Session reads |
 | A Tag's inbox | `start_session`, `continue_session`, `send_message` (also to its own Tag's Projects), `read_mailbox`, `post`, `read_workstream`, `read_review_patch`, the Session reads, and `stay_quiet` |
 | A Tag's [memory review](#memory) | The Session reads and `stay_quiet` |
 | A work Session's report turn in a conversation | The Session reads, `close_session` for the reported work Session, and `continue_session` for it when it asked a question |
-| A work Session's turn | `ask`, `set_session_summary`, and `read_session`, `read_turn`, `read_trace`, and `search_traces` of its own Session |
+| A work Session's turn | `ask`, `set_session_summary`, and `read_session`, `read_turn`, `read_trace`, and `search_traces` of its own Session; in a Project, also `list_tasks`, `claim_task`, and `update_task` |
 
 A turn of any kind also gets `message_session` while a [conflict warning](#conflict-warnings)
 lets its Session message another.
@@ -637,8 +671,8 @@ notice or idle wake, a memory review, an inbox turn, and a turn that another Tag
 A refused call returns the Control Plane's reason, such as `start_session was refused: ...`, and
 the turn goes on. A call that gets no answer within about 12 seconds, such as while the Control
 Plane restarts, says its outcome is unknown. `start_session`, `continue_session`, `ask`,
-`ask_tag`, `send_message`, `message_session`, `post`, `schedule`, and `close_session` are safe to
-call again with the same arguments in the same turn: the same request is the same operation, so it returns the first
+`ask_tag`, `send_message`, `message_session`, `post`, `schedule`, `close_session`, and the
+task tools are safe to call again with the same arguments in the same turn: the same request is the same operation, so it returns the first
 call's result, such as the work Session the first call started, instead of repeating it. Calling
 `start_session` twice with the same title and instruction in one turn therefore starts one work
 Session.
@@ -666,6 +700,10 @@ when the Tag makes the call; see [Approval requests](#approval-requests). The [a
 | `close_session` | `sessionId`, optional `discard` | Closes one of the Tag's work Sessions, which lands its changes where its Workspace merges finished work Sessions, unless `discard` is true, and stops it counting toward the [limit](#open-work-sessions). In a conversation, a report turn closes only the work Session it reports |
 | `ask` | `text` (up to 16,000 characters; 2,000 in a work Session) | Ends the Run waiting on a person's answer |
 | `report_project` | `status` (`ready_for_review`, `completed`, or `blocked`; not `completed` for an ongoing Project), `summary` (up to 16,000 characters) | When the turn ends, sets the Project's status; the summary becomes the turn's result, and the Project records it with the Session's delivered commit and branch |
+| `list_tasks` | optional `includeDone` | Reads the Project's [task list](#task-lists) in order; done Tasks only with `includeDone` |
+| `create_task` | `title` (up to 200 characters), optional `note` (up to 500), `position` (from 1; last by default) | Adds a Task to the Project's list. The Project's conversation only |
+| `update_task` | `number`, optional `title`, `state`, `note`, `position`, `remove`; a work Session passes only `state` and `note` | Changes a Task. Moving it to `open` releases its claim; a work Session's move to `blocked` wakes the Project's conversation |
+| `claim_task` | `number` | Claims a Task for this work Session; the first claim wins. Work Sessions of a Project only |
 | `ask_tag` | `text` (up to 8,000 characters) | Asks the Project's own Tag; the inbox answer is the Project's next turn. See [Asking the Tag](#asking-the-tag) |
 | `send_message` | `to`, `text` (up to 8,000 characters), optional `replyTo` (the ID of the message it answers) or commit review; or, in an inbox turn, `project` and `text` | Delivers a message to another Tag's Mailbox, or answers one of the Tag's Projects |
 | `message_session` | `session` (`TAG_ID/SESSION_ID`, as the warning or the turn's instructions give it), `text` (up to 8,000 characters) | Messages the one Session whose changes conflict with this Session's. See [Conflict warnings](#conflict-warnings) |
@@ -681,7 +719,7 @@ when the Tag makes the call; see [Approval requests](#approval-requests). The [a
 | `read_trace` | `runId`, `limit` (1–50, default 20), `after`, optional `attemptId`, `trajectoryId` | Reads a range of the steps of a visible finished turn's [trace](control-plane.md#turn-traces): the reasoning, each tool call with its input and output, and what the harness said. See [Reading a turn's trace](#reading-a-turns-trace) |
 | `search_traces` | `query` (1–200 characters), optional `sessionId`, `harness`, `since`, `until`, `limit` (1–50, default 20), `before` | Finds steps in the traces `read_trace` reads that hold every word of the query, most recent first. See [Searching traces](#searching-traces) |
 | `list_projects` | `limit` (1–20), `offset` | Lists the Tag's open Projects it may see |
-| `read_project` | optional `projectId` | Reads a Project's status, limits, budget pool, and Sessions: where each stands, its landing, its summary, and its delivered commit and branch. One call answers "where are we?" |
+| `read_project` | optional `projectId` | Reads a Project's status, limits, budget pool, Sessions (where each stands, its landing, its summary, and its delivered commit and branch), and the Tasks of its list that are not done. One call answers "where are we?" |
 | `schedule` | `note` (up to 4,000 characters), and `at` or `every`, optional `timeZone` | When the turn succeeds, creates a [Schedule](#schedules) that wakes the Tag later in this Session |
 | `cancel_schedule` | `scheduleId` | Cancels one of the Tag's Schedules in this Session |
 | `stay_quiet` | `note` (up to 500 characters) | Ends the turn without posting anything; see [Quiet results](#quiet-results) |

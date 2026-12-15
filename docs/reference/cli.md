@@ -5336,6 +5336,7 @@ Commands:
   resume               Resume a paused Project
   cancel               Cancel the Project and its open Runs
   review               Approve the owner's assessment of a Project ready for review, or request changes with feedback the owner works from
+  task                 List, add, change, reorder, or remove the Tasks of a Project's list
   complete             Complete an open Project, ongoing or not, with an assessment of its outcome and the results that support it. Its open Runs are cancelled
   help                 Print this message or the help of the given subcommand(s)
 
@@ -5619,6 +5620,103 @@ Options:
           Idempotency key: a retry with the same key returns the first result instead of acting twice. Defaults to a new key
       --state-directory <STATE_DIRECTORY>
           Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+  -h, --help
+          Print help
+```
+
+## `supertag project task`
+
+```text
+List, add, change, reorder, or remove the Tasks of a Project's list
+
+Usage: supertag project task [OPTIONS] <COMMAND>
+
+Commands:
+  list    List the Project's Tasks that are not done, in order, and how many are done
+  create  Add a Task to the Project's list. A title that matches a Task not done returns that Task
+  update  Change a Task's title, state, note, or place, or remove it. Moving it to open releases the Work Session that claimed it; moving it to blocked notifies the Project's conversation
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --gateway <URL|NAME>
+          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --state-directory <STATE_DIRECTORY>
+          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+  -h, --help
+          Print help
+```
+
+## `supertag project task list`
+
+```text
+List the Project's Tasks that are not done, in order, and how many are done
+
+Usage: supertag project task list [OPTIONS] <PROJECT_ID>
+
+Arguments:
+  <PROJECT_ID>  
+
+Options:
+      --all
+          Done Tasks too
+      --gateway <URL|NAME>
+          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --state-directory <STATE_DIRECTORY>
+          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+  -h, --help
+          Print help
+```
+
+## `supertag project task create`
+
+```text
+Add a Task to the Project's list. A title that matches a Task not done returns that Task
+
+Usage: supertag project task create [OPTIONS] <PROJECT_ID> <TITLE>
+
+Arguments:
+  <PROJECT_ID>  
+  <TITLE>       Up to 200 characters on one line
+
+Options:
+      --gateway <URL|NAME>
+          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --note <NOTE>
+          A note of up to 500 characters [default: ""]
+      --position <POSITION>
+          Its place in the list, from 1. Defaults to last
+      --state-directory <STATE_DIRECTORY>
+          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+  -h, --help
+          Print help
+```
+
+## `supertag project task update`
+
+```text
+Change a Task's title, state, note, or place, or remove it. Moving it to open releases the Work Session that claimed it; moving it to blocked notifies the Project's conversation
+
+Usage: supertag project task update [OPTIONS] <PROJECT_ID> <NUMBER>
+
+Arguments:
+  <PROJECT_ID>  
+  <NUMBER>      The Task's number, as the list names it
+
+Options:
+      --gateway <URL|NAME>
+          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --title <TITLE>
+          A new title, up to 200 characters on one line
+      --state <STATE>
+          A new state [possible values: open, in-progress, blocked, done]
+      --state-directory <STATE_DIRECTORY>
+          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+      --note <NOTE>
+          A note of up to 500 characters; empty removes it
+      --position <POSITION>
+          A new place in the list, from 1
+      --remove
+          Remove the Task from the list
   -h, --help
           Print help
 ```

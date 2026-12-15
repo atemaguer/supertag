@@ -85,6 +85,9 @@ Details:
 
   The Project's conversation gets the same answer in one call of its `read_project` tool, so
   you can also ask the Tag where the Project is.
+- **Tasks** lists the Project's [task list](../reference/coordination.md#task-lists): each
+  Task that is not done, in order, with its state, the work Session that claimed it, and its
+  note, then how many are done. It appears once the list has a Task.
 - **Project conversation** lists the owner's turns with the first line of each reply.
 - **Details** carries the revision, the Project's instructions, notices such as budget and
   deadline warnings, and the commands that follow the Project.

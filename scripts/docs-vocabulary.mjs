@@ -40,21 +40,18 @@ export function vocabularyProse(text) {
 export function checkVocabulary(name, text) {
   const prose = vocabularyProse(text);
   const problems = [];
-  for (const match of prose.matchAll(/\b(?:Run|Task)\s+Attempts?\b|\bTasks?\b|\bSurfaces?\b/gu)) {
+  // A Task is an item of a Project's list; a Run's retry is an Attempt, never a Task Attempt.
+  for (const match of prose.matchAll(/\b(?:Run|Task)\s+Attempts?\b|\bSurfaces?\b/gu)) {
     const before = prose.slice(0, match.index);
     const after = prose.slice(match.index + match[0].length);
     if (match[0].startsWith("Surface") && /^\s+Accounts?\b/u.test(after)) continue;
     const replacement = match[0].endsWith("s")
       ? match[0].includes("Attempt")
         ? "Attempts"
-        : match[0].startsWith("Task")
-          ? "Runs"
-          : "collaboration surfaces"
+        : "collaboration surfaces"
       : match[0].includes("Attempt")
         ? "Attempt"
-        : match[0].startsWith("Task")
-          ? "Run"
-          : "collaboration surface";
+        : "collaboration surface";
     problems.push(
       `${name}:${before.split("\n").length}: use ${replacement}, not ${match[0].replace(/\s+/gu, " ")}`,
     );

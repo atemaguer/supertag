@@ -28,6 +28,10 @@ whole system rather than another first-class resource.
   status. It talks in the thread it was created in, and the work happens in Sessions started
   beneath it. It can carry instructions of its own and name the Workspace its work happens in. Its Sessions share a [context](coordination.md#project-context), a folder of plain files that outlasts a change of harness. Ongoing responsibilities can be declared in a [manifest](#manifest). See
   [the coordination reference](coordination.md#projects).
+- <a id="task"></a>**Task** — one item of a [Project](#project)'s list, with a title, a state
+  (open, in progress, blocked, or done), the work Session that claimed it, and a short note.
+  The Project's conversation writes the list, and its work Sessions claim Tasks from it. Not to
+  be confused with a [Run](#run). See [Task lists](coordination.md#task-lists).
 - <a id="run"></a>**Run** — one turn of a Session: the request or assignment SuperTag accepted for a
   Tag under a recorded policy, which one harness invocation answers. A retry is another
   [Attempt](#attempt) of the same Run. See [Runs and Sessions](../concepts/runs.md).

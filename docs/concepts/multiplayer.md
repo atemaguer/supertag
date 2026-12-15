@@ -106,6 +106,10 @@ explicit ways:
   longer work. Each one has the starting Session's audience and permissions, sees only its own
   work, and its result comes back to the starting Session as a report from the Tag. See
   [Session](runs.md#session).
+- **Task lists.** A Project's conversation keeps a list of Tasks, the steps of its plan, and its
+  work Sessions claim them, so two Sessions never take the same step. Every turn of the Project
+  starts with the list, and a Task marked blocked wakes the conversation. See
+  [Task lists](../reference/coordination.md#task-lists).
 - **Captured artifacts.** A Context Set can select artifacts captured in another Session, as the
   next section describes.
 - **The Mailbox and Workstream.** Another Tag can send a message, and a Team's Workstream holds

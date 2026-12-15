@@ -28,6 +28,8 @@ sessions, process restarts, and the machines that execute work.
 ```text
 Project: the outcome to achieve, owned by one Tag
     |
+    +-- Task: one step of the Project's plan, which a Session claims
+    |
     +-- Session: one Tag's thread of work, started beneath the Project
           |
           +-- Run: one turn of that Session

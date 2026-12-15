@@ -274,6 +274,20 @@ Tag in the Project's conversation: its `read_project` tool returns the same Sess
 call, and its `list_sessions` tool lists the Project's own work Sessions, not everything else
 the Tag is doing.
 
+The owner keeps the plan as a **task list**, a list of Tasks, the steps of the plan. Its
+conversation adds, orders, and edits Tasks; each work Session claims one, and marks it done or
+blocked with a note. Every turn of the Project starts with the list, and a work Session that
+marks a Task blocked wakes the conversation with its note. Read or change the list yourself:
+
+```sh
+supertag project task list usage-billing
+supertag project task create usage-billing "Backfill last month's usage" --position 1
+supertag project task update usage-billing 3 --state open
+```
+
+Moving a Task to `open` takes it back from the work Session that claimed it. See
+[Task lists](../reference/coordination.md#task-lists).
+
 Three rules shape what the owner can do:
 
 - **One budget pool.** The owner's turns and every Session beneath it draw on the same budget. A

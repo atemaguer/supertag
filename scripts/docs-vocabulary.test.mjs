@@ -12,9 +12,9 @@ test("rejects bare terms in prose, headings, and link labels", () => {
   assert.equal(
     checkVocabulary(
       "example.md",
-      "# Task Attempts\nA **Surface**, a Task, and [Run Attempt](run.md).\n",
+      "# Task Attempts\nA **Surface**, a Project's Task, and [Run Attempt](run.md).\n",
     ).length,
-    4,
+    3,
   );
 });
 test("preserves resource names, wrapped terms, and code identifiers", () => {

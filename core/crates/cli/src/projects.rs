@@ -7,10 +7,11 @@ use supertag_protocol::{
     MAX_MESSAGE_BYTES,
     v2::{
         CommitReview, CommitReviewDecision, CompleteProjectRequest, CreateProjectRequest,
-        GetProjectRequest, ListProjectCommitReviewsRequest, ListProjectsRequest, Project,
-        ProjectActionRequest, ReviewProjectRequest, RuntimeActions, SetProjectInstructionsRequest,
-        SetProjectLimitsRequest, SetProjectRuntimeActionsRequest, WorkspaceReference,
-        WorkspaceSpec, projects_client::ProjectsClient,
+        CreateProjectTaskRequest, GetProjectRequest, ListProjectCommitReviewsRequest,
+        ListProjectTasksRequest, ListProjectsRequest, Project, ProjectActionRequest, ProjectTask,
+        ProjectTaskState, ReviewProjectRequest, RuntimeActions, SetProjectInstructionsRequest,
+        SetProjectLimitsRequest, SetProjectRuntimeActionsRequest, UpdateProjectTaskRequest,
+        WorkspaceReference, WorkspaceSpec, projects_client::ProjectsClient,
     },
 };
 use uuid::Uuid;
@@ -126,6 +127,9 @@ pub enum ProjectCommand {
         #[arg(long)]
         operation_id: Option<String>,
     },
+    /// List, add, change, reorder, or remove the Tasks of a Project's list.
+    #[command(subcommand)]
+    Task(TaskCommand),
     /// Complete an open Project, ongoing or not, with an assessment of its
     /// outcome and the results that support it. Its open Runs are cancelled.
     Complete {
@@ -140,6 +144,166 @@ pub enum ProjectCommand {
         #[arg(long)]
         operation_id: Option<String>,
     },
+}
+
+/// The Tasks of a Project's list. The Project's conversation and its Work Sessions keep the same
+/// list with their task tools.
+#[derive(Subcommand)]
+pub enum TaskCommand {
+    /// List the Project's Tasks that are not done, in order, and how many are done.
+    List {
+        project_id: String,
+        /// Done Tasks too.
+        #[arg(long)]
+        all: bool,
+    },
+    /// Add a Task to the Project's list. A title that matches a Task not done returns that Task.
+    Create {
+        project_id: String,
+        /// Up to 200 characters on one line.
+        title: String,
+        /// A note of up to 500 characters.
+        #[arg(long, default_value = "")]
+        note: String,
+        /// Its place in the list, from 1. Defaults to last.
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+        position: Option<u32>,
+    },
+    /// Change a Task's title, state, note, or place, or remove it. Moving it to open releases
+    /// the Work Session that claimed it; moving it to blocked notifies the Project's conversation.
+    Update {
+        project_id: String,
+        /// The Task's number, as the list names it.
+        number: u32,
+        /// A new title, up to 200 characters on one line.
+        #[arg(long)]
+        title: Option<String>,
+        /// A new state.
+        #[arg(long, value_enum)]
+        state: Option<TaskState>,
+        /// A note of up to 500 characters; empty removes it.
+        #[arg(long)]
+        note: Option<String>,
+        /// A new place in the list, from 1.
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+        position: Option<u32>,
+        /// Remove the Task from the list.
+        #[arg(long, conflicts_with_all = ["title", "state", "note", "position"])]
+        remove: bool,
+    },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub enum TaskState {
+    Open,
+    InProgress,
+    Blocked,
+    Done,
+}
+
+impl From<TaskState> for ProjectTaskState {
+    fn from(value: TaskState) -> Self {
+        match value {
+            TaskState::Open => Self::Open,
+            TaskState::InProgress => Self::InProgress,
+            TaskState::Blocked => Self::Blocked,
+            TaskState::Done => Self::Done,
+        }
+    }
+}
+
+pub(crate) fn task_output(task: &ProjectTask) -> Value {
+    json!({
+        "number": task.number,
+        "title": task.title,
+        "state": match task.state() {
+            ProjectTaskState::InProgress => "in_progress",
+            ProjectTaskState::Blocked => "blocked",
+            ProjectTaskState::Done => "done",
+            ProjectTaskState::Open | ProjectTaskState::Unspecified => "open",
+        },
+        "owner_session_id": (!task.owner_session_id.is_empty()).then_some(&task.owner_session_id),
+        "note": (!task.note.is_empty()).then_some(&task.note),
+        "position": task.position,
+        "updated_at_ms": task.updated_at_ms,
+    })
+}
+
+async fn task(
+    client: &mut ProjectsClient<ProtocolChannel>,
+    token: &str,
+    command: TaskCommand,
+) -> Result<Value> {
+    Ok(match command {
+        TaskCommand::List { project_id, all } => {
+            let listed = client
+                .list_tasks(request(
+                    ListProjectTasksRequest {
+                        project_id,
+                        include_done: all,
+                    },
+                    token,
+                )?)
+                .await?
+                .into_inner();
+            json!({
+                "tasks": listed.tasks.iter().map(task_output).collect::<Vec<_>>(),
+                "done": listed.done,
+            })
+        }
+        TaskCommand::Create {
+            project_id,
+            title,
+            note,
+            position,
+        } => task_output(
+            &client
+                .create_task(request(
+                    CreateProjectTaskRequest {
+                        project_id,
+                        title,
+                        note,
+                        position: position.unwrap_or_default(),
+                    },
+                    token,
+                )?)
+                .await?
+                .into_inner(),
+        ),
+        TaskCommand::Update {
+            project_id,
+            number,
+            title,
+            state,
+            note,
+            position,
+            remove,
+        } => {
+            let updated = client
+                .update_task(request(
+                    UpdateProjectTaskRequest {
+                        project_id,
+                        number,
+                        title,
+                        state: state.map_or(ProjectTaskState::Unspecified, Into::into) as i32,
+                        note,
+                        position: position.unwrap_or_default(),
+                        remove,
+                    },
+                    token,
+                )?)
+                .await?
+                .into_inner();
+            let mut value = updated.task.as_ref().map(task_output).unwrap_or_default();
+            if remove {
+                value["removed"] = json!(true);
+            }
+            if !updated.wake.is_empty() {
+                value["wake"] = json!(updated.wake);
+            }
+            value
+        }
+    })
 }
 
 #[derive(Args)]
@@ -331,6 +495,10 @@ pub async fn run(connection: Connection, command: ProjectCommand) -> Result<()> 
                 "reviews": page.reviews.into_iter().map(commit_review_output).collect::<Vec<_>>(),
                 "next_before_order": page.next_before_order,
             }))?;
+            return Ok(());
+        }
+        ProjectCommand::Task(command) => {
+            crate::terminal::print_json(&task(&mut client, &token, command).await?)?;
             return Ok(());
         }
         ProjectCommand::Context { project_id, file } => {

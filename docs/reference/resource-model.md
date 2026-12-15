@@ -104,6 +104,11 @@ scheduler then chooses a compatible harness and model on one of those hosts. Non
   [Project context](coordination.md#project-context). A Project names no Team: its conversation
   reaches other Tags only by asking its own Tag's inbox. See
   [Project coordination](coordination.md#projects).
+- **Task** — one item of a Project's list: a title, a state (`open`, `in_progress`, `blocked`,
+  or `done`), the work Session that claimed it, a short note, and a place in the list. The
+  Project's conversation and operators create, edit, order, and remove Tasks; a work Session of
+  the Project claims one and updates its state and note. A Project holds at most 200 Tasks that
+  are not done. See [Task lists](coordination.md#task-lists).
 - **Team** is a unit of the organization: member Tags, member Users, an optional lead, and an
   optional parent Team, in a tree at most three levels deep. Member Tags may message one another
   and share the Team's Workstream, from their inbox and their conversations with people. A Tag
