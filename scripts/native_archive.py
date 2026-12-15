@@ -3,6 +3,8 @@
 
 This is a local packaging tool, not an installer or a signed release channel.
 Default builds use release Rust code and compile the terminal UI with the pinned Bun (.bun-version).
+Every archive also carries mascc, at the release mascc.lock pins: its tarball comes from --mascc-dir
+or mascc's public GitHub Release, and must match the lock before it is unpacked.
 Prebuilt inputs require an explicit profile and record supplied Cargo features.
 Source metadata describes the packaging checkout, not an attestation that supplied
 binaries were built from it. Binary versions and architecture are verified.
@@ -52,6 +54,24 @@ OPENTUI_PLATFORMS = ("darwin-x64", "darwin-arm64", "linux-x64", "linux-arm64", "
                      "linux-arm64-musl", "win32-x64", "win32-arm64")
 # Release binaries must run on glibc 2.17 and later, like Bun's own Linux builds.
 MAX_GLIBC = (2, 17)
+# mascc ships beside supertag in every archive. mascc.lock pins its release: mascc's own
+# manifest.json for that release, copied verbatim. The tarballs are public release assets, and
+# each must match the lock's size and sha256 before anything in it is used.
+MASCC_LOCK = "mascc.lock"
+MASCC_RELEASES = "https://github.com/atemaguer/mascc/releases/download"
+# The mascc build each platform's archive carries. Linux gets the static musl build, which runs
+# on any Linux libc.
+MASCC_TARGETS = {"darwin-arm64": "aarch64-apple-darwin", "darwin-amd64": "x86_64-apple-darwin",
+                 "linux-arm64": "aarch64-unknown-linux-musl", "linux-amd64": "x86_64-unknown-linux-musl"}
+# What a mascc tarball holds, at its root: the executable and its two license files.
+MASCC_TARBALL_FILES = ("mascc", "LICENSE", "THIRD-PARTY-LICENSES")
+MAX_MASCC_TARBALL_BYTES = 256 * 1024 * 1024
+MAX_LICENSE_BYTES = 4 * 1024 * 1024
+# The small archive keeps mascc's license files beside it under these names.
+MASCC_MEMBERS = {"mascc": 0o755, "mascc-LICENSE": 0o644, "mascc-THIRD-PARTY-LICENSES": 0o644}
+# Every file of the small archive but its manifest, with its mode, and those that are executables.
+MEMBER_MODES = {**{name: 0o755 for name in BINARIES}, **MASCC_MEMBERS}
+EXECUTABLES = (*BINARIES, "mascc")
 
 
 class ArchiveError(ValueError):
@@ -161,6 +181,115 @@ def glibc_requirement(binary):
     return max(versions) if versions else None
 
 
+def mascc_lock(repo=REPO):
+    """The mascc release that archives built from REPO carry (mascc.lock)."""
+    path = Path(repo) / MASCC_LOCK
+    require(path.is_file() and path.stat().st_size <= 64 * 1024, f"{MASCC_LOCK} is missing or oversized")
+    try:
+        lock = json.loads(path.read_text(encoding="utf-8"))
+    except (UnicodeError, json.JSONDecodeError) as error:
+        raise ArchiveError(f"{MASCC_LOCK} is not JSON") from error
+    require(isinstance(lock, dict) and isinstance(lock.get("version"), str)
+            and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?", lock["version"])
+            and isinstance(lock.get("commit"), str) and re.fullmatch(r"[a-f0-9]{40}", lock["commit"])
+            and isinstance(lock.get("targets"), list), f"{MASCC_LOCK} names no version, commit, or targets")
+    for target in lock["targets"]:
+        require(isinstance(target, dict) and isinstance(target.get("target"), str)
+                and target.get("file") == f"mascc-{lock['version']}-{target['target']}.tar.gz"
+                and isinstance(target.get("sha256"), str) and re.fullmatch(r"[a-f0-9]{64}", target["sha256"])
+                and type(target.get("size")) is int and 0 < target["size"] <= MAX_MASCC_TARBALL_BYTES,
+                f"{MASCC_LOCK} has an invalid target")
+    return lock
+
+
+def mascc_target(lock, platform):
+    """The lock's entry for the mascc build PLATFORM's archive carries."""
+    require(platform in MASCC_TARGETS, "invalid package platform")
+    found = [target for target in lock["targets"] if target["target"] == MASCC_TARGETS[platform]]
+    require(len(found) == 1, f"{MASCC_LOCK} has no single {MASCC_TARGETS[platform]} build of mascc")
+    return found[0]
+
+
+def fetch_mascc(lock, platform, into, directory=None):
+    """The mascc tarball for PLATFORM, copied into the new directory INTO and verified against the
+    lock: from DIRECTORY when given (such as a `gh release download` of the pinned release),
+    otherwise downloaded from mascc's public GitHub Release. Any mismatch refuses the build."""
+    target = mascc_target(lock, platform)
+    into = Path(into)
+    into.mkdir(mode=0o700)
+    tarball = into / target["file"]
+    if directory is not None:
+        source = Path(directory) / target["file"]
+        require(source.is_file(), f"{source} is missing")
+        copy_bounded(source, tarball, MAX_MASCC_TARBALL_BYTES)
+    else:
+        url = f"{MASCC_RELEASES}/v{lock['version']}/{target['file']}"
+        curl = shutil.which("curl")
+        require(curl is not None, "curl is required to download mascc; or give --mascc-dir")
+        subprocess.run([curl, "--fail", "--silent", "--show-error", "--location", "--proto", "=https",
+                        "--proto-redir", "=https", "--retry", "3", "--max-filesize", str(MAX_MASCC_TARBALL_BYTES),
+                        "--output", str(tarball), url], check=True, timeout=600)
+    require(tarball.stat().st_size == target["size"] and digest(tarball) == target["sha256"],
+            f"{target['file']} does not match {MASCC_LOCK}")
+    return tarball
+
+
+def unpack_mascc(tarball, destination):
+    """The verified mascc TARBALL's executable and license files, written into the new directory
+    DESTINATION. Nothing else may be in the tarball."""
+    destination = Path(destination)
+    destination.mkdir(mode=0o700)
+    found = set()
+    try:
+        with tarfile.open(tarball, "r:gz") as source:
+            for member in source:
+                name = member.name.removeprefix("./")
+                if member.isdir() and name in ("", "."):
+                    continue
+                require(member.isfile() and name in MASCC_TARBALL_FILES and name not in found,
+                        f"unexpected entry {member.name} in the mascc tarball")
+                limit = MAX_BINARY_BYTES if name == "mascc" else MAX_LICENSE_BYTES
+                require(0 < member.size <= limit, "mascc tarball member exceeds size limit")
+                with source.extractfile(member) as data, (destination / name).open("xb") as output:
+                    copy_stream_bounded(data, output, member.size)
+                (destination / name).chmod(0o755 if name == "mascc" else 0o644)
+                found.add(name)
+    except (tarfile.TarError, EOFError, zlib.error, OSError) as error:
+        raise ArchiveError("invalid mascc tarball") from error
+    require(found == set(MASCC_TARBALL_FILES), "the mascc tarball lacks its executable or license files")
+    return destination
+
+
+def check_mascc(binary, lock):
+    """mascc reports the locked version and commit (`mascc version --json`)."""
+    with tempfile.TemporaryDirectory(prefix="supertag-mascc-check-") as home:
+        result = subprocess.run([str(binary), "version", "--json"], env={"PATH": os.defpath, "HOME": home},
+                                cwd=home, capture_output=True, text=True, timeout=60, check=False)
+    try:
+        reported = json.loads(result.stdout) if result.returncode == 0 else None
+    except json.JSONDecodeError:
+        reported = None
+    require(isinstance(reported, dict) and reported.get("version") == lock["version"]
+            and reported.get("commit") == lock["commit"],
+            f"mascc does not report version {lock['version']} ({lock['commit']}): {result.stderr[-400:]}")
+    return {"version": reported["version"], "commit": reported["commit"]}
+
+
+def stage_mascc(platform, destination, directory=None, repo=REPO):
+    """Fetch, verify, unpack, and run the mascc that REPO's lock pins for PLATFORM, into the new
+    directory DESTINATION: `mascc`, `LICENSE`, and `THIRD-PARTY-LICENSES`. On a foreign platform
+    the binary's architecture is checked but it is not run."""
+    lock = mascc_lock(repo)
+    destination = Path(destination)
+    destination.mkdir(mode=0o700)
+    unpacked = unpack_mascc(fetch_mascc(lock, platform, destination / "download", directory), destination / "mascc")
+    with (unpacked / "mascc").open("rb") as handle:
+        check_architecture(handle.read(32), platform)
+    if platform == native_platform():
+        check_mascc(unpacked / "mascc", lock)
+    return unpacked
+
+
 def source_metadata(repo=REPO):
     result = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True)
     if result.returncode:
@@ -219,7 +348,7 @@ def publish_files(files):
 def uncompressed_archive(path):
     # Fully consume gzip before parsing tar: tar readers stop at the first
     # footer, which alone does not verify gzip's checksum or truncation.
-    limit = len(BINARIES) * MAX_BINARY_BYTES + MAX_MANIFEST_BYTES + 1024 * 1024
+    limit = len(EXECUTABLES) * MAX_BINARY_BYTES + 2 * MAX_LICENSE_BYTES + MAX_MANIFEST_BYTES + 1024 * 1024
     with tempfile.TemporaryFile() as raw:
         size = 0
         try:
@@ -241,7 +370,8 @@ def validate_tar_footer(raw, offset):
             and not any(padding), "invalid tar footer or trailing archive data")
 
 
-def create_archive(cli, tui, output, *, version, platform, profile, features, source):
+def create_archive(cli, tui, output, *, mascc, version, platform, profile, features, source):
+    """MASCC is a directory holding the verified mascc and its license files (stage_mascc)."""
     features = sorted(set(features))
     validate_metadata(version, platform, profile, features, source)
     output = Path(output).resolve()
@@ -264,6 +394,16 @@ def create_archive(cli, tui, output, *, version, platform, profile, features, so
             with target.open("rb") as handle:
                 check_architecture(handle.read(32), platform)
             files[name] = {"sha256": digest(target), "bytes": target.stat().st_size, "mode": 0o755}
+        for name, source_name in (("mascc", "mascc"), ("mascc-LICENSE", "LICENSE"),
+                                  ("mascc-THIRD-PARTY-LICENSES", "THIRD-PARTY-LICENSES")):
+            target = stage / name
+            copy_bounded(Path(mascc) / source_name, target,
+                         MAX_BINARY_BYTES if name in EXECUTABLES else MAX_LICENSE_BYTES)
+            target.chmod(MEMBER_MODES[name])
+            if name in EXECUTABLES:
+                with target.open("rb") as handle:
+                    check_architecture(handle.read(32), platform)
+            files[name] = {"sha256": digest(target), "bytes": target.stat().st_size, "mode": MEMBER_MODES[name]}
         check_versions(stage / "supertag", stage / "supertag-tui" if SHIP_TUI else None, version)
         manifest = {"format": FORMAT, "version": version, "platform": platform, "profile": profile,
                     "features": features, "source": source, "files": files}
@@ -277,9 +417,9 @@ def create_archive(cli, tui, output, *, version, platform, profile, features, so
                 directory.type = tarfile.DIRTYPE
                 directory.mode = 0o755
                 target.addfile(directory)
-                for name in ("manifest.json", *BINARIES):
+                for name in ("manifest.json", *MEMBER_MODES):
                     info = tarfile.TarInfo(f"{root}/{name}")
-                    info.mode = 0o644 if name == "manifest.json" else 0o755
+                    info.mode = 0o644 if name == "manifest.json" else MEMBER_MODES[name]
                     info.size = (stage / name).stat().st_size
                     with (stage / name).open("rb") as handle:
                         target.addfile(info, handle)
@@ -306,7 +446,7 @@ def validate_archive(path, checksum=None):
         with uncompressed_archive(path) as raw, tarfile.open(fileobj=raw, mode="r:") as source:
             end = 0
             for index, member in enumerate(source):
-                require(index < 2 + len(BINARIES), "unexpected or duplicate archive entry")
+                require(index < 2 + len(MEMBER_MODES), "unexpected or duplicate archive entry")
                 require(not member.issym() and not member.islnk() and not member.sparse,
                         "archive links and sparse files are forbidden")
                 parts = member.name.split("/")
@@ -317,12 +457,14 @@ def validate_archive(path, checksum=None):
                     root = member.name
                     continue
                 require(member.isfile() and len(parts) == 2 and parts[0] == root
-                        and parts[1] in ("manifest.json", *BINARIES), "unexpected archive entry")
+                        and parts[1] in ("manifest.json", *MEMBER_MODES), "unexpected archive entry")
                 name = parts[1]
                 require(name not in found, "duplicate archive entry")
-                limit = MAX_MANIFEST_BYTES if name == "manifest.json" else MAX_BINARY_BYTES
+                limit = (MAX_MANIFEST_BYTES if name == "manifest.json" else
+                         MAX_BINARY_BYTES if name in EXECUTABLES else MAX_LICENSE_BYTES)
                 require(0 < member.size <= limit, "archive member exceeds size limit")
-                require(member.mode == (0o644 if name == "manifest.json" else 0o755), "unexpected archive file mode")
+                require(member.mode == (0o644 if name == "manifest.json" else MEMBER_MODES[name]),
+                        "unexpected archive file mode")
                 handle = source.extractfile(member)
                 require(handle is not None, "archive member is unreadable")
                 hashed = hashlib.sha256()
@@ -350,15 +492,17 @@ def validate_archive(path, checksum=None):
             validate_tar_footer(raw, end)
     except (tarfile.TarError, UnicodeError, json.JSONDecodeError, EOFError, OSError) as error:
         raise ArchiveError("invalid native archive") from error
-    require(set(found) == {"manifest.json", *BINARIES}, "archive is missing required files")
+    require(set(found) == {"manifest.json", *MEMBER_MODES}, "archive is missing required files")
     require(isinstance(manifest, dict) and set(manifest) == {"format", "version", "platform", "profile", "features", "source", "files"}, "invalid native manifest")
     require(manifest["format"] == FORMAT, "unsupported archive format")
     validate_metadata(manifest["version"], manifest["platform"], manifest["profile"], manifest["features"], manifest["source"])
     require(root == package_root(manifest["version"], manifest["platform"], manifest["profile"]), "archive root does not match manifest")
-    require(isinstance(manifest["files"], dict) and set(manifest["files"]) == set(BINARIES), "invalid binary manifest")
-    for name in BINARIES:
+    require(isinstance(manifest["files"], dict) and set(manifest["files"]) == set(MEMBER_MODES), "invalid binary manifest")
+    for name in MEMBER_MODES:
         actual = found[name]
-        check_architecture(actual.pop("header"), manifest["platform"])
+        header = actual.pop("header")
+        if name in EXECUTABLES:
+            check_architecture(header, manifest["platform"])
         require(manifest["files"][name] == actual, "binary digest or size does not match manifest")
     return manifest
 
@@ -501,6 +645,8 @@ def main():
     package.add_argument("--tui", type=Path)
     package.add_argument("--profile", choices=("dev", "release"))
     package.add_argument("--feature", action="append", default=[], help="compiled Cargo feature, recorded in manifest")
+    package.add_argument("--mascc-dir", type=Path, metavar="DIR",
+                         help=f"take the mascc tarball {MASCC_LOCK} pins from DIR instead of downloading it")
     tui_only = commands.add_parser("tui", help="compile only the terminal UI for this platform and check it")
     tui_only.add_argument("--output", type=Path, required=True, help="new file to write")
     verify = commands.add_parser("verify", help="validate checksum, members, architecture, and binary hashes")
@@ -521,10 +667,13 @@ def main():
         require(not args.cli or args.profile is not None, "prebuilt binaries require an explicit --profile")
         profile = args.profile or "release"
         with tempfile.TemporaryDirectory(prefix="supertag-native-build-") as temporary:
+            # mascc first: a tarball that differs from the lock refuses the build before it starts.
+            mascc = stage_mascc(native_platform(), Path(temporary) / "mascc", args.mascc_dir)
             cli = args.cli or build_cli(profile, args.feature)
             tui = args.tui or (build_tui(Path(temporary) / "supertag-tui") if SHIP_TUI else None)
-            path = create_archive(cli, tui, args.output, version=version_from_repo(), platform=native_platform(),
-                                  profile=profile, features=args.feature, source=source_metadata())
+            path = create_archive(cli, tui, args.output, mascc=mascc, version=version_from_repo(),
+                                  platform=native_platform(), profile=profile, features=args.feature,
+                                  source=source_metadata())
         print(path)
     except (ArchiveError, OSError, subprocess.SubprocessError) as error:
         parser.exit(1, f"native archive: {error}\n")

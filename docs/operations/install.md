@@ -62,6 +62,10 @@ after the new release passes its checks. The script replaces a symbolic link at
 - `supertag`, the CLI, which also runs the Control Plane, the Gateway, and the Worklet.
 - `supertag-tui`, the terminal UI. Plain `supertag` in a terminal opens it; see
   [Open the terminal UI](cli.md#open-the-terminal-ui).
+- `mascc`, which warns Tags about each other's changes, at the version the release's
+  `mascc.lock` pins, with its MIT license and its dependencies' licenses in `licenses/mascc/`. A
+  Workspace's `mascc: true` uses it; see [Workspaces](../reference/supertag-yaml.md#workspaces).
+  The installer leaves it beside `supertag` and does not put it on your `PATH`.
 - `node-bridges/`, which Worker Hosts use to run harnesses.
   Each directory in `node-bridges/` has a `THIRD-PARTY-NOTICES.txt` with the licenses of the
   open-source packages in its files; packages in a `node_modules/` there carry their own.
@@ -87,6 +91,16 @@ uv run scripts/install_native_release.py "$HOME"/supertag-build/supertag-*-compl
 
 `install_native_release.py` checks and installs the archive as the installer script does, and
 reads the same `SUPERTAG_INSTALL_ROOT` and `SUPERTAG_BIN_DIR`.
+
+The build downloads the mascc tarball that `mascc.lock` pins from mascc's GitHub Release and
+stops if it differs from the lock's checksum. To build without reaching GitHub then, download
+that mascc release's assets beforehand and name their directory:
+
+```sh
+gh release download "v$(jq -r .version mascc.lock)" --repo atemaguer/mascc --dir "$HOME/mascc"
+uv run scripts/native_release.py package --repo . --commit "$(git rev-parse HEAD)" \
+  --output "$HOME/supertag-build" --mascc-dir "$HOME/mascc"
+```
 
 ## Install the desktop app
 
@@ -216,8 +230,8 @@ Updated SuperTag: 0.3.7 → 0.3.41 at /Users/you/.local/bin/supertag.
 Restarting the local services on SuperTag 0.3.41.
 ```
 
-It checks the archive against `SHA256SUMS` and checks that the release's `supertag` and
-`supertag-tui` report its version. Then it installs the release beside the running one and
+It checks the archive against `SHA256SUMS`, checks that the release's `supertag` and
+`supertag-tui` report its version, and checks that its `mascc` runs. Then it installs the release beside the running one and
 switches the `supertag` link with one rename. A failed download or check leaves the running
 release in place. Older releases stay under `~/.local/share/supertag/versions`.
 

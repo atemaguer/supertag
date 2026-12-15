@@ -11,6 +11,8 @@ With --cargo-cache, that host directory is also mounted writable as the build's 
 registry and target directory (see native_release.py --cargo-cache). With --builder-cache, the
 builder image's layers come from, and with --save-builder-cache go back to, the GitHub Actions
 cache, so a release run rebuilds the image only when its Dockerfile or entrypoint changes.
+The mascc tarball that mascc.lock pins is fetched and verified on the host (from --mascc-dir, or
+downloaded from mascc's public GitHub Release) and mounted read-only into the build.
 """
 import argparse
 import json
@@ -22,7 +24,7 @@ import subprocess
 import tempfile
 import uuid
 
-from native_archive import ArchiveError, REPO, digest, require
+from native_archive import ArchiveError, REPO, digest, fetch_mascc, mascc_lock, require
 from release_archive import validate_release
 
 
@@ -65,7 +67,7 @@ def build_builder(root, platform, builder_cache=None, save_builder_cache=False):
 
 
 def package(repo, commit, output, platform, profile="release", cargo_cache=None,
-            builder_cache=None, save_builder_cache=False):
+            builder_cache=None, save_builder_cache=False, mascc_dir=None):
     require(platform in ("linux-amd64", "linux-arm64"), "Docker release platform must be Linux amd64 or arm64")
     require(profile in ("dev", "release"), "unknown release profile")
     verify_source(repo, commit)
@@ -83,6 +85,7 @@ def package(repo, commit, output, platform, profile="release", cargo_cache=None,
     with tempfile.TemporaryDirectory(prefix=identifier + "-") as temporary:
         root = Path(temporary)
         bundle = root / "source.bundle"
+        mascc = fetch_mascc(mascc_lock(repo), platform, root / "mascc", mascc_dir).parent
         subprocess.run(["git", "bundle", "create", bundle, "HEAD"], cwd=repo, check=True)
         image, image_id, context = build_builder(root, platform, builder_cache, save_builder_cache)
         try:
@@ -91,6 +94,7 @@ def package(repo, commit, output, platform, profile="release", cargo_cache=None,
                 "--label", f"org.supertag.release-rehearsal={identifier}",
                 "--user", f"{os.getuid()}:{os.getgid()}",
                 "--mount", f"type=bind,src={bundle},dst=/input/source.bundle,readonly",
+                "--mount", f"type=bind,src={mascc},dst=/input/mascc,readonly",
                 "--mount", f"type=bind,src={output},dst=/output", *cache_mount,
                 "--env", f"SUPERTAG_BUILD_COMMIT={commit}", "--env", f"SUPERTAG_BUILD_PLATFORM={platform}",
                 "--env", f"SUPERTAG_BUILD_PROFILE={profile}", image_id], check=True)
@@ -127,6 +131,8 @@ def main():
     parser.add_argument("--output", type=Path)
     parser.add_argument("--profile", choices=("dev", "release"), default="release")
     parser.add_argument("--cargo-cache", type=Path, help="host directory mounted as the build's Cargo registry and target directory")
+    parser.add_argument("--mascc-dir", type=Path, metavar="DIR",
+                        help="take the mascc tarball mascc.lock pins from DIR instead of downloading it")
     parser.add_argument("--builder-cache", metavar="SCOPE",
                         help="read the builder image's layers from the GitHub Actions cache under SCOPE (needs buildx and the Actions runtime variables)")
     parser.add_argument("--save-builder-cache", action="store_true",
@@ -142,7 +148,7 @@ def main():
                 print(build_builder(Path(temporary), args.platform, args.builder_cache, args.save_builder_cache)[0])
             return
         print(package(args.repo.resolve(), args.commit, args.output, args.platform, args.profile, args.cargo_cache,
-                      args.builder_cache, args.save_builder_cache))
+                      args.builder_cache, args.save_builder_cache, args.mascc_dir))
     except (ArchiveError, OSError, ValueError, subprocess.SubprocessError) as error:
         parser.exit(1, f"container release: {error}\n")
 

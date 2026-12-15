@@ -9,7 +9,7 @@ from unittest.mock import patch
 from native_archive import ArchiveError
 from node_bridges import PACKAGES, entry_for
 from release_archive import create_release
-from test_native_archive import elf
+from test_native_archive import elf, stage_release_mascc
 import install_native_release as installer
 
 
@@ -34,6 +34,7 @@ class NativeInstallContracts(unittest.TestCase):
             entry.parent.mkdir(parents=True)
             entry.write_text("compiled helper")
         (self.stage / "node-bridges/manifest.json").write_text("{}")
+        stage_release_mascc(self.stage)
         self.source = {"commit": "a" * 40, "archive_sha256": "b" * 64,
                        "lockfiles": {name: "c" * 64 for name in ("pnpm-lock.yaml", "core/Cargo.lock")}}
         self.archive = self.package("0.1.0")

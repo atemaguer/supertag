@@ -1053,9 +1053,9 @@ spec:
 
 
 MULTI_HOST_VOLUME = os.environ.get("SUPERTAG_E2E_MULTI_HOST_VOLUME", "supertag-multi-host-e2e")
-MASCC_SOURCE = Path(os.environ.get("SUPERTAG_E2E_MASCC_SOURCE", Path.home() / "Development/mas/mascc"))
-# The mascc commit the hosts run: the development pin SuperTag is tested against.
-MASCC_COMMIT = os.environ.get("SUPERTAG_E2E_MASCC_COMMIT", "5cd1827e")
+# The hosts run the mascc SuperTag ships: the Linux build mascc.lock pins, from mascc's GitHub
+# Release, or from SUPERTAG_E2E_MASCC_DIR when it holds that release's assets.
+MASCC_DIR = os.environ.get("SUPERTAG_E2E_MASCC_DIR")
 # Builds and runs Linux binaries; its toolchain is core/rust-toolchain.toml's.
 # Linux of this machine's architecture, never an emulated one: the hosts run what is built.
 NATIVE_PLATFORM = "linux/arm64" if os.uname().machine in ("arm64", "aarch64") else "linux/amd64"
@@ -1071,26 +1071,17 @@ RUN apt-get update && apt-get install -y --no-install-recommends \\
     && rm -rf /var/lib/apt/lists/*
 RUN useradd --create-home --home-dir {MULTI_HOST_HOME} --shell /bin/sh {MULTI_HOST_LOGIN}
 """
-# Builds mascc at MASCC_COMMIT and supertag from the mounted checkout, in the one cache volume:
-# the Cargo home, both target directories, mascc's source, and the binaries the hosts run.
+# Builds supertag from the mounted checkout in the one cache volume (the Cargo home, the target
+# directory, and the binaries the hosts run), and puts the verified mascc beside it.
 MULTI_HOST_BUILD = r"""set -eu
 export CARGO_HOME=/cache/cargo RUSTUP_TOOLCHAIN=1.93.1
 export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_INCREMENTAL=0
-mkdir -p /cache/bin /cache/src
-commit=$(git -c safe.directory='*' -C /src/mascc rev-parse --verify "$MASCC_COMMIT^{commit}")
-if [ ! -d "/cache/src/mascc-$commit" ]; then
-  rm -rf "/cache/src/mascc-$commit.partial"; mkdir "/cache/src/mascc-$commit.partial"
-  git -c safe.directory='*' -C /src/mascc archive "$commit" | tar -x -C "/cache/src/mascc-$commit.partial"
-  mv "/cache/src/mascc-$commit.partial" "/cache/src/mascc-$commit"
-fi
-CARGO_TARGET_DIR=/cache/target/mascc cargo build --locked --quiet \
-  --manifest-path "/cache/src/mascc-$commit/Cargo.toml" -p mascc-cli --bin mascc
-install -m 0755 /cache/target/mascc/debug/mascc /cache/bin/mascc
+mkdir -p /cache/bin
+install -m 0755 /src/mascc/mascc /cache/bin/mascc
 CARGO_TARGET_DIR=/cache/target/supertag cargo build --locked --quiet \
   --manifest-path /src/supertag/core/Cargo.toml -p supertag-cli --features test-fixtures \
   --bin supertag --bin supertag-fixture-adapter
 install -m 0755 /cache/target/supertag/debug/supertag /cache/target/supertag/debug/supertag-fixture-adapter /cache/bin/
-echo "$commit" > /cache/bin/mascc.commit
 """
 # The Control Plane's container: a CA and the git server's certificate, the remotes, and the
 # Control Plane's supertag.yaml. The Worker Host containers share its network, so the Control
@@ -1154,11 +1145,11 @@ class MultiHostJourney(Stack):
     own log and work in progress, and nothing under refs/mascc/ names a host's home, login, or
     state directory. Then the same in metadata mode: no work in progress reaches the remote.
 
-    Run with `--provider multi-host`. It needs Docker and mascc's repository
-    (SUPERTAG_E2E_MASCC_SOURCE, default ~/Development/mas/mascc). It builds Linux binaries of
-    supertag (this checkout, with the fixture adapter) and of mascc (SUPERTAG_E2E_MASCC_COMMIT,
-    default the development pin) in Docker, for this machine's architecture, and keeps the
-    Cargo cache, both target directories, and the binaries in the one Docker volume
+    Run with `--provider multi-host`. It needs Docker. It builds Linux binaries of supertag (this
+    checkout, with the fixture adapter) in Docker, for this machine's architecture, and runs the
+    Linux mascc that mascc.lock pins, downloaded from mascc's GitHub Release (or taken from
+    SUPERTAG_E2E_MASCC_DIR) and checked against the lock. It keeps the Cargo cache, the target
+    directory, and the binaries in the one Docker volume
     SUPERTAG_E2E_MULTI_HOST_VOLUME (default supertag-multi-host-e2e). `docker volume rm` it to
     reclaim the space. SUPERTAG_E2E_BINARY is not used."""
 
@@ -1170,8 +1161,6 @@ class MultiHostJourney(Stack):
             raise unittest.SkipTest("run with --provider multi-host: it builds Linux binaries in Docker")
         if not docker_runs():
             raise unittest.SkipTest("the multi-host journey needs Docker")
-        if not (MASCC_SOURCE / ".git").exists():
-            raise unittest.SkipTest(f"mascc's repository is not at {MASCC_SOURCE}")
         cls.run_id = "st-mh-" + os.urandom(4).hex()
         cls.token = "e2e-" + os.urandom(16).hex()
         cls.temporary = tempfile.TemporaryDirectory(prefix="st-e2e-mh-")
@@ -1257,12 +1246,18 @@ spec:
 
     @classmethod
     def build_binaries(cls):
+        import native_archive
+        platform = "linux-" + NATIVE_PLATFORM.removeprefix("linux/")
+        lock = native_archive.mascc_lock(REPOSITORY)
+        mascc = native_archive.unpack_mascc(
+            native_archive.fetch_mascc(lock, platform, cls.root / "mascc-download", MASCC_DIR),
+            cls.root / "mascc")
         cls.docker("volume", "create", MULTI_HOST_VOLUME)
         cls.docker("run", "--rm", "--platform", NATIVE_PLATFORM, "--label", f"org.supertag.e2e={cls.run_id}",
                    "--mount", f"type=volume,src={MULTI_HOST_VOLUME},dst=/cache",
                    "--mount", f"type=bind,src={REPOSITORY},dst=/src/supertag,readonly",
-                   "--mount", f"type=bind,src={MASCC_SOURCE},dst=/src/mascc,readonly",
-                   "--env", f"MASCC_COMMIT={MASCC_COMMIT}", cls.image, "sh", "-c", MULTI_HOST_BUILD)
+                   "--mount", f"type=bind,src={mascc},dst=/src/mascc,readonly",
+                   cls.image, "sh", "-c", MULTI_HOST_BUILD)
 
     @classmethod
     def container(cls, name: str, network: str | None, environment: dict[str, str] | None = None) -> str:

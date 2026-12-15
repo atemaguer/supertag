@@ -18,6 +18,8 @@ from native_archive import (ArchiveError, BINARIES as CLI_BINARIES, MAX_BINARY_B
 FORMAT = "supertag-native-release-v1"
 # The same binaries as the small fixture archive: the CLI and the terminal UI.
 BINARIES = CLI_BINARIES
+# mascc, which ships beside supertag, and the license files its tarball carries.
+MASCC_FILES = ("mascc", "licenses/mascc/LICENSE", "licenses/mascc/THIRD-PARTY-LICENSES")
 
 MAX_ARCHIVE_BYTES = 2 * 1024**3
 MAX_EXPANDED_BYTES = 4 * 1024**3
@@ -139,9 +141,9 @@ def validate_manifest(manifest):
             raise ArchiveError("unsupported release entry")
     require(total <= MAX_EXPANDED_BYTES, "release exceeds expanded size limit")
     validate_tree(entries)
-    for name in [*BINARIES, "node-bridges/manifest.json", *expected.values()]:
+    for name in [*BINARIES, *MASCC_FILES, "node-bridges/manifest.json", *expected.values()]:
         require(entries.get(name, {}).get("type") == "file", "release is missing a required file")
-    for name in BINARIES:
+    for name in [*BINARIES, "mascc"]:
         require(entries[name]["mode"] == 0o755, "release binary is not executable")
     return manifest
 
@@ -256,7 +258,7 @@ def validate_release(path, checksum=None):
                     if not prefix:
                         prefix = chunk[:32]
                 require(size == entry["bytes"] and hashed.hexdigest() == entry["sha256"], "release file digest differs")
-                if name in BINARIES:
+                if name in BINARIES or name == "mascc":
                     check_architecture(prefix, manifest["platform"])
         require(manifest is not None and found == {"manifest.json", *manifest["entries"]}, "release archive is incomplete")
         validate_tar_footer(raw, end)

@@ -30,7 +30,7 @@ use supertag_protocol::v2::{
     WorkspaceGitPermission, WorkspaceLanding, WorkspaceLandingMode, WorkspaceLandingState,
     WorkspaceMasccContent, workspace_git_access_client::WorkspaceGitAccessClient,
 };
-use supertag_workspaces::mascc::{self, Content, Store, Synced, Version};
+use supertag_workspaces::mascc::{self, Content, Store, Synced};
 use tokio_util::sync::CancellationToken;
 use tonic::{Status, codegen::InterceptedService, transport::Channel};
 
@@ -163,9 +163,9 @@ struct Inner {
     machine: String,
     grants: Arc<dyn Grants>,
     git: GitDelivery,
-    /// The mascc executables this host may use, with what each said of itself; `None` for a
-    /// development build without `version`.
-    versions: BTreeMap<PathBuf, Option<Version>>,
+    /// The mascc executables this host may use: each has a usable git and every feature
+    /// SuperTag uses.
+    executables: BTreeSet<PathBuf>,
     stores: std::sync::Mutex<BTreeMap<PathBuf, Arc<StoreState>>>,
     works: std::sync::Mutex<BTreeMap<String, Work>>,
     shutdown: CancellationToken,
@@ -173,9 +173,8 @@ struct Inner {
 
 impl MasccSync {
     /// Checks each of `executables` once (`mascc version --json`) and keeps those it may use: a
-    /// mascc whose git is unusable is skipped with one line in the log. A development build
-    /// without `version` is used with SuperTag's fallbacks, also with one line. `None` when no
-    /// executable is left.
+    /// mascc whose git is unusable, that lacks a feature SuperTag uses, or that cannot say what
+    /// it is, is skipped with one line in the log. `None` when no executable is left.
     pub(crate) async fn start(
         state_directory: &Path,
         machine: String,
@@ -188,22 +187,21 @@ impl MasccSync {
         }
         let directory = state_directory.join("mascc");
         std::fs::create_dir_all(&directory)?;
-        let mut versions = BTreeMap::new();
+        let mut usable = BTreeSet::new();
         for executable in executables {
             match mascc::version(&executable, &directory).await {
-                Ok(Some(version)) if !version.git_ok => tracing::warn!(
+                Ok(version) if !version.git_ok => tracing::warn!(
                     "mascc {} finds no git it can use; remote Workspaces mapped with it are not coordinated across Worker Hosts",
                     executable.display()
                 ),
-                Ok(Some(version)) => {
-                    versions.insert(executable, Some(version));
-                }
-                Ok(None) => {
-                    tracing::info!(
-                        "mascc {} has no `version --json`, as development builds before it don't; it is used without its optional features",
-                        executable.display()
-                    );
-                    versions.insert(executable, None);
+                Ok(version) if !version.missing().is_empty() => tracing::warn!(
+                    "mascc {} {} lacks {}; remote Workspaces mapped with it are not coordinated across Worker Hosts. Use the mascc released with SuperTag (mascc: true)",
+                    executable.display(),
+                    version.version,
+                    version.missing().join(", ")
+                ),
+                Ok(_) => {
+                    usable.insert(executable);
                 }
                 Err(error) => tracing::warn!(
                     "mascc {} could not say what it is ({error:#}); remote Workspaces mapped with it are not coordinated across Worker Hosts",
@@ -211,7 +209,7 @@ impl MasccSync {
                 ),
             }
         }
-        if versions.is_empty() {
+        if usable.is_empty() {
             return Ok(None);
         }
         let git = GitDelivery::for_host(&directory.join("git"))?;
@@ -220,7 +218,7 @@ impl MasccSync {
             machine,
             grants,
             git,
-            versions,
+            executables: usable,
             stores: std::sync::Mutex::default(),
             works: std::sync::Mutex::default(),
             shutdown,
@@ -232,14 +230,10 @@ impl MasccSync {
     /// changed name starts a fresh store.
     pub(crate) async fn store(&self, executable: &Path, remote: &Workspace) -> Option<Store> {
         remote.mascc.as_ref()?;
-        let version = self.0.versions.get(executable)?;
-        let remote_id = match mascc::remote_id(
-            executable,
-            &self.0.directory,
-            version.as_ref(),
-            &remote.remote,
-        )
-        .await
+        if !self.0.executables.contains(executable) {
+            return None;
+        }
+        let remote_id = match mascc::remote_id(executable, &self.0.directory, &remote.remote).await
         {
             Ok(id) => id,
             Err(error) => {
@@ -440,9 +434,7 @@ impl MasccSync {
         else {
             return;
         };
-        if !work.repository.is_dir()
-            || !self.has(&work.executable, mascc::feature::LAND_RECORD_UNKNOWN_COMMIT)
-        {
+        if !work.repository.is_dir() {
             return;
         }
         if let Err(error) = mascc::record_landing(
@@ -457,15 +449,6 @@ impl MasccSync {
         {
             tracing::debug!("mascc did not record the landing of {task}: {error:#}");
         }
-    }
-
-    /// Whether `executable` said it has `feature`.
-    fn has(&self, executable: &Path, feature: &str) -> bool {
-        self.0
-            .versions
-            .get(executable)
-            .and_then(Option::as_ref)
-            .is_some_and(|version| version.has(feature))
     }
 
     /// One exchange of `state`'s store with the other hosts'. With `wait`, after the exchange in
@@ -536,9 +519,7 @@ impl MasccSync {
         let credential = crate::worklet::workspaces::granted_credential(grant.credential.clone());
         let exchange = state.exchange_path();
         let cancel = self.0.shutdown.child_token();
-        // A mascc that reads the exchange repository itself (M4) also needs the remote's
-        // branches; an older one gets a bundle and refs.json instead.
-        let reads_directory = self.has(&state.executable, mascc::feature::SYNC_REFS_IN_GIT_DIR);
+        // mascc reads the exchange repository itself: the remote's mascc refs and branches.
         let fetched = self
             .0
             .git
@@ -547,7 +528,6 @@ impl MasccSync {
                 credential.clone(),
                 &exchange,
                 &repositories,
-                reads_directory,
                 &cancel,
             )
             .await;
@@ -558,28 +538,20 @@ impl MasccSync {
         let scratch = tempfile::Builder::new()
             .prefix("exchange-")
             .tempdir_in(exchange.parent().unwrap_or(&self.0.directory))?;
-        let refs_in = if reads_directory {
-            exchange.clone()
-        } else {
-            let into = scratch.path().join("in");
-            if let Err(error) =
-                coordination::write_refs_in(&exchange, &first.repository, &into, &cancel).await
-            {
-                reset_if_broken(&exchange, &error);
-                return Err(error);
-            }
-            into
-        };
         let out = scratch.path().join("out");
         std::fs::create_dir(&out)?;
-        let report = match mascc::sync(&state.executable, &store, &first.repository, &refs_in, &out)
-            .await?
+        let report = match mascc::sync(
+            &state.executable,
+            &store,
+            &first.repository,
+            &exchange,
+            &out,
+        )
+        .await?
         {
             Synced::Busy => return Ok(()),
             Synced::Done(report) => report,
         };
-        // The store took the fetched refs.
-        coordination::confirm(&exchange, &cancel).await?;
         for error in &report.errors {
             state.note("mascc", error);
         }
@@ -605,7 +577,6 @@ impl MasccSync {
             Pushed::Done => {
                 mascc::acknowledge(&state.executable, &store, &first.repository, &out).await?;
                 coordination::record_pushed(&exchange, &report.push, &cancel).await?;
-                coordination::confirm(&exchange, &cancel).await?;
             }
             // Not acknowledged: the next exchange fetches again and mascc exports again.
             Pushed::Rejected(reason) => {

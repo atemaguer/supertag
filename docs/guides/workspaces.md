@@ -288,15 +288,18 @@ check's shell should read:
 
 Sessions that work in one repository at the same time can change the same code. mascc is a
 separate tool that records what each agent reads and changes in a repository and warns an
-agent when another's work touches its own. Name its executable on a local Workspace and SuperTag
-connects each Session's checkout to it:
+agent when another's work touches its own. SuperTag's release ships it beside `supertag`. Turn it
+on for a local Workspace and SuperTag connects each Session's checkout to it:
 
 ```yaml
 workspaces:
   app:
     path: ~/code/app
-    mascc: /usr/local/bin/mascc
+    mascc: true
 ```
+
+`true` uses the mascc installed with SuperTag. To use another, give the absolute path of its
+executable instead.
 
 With it set, a Tag sees mascc's warnings while it works, on Claude Code, Codex, and Cursor. A
 warning is a few lines of text beside a tool call, such as "reviewer changed `charge()` in

@@ -16,7 +16,7 @@ from native_release import build_environment, mark_sources_changed, snapshot
 import native_release as assembly
 from node_bridges import PACKAGES, compiled_entry, entry_for, source_for, staged_entries
 import release_archive as release
-from test_native_archive import elf
+from test_native_archive import elf, stage_release_mascc
 
 
 class NativeReleaseContracts(unittest.TestCase):
@@ -34,6 +34,7 @@ class NativeReleaseContracts(unittest.TestCase):
             entry.parent.mkdir(parents=True)
             entry.write_text("compiled helper")
         (self.stage / "node-bridges/manifest.json").write_text("{}")
+        stage_release_mascc(self.stage)
         self.source = {"commit": "a" * 40, "archive_sha256": "b" * 64,
                        "lockfiles": {name: "c" * 64 for name in ("pnpm-lock.yaml", "core/Cargo.lock")}}
 
@@ -64,6 +65,15 @@ class NativeReleaseContracts(unittest.TestCase):
         self.assertEqual((extracted / "node-bridges/alias/entry.js").read_text(), "compiled helper")
         self.assertEqual((extracted / "supertag").stat().st_mode & 0o777, 0o755)
         self.assertEqual(manifest["source"], self.source)
+        self.assertEqual((extracted / "mascc").stat().st_mode & 0o777, 0o755)
+        self.assertTrue((extracted / "licenses/mascc/THIRD-PARTY-LICENSES").is_file())
+
+    def test_a_release_without_mascc_or_its_licenses_is_refused(self):
+        for name in ("licenses/mascc/LICENSE", "mascc"):
+            with self.subTest(name=name):
+                (self.stage / name).unlink()
+                with self.assertRaisesRegex(ArchiveError, "missing a required file"):
+                    self.package(f"without-{name.replace('/', '-')}")
 
     def test_provider_entries_come_from_private_environment_packages(self):
         for kind in ("modal", "local-vm"):
@@ -147,6 +157,10 @@ class NativeReleaseContracts(unittest.TestCase):
         (source / "core/Cargo.toml").write_text('[workspace.package]\nversion="0.1.0"\n')
         for name in ("LICENSE", "NOTICE"):
             (source / name).write_text("Fixture notice")
+        mascc = self.root / "mascc"
+        mascc.mkdir()
+        for name in ("mascc", "LICENSE", "THIRD-PARTY-LICENSES"):
+            (mascc / name).write_bytes(elf() + name.encode())
         def stage_helpers(target, *_):
             shutil.copytree(self.stage / "node-bridges", target)
             return target, Path("/verified/node")
@@ -158,6 +172,7 @@ class NativeReleaseContracts(unittest.TestCase):
              patch.object(assembly, "tool_versions", return_value={}), \
              patch.object(assembly, "check_versions"), \
              patch.object(assembly, "native_platform", return_value="linux-arm64"), \
+             patch.object(assembly, "stage_mascc", side_effect=lambda *_: mascc), \
              patch.object(assembly, "stage_workspace", side_effect=stage_helpers), \
              patch.object(assembly, "smoke_built_release", side_effect=ArchiveError("smoke failed")):
             for installed in (False, True):

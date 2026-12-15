@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Verify a trusted local native archive with a real, disposable CLI round trip and a terminal
-UI launch.
+UI launch, and check that the mascc beside the CLI reports the version mascc.lock pins.
 
 Requires an existing SuperTag fixture adapter built with the fixture-adapter feature
 (test-fixtures includes it). Plain `supertag` starts the packaged terminal UI in a
@@ -25,8 +25,8 @@ import termios
 import time
 from urllib.parse import urlsplit
 
-from native_archive import (ArchiveError, SHIP_TUI, check_tui, check_versions, digest, extract_archive, native_platform, require,
-                            validate_archive)
+from native_archive import (ArchiveError, SHIP_TUI, check_mascc, check_tui, check_versions, digest, extract_archive,
+                            mascc_lock, native_platform, require, validate_archive)
 
 WAIT_SECONDS = 30
 
@@ -130,6 +130,7 @@ def smoke(path, fixture, checksum=None, *, validator=validate_archive, extractor
         root = Path(temporary)
         package = extractor(path, root / "unpacked", checksum)
         cli = cli_override or package / "supertag"
+        mascc = check_mascc(package / "mascc", mascc_lock())
         if SHIP_TUI:
             check_versions(cli, package / "supertag-tui", manifest["version"])
             tui = check_tui(package / "supertag-tui", manifest["platform"])
@@ -184,7 +185,7 @@ def smoke(path, fixture, checksum=None, *, validator=validate_archive, extractor
             "profile": manifest["profile"], "features": manifest.get("features", []), "source": manifest["source"],
             "fixture_adapter_sha256": digest(fixture), "isolated_home_and_state": True,
             "real_cli_run_round_trip": True, "clean_service_shutdown": True,
-            "terminal_ui": terminal_ui}
+            "terminal_ui": terminal_ui, "mascc": mascc}
 
 
 def main():

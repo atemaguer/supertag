@@ -9,6 +9,10 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Added
+
+- Release archives now include mascc 0.1.0, and the installer puts it beside `supertag`. A Workspace mapping's `mascc: true` uses it; an absolute path still names another mascc. For remote Workspaces, the Worklet now skips a mascc that lacks a feature SuperTag uses, and logs why, instead of working around it.
+
 ### Changed
 
 - The command that creates a Project in a conversation is now `/project <outcome>`, in the CLI, desktop app, terminal UI, Slack and Microsoft Teams. `/goal` no longer creates one.

@@ -7,7 +7,8 @@
 //! the platform's `supertag-VERSION-PLATFORM-complete.tar.gz` from the release's `SHA256SUMS`,
 //! unpacked into `INSTALL_ROOT/versions/native-VERSION-PLATFORM-release-SHA256` with the same
 //! receipt, and the command link in the bin directory switched by one rename once the release's
-//! `supertag` and `supertag-tui` report its version. Older releases stay beside it.
+//! `supertag` and `supertag-tui` report its version and its `mascc` runs. Older releases stay
+//! beside it.
 use std::{
     cmp::Ordering,
     fs,
@@ -729,7 +730,8 @@ fn run_tool(command: &mut Command) -> Result<String> {
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-/// The release's CLI, and its terminal UI when it ships one, report its version.
+/// The release's CLI, and its terminal UI when it ships one, report its version, and its mascc
+/// runs.
 fn check_versions(package: &Path, version: &str) -> Result<()> {
     let reported = |binary: &Path| {
         Command::new(binary)
@@ -756,6 +758,14 @@ fn check_versions(package: &Path, version: &str) -> Result<()> {
             reported.as_deref().unwrap_or("no version")
         );
     }
+    let mascc = reported(&package.join("mascc"));
+    ensure!(
+        mascc
+            .as_deref()
+            .is_some_and(|said| said.starts_with("mascc ")),
+        "the release's mascc reports {}",
+        mascc.as_deref().unwrap_or("no version")
+    );
     Ok(())
 }
 
