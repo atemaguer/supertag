@@ -15,6 +15,7 @@ within the pre-1.0 compatibility policy described in
 
 ### Fixed
 
+- A Control Plane whose Gateway is seeded again with one of its own earlier credentials, for example when a deployment moves back to a laptop, now starts instead of failing with "credential is already in use".
 - Cursor Sessions no longer get another Session's work in mascc's warnings. Each Attempt named its tool calls `call-1`, `call-2` and so on, and mascc keys calls across its whole store, so a call could overwrite another Session's: mascc then said "You changed" about the other Session's edit and recorded no conflict. Call names are now unique.
 
 ## [0.3.40] - 2026-12-14
