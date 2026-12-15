@@ -9,6 +9,8 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+## [0.3.41] - 2026-12-15
+
 ### Added
 
 - Projects keep a task list. The Project's conversation creates, orders and edits Tasks, and its work Sessions claim one at a time, through `list_tasks`, `create_task`, `update_task` and `claim_task` on every harness. Every turn of the Project starts with the list. A Task a work Session marks blocked wakes the conversation with its note. Operators use `supertag project task list|create|update`, and `supertag describe project` shows the list. It adds migration 0162 and protocol 0.3.1.
@@ -2489,7 +2491,9 @@ within the pre-1.0 compatibility policy described in
 - Gateway control-plane support and Slack, GitHub, Linear, Microsoft Teams,
   and Lark Surfaces.
 
-[Unreleased]: https://github.com/atemaguer/supertag/compare/v0.3.39...HEAD
+[Unreleased]: https://github.com/atemaguer/supertag/compare/v0.3.41...HEAD
+[0.3.41]: https://github.com/atemaguer/supertag/compare/v0.3.40...v0.3.41
+[0.3.40]: https://github.com/atemaguer/supertag/compare/v0.3.39...v0.3.40
 [0.3.39]: https://github.com/atemaguer/supertag/compare/v0.3.38...v0.3.39
 [0.3.38]: https://github.com/atemaguer/supertag/compare/v0.3.37...v0.3.38
 [0.3.37]: https://github.com/atemaguer/supertag/compare/v0.3.36...v0.3.37
