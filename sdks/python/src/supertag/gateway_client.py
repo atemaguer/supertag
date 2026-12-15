@@ -125,10 +125,10 @@ def _connection(url: str, token: str, *, ca: bytes | None, identity: tuple[bytes
 
 # This client's SuperTag protocol version, MAJOR.MINOR.PATCH. Before 1.0.0, 0.MINOR is the unit
 # of compatibility; from 1.0.0, MAJOR is.
-_PROTOCOL = "0.3.1"
+_PROTOCOL = "0.4.0"
 # The legacy major of this version's unit, which Gateways before protocol versions read. Every
 # call names it, and the Gateway refuses a call without it. It changes only when the unit does.
-_LEGACY_PROTOCOL_MAJOR = 10
+_LEGACY_PROTOCOL_MAJOR = 11
 # The legacy minor this client sends, frozen at the last legacy minor.
 _LEGACY_PROTOCOL_MINOR = 8
 _PROTOCOL_HEADER = "x-supertag-protocol"

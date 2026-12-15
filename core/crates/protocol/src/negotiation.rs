@@ -47,11 +47,11 @@ use crate::v2::{
 };
 
 /// The protocol version this build speaks.
-pub const PROTOCOL: Version = Version::new(0, 3, 1);
+pub const PROTOCOL: Version = Version::new(0, 4, 0);
 /// The legacy major of [`PROTOCOL`]'s compatibility unit, which releases before protocol
 /// versions read, and which every call names in [`PROTOCOL_HEADER`]. It changes only when the
-/// unit does: `0.1` was 8, `0.2` was 9, and `0.3` is 10.
-pub const LEGACY_PROTOCOL_MAJOR: u32 = 10;
+/// unit does: `0.1` was 8, `0.2` was 9, `0.3` was 10, and `0.4` is 11.
+pub const LEGACY_PROTOCOL_MAJOR: u32 = 11;
 /// The legacy minor this build sends. Frozen: releases before protocol versions gate calls on
 /// it, and this build serves everything they know.
 pub const LEGACY_PROTOCOL_MINOR: u32 = 8;

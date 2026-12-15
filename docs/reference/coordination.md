@@ -338,10 +338,11 @@ Tag. When it needs something from another Tag, it asks its own Tag's inbox Sessi
 - The message waits in the inbox Session's input queue as a question. The 3-second debounce and
   the per-Tag and per-Project [wake limits](#wake-limits) apply as they do to Tag messages.
 - The inbox turn sees the message as a `<project-message project="ID">` entry. It may
-  message other Tags first, then answers with `send_message {project, text}`. `project`
-  replaces `to`, and takes no `type` or `review`.
-- The answer becomes the Project's next turn, like a work Session report. One answer answers
-  every open question that Project asked.
+  message other Tags first, then answers with `send_message {project, replyTo, text}`.
+  Set `replyTo` to the ID of the question in `<project-message>`. It can be omitted only when
+  exactly one question is open. A Project answer takes no `to` or `review`.
+- Each answer becomes a Project turn that names the question it answers. Other questions
+  stay open, so two answers can arrive in either order.
 - Only the inbox Session sends to a Project, and only to one of its own Tag's Projects that
   has an unanswered question.
 - A turn that asked and has nothing else running ends waiting: the
@@ -705,7 +706,7 @@ when the Tag makes the call; see [Approval requests](#approval-requests). The [a
 | `update_task` | `number`, optional `title`, `state`, `note`, `position`, `remove`; a work Session passes only `state` and `note` | Changes a Task. Moving it to `open` releases its claim; a work Session's move to `blocked` wakes the Project's conversation |
 | `claim_task` | `number` | Claims a Task for this work Session; the first claim wins. Work Sessions of a Project only |
 | `ask_tag` | `text` (up to 8,000 characters) | Asks the Project's own Tag; the inbox answer is the Project's next turn. See [Asking the Tag](#asking-the-tag) |
-| `send_message` | `to`, `text` (up to 8,000 characters), optional `replyTo` (the ID of the message it answers) or commit review; or, in an inbox turn, `project` and `text` | Delivers a message to another Tag's Mailbox, or answers one of the Tag's Projects |
+| `send_message` | `to`, `text` (up to 8,000 characters), optional `replyTo` (the ID of the message it answers) or commit review; or, in an inbox turn, `project`, `replyTo` and `text` | Delivers a message to another Tag's Mailbox, or answers one of the Tag's Projects |
 | `message_session` | `session` (`TAG_ID/SESSION_ID`, as the warning or the turn's instructions give it), `text` (up to 8,000 characters) | Messages the one Session whose changes conflict with this Session's. See [Conflict warnings](#conflict-warnings) |
 | `read_mailbox` | optional `limit` (1–16), `cursor` | Reads the Tag's Mailbox |
 | `post` | `text` (up to 16,384 characters), optional `to` (up to 20 Tags) | Posts to the Team's Workstream |

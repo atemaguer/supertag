@@ -139,6 +139,13 @@ it("lets the inbox Session reach other Tags and answer its Projects", async () =
       }),
     },
   ]);
+  for (const replyTo of ["q1", "q2", "q1"]) {
+    await call(send, { project: "goal", text: "Same answer.", replyTo });
+  }
+  const replies = inbox.requests.slice(1).map(({ input }) => input);
+  expect(replies.map((input) => input.replyTo)).toEqual(["q1", "q2", "q1"]);
+  expect(replies[0]).toEqual(replies[2]);
+  expect(replies[0]?.operationId).not.toEqual(replies[1]?.operationId);
   // An answer names one recipient and carries no review.
   for (const input of [
     { project: "goal", to: "other", text: "Both." },

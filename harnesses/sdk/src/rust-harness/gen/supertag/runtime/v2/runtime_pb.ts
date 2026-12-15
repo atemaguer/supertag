@@ -2617,7 +2617,8 @@ export type SendAttemptTagMessageRequest = Message<"supertag.runtime.v2.SendAtte
   /**
    * The ID of a message the sender received from `recipient_tag_id`, which this one answers. When
    * that message was sent from a Session other than its Tag's inbox, the reply runs as that
-   * Session's next turn. Empty for a message that answers none.
+   * Session's next turn. For a Project answer, identifies the open question in that Project.
+   * Required if several are open. Empty for a message that answers none.
    *
    * @generated from field: string reply_to = 8;
    */
