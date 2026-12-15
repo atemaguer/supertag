@@ -19,6 +19,7 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use sqlx::{ConnectOptions, Connection, Executor, PgConnection, postgres::PgConnectOptions};
+use supertag_protocol::negotiation::LEGACY_PROTOCOL_MAJOR;
 use tempfile::TempDir;
 use uuid::Uuid;
 
@@ -1747,7 +1748,11 @@ fn down_and_up_replace_services_from_an_older_release() -> Result<()> {
     machine.ok(&up)?;
     let mut status: Value =
         serde_json::from_str(&fs::read_to_string(machine.state.join("supervisor.json"))?)?;
-    assert_eq!(status["protocols"], json!([10]), "{status}");
+    assert_eq!(
+        status["protocols"],
+        json!([LEGACY_PROTOCOL_MAJOR]),
+        "{status}"
+    );
     assert!(status["executable"]["path"].is_string(), "{status}");
     assert_eq!(machine.ps()?["supervisor"]["matches_cli"], true);
     machine.ok(&["down", "--force"])?;
