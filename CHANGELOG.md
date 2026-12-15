@@ -9,6 +9,10 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Added
+
+- Projects keep a task list. The Project's conversation creates, orders and edits Tasks, and its work Sessions claim one at a time, through `list_tasks`, `create_task`, `update_task` and `claim_task` on every harness. Every turn of the Project starts with the list. A Task a work Session marks blocked wakes the conversation with its note. Operators use `supertag project task list|create|update`, and `supertag describe project` shows the list. It adds migration 0162 and protocol 0.3.1.
+
 ### Fixed
 
 - Cursor Sessions no longer get another Session's work in mascc's warnings. Each Attempt named its tool calls `call-1`, `call-2` and so on, and mascc keys calls across its whole store, so a call could overwrite another Session's: mascc then said "You changed" about the other Session's edit and recorded no conflict. Call names are now unique.
