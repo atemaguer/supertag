@@ -39,9 +39,9 @@ machine's own CLI sign-in; Cursor needs CURSOR_API_KEY; OpenCode runs SUPERTAG_E
 (default openai/gpt-5.5: smaller models announce a Work Session's edit and end the turn without
 making it) with its provider's API-key variable, such as OPENAI_API_KEY. A harness without its
 credential skips. Claude Code, Cursor, and OpenCode need their bridges staged beside the CLI
-(scripts/node_bridges.py). Without SUPERTAG_E2E_BINARY every journey is skipped. CI runs the
-fixture journeys in the `journeys` job of `.github/workflows/e2e.yml`; the `release-tooling` job
-of `ci.yml` also discovers this file, without a CLI, and skips them.
+(scripts/node_bridges.py). Without SUPERTAG_E2E_BINARY only the standalone multi-host provider
+can run. CI runs the fixture journeys in the `journeys` job of `.github/workflows/e2e.yml`; the
+`release-tooling` job of `ci.yml` also discovers this file, without a CLI, and skips them.
 
 `--provider modal` runs only ModalJourney instead: one Claude Code turn in a Modal sandbox on the
 signed-in Modal CLI's profile (see its docstring for what it needs). `--provider codex-local-vm`
@@ -66,6 +66,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 BINARY = os.environ.get("SUPERTAG_E2E_BINARY", "")
 HARNESS = os.environ.get("SUPERTAG_E2E_HARNESS", "")
@@ -1056,6 +1057,8 @@ MULTI_HOST_VOLUME = os.environ.get("SUPERTAG_E2E_MULTI_HOST_VOLUME", "supertag-m
 # The hosts run the mascc SuperTag ships: the Linux build mascc.lock pins, from mascc's GitHub
 # Release, or from SUPERTAG_E2E_MASCC_DIR when it holds that release's assets.
 MASCC_DIR = os.environ.get("SUPERTAG_E2E_MASCC_DIR")
+# A developer's Linux build is an explicit, unpinned override. Never install it in the cache.
+MASCC_BINARY = os.environ.get("SUPERTAG_E2E_MASCC_BINARY")
 # Builds and runs Linux binaries; its toolchain is core/rust-toolchain.toml's.
 # Linux of this machine's architecture, never an emulated one: the hosts run what is built.
 NATIVE_PLATFORM = "linux/arm64" if os.uname().machine in ("arm64", "aarch64") else "linux/amd64"
@@ -1071,13 +1074,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \\
     && rm -rf /var/lib/apt/lists/*
 RUN useradd --create-home --home-dir {MULTI_HOST_HOME} --shell /bin/sh {MULTI_HOST_LOGIN}
 """
-# Builds supertag from the mounted checkout in the one cache volume (the Cargo home, the target
-# directory, and the binaries the hosts run), and puts the verified mascc beside it.
+# Run the release's version and commit check in Linux, where the binary can execute.
+MULTI_HOST_BUNDLE = r"""install -m 0755 /src/mascc/mascc /cache/bin/mascc
+PYTHONPATH=/src/supertag/scripts python3 -B -c 'import native_archive as n; n.check_mascc("/cache/bin/mascc", n.mascc_lock())'
+"""
 MULTI_HOST_BUILD = r"""set -eu
 export CARGO_HOME=/cache/cargo RUSTUP_TOOLCHAIN=1.93.1
 export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_INCREMENTAL=0
 mkdir -p /cache/bin
-install -m 0755 /src/mascc/mascc /cache/bin/mascc
 CARGO_TARGET_DIR=/cache/target/supertag cargo build --locked --quiet \
   --manifest-path /src/supertag/core/Cargo.toml -p supertag-cli --features test-fixtures \
   --bin supertag --bin supertag-fixture-adapter
@@ -1151,7 +1155,9 @@ class MultiHostJourney(Stack):
     SUPERTAG_E2E_MASCC_DIR) and checked against the lock. It keeps the Cargo cache, the target
     directory, and the binaries in the one Docker volume
     SUPERTAG_E2E_MULTI_HOST_VOLUME (default supertag-multi-host-e2e). `docker volume rm` it to
-    reclaim the space. SUPERTAG_E2E_BINARY is not used."""
+    reclaim the space. Each host's state has its own disposable Docker volume. To test a local
+    Linux build instead, set SUPERTAG_E2E_MASCC_BINARY to its executable. Only that path uses
+    --workspace-mascc directly. SUPERTAG_E2E_BINARY is not used."""
 
     timeout = 600
 
@@ -1202,27 +1208,46 @@ spec:
         # Host a runs alpha and gamma, host b beta and delta.
         cls.hosts = {}
         for host, tags in (("a", ("alpha", "gamma")), ("b", ("beta", "delta"))):
-            key = cls.cli("auth-key", "create", f"host-{host}", "--role", "host",
-                          *(argument for tag in tags for argument in ("--tag", tag)))
-            key = key["auth_key"] if isinstance(key, dict) else key.strip().split()[-1]
-            container = cls.container(f"host-{host}", network=cls.control_plane)
-            cls.write(container, "/usr/local/share/ca-certificates/supertag-e2e.crt", ca, user="root")
-            cls.docker("exec", "--user", "root", container, "sh", "-c",
-                       f"update-ca-certificates && mkdir -m 700 {MULTI_HOST_STATE} "
-                       f"&& chown {MULTI_HOST_LOGIN} {MULTI_HOST_STATE}")
-            cls.docker("exec", container, "/cache/bin/supertag", "host", "enroll", f"host-{host}",
-                       "--control-plane", MULTI_HOST_CONTROL_PLANE_URL, "--state-directory", MULTI_HOST_STATE,
-                       "--auth-key", key)
-            worklet = [
-                "/cache/bin/supertag", "worklet", "--control-plane", MULTI_HOST_CONTROL_PLANE_URL,
-                "--state-directory", MULTI_HOST_STATE,
+            cls.hosts[host] = cls.start_host(f"host-{host}", tags, ca)
+
+    @classmethod
+    def start_host(cls, name: str, tags: tuple[str, str], ca: str) -> str:
+        key = cls.cli("auth-key", "create", name, "--role", "host",
+                      *(argument for tag in tags for argument in ("--tag", tag)))
+        key = key["auth_key"] if isinstance(key, dict) else key.strip().split()[-1]
+        container = cls.container(name, network=cls.control_plane)
+        cls.write(container, "/usr/local/share/ca-certificates/supertag-e2e.crt", ca, user="root")
+        cls.docker("exec", "--user", "root", container, "sh", "-c",
+                   f"update-ca-certificates && chmod 700 {MULTI_HOST_STATE} "
+                   f"&& chown {MULTI_HOST_LOGIN} {MULTI_HOST_STATE}")
+        # The supervisor reads this same restricted enrollment. No Auth Key goes in the YAML.
+        state = f"{MULTI_HOST_STATE}/hosts/{name}"
+        cls.docker("exec", container, "/cache/bin/supertag", "host", "enroll", name,
+                   "--control-plane", MULTI_HOST_CONTROL_PLANE_URL, "--state-directory", state,
+                   "--auth-key", key)
+        if MASCC_BINARY:
+            command = [
+                "worklet", "--control-plane", MULTI_HOST_CONTROL_PLANE_URL, "--state-directory", state,
                 "--adapter", "/cache/bin/supertag-fixture-adapter", "--adapter-arg", "--journey",
                 "--remote-workspace", "app", "--remote-workspace", "app-meta",
-                "--workspace-mascc", "app=/cache/bin/mascc", "--workspace-mascc", "app-meta=/cache/bin/mascc",
+                "--workspace-mascc", "app=/opt/mascc-local", "--workspace-mascc", "app-meta=/opt/mascc-local",
             ]
-            cls.docker("exec", "-d", container, "sh", "-c",
-                       " ".join(f"'{part}'" for part in worklet) + " > /tmp/host.log 2>&1")
-            cls.hosts[host] = container
+        else:
+            cls.write(container, f"{MULTI_HOST_STATE}/supertag.yaml", f"""version: 1
+services:
+  {name}:
+    type: host
+    control-plane: {MULTI_HOST_CONTROL_PLANE_URL}
+    adapter: /cache/bin/supertag-fixture-adapter
+    adapter-args: [--journey]
+    workspaces:
+      app: {{ remote: true, mascc: true }}
+      app-meta: {{ remote: true, mascc: true }}
+""")
+            command = ["up", "--foreground"]
+        cls.docker("exec", "-d", "-e", f"SUPERTAG_STATE_DIR={MULTI_HOST_STATE}", container, "sh", "-c",
+                   'exec /cache/bin/supertag "$@" > /tmp/host.log 2>&1', "sh", *command)
+        return container
 
     # Docker.
 
@@ -1246,18 +1271,28 @@ spec:
 
     @classmethod
     def build_binaries(cls):
-        import native_archive
-        platform = "linux-" + NATIVE_PLATFORM.removeprefix("linux/")
-        lock = native_archive.mascc_lock(REPOSITORY)
-        mascc = native_archive.unpack_mascc(
-            native_archive.fetch_mascc(lock, platform, cls.root / "mascc-download", MASCC_DIR),
-            cls.root / "mascc")
+        mounts = []
+        build = MULTI_HOST_BUILD
+        if MASCC_BINARY:
+            if MASCC_DIR:
+                raise ValueError("set only one of SUPERTAG_E2E_MASCC_BINARY and SUPERTAG_E2E_MASCC_DIR")
+            binary = Path(MASCC_BINARY).resolve(strict=True)
+            if not binary.is_file() or not os.access(binary, os.X_OK):
+                raise ValueError("SUPERTAG_E2E_MASCC_BINARY must be an executable Linux binary")
+        else:
+            import native_archive
+            platform = "linux-" + NATIVE_PLATFORM.removeprefix("linux/")
+            lock = native_archive.mascc_lock(REPOSITORY)
+            mascc = native_archive.unpack_mascc(
+                native_archive.fetch_mascc(lock, platform, cls.root / "mascc-download", MASCC_DIR),
+                cls.root / "mascc")
+            mounts = ["--mount", f"type=bind,src={mascc},dst=/src/mascc,readonly"]
+            build += MULTI_HOST_BUNDLE
         cls.docker("volume", "create", MULTI_HOST_VOLUME)
         cls.docker("run", "--rm", "--platform", NATIVE_PLATFORM, "--label", f"org.supertag.e2e={cls.run_id}",
                    "--mount", f"type=volume,src={MULTI_HOST_VOLUME},dst=/cache",
                    "--mount", f"type=bind,src={REPOSITORY},dst=/src/supertag,readonly",
-                   "--mount", f"type=bind,src={mascc},dst=/src/mascc,readonly",
-                   cls.image, "sh", "-c", MULTI_HOST_BUILD)
+                   *mounts, cls.image, "sh", "-c", build)
 
     @classmethod
     def container(cls, name: str, network: str | None, environment: dict[str, str] | None = None) -> str:
@@ -1268,17 +1303,20 @@ spec:
                      "--mount", f"type=volume,src={MULTI_HOST_VOLUME},dst=/cache,readonly",
                      "--mount", f"type=bind,src={REPOSITORY / 'scripts'},dst=/scripts,readonly"]
         if network:
-            arguments += ["--network", f"container:{network}"]
+            # A fresh anonymous volume for each host. The mascc store must stay off overlayfs.
+            arguments += ["--network", f"container:{network}", "--mount", f"type=volume,dst={MULTI_HOST_STATE}"]
+            if MASCC_BINARY:
+                arguments += ["--mount", f"type=bind,src={Path(MASCC_BINARY).resolve()},dst=/opt/mascc-local,readonly"]
         for key, value in (environment or {}).items():
             arguments += ["--env", f"{key}={value}"]
         return cls.docker(*arguments, cls.image, "sleep", "infinity").strip()
 
     @classmethod
     def remove_containers(cls):
-        owned = subprocess.run(["docker", "ps", "-aq", "--filter", f"label=org.supertag.e2e={cls.run_id}"],
-                               capture_output=True, text=True).stdout.split()
+        owned = cls.docker("ps", "-aq", "--filter", f"label=org.supertag.e2e={cls.run_id}").split()
         if owned:
-            subprocess.run(["docker", "rm", "-f", *owned], capture_output=True)
+            # -v removes the anonymous host volumes, leaving the named build cache intact.
+            cls.docker("rm", "-f", "-v", *owned)
 
     @classmethod
     def write(cls, container: str, path: str, text: str, user: str = MULTI_HOST_LOGIN):
@@ -1324,15 +1362,22 @@ spec:
         return [push["refs"] for push in map(json.loads, log.splitlines())
                 if push["repository"] == f"/{workspace}.git"]
 
+    def host_output(self, host: str) -> str:
+        container = self.hosts[host]
+        output = self.logs(container, "/tmp/host.log")
+        if not MASCC_BINARY:
+            output += self.logs(container, f"{MULTI_HOST_STATE}/logs/hosts/host-{host}.log")
+        return output
+
     def turn(self, tag: str, session: str, prompt: str) -> dict:
         run_id = self.cli("run", "submit", "--tag", tag, "--session", session, prompt)["run_id"]
         try:
             run = self.finished(run_id)
         except AssertionError as error:
-            raise AssertionError(f"{error}\nhost a:\n{self.logs(self.hosts['a'], '/tmp/host.log')}\n"
-                                 f"host b:\n{self.logs(self.hosts['b'], '/tmp/host.log')}") from None
+            raise AssertionError(f"{error}\nhost a:\n{self.host_output('a')}\n"
+                                 f"host b:\n{self.host_output('b')}") from None
         answer = json.loads(run["result"])
-        self.assertTrue(answer["attached"], f"the checkout was not attached to mascc: {run['result']}\nhost logs:\n{self.logs(self.hosts['a'], '/tmp/host.log')}\n{self.logs(self.hosts['b'], '/tmp/host.log')}")
+        self.assertTrue(answer["attached"], f"the checkout was not attached to mascc: {run['result']}\nhost logs:\n{self.host_output('a')}\n{self.host_output('b')}")
         return {**run, "answer": answer}
 
     def journey(self, workspace: str, first: str, second: str, label: str) -> list[dict]:
@@ -1356,7 +1401,7 @@ spec:
         print(f"\n[{label}] host b's Session heard: {json.dumps(heard, ensure_ascii=False)}", file=sys.stderr)
         self.assertTrue(any(map(conflicted, turns)),
                         f"mascc never reported a conflict with {key} to host b's Session: {heard}\n"
-                        f"host b:\n{self.logs(self.hosts['b'], '/tmp/host.log')}")
+                        f"host b:\n{self.host_output('b')}")
         warned = next(turn["answer"] for turn in turns if conflicted(turn))
         self.assertEqual(warned["refused"], [], warned)
         self.assertIn(key, warned["recorded"], warned)
@@ -1426,6 +1471,78 @@ spec:
         self.journey("app-meta", "gamma", "delta", "metadata")
         self.assertFalse(any(ref.startswith("refs/mascc/wip/") for ref in self.remote_refs("app-meta")),
                          self.remote_refs("app-meta"))
+
+
+class MultiHostSetupTest(unittest.TestCase):
+    """Exercise the real setup commands without Docker, downloads, or a running Control Plane."""
+
+    def setUp(self):
+        class Journey(MultiHostJourney):
+            run_id = "test-run"
+            image = "test-image"
+            root = Path("/test")
+            control_plane = "cp"
+            docker = Mock(return_value="container")
+            cli = Mock(return_value={"auth_key": "one-use"})
+
+        self.journey = Journey
+        self.archive = Mock()
+        self.enterContext(patch.dict(sys.modules, native_archive=self.archive))
+        self.enterContext(patch.dict(globals(), MASCC_BINARY=None, MASCC_DIR=None))
+
+    def test_restricted_hosts_use_the_pinned_bundle_for_both_modes(self):
+        journey = self.journey
+        journey.build_binaries()
+        self.archive.fetch_mascc.assert_called_once_with(
+            self.archive.mascc_lock.return_value, "linux-" + NATIVE_PLATFORM.split("/")[1],
+            journey.root / "mascc-download", None)
+        self.assertIn('n.check_mascc("/cache/bin/mascc", n.mascc_lock())', journey.docker.call_args.args[-1])
+        for name, tags in (("host-a", ("alpha", "gamma")), ("host-b", ("beta", "delta"))):
+            journey.docker.reset_mock()
+            journey.start_host(name, tags, "certificate")
+            journey.cli.assert_called_with("auth-key", "create", name, "--role", "host",
+                                           "--tag", tags[0], "--tag", tags[1])
+            calls = journey.docker.call_args_list
+            self.assertIn(f"type=volume,dst={MULTI_HOST_STATE}", calls[0].args)
+            enrollment = next(call.args for call in calls if "enroll" in call.args)
+            self.assertIn(f"{MULTI_HOST_STATE}/hosts/{name}", enrollment)
+            self.assertEqual(enrollment[-2:], ("--auth-key", "one-use"))
+            config = next(call.kwargs["input"] for call in calls if "supertag.yaml" in call.args[-1])
+            self.assertIn(f"{name}:\n    type: host", config)
+            self.assertNotIn("one-use", config)
+            for workspace in ("app", "app-meta"):
+                self.assertIn(workspace + ": { remote: true, mascc: true }", config)
+            self.assertEqual(calls[-1].args[-2:], ("up", "--foreground"))
+            self.assertIn(f"SUPERTAG_STATE_DIR={MULTI_HOST_STATE}", calls[-1].args)
+            self.assertNotIn("--workspace-mascc", str(calls))
+
+    def test_only_a_local_build_uses_explicit_worklet_flags(self):
+        journey = self.journey
+        with patch.dict(globals(), MASCC_BINARY=sys.executable):
+            journey.build_binaries()
+            self.archive.fetch_mascc.assert_not_called()
+            self.assertNotIn("install -m 0755 /src/mascc", journey.docker.call_args.args[-1])
+            journey.docker.reset_mock()
+            journey.start_host("host-a", ("alpha", "gamma"), "certificate")
+        calls = journey.docker.call_args_list
+        self.assertIn(f"type=bind,src={Path(sys.executable).resolve()},dst=/opt/mascc-local,readonly", calls[0].args)
+        self.assertIn("worklet", calls[-1].args)
+        self.assertEqual(calls[-1].args[-4:], ("--workspace-mascc", "app=/opt/mascc-local",
+                                              "--workspace-mascc", "app-meta=/opt/mascc-local"))
+
+    def test_local_asset_directory_still_requires_a_verified_release(self):
+        self.archive.fetch_mascc.side_effect = ValueError("archive digest mismatch")
+        with patch.dict(globals(), MASCC_DIR="/assets"), self.assertRaisesRegex(ValueError, "digest mismatch"):
+            self.journey.build_binaries()
+        self.assertEqual(self.archive.fetch_mascc.call_args.args[-1], "/assets")
+        self.journey.docker.assert_not_called()
+
+    def test_cleanup_removes_only_this_runs_containers_and_anonymous_volumes(self):
+        self.journey.docker.return_value = "one\ntwo\n"
+        self.journey.remove_containers()
+        listed, removed = self.journey.docker.call_args_list
+        self.assertEqual(listed.args, ("ps", "-aq", "--filter", "label=org.supertag.e2e=test-run"))
+        self.assertEqual(removed.args, ("rm", "-f", "-v", "one", "two"))
 
 
 class PushedRefsTest(unittest.TestCase):

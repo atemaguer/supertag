@@ -296,6 +296,22 @@ separately from log tails; a child may not print anything before a short deadlin
 Add or update tests for changed behavior. If a required check cannot run in
 your environment, say so in the pull request and describe what you verified.
 
+### mascc across Worker Hosts
+
+Run `python3 scripts/test_e2e_journeys.py --provider multi-host -v` with Docker. The journey
+builds Linux binaries from this checkout and stages the Linux mascc release pinned by
+`mascc.lock` beside `supertag`. It checks the archive digest and the binary's version and commit.
+To supply the pinned release tarball locally, set `SUPERTAG_E2E_MASCC_DIR` to its directory.
+
+Two Worker Hosts start with `mascc: true` in their own `supertag.yaml` files. Their Auth Keys
+restrict them to different Tags. The fixtures check cross-host warnings with both full and
+metadata-only sync. Each host has its own Docker volume. Cleanup removes these volumes and
+retains the shared build cache (`SUPERTAG_E2E_MULTI_HOST_VOLUME`, default `supertag-multi-host-e2e`).
+
+For an unpinned local Linux build, set `SUPERTAG_E2E_MASCC_BINARY` to the executable instead.
+That run starts Worklets directly with `--workspace-mascc` and mounts the executable read-only.
+Leave this override unset when verifying a release.
+
 ### Scale benchmark
 
 When you change how Runs are claimed, started, or finished, or how Work Sessions start, run the
