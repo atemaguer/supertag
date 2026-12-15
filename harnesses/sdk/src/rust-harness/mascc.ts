@@ -6,7 +6,7 @@
  * (`--agent generic`). Nothing here decides a tool call: mascc adds context and no more.
  */
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { isAbsolute } from "node:path";
 import type { SplitExecutionBridge } from "../split-execution-bridge.js";
 
@@ -791,10 +791,13 @@ export function observedExecutor<Executor extends Pick<SplitExecutionBridge, "ca
   recorder: Pick<GenericRecorder, "event">,
   { session, cwd }: { readonly session: string; readonly cwd: string },
 ): Executor {
+  // mascc keys calls across its whole store, so an id must not repeat in another Session or in
+  // this Session's next Attempt.
+  const prefix = randomUUID();
   let calls = 0;
   const call: SplitExecutionBridge["call"] = async (name, input, signal) => {
     const described = workspaceToolCall(name, input);
-    const id = `call-${++calls}`;
+    const id = `${prefix}-${++calls}`;
     const before = await recorder.event({ event: "pre", session, cwd, call: id, ...described });
     let outcome: Awaited<ReturnType<SplitExecutionBridge["call"]>>;
     try {

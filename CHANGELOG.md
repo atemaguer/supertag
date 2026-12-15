@@ -9,6 +9,10 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Fixed
+
+- Cursor Sessions no longer get another Session's work in mascc's warnings. Each Attempt named its tool calls `call-1`, `call-2` and so on, and mascc keys calls across its whole store, so a call could overwrite another Session's: mascc then said "You changed" about the other Session's edit and recorded no conflict. Call names are now unique.
+
 ## [0.3.40] - 2026-12-14
 
 ### Changed

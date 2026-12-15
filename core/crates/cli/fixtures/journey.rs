@@ -230,7 +230,7 @@ impl MasccTurn {
     ) -> Result<()> {
         use serde_json::json;
         self.calls += 1;
-        let call = format!("c-{}", self.calls);
+        let call = format!("{}-c-{}", self.run_id, self.calls);
         let mut fields = supertag_workspaces::mascc::hook::Fields::new();
         fields.insert("call", json!(call));
         fields.insert("tool", json!(tool));

@@ -356,7 +356,19 @@ it("tells mascc before and after each workspace tool call and adds its answer to
     "command ran after 3 event(s)",
     "read ran after 5 event(s)",
   ]);
-  expect(told).toEqual([
+  // Call ids are unique across Sessions and Attempts, because mascc keys calls store-wide: each
+  // executor numbers its calls after a random prefix of its own.
+  const prefix = String(told[0]?.["call"]).replace(/-1$/, "");
+  expect(prefix).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+  const again = observedExecutor(executor, recorder, session);
+  await again.call("command", { command: "true" });
+  expect(String(told.at(-1)?.["call"])).not.toContain(prefix);
+  told.splice(-2);
+  const renumbered = told.map((event) => ({
+    ...event,
+    call: String(event["call"]).replace(prefix, "call"),
+  }));
+  expect(renumbered).toEqual([
     { event: "pre", ...session, call: "call-1", tool: "write", name: "edit", paths: ["src/a.rs"] },
     {
       event: "post",
