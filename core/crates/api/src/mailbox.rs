@@ -71,6 +71,18 @@ impl mailbox_server::Mailbox for Api {
 
 #[tonic::async_trait]
 impl attempt_mailbox_server::AttemptMailbox for Api {
+    async fn delegate_project(
+        &self,
+        request: Request<DelegateProjectRequest>,
+    ) -> std::result::Result<Response<ProjectDelegation>, Status> {
+        self.forward_attempt(request, |channel, request| async {
+            attempt_mailbox_client::AttemptMailboxClient::new(channel)
+                .delegate_project(request)
+                .await
+        })
+        .await
+    }
+
     async fn send_message(
         &self,
         request: Request<SendAttemptTagMessageRequest>,

@@ -1,9 +1,9 @@
 //! A Project's task list, on SQLite and PostgreSQL.
 //!
-//! - The Project's conversation and an operator create, edit, order and remove Tasks. A Work
+//! - The Project's conversation and an operator create, edit, order and cancel Tasks. A Work
 //!   Session of the Project only claims a Task and changes the state and note of one it holds.
 //! - Two Work Sessions claiming one Task at once: exactly one wins. Moving it to open releases it.
-//! - A Project holds at most 200 Tasks that are not done.
+//! - A Project holds at most 200 unfinished Tasks.
 //! - A Task a Work Session moves to blocked runs as the conversation's next turn, with its note.
 //! - Every turn of the Project's Sessions reads the list in compact form in its instructions.
 //! - Turns outside a Project, and every turn of a closed Project, have no task tools.
@@ -78,11 +78,21 @@ fn create(title: &str) -> CreateProjectTaskRequest {
     }
 }
 
-fn update(number: u32) -> UpdateProjectTaskRequest {
-    UpdateProjectTaskRequest {
-        number,
-        ..Default::default()
-    }
+async fn current(store: &Store, number: u32) -> ProjectTask {
+    store
+        .list_project_tasks(
+            OP,
+            &ListProjectTasksRequest {
+                project_id: "site".into(),
+                include_done: true,
+            },
+        )
+        .await
+        .unwrap()
+        .tasks
+        .into_iter()
+        .find(|task| task.number == number)
+        .unwrap()
 }
 
 fn refused<T: std::fmt::Debug>(result: Result<T, StoreError>, says: &str) {
@@ -117,6 +127,15 @@ async fn contract(url: String) {
         .unwrap()
         .with_execution_clock(|| NOW);
     let pool = sqlx::AnyPool::connect(&url).await.unwrap();
+    let update = async |number| UpdateProjectTaskRequest {
+        number,
+        expected_revision: current(&store, number).await.revision,
+        ..Default::default()
+    };
+    let claim_for = async |number| ClaimProjectTaskRequest {
+        number,
+        expected_revision: current(&store, number).await.revision,
+    };
     let host = support::register_host(&store, "laptop").await;
     store
         .put_tag_spec(PutTagRequest {
@@ -227,7 +246,7 @@ async fn contract(url: String) {
             &UpdateProjectTaskRequest {
                 position: 3,
                 title: Some("Choose a theme".into()),
-                ..update(3)
+                ..update(3).await
             },
         )
         .await
@@ -242,24 +261,22 @@ async fn contract(url: String) {
     );
     // It claims nothing: claims are a Work Session's.
     refused(
-        store
-            .claim_attempt_task(&lead, &ClaimProjectTaskRequest { number: 1 })
-            .await,
+        store.claim_attempt_task(&lead, &claim_for(1).await).await,
         "Only a Work Session",
     );
 
-    let set = |number, state: ProjectTaskState| UpdateProjectTaskRequest {
+    let set = async |number, state: ProjectTaskState| UpdateProjectTaskRequest {
         state: state as i32,
-        ..update(number)
+        ..update(number).await
     };
     refused(
         store
-            .update_attempt_task(&lead, &set(2, ProjectTaskState::InProgress))
+            .update_attempt_task(&lead, &set(2, ProjectTaskState::InProgress).await)
             .await,
         "Only a claimed Task",
     );
     store
-        .update_attempt_task(&lead, &set(2, ProjectTaskState::Blocked))
+        .update_attempt_task(&lead, &set(2, ProjectTaskState::Blocked).await)
         .await
         .unwrap();
 
@@ -295,7 +312,7 @@ async fn contract(url: String) {
     );
     assert!(
         first_run.instructions.contains(
-            "\n- 1. [open] Write the parser\n- 2. [blocked] Write the docs\n- 3. [open] Choose a theme"
+            "\n- 1. [open] Write the parser (expectedRevision: 3)\n- 2. [blocked] Write the docs (expectedRevision: 4)\n- 3. [open] Choose a theme"
         ),
         "{}",
         first_run.instructions
@@ -313,35 +330,40 @@ async fn contract(url: String) {
                 &one,
                 &UpdateProjectTaskRequest {
                     state: ProjectTaskState::Done as i32,
-                    ..update(1)
+                    ..update(1).await
                 },
             )
             .await,
         "claim it first",
     );
 
-    let second = ClaimProjectTaskRequest { number: 2 };
-    let third = ClaimProjectTaskRequest { number: 3 };
+    let second = claim_for(2).await;
+    let third = claim_for(3).await;
     refused(store.claim_attempt_task(&one, &second).await, "is blocked");
-    let reopen = |number| UpdateProjectTaskRequest {
+    let reopen = async |number| UpdateProjectTaskRequest {
         project_id: "site".into(),
-        ..set(number, ProjectTaskState::Open)
+        ..set(number, ProjectTaskState::Open).await
     };
-    store.update_project_task(OP, &reopen(2)).await.unwrap();
+    store
+        .update_project_task(OP, &reopen(2).await)
+        .await
+        .unwrap();
+    refused(store.claim_attempt_task(&one, &second).await, "Stale");
+    let second = claim_for(2).await;
 
     // Two claims of one Task at once: exactly one wins.
-    let claim = ClaimProjectTaskRequest { number: 1 };
+    let claim = claim_for(1).await;
     let (a, b) = tokio::join!(
         store.claim_attempt_task(&one, &claim),
         store.claim_attempt_task(&two, &claim)
     );
     let (winner, loser, won) = match (a, b) {
         (Ok(won), Err(StoreError::FailedPrecondition(why))) => {
-            assert!(why.contains("is claimed by Session"), "{why}");
+            assert!(why.contains("Stale"), "{why}");
             (&one, &two, won)
         }
         (Err(StoreError::FailedPrecondition(why)), Ok(won)) => {
-            assert!(why.contains("is claimed by Session"), "{why}");
+            assert!(why.contains("Stale"), "{why}");
             (&two, &one, won)
         }
         other => panic!("two claims of one Task did not end with exactly one: {other:?}"),
@@ -351,6 +373,7 @@ async fn contract(url: String) {
     let holder = task.owner_session_id.clone();
     assert!(holder.starts_with("work/"), "{holder}");
     // Its holder claims it again without harm; the other cannot until it is released.
+    let claim = claim_for(1).await;
     store.claim_attempt_task(winner, &claim).await.unwrap();
     refused(
         store.claim_attempt_task(loser, &claim).await,
@@ -362,26 +385,46 @@ async fn contract(url: String) {
                 winner,
                 &UpdateProjectTaskRequest {
                     title: Some("Renamed".into()),
-                    ..update(1)
+                    ..update(1).await
                 },
             )
             .await,
         "only the state and note",
     );
     // Open releases the claim; the other Session then claims it.
+    let stale_edit = set(1, ProjectTaskState::Done).await;
     let released = store
         .update_attempt_task(
             winner,
             &UpdateProjectTaskRequest {
                 state: ProjectTaskState::Open as i32,
-                ..update(1)
+                note: Some("Draft saved".into()),
+                ..update(1).await
             },
         )
         .await
         .unwrap();
     assert_eq!(released.task.unwrap().owner_session_id, "");
-    let taken = store.claim_attempt_task(loser, &claim).await.unwrap();
-    assert_ne!(taken.task.unwrap().owner_session_id, holder);
+    refused(store.claim_attempt_task(loser, &claim).await, "Stale");
+    let taken = store
+        .claim_attempt_task(loser, &claim_for(1).await)
+        .await
+        .unwrap()
+        .task
+        .unwrap();
+    assert_ne!(taken.owner_session_id, holder);
+    assert_eq!(taken.note, "Draft saved");
+    assert_eq!(
+        taken.holder_session_ids,
+        [holder.clone(), taken.owner_session_id.clone()]
+    );
+    refused(store.update_attempt_task(loser, &stale_edit).await, "Stale");
+    refused(
+        store
+            .update_attempt_task(loser, &set(1, ProjectTaskState::Cancelled).await)
+            .await,
+        "only the state and note",
+    );
     // The conversation's own changes wake nobody; a Work Session's move to blocked wakes it.
     let blocked = store
         .update_attempt_task(
@@ -389,7 +432,7 @@ async fn contract(url: String) {
             &UpdateProjectTaskRequest {
                 state: ProjectTaskState::Blocked as i32,
                 note: Some("Needs the <deploy> token".into()),
-                ..update(1)
+                ..update(1).await
             },
         )
         .await
@@ -408,7 +451,7 @@ async fn contract(url: String) {
             loser,
             &UpdateProjectTaskRequest {
                 state: ProjectTaskState::Blocked as i32,
-                ..update(1)
+                ..update(1).await
             },
         )
         .await
@@ -421,7 +464,7 @@ async fn contract(url: String) {
                 loser,
                 &UpdateProjectTaskRequest {
                     state: state as i32,
-                    ..update(1)
+                    ..update(1).await
                 },
             )
             .await
@@ -458,22 +501,37 @@ async fn contract(url: String) {
         }
         other => panic!("expected one active claim: {other:?}"),
     };
-    let done = set(number, ProjectTaskState::Done);
+    let done = set(number, ProjectTaskState::Done).await;
     store.update_attempt_task(winner, &done).await.unwrap();
-    store.update_attempt_task(winner, &done).await.unwrap();
+    refused(store.update_attempt_task(winner, &done).await, "Stale");
     refused(
         store
-            .update_attempt_task(winner, &set(number, ProjectTaskState::InProgress))
+            .update_attempt_task(winner, &set(number, ProjectTaskState::InProgress).await)
             .await,
         "is done",
     );
     store
-        .update_project_task(OP, &reopen(number))
+        .update_project_task(OP, &reopen(number).await)
         .await
         .unwrap();
 
     // Closing does not release a claim until the running Attempt settles.
-    store.claim_attempt_task(winner, &second).await.unwrap();
+    store
+        .claim_attempt_task(winner, &claim_for(2).await)
+        .await
+        .unwrap();
+    let progress = store
+        .update_attempt_task(
+            winner,
+            &UpdateProjectTaskRequest {
+                note: Some("Draft sent for review".into()),
+                ..update(2).await
+            },
+        )
+        .await
+        .unwrap()
+        .task
+        .unwrap();
     store
         .close_work_session(
             OP,
@@ -500,6 +558,26 @@ async fn contract(url: String) {
     let recovered = &store.list_project_tasks(OP, &list).await.unwrap().tasks[1];
     assert_eq!(recovered.state(), ProjectTaskState::Open);
     assert!(recovered.owner_session_id.is_empty());
+    assert_eq!(recovered.holder_session_ids.last(), Some(&holder));
+    assert_eq!(recovered.note, progress.note);
+    assert_eq!(recovered.revision, progress.revision + 1);
+
+    // A queued parent report reads fresh instructions at claim time.
+    let coalesced = store
+        .update_project_task(
+            OP,
+            &UpdateProjectTaskRequest {
+                project_id: "site".into(),
+                ..set(3, ProjectTaskState::Blocked).await
+            },
+        )
+        .await
+        .unwrap();
+    assert!(
+        coalesced.wake.contains("queued Work Session report"),
+        "{}",
+        coalesced.wake
+    );
 
     // The conversation's next turn is the notice, with the note, and reads the list in compact
     // form: who holds each Task, and a blocked Task's note.
@@ -537,7 +615,7 @@ async fn contract(url: String) {
             &notice_attempt,
             &UpdateProjectTaskRequest {
                 state: ProjectTaskState::Blocked as i32,
-                ..update(2)
+                ..update(2).await
             },
         )
         .await
@@ -594,7 +672,7 @@ async fn contract(url: String) {
         [1, 2, 3]
     );
 
-    // At most 200 Tasks that are not done.
+    // At most 200 unfinished Tasks.
     for n in 4..=200 {
         store
             .create_project_task(
@@ -623,7 +701,7 @@ async fn contract(url: String) {
             &UpdateProjectTaskRequest {
                 project_id: "site".into(),
                 state: ProjectTaskState::Done as i32,
-                ..update(3)
+                ..update(3).await
             },
         )
         .await
@@ -638,20 +716,20 @@ async fn contract(url: String) {
                 &UpdateProjectTaskRequest {
                     project_id: "site".into(),
                     state: ProjectTaskState::Open as i32,
-                    ..update(3)
+                    ..update(3).await
                 },
             )
             .await,
         "at most 200 Tasks",
     );
-    // An operator removes one; its number is not used again.
+    // An operator cancels one; its number is not used again.
     store
         .update_project_task(
             OP,
             &UpdateProjectTaskRequest {
                 project_id: "site".into(),
-                remove: true,
-                ..update(201)
+                state: ProjectTaskState::Cancelled as i32,
+                ..update(201).await
             },
         )
         .await
@@ -666,9 +744,23 @@ async fn contract(url: String) {
         )
         .await
         .unwrap();
-    assert_eq!((listed.tasks.len(), listed.done), (200, 1));
+    assert_eq!((listed.tasks.len(), listed.done), (201, 1));
+    assert_eq!(
+        listed.tasks.last().unwrap().state(),
+        ProjectTaskState::Cancelled
+    );
+    assert!(
+        !titles(&store, "site")
+            .await
+            .iter()
+            .any(|(number, _)| *number == 201)
+    );
+    refused(
+        store.update_project_task(OP, &reopen(201).await).await,
+        "is cancelled",
+    );
     let positions: Vec<u32> = listed.tasks.iter().map(|task| task.position).collect();
-    assert_eq!(positions, (1..=200).collect::<Vec<_>>());
+    assert_eq!(positions, (1..=201).collect::<Vec<_>>());
     assert_eq!(
         store
             .create_project_task(
@@ -710,7 +802,7 @@ async fn contract(url: String) {
                 &UpdateProjectTaskRequest {
                     project_id: "site".into(),
                     state: ProjectTaskState::Done as i32,
-                    ..update(1)
+                    ..update(1).await
                 },
             )
             .await,

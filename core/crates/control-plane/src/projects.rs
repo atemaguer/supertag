@@ -4,13 +4,15 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use prost::Message;
 use sha2::{Digest, Sha256};
-use sqlx::{Any, Row, Transaction, any::AnyRow};
+use sqlx::{Acquire, Any, Row, Transaction, any::AnyRow};
 use supertag_protocol::v2::*;
 use tonic::{Request, Response, Status};
 use uuid::Uuid;
 
 use crate::store::{Result, insert_run, name, text};
 use crate::{ControlPlane, Store, StoreError, project_limits as limits};
+
+pub(crate) mod delegation;
 
 struct Record {
     value: Project,
@@ -77,16 +79,30 @@ async fn report_completion_in(
     record: &Record,
     now_ms: i64,
 ) -> Result<()> {
+    let id = &record.value.project_id;
+    let mut report = completion_report(id, record.completion_summary.as_deref());
+    // A home thread can have a wider audience than a child Session. Report
+    // counts and the accepted measurement without copying private notes.
+    let done: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM supertag_v2_project_tasks WHERE project_id=$1 AND state=$2",
+    )
+    .bind(id)
+    .bind(ProjectTaskState::Done as i64)
+    .fetch_one(&mut **tx)
+    .await?;
+    if done > 0 {
+        report.push_str(&format!("\nTasks completed: {done}."));
+    }
+    if let Some(evidence) = crate::success_criteria::completion_evidence_in(tx, id, now_ms).await? {
+        report.push_str(&format!("\n{evidence}"));
+    }
     crate::surface_projects::home_report_in(
         tx,
         &record.value.project_id,
         &record.value.owner_tag_id,
         &format!("project-completed:{}", record.value.revision),
         None,
-        &completion_report(
-            &record.value.project_id,
-            record.completion_summary.as_deref(),
-        ),
+        &report,
         now_ms,
     )
     .await
@@ -334,6 +350,9 @@ async fn save_in(tx: &mut Transaction<'_, Any>, record: &Record) -> Result<()> {
         .bind(record.value.idle_since_ms)
         .bind(&record.value.instructions)
         .execute(&mut **tx).await?;
+    if record.closed() {
+        Box::pin(delegation::closed_in(tx, record)).await?;
+    }
     Ok(())
 }
 
@@ -1029,6 +1048,7 @@ impl Store {
         if record.closed() {
             return Err(refused("a closed Project's limits cannot change"));
         }
+        delegation::guard_limits_in(&mut tx, input).await?;
         if input
             .expected_revision
             .is_some_and(|value| value != record.value.revision)
@@ -1191,7 +1211,7 @@ impl Store {
     }
 
     /// An operator, or the client that created it, completes an open Project, ongoing or not, with a required assessment.
-    /// Its open Runs are cancelled. Unlike approval, it posts no completion report.
+    /// Its open Runs are cancelled. An explicit override is reported to the home thread.
     pub async fn complete_project(
         &self,
         principal: &str,
@@ -1212,6 +1232,13 @@ impl Store {
             .is_some_and(|value| value == 0 || value > i64::MAX as u64)
         {
             return Err(invalid("a valid expected Project revision is required"));
+        }
+        if let Some(reason) = &input.override_reason {
+            operator(principal)?;
+            text("override reason", reason, 1000)?;
+            if reason.trim().is_empty() {
+                return Err(invalid("a reason is required to override unresolved work"));
+            }
         }
         let fingerprint = digest("complete", input);
         let (mut tx, _) = self.write().await?;
@@ -1238,12 +1265,31 @@ impl Store {
                 "Project revision changed; reload before updating".into(),
             ));
         }
-        record.set_summary(summary);
+        let unresolved = Box::pin(crate::project_overview::completion_blockers_in(
+            &mut tx,
+            &record.value,
+            now_ms,
+            true,
+        ))
+        .await?;
+        if let Some(reason) = &input.override_reason {
+            record.set_summary(&format!(
+                "Operator override: {}\n\n{summary}",
+                reason.trim()
+            ));
+        } else if let Some(message) = unresolved {
+            return Err(refused(&message));
+        } else {
+            record.set_summary(summary);
+        }
         record.change_status(ProjectStatus::Completed, now_ms);
         save_in(&mut tx, &record).await?;
         cancel_open_in(&mut tx, &input.project_id, None).await?;
         crate::schedules::close_project_in(&mut tx, &input.project_id, now_ms).await?;
         crate::work_sessions::close_project_in(&mut tx, &input.project_id, now_ms).await?;
+        if input.override_reason.is_some() {
+            report_completion_in(&mut tx, &record, now_ms).await?;
+        }
         receipt_in(
             &mut tx,
             principal,
@@ -1259,6 +1305,8 @@ impl Store {
     pub async fn sweep_projects(&self) -> Result<()> {
         let (mut tx, _) = self.write().await?;
         let now_ms = self.execution_now_ms();
+        crate::standing_projects::drain_in(&mut tx, now_ms).await?;
+        Box::pin(delegation::retry_in(&mut tx, now_ms)).await?;
         project_sweep_in(&mut tx, now_ms).await?;
         tx.commit().await?;
         Ok(())
@@ -1411,6 +1459,17 @@ pub(crate) async fn review_in(
     let mut record = get_in(tx, &input.project_id).await?;
     if record.value.status != ProjectStatus::ReadyForReview as i32 {
         return Err(refused("the Project must be ready for review"));
+    }
+    if input.approved
+        && let Some(message) = Box::pin(crate::project_overview::completion_blockers_in(
+            tx,
+            &record.value,
+            now_ms,
+            false,
+        ))
+        .await?
+    {
+        return Err(refused(&message));
     }
     crate::run_artifact_inputs::review_in(tx, &record.value, principal, input.approved, now_ms)
         .await?;
@@ -1889,7 +1948,7 @@ pub(crate) async fn project_run_can_start_in(
     } else {
         limits::admission_blocker(&record.limits, timestamp(now_ms)?).is_none()
     };
-    Ok(eligible)
+    Ok(eligible && delegation::capacity_in(tx, &record, now_ms).await?)
 }
 
 /// Starting native execution is the point at which absent provider cost becomes unknown.
@@ -2030,7 +2089,26 @@ pub(crate) async fn project_finish_in(
         }
         return Err(StoreError::PermissionDenied);
     }
-    if signal == ProjectSignal::Progress {
+    // Refusing the Project transition must not roll back the successful Run
+    // (or a delivery). Reuse the normal wait and bounded idle wake paths.
+    let refusal = if signal == ProjectSignal::Completed && !record.value.ongoing && !record.closed()
+    {
+        Box::pin(crate::project_overview::completion_blockers_in(
+            tx,
+            &record.value,
+            now_ms,
+            false,
+        ))
+        .await?
+    } else {
+        None
+    };
+    if let Some(message) = &refusal {
+        record.set_summary(message);
+        record.changed(now_ms);
+        save_in(tx, &record).await?;
+    }
+    if signal == ProjectSignal::Progress || refusal.is_some() {
         if crate::inbox::open_question_in(tx, &run.tag_id, &run.session_id)
             .await?
             .is_some()
@@ -2069,7 +2147,29 @@ pub(crate) async fn project_finish_in(
                 record.value.idle_since_ms.get_or_insert(now_ms);
                 if record.idle_wake_count == 0 {
                     record.idle_wake_count = 1;
-                    internal_turn_in(tx, &record, &format!("idle:{}", run.run_id), "Your last turn ended with nothing running and nothing asked, while the Project is still working. Continue the work, or call report_project to report it ready_for_review, completed, or blocked.", "idle", now_ms).await?;
+                    let prompt = refusal.as_deref().unwrap_or("Your last turn ended with nothing running and nothing asked, while the Project is still working. Continue the work, or call report_project to report it ready_for_review, completed, or blocked.");
+                    // A changed policy can prevent admitting another turn. In
+                    // that case leave the settled Project visible as idle.
+                    let mut wake = tx.begin().await?;
+                    match internal_turn_in(
+                        &mut wake,
+                        &record,
+                        &format!("idle:{}", run.run_id),
+                        prompt,
+                        "idle",
+                        now_ms,
+                    )
+                    .await
+                    {
+                        Ok(()) => wake.commit().await?,
+                        Err(
+                            StoreError::FailedPrecondition(_)
+                            | StoreError::PermissionDenied
+                            | StoreError::InvalidArgument(_)
+                            | StoreError::NotFound(_),
+                        ) if refusal.is_some() => wake.rollback().await?,
+                        Err(error) => return Err(error),
+                    }
                 }
                 save_in(tx, &record).await?;
             } else if record.value.idle_since_ms.take().is_some() {
@@ -2109,8 +2209,10 @@ pub(crate) async fn project_finish_in(
         .await?;
     record.change_status(status, now_ms);
     save_in(tx, &record).await?;
-    // A reported status supersedes the question the owner still waited on.
-    crate::inbox::close_questions_in(tx, &id, now_ms).await?;
+    // Submitting for review cannot silently answer an outstanding question.
+    if status != ProjectStatus::ReadyForReview {
+        crate::inbox::close_questions_in(tx, &id, now_ms).await?;
+    }
     if record.closed() {
         cancel_open_in(tx, &id, Some(&run.run_id)).await?;
         crate::schedules::close_project_in(tx, &id, now_ms).await?;
@@ -2217,11 +2319,39 @@ pub(crate) async fn landing_notice_in(
     internal_turn_in(tx, &record, key, prompt, "notice", now_ms).await
 }
 
+/// A measured exception or target prompts ordinary work under the Project's limits.
+pub(crate) async fn criterion_turn_in(
+    tx: &mut Transaction<'_, Any>,
+    project_id: &str,
+    key: &str,
+    prompt: &str,
+    now_ms: i64,
+) -> Result<Option<String>> {
+    if event_admission_in(tx, project_id, now_ms).await?.is_some() {
+        return Ok(None);
+    }
+    let record = get_in(tx, project_id).await?;
+    if record.value.status != ProjectStatus::Working as i32 || record.value.paused_at_ms.is_some() {
+        return Ok(None);
+    }
+    internal_turn_in(tx, &record, key, prompt, "work", now_ms).await?;
+    Ok(sqlx::query_scalar(
+        "SELECT run_id FROM supertag_v2_project_notices WHERE project_id=$1 AND notice_key=$2",
+    )
+    .bind(project_id)
+    .bind(key)
+    .fetch_optional(&mut **tx)
+    .await?)
+}
+
 async fn reported_in(
     tx: &mut Transaction<'_, Any>,
     record: &Record,
 ) -> Result<Option<limits::ReportedSpend>> {
-    let rows = sqlx::query("SELECT u.attempt_id, u.amount_minor, u.currency, u.estimated FROM supertag_v2_attempt_usage u JOIN supertag_v2_project_runs ot ON ot.run_id=u.run_id WHERE ot.project_id=$1 ORDER BY u.attempt_id").bind(&record.value.project_id).fetch_all(&mut **tx).await?;
+    let rows = sqlx::query("WITH RECURSIVE tree(id) AS (
+        SELECT project_id FROM supertag_v2_projects WHERE project_id=$1
+        UNION ALL SELECT d.child_id FROM supertag_v2_project_delegations d JOIN tree t ON d.parent_id=t.id WHERE d.child_id IS NOT NULL
+    ) SELECT u.attempt_id, u.amount_minor, u.currency, u.estimated FROM supertag_v2_attempt_usage u JOIN supertag_v2_project_runs ot ON ot.run_id=u.run_id JOIN tree t ON t.id=ot.project_id ORDER BY u.attempt_id").bind(&record.value.project_id).fetch_all(&mut **tx).await?;
     let mut amounts = BTreeMap::<String, u64>::new();
     let mut attempts = vec![];
     for row in rows {
@@ -2384,6 +2514,66 @@ pub(crate) async fn project_sweep_in(tx: &mut Transaction<'_, Any>, now_ms: i64)
 
 #[tonic::async_trait]
 impl projects_server::Projects for ControlPlane {
+    async fn set_success_criterion(
+        &self,
+        request: Request<SuccessCriterion>,
+    ) -> std::result::Result<Response<Outcome>, Status> {
+        let actor = self.principal(&request, "operator:")?;
+        Ok(Response::new(
+            self.store
+                .set_success_criterion(request.into_inner(), self.store.execution_now_ms(), &actor)
+                .await?,
+        ))
+    }
+
+    async fn record_observation(
+        &self,
+        request: Request<CriterionObservation>,
+    ) -> std::result::Result<Response<Outcome>, Status> {
+        let actor = self.principal(&request, "operator:")?;
+        Ok(Response::new(
+            self.store
+                .record_observation(request.into_inner(), self.store.execution_now_ms(), &actor)
+                .await?,
+        ))
+    }
+
+    async fn get_outcome(
+        &self,
+        request: Request<GetOutcomeRequest>,
+    ) -> std::result::Result<Response<Outcome>, Status> {
+        self.principal(&request, "operator:")?;
+        Ok(Response::new(
+            self.store
+                .outcome(&request.get_ref().subject, self.store.execution_now_ms())
+                .await?,
+        ))
+    }
+
+    async fn decide_delegation(
+        &self,
+        request: Request<DecideDelegationRequest>,
+    ) -> std::result::Result<Response<ProjectDelegation>, Status> {
+        let auth = self.actor(&request)?;
+        Ok(Response::new(
+            self.store
+                .decide_delegation(&auth, request.get_ref())
+                .await?,
+        ))
+    }
+
+    async fn list_delegations(
+        &self,
+        request: Request<ListDelegationsRequest>,
+    ) -> std::result::Result<Response<ListDelegationsResponse>, Status> {
+        let auth = self.actor(&request)?;
+        Ok(Response::new(
+            self.store
+                .list_delegations(&auth, request.get_ref())
+                .await?,
+        ))
+    }
+
     async fn list_tasks(
         &self,
         request: Request<ListProjectTasksRequest>,

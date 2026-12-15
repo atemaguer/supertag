@@ -23,6 +23,7 @@ import {
   PolicyCatalog,
   SurfacePolicyCatalog,
 } from "../../../harnesses/sdk/src/rust-harness/gen/supertag/runtime/v2/policy_pb.js";
+import { ProjectOverviews } from "../../../harnesses/sdk/src/rust-harness/gen/supertag/runtime/v2/project_overview_pb.js";
 import {
   Conversations,
   Inbox,
@@ -779,6 +780,7 @@ export function createGatewayClient(options: GatewayClientOptions) {
     operator: createClient(Operator, transport),
     conversations: createClient(Conversations, transport),
     events: createClient(OperatorEvents, transport),
+    projectOverviews: createClient(ProjectOverviews, transport),
     projects: createClient(Projects, transport),
     inbox: createClient(Inbox, transport),
     workSessions: createClient(WorkSessions, transport),

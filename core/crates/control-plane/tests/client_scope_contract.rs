@@ -125,6 +125,7 @@ fn answer(run_id: &str, operation: &str) -> AnswerQuestionRequest {
 
 fn complete(id: &str) -> CompleteProjectRequest {
     CompleteProjectRequest {
+        override_reason: None,
         project_id: id.into(),
         operation_id: format!("complete-{id}"),
         summary: "Done".into(),

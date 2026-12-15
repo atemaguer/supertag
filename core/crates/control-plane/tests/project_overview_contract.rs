@@ -166,6 +166,7 @@ async fn overview(store: &Store, id: &str) -> ProjectOverview {
 
 fn complete(id: &str, operation: &str, summary: &str) -> CompleteProjectRequest {
     CompleteProjectRequest {
+        override_reason: None,
         project_id: id.into(),
         operation_id: operation.into(),
         summary: summary.into(),
@@ -853,6 +854,184 @@ async fn skipped_report(store: &Store, url: &str, host: &HostAuthority) {
     );
 }
 
+/// Refusing completion must settle the owner's Run exactly once, preserve
+/// the list and provide a bounded path back to review or an explicit override.
+async fn completion_checks(store: &Store, url: &str, host: &HostAuthority) {
+    let project = surface_project(store, HOME, "Confirm the renewal").await;
+    let id = &project.project_id;
+    let task = store
+        .create_project_task(
+            OPERATOR,
+            &CreateProjectTaskRequest {
+                project_id: id.clone(),
+                title: "Confirm payment".into(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let start = claim(store, host, &project.starting_run_id).await;
+    for _ in 0..2 {
+        finish(
+            store,
+            host,
+            &start,
+            "Renewal submitted",
+            ProjectSignal::Completed,
+        )
+        .await;
+    }
+    let view = overview(store, id).await;
+    assert_eq!(view.project.unwrap().status(), ProjectStatus::Working);
+    assert_eq!(view.runs.len(), 2);
+    assert_eq!(view.runs[0].state(), RunState::Succeeded);
+    assert_eq!(view.runs[1].state(), RunState::Queued);
+    assert!(view.runs[1].prompt.contains("#1"));
+    assert!(home_replies(url, "is completed").await.is_empty());
+    let next = claim(store, host, &view.runs[1].run_id).await;
+    finish(
+        store,
+        host,
+        &next,
+        "Renewed and paid",
+        ProjectSignal::ReadyForReview,
+    )
+    .await;
+    let approve = ReviewProjectRequest {
+        operation_id: "approve-renewal".into(),
+        project_id: id.clone(),
+        approved: true,
+        ..Default::default()
+    };
+    assert!(matches!(store.review_project(OPERATOR, &approve).await,
+        Err(StoreError::FailedPrecondition(message)) if message.contains("#1")));
+    let ready = overview(store, id).await;
+    assert!(
+        ready
+            .attention
+            .iter()
+            .any(|a| a.kind() == ProjectAttentionKind::Blocked && a.message.contains("#1"))
+    );
+    store
+        .update_project_task(
+            OPERATOR,
+            &UpdateProjectTaskRequest {
+                project_id: id.clone(),
+                number: task.number,
+                expected_revision: task.revision,
+                state: ProjectTaskState::Done as i32,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .review_project(OPERATOR, &approve)
+            .await
+            .unwrap()
+            .status(),
+        ProjectStatus::Completed
+    );
+    let reports = home_replies(url, "is completed").await;
+    assert_eq!(reports.len(), 1);
+    assert!(reports[0].contains("Renewed and paid"));
+    assert!(reports[0].contains("Tasks completed: 1"));
+    assert!(!reports[0].contains("Confirm payment"));
+
+    let project = create(store, "exception", None).await;
+    store
+        .create_project_task(
+            OPERATOR,
+            &CreateProjectTaskRequest {
+                project_id: project.project_id.clone(),
+                title: "Attach the receipt".into(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let mut request = complete(&project.project_id, "waive", "Payment confirmed");
+    assert!(matches!(
+        store.complete_project(OPERATOR, &request).await,
+        Err(StoreError::FailedPrecondition(_))
+    ));
+    request.override_reason = Some("  ".into());
+    assert!(matches!(
+        store.complete_project(OPERATOR, &request).await,
+        Err(StoreError::InvalidArgument(_))
+    ));
+    request.override_reason = Some("Receipt retained by Finance".into());
+    assert!(matches!(
+        store.complete_project("client:someone", &request).await,
+        Err(StoreError::PermissionDenied)
+    ));
+    let result = store.complete_project(OPERATOR, &request).await.unwrap();
+    assert_eq!(result.status(), ProjectStatus::Completed);
+    assert!(
+        result
+            .completion_summary
+            .unwrap()
+            .contains("Receipt retained by Finance")
+    );
+}
+
+/// A queued correction is already a path back to the owner. Do not cancel it
+/// or wake the owner twice. A pending human decision remains answerable.
+async fn pending_decisions(store: &Store, host: &HostAuthority) {
+    let project = create(store, "launch", None).await;
+    let id = &project.project_id;
+    let start = claim(store, host, &project.starting_run_id).await;
+    let correction = store
+        .submit_run(
+            OPERATOR,
+            &SubmitRunRequest {
+                tag_id: project.owner_tag_id.clone(),
+                session_id: project.session_id.clone(),
+                operation_id: "correct-date".into(),
+                prompt: "Check the date with the supplier".into(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    finish(
+        store,
+        host,
+        &start,
+        "Launch planned",
+        ProjectSignal::Completed,
+    )
+    .await;
+    let view = overview(store, id).await;
+    assert_eq!(view.runs.len(), 2);
+    assert_eq!(view.project.unwrap().status(), ProjectStatus::Working);
+    let next = claim(store, host, &correction.run_id).await;
+    store
+        .ask_question(
+            &supertag_control_plane::AttemptAccess::new(host, &next),
+            &AskQuestionRequest {
+                operation_id: "date".into(),
+                text: "Has the supplier confirmed?".into(),
+            },
+        )
+        .await
+        .unwrap();
+    finish(store, host, &next, "Waiting", ProjectSignal::Progress).await;
+    assert!(
+        matches!(store.complete_project(OPERATOR, &complete(id, "early", "Ready")).await,
+        Err(StoreError::FailedPrecondition(message)) if message.contains("unanswered question"))
+    );
+    assert_eq!(
+        store
+            .get_question(OPERATOR, &next.run_id)
+            .await
+            .unwrap()
+            .text,
+        "Has the supplier confirmed?"
+    );
+}
+
 /// Each part runs on its own database so no part's queued Runs reach another's claims.
 async fn contract(url: String, part: usize) {
     let clock = Arc::new(AtomicI64::new(NOW));
@@ -874,12 +1053,14 @@ async fn contract(url: String, part: usize) {
         2 => project_overview(&store, &host, &clock).await,
         3 => budget_notice(&store, &url, &host).await,
         4 => deadline_notices(&store, &url, &clock).await,
+        5 => completion_checks(&store, &url, &host).await,
+        6 => pending_decisions(&store, &host).await,
         _ => skipped_report(&store, &url, &host).await,
     }
     store.close().await;
 }
 
-const PARTS: usize = 6;
+const PARTS: usize = 8;
 
 #[tokio::test]
 async fn sqlite_project_completion_and_overview() {

@@ -379,15 +379,13 @@ async fn contract(url: String) {
             .unwrap()
             .is_none()
     );
+    let guidance = QueueInputRequest {
+        run_id: cursor_child.run_id.clone(),
+        operation_id: "operator-cursor".into(),
+        text: "Operator change".into(),
+    };
     let operator_cursor = store
-        .queue_input(
-            "operator:alice",
-            &QueueInputRequest {
-                run_id: cursor_child.run_id.clone(),
-                operation_id: "operator-cursor".into(),
-                text: "Operator change".into(),
-            },
-        )
+        .queue_input("operator:alice", &guidance)
         .await
         .unwrap();
     assert_eq!(operator_cursor.state(), LiveInputState::Rejected);
@@ -399,6 +397,79 @@ async fn contract(url: String) {
             .state(),
         RunState::Queued
     );
+    // A close stops queued follow-ups but leaves the current turn to finish.
+    let close = CloseWorkSessionRequest {
+        work_session_id: queued.work_session_id.clone(),
+        ..Default::default()
+    };
+    for _ in 0..2 {
+        store
+            .close_work_session("operator:alice", &close)
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        store.get_run(&cursor_child.run_id).await.unwrap().state(),
+        RunState::Running
+    );
+    assert_eq!(
+        store
+            .get_run(&operator_cursor.follower_run_id)
+            .await
+            .unwrap()
+            .state(),
+        RunState::Cancelled
+    );
+    store.close().await;
+    let store = Store::open(&url).await.unwrap();
+    assert_eq!(
+        store
+            .queue_input("operator:alice", &guidance)
+            .await
+            .unwrap()
+            .input_id,
+        operator_cursor.input_id
+    );
+    assert!(matches!(
+        store
+            .queue_input(
+                "operator:alice",
+                &QueueInputRequest {
+                    text: "Different correction".into(),
+                    ..guidance.clone()
+                }
+            )
+            .await,
+        Err(StoreError::Conflict(_))
+    ));
+    assert!(matches!(
+        store
+            .queue_input(
+                "operator:alice",
+                &QueueInputRequest {
+                    operation_id: "late".into(),
+                    ..guidance
+                }
+            )
+            .await,
+        Err(StoreError::FailedPrecondition(_))
+    ));
+    let detail = store
+        .get_work_session("operator:alice", &queued.work_session_id)
+        .await
+        .unwrap();
+    assert_eq!(detail.interventions.len(), 2);
+    assert_eq!(detail.interventions[0].action, "closed");
+    let guided = &detail.interventions[1];
+    assert_eq!(guided.action, "guided");
+    assert_eq!(guided.actor, "operator:alice");
+    assert_eq!(guided.run_id, cursor_child.run_id);
+    assert!(matches!(
+        store
+            .get_work_session("client:outsider", &queued.work_session_id)
+            .await,
+        Err(StoreError::NotFound(_))
+    ));
 }
 
 #[tokio::test]

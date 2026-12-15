@@ -238,6 +238,8 @@ fn trigger_json(trigger: &Trigger) -> Value {
         "tag_id": trigger.tag_id,
         "session_id": trigger.session_id,
         "project_id": trigger.project_id,
+        "role_id": trigger.role_id,
+        "responsibility_id": trigger.responsibility_id,
         "project_closed": trigger.project_closed,
         "secret": secret_json(&trigger.secret),
         "dedupe": trigger.dedupe,

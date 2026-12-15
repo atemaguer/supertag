@@ -146,7 +146,7 @@ impl Store {
                     .bind(&input.name).bind(&display).bind(&input.role)
                     .bind(serde_json::to_string(&tags)?).bind(i64::from(input.all_tags)).bind(now).bind(principal)
                     .execute(&mut *tx).await?;
-                personal_tag_in(&mut tx, (principal, now), &input.name, &input.role).await?;
+                personal_tag_in(&mut tx, now, &input.name, &input.role).await?;
                 user_in(&mut tx, &input.name)
                     .await?
                     .ok_or_else(|| StoreError::Conflict("the User was not recorded".into()))?
@@ -462,7 +462,7 @@ impl Store {
 /// and Workspace later.
 async fn personal_tag_in(
     tx: &mut Transaction<'_, Any>,
-    by: (&str, i64),
+    now_ms: i64,
     user: &str,
     role: &str,
 ) -> Result<()> {
@@ -479,9 +479,9 @@ async fn personal_tag_in(
         .execute(&mut **tx)
         .await?;
     if role.is_empty() {
-        crate::policy::assign_new_tag_role_in(tx, by, PERSONAL_ROLE, user, false).await?;
+        crate::policy::assign_new_tag_role_in(tx, now_ms, PERSONAL_ROLE, user, false).await?;
     } else {
-        crate::policy::assign_new_tag_role_in(tx, by, role, user, true).await?;
+        crate::policy::assign_new_tag_role_in(tx, now_ms, role, user, true).await?;
     }
     Ok(())
 }

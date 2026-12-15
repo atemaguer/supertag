@@ -40,6 +40,8 @@ fn create(tag: &str, operation: &str, note: &str, at: &str, every: &str) -> Crea
         at: at.into(),
         every: every.into(),
         time_zone: None,
+        role_id: None,
+        responsibility_id: None,
         project_id: None,
     }
 }
@@ -816,6 +818,8 @@ async fn projects_wait_on_schedules(store: &Store, host: &HostAuthority, clock: 
         note: "Check the release train".into(),
         every: "0 9 1 1 *".into(),
         time_zone: Some("UTC".into()),
+        role_id: None,
+        responsibility_id: None,
         project_id: Some(project.into()),
     };
     let declared = store
@@ -1096,6 +1100,8 @@ async fn declared_schedules_and_their_watch_notices(
         note: note.into(),
         every: every.into(),
         time_zone: Some("UTC".into()),
+        role_id: None,
+        responsibility_id: None,
         project_id: None,
     };
     let declared = store

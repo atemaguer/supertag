@@ -2,6 +2,7 @@
 use crate::AttemptAccess;
 pub(crate) mod automatic;
 pub(crate) mod continuation;
+pub(crate) mod interventions;
 pub(crate) mod questions;
 pub(crate) mod reports;
 
@@ -229,7 +230,7 @@ pub(crate) async fn close_in(
     if discarded {
         if closed == 0 {
             sqlx::query(
-                "UPDATE supertag_v2_work_sessions SET closed_at_ms=$1, close_reason=$2 WHERE work_session_id=$3",
+                "UPDATE supertag_v2_work_sessions SET closed_at_ms=$1, close_reason=$2 WHERE work_session_id=$3 AND close_reason<>$2",
             )
             .bind(now)
             .bind(reason as i64)

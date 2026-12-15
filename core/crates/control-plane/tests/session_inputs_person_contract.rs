@@ -237,6 +237,8 @@ async fn conversation_messages(f: &Fixture) {
                 at: String::new(),
                 every: "@hourly".into(),
                 time_zone: None,
+                role_id: None,
+                responsibility_id: None,
                 project_id: None,
             },
         )

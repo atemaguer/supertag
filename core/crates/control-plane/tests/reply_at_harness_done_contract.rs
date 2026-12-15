@@ -285,6 +285,8 @@ async fn contract(url: String) {
                 at: String::new(),
                 every: "@hourly".into(),
                 time_zone: None,
+                role_id: None,
+                responsibility_id: None,
                 project_id: None,
             },
         )

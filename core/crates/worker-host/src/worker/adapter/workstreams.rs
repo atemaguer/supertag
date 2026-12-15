@@ -199,6 +199,28 @@ impl HarnessMailbox for Bridge {
         response
     }
 
+    async fn delegate_project(
+        &self,
+        request: Request<supertag_protocol::v2::DelegateProjectRequest>,
+    ) -> Result<Response<supertag_protocol::v2::ProjectDelegation>, Status> {
+        self.authenticate(&request)?;
+        self.require_attached()?;
+        let state = self.state.lock().await;
+        if state.outcome.is_some() {
+            return Err(Status::failed_precondition("execution is complete"));
+        }
+        let mut input = request.into_inner();
+        input.statement = self.redact(&input.statement);
+        let response = self
+            .retry(input, |request| {
+                let mut client = self.coordination.mailbox.clone();
+                async move { client.delegate_project(request).await }
+            })
+            .await;
+        drop(state);
+        response
+    }
+
     async fn message_session(
         &self,
         request: Request<MessageSessionRequest>,

@@ -182,7 +182,20 @@ fn validate(input: &PutTriggerRequest) -> Result<PutTriggerRequest> {
     resource_id("Trigger ID", &input.trigger_id)?;
     let project_id = optional(&input.project_id).map(str::to_owned);
     let session_id = optional(&input.session_id).map(str::to_owned);
+    let duty = crate::duty_events::target(
+        &input.role_id,
+        &input.responsibility_id,
+        &input.tag_id,
+        project_id.as_deref(),
+    )?;
     match &project_id {
+        None if duty.is_some() => {
+            if session_id.is_some() || optional(&input.dedupe).is_none() {
+                return Err(invalid(
+                    "a duty Trigger requires dedupe and a fresh Session per event",
+                ));
+            }
+        }
         // The Project's owner Tag is read when the Trigger is stored.
         Some(project) => {
             name("Project ID", project)?;
@@ -246,6 +259,8 @@ fn validate(input: &PutTriggerRequest) -> Result<PutTriggerRequest> {
         filter: filter_text,
         enabled: input.enabled,
         project_id,
+        role_id: input.role_id.clone(),
+        responsibility_id: input.responsibility_id.clone(),
     })
 }
 
@@ -263,6 +278,8 @@ fn trigger_row(row: &AnyRow) -> Result<Trigger> {
         created_at_ms: row.try_get("created_at_ms")?,
         updated_at_ms: row.try_get("updated_at_ms")?,
         project_id: row.try_get("project_id")?,
+        role_id: row.try_get("role_id")?,
+        responsibility_id: row.try_get("responsibility_id")?,
         project_closed: row
             .try_get::<Option<i64>, _>("project_status")?
             .is_some_and(|status| {
@@ -326,6 +343,15 @@ pub(crate) async fn revision_in(tx: &mut Transaction<'_, Any>, id: &str) -> Resu
 }
 
 async fn delete_in(tx: &mut Transaction<'_, Any>, id: &str) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO supertag_v2_deleted_trigger_receipts (role_id,responsibility_id,dedupe_id,received_at_ms)
+         SELECT role_id,responsibility_id,dedupe_id,received_at_ms FROM supertag_v2_trigger_deliveries
+         WHERE trigger_id=$1 AND role_id IS NOT NULL AND dedupe_id IS NOT NULL AND outcome=$2",
+    )
+    .bind(id)
+    .bind(TriggerDeliveryOutcome::Accepted as i64)
+    .execute(&mut **tx)
+    .await?;
     sqlx::query("DELETE FROM supertag_v2_trigger_deliveries WHERE trigger_id=$1")
         .bind(id)
         .execute(&mut **tx)
@@ -355,6 +381,13 @@ impl Store {
         let mut input = validate(input)?;
         let now = self.execution_now_ms();
         let (mut tx, _) = self.write().await?;
+        if let Some(duty) = input
+            .role_id
+            .as_deref()
+            .zip(input.responsibility_id.as_deref())
+        {
+            input.tag_id = crate::duty_events::initial_holder_in(&mut tx, duty).await?;
+        }
         if let Some(id) = &input.project_id {
             // An open Project, whose owner Tag the Trigger wakes: the Tag an operator could
             // name anyway.
@@ -378,16 +411,16 @@ impl Store {
         crate::tags::require_active(&mut tx, &input.tag_id).await?;
         let enabled = i64::from(input.enabled);
         if revision_in(&mut tx, &input.trigger_id).await?.is_some() {
-            sqlx::query("UPDATE supertag_v2_triggers SET tag_id=$1,session_id=$2,secret=$3,dedupe=$4,prompt=$5,filter=$6,enabled=$7,revision=revision+1,updated_at_ms=$8,project_id=$10 WHERE trigger_id=$9")
+            sqlx::query("UPDATE supertag_v2_triggers SET tag_id=$1,session_id=$2,secret=$3,dedupe=$4,prompt=$5,filter=$6,enabled=$7,revision=revision+1,updated_at_ms=$8,project_id=$10,role_id=$11,responsibility_id=$12 WHERE trigger_id=$9")
                 .bind(&input.tag_id).bind(&input.session_id).bind(&input.secret).bind(&input.dedupe)
                 .bind(&input.prompt).bind(&input.filter).bind(enabled).bind(now).bind(&input.trigger_id)
-                .bind(&input.project_id)
+                .bind(&input.project_id).bind(&input.role_id).bind(&input.responsibility_id)
                 .execute(&mut *tx).await?;
         } else {
-            sqlx::query("INSERT INTO supertag_v2_triggers (trigger_id,tag_id,session_id,secret,dedupe,prompt,filter,enabled,revision,created_at_ms,updated_at_ms,project_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,1,$9,$9,$10)")
+            sqlx::query("INSERT INTO supertag_v2_triggers (trigger_id,tag_id,session_id,secret,dedupe,prompt,filter,enabled,revision,created_at_ms,updated_at_ms,project_id,role_id,responsibility_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,1,$9,$9,$10,$11,$12)")
                 .bind(&input.trigger_id).bind(&input.tag_id).bind(&input.session_id).bind(&input.secret)
                 .bind(&input.dedupe).bind(&input.prompt).bind(&input.filter).bind(enabled).bind(now)
-                .bind(&input.project_id)
+                .bind(&input.project_id).bind(&input.role_id).bind(&input.responsibility_id)
                 .execute(&mut *tx).await?;
         }
         let trigger = trigger_in(&mut tx, &input.trigger_id).await?;
@@ -489,6 +522,12 @@ impl Store {
         .bind(now - DEDUPE_WINDOW_MS)
         .execute(&mut *tx)
         .await?;
+        if trigger.role_id.is_some() {
+            sqlx::query("DELETE FROM supertag_v2_deleted_trigger_receipts WHERE received_at_ms<$1")
+                .bind(now - DEDUPE_WINDOW_MS)
+                .execute(&mut *tx)
+                .await?;
+        }
         let mut delivery = TriggerDelivery {
             delivery_id: Uuid::new_v4().to_string(),
             trigger_id: trigger.trigger_id.clone(),
@@ -507,13 +546,29 @@ impl Store {
                 None => true,
             };
             let duplicate = match &delivery.dedupe_id {
-                Some(id) => sqlx::query_scalar::<_, String>("SELECT delivery_id FROM supertag_v2_trigger_deliveries WHERE trigger_id=$1 AND dedupe_id=$2 AND outcome=$3 LIMIT 1")
+                Some(id) if trigger.role_id.is_some() => sqlx::query_scalar::<_, String>(
+                    "SELECT delivery_id FROM supertag_v2_trigger_deliveries
+                     WHERE role_id=$1 AND responsibility_id=$2 AND dedupe_id=$3 AND outcome=$4 AND received_at_ms>=$5
+                     UNION ALL SELECT dedupe_id FROM supertag_v2_deleted_trigger_receipts
+                     WHERE role_id=$1 AND responsibility_id=$2 AND dedupe_id=$3 AND received_at_ms>=$5 LIMIT 1")
+                    .bind(&trigger.role_id).bind(&trigger.responsibility_id).bind(id)
+                    .bind(TriggerDeliveryOutcome::Accepted as i64).bind(now - DEDUPE_WINDOW_MS)
+                    .fetch_optional(&mut *tx).await?.is_some(),
+                Some(id) => sqlx::query_scalar::<_, String>("SELECT delivery_id FROM supertag_v2_trigger_deliveries WHERE trigger_id=$1 AND role_id IS NULL AND dedupe_id=$2 AND outcome=$3 LIMIT 1")
                     .bind(&trigger.trigger_id).bind(id).bind(TriggerDeliveryOutcome::Accepted as i64)
                     .fetch_optional(&mut *tx).await?.is_some(),
                 None => false,
             };
             delivery.outcome = if !matches {
                 TriggerDeliveryOutcome::Filtered
+            } else if trigger.role_id.is_some()
+                && delivery
+                    .dedupe_id
+                    .as_deref()
+                    .is_none_or(|s| s.trim().is_empty())
+            {
+                delivery.reason = "a duty event requires a dedupe ID".into();
+                TriggerDeliveryOutcome::Refused
             } else if duplicate {
                 TriggerDeliveryOutcome::Duplicate
             } else {
@@ -532,10 +587,10 @@ impl Store {
                 }
             } as i32;
         }
-        sqlx::query("INSERT INTO supertag_v2_trigger_deliveries (delivery_id,trigger_id,outcome,received_at_ms,dedupe_id,run_id,body_bytes,reason) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)")
+        sqlx::query("INSERT INTO supertag_v2_trigger_deliveries (delivery_id,trigger_id,outcome,received_at_ms,dedupe_id,run_id,body_bytes,reason,role_id,responsibility_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)")
             .bind(&delivery.delivery_id).bind(&delivery.trigger_id).bind(i64::from(delivery.outcome))
             .bind(now).bind(&delivery.dedupe_id).bind(&delivery.run_id).bind(i64::from(delivery.body_bytes))
-            .bind((!delivery.reason.is_empty()).then_some(delivery.reason.as_str()))
+            .bind((!delivery.reason.is_empty()).then_some(delivery.reason.as_str())).bind(&trigger.role_id).bind(&trigger.responsibility_id)
             .execute(&mut *tx).await?;
         // A flood of refused or dropped events cannot grow the table without bound.
         sqlx::query("DELETE FROM supertag_v2_trigger_deliveries WHERE trigger_id=$1 AND outcome<>$2 AND delivery_id NOT IN (SELECT delivery_id FROM supertag_v2_trigger_deliveries WHERE trigger_id=$1 AND outcome<>$2 ORDER BY received_at_ms DESC, delivery_id DESC LIMIT $3)")
@@ -555,6 +610,27 @@ impl Store {
         delivery_id: &str,
         now: i64,
     ) -> Result<std::result::Result<Run, String>> {
+        if let Some((role, id)) = trigger
+            .role_id
+            .as_deref()
+            .zip(trigger.responsibility_id.as_deref())
+        {
+            let source = format!("trigger/{}/{delivery_id}", trigger.trigger_id);
+            let run =
+                crate::duty_events::queue_in(tx, role, id, &source, &prompt(trigger, event)?, now)
+                    .await?;
+            if let Some(run) = run {
+                sqlx::query("UPDATE supertag_v2_triggers SET tag_id=$1 WHERE trigger_id=$2")
+                    .bind(&run.tag_id)
+                    .bind(&trigger.trigger_id)
+                    .execute(&mut **tx)
+                    .await?;
+                return Ok(Ok(run));
+            }
+            return Ok(Err(format!(
+                "duty {role}/{id} has no available holder or remaining allowance"
+            )));
+        }
         crate::tags::require_active(tx, &trigger.tag_id).await?;
         // The Project's conversation, the Trigger's Session, or a new Session.
         let (session, project) = match &trigger.project_id {
@@ -790,6 +866,8 @@ mod tests {
             prompt: " CI failed: {{event}} ".into(),
             filter: Some(r#"$.conclusion == "failure""#.into()),
             enabled: true,
+            role_id: None,
+            responsibility_id: None,
             project_id: None,
         };
         let checked = validate(&good).unwrap();

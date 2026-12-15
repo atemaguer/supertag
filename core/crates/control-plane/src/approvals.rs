@@ -985,6 +985,29 @@ async fn budget_stop_in(
     admit_stop_in(tx, &notice, &source.run_id, now).await
 }
 
+/// The stored state alone includes expired requests and requests covered
+/// by another grant. Neither should prevent a Project from completing.
+pub(crate) async fn project_pending_count_in(
+    tx: &mut Transaction<'_, Any>,
+    id: &str,
+    now_ms: i64,
+) -> Result<u32> {
+    let rows = sqlx::query(&format!(
+        "{VIEW} WHERE a.project_id=$1 AND a.state=$2 AND c.approval_id IS NULL"
+    ))
+    .bind(id)
+    .bind(ApprovalState::Pending as i64)
+    .fetch_all(&mut **tx)
+    .await?;
+    let mut count = 0;
+    for row in rows {
+        if effective_state(tx, &approval_row(&row)?, now_ms).await? == ApprovalState::Pending {
+            count += 1;
+        }
+    }
+    Ok(count)
+}
+
 pub(crate) async fn pending_in(
     tx: &mut Transaction<'_, Any>,
     principal: &str,

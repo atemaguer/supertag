@@ -299,6 +299,7 @@ async fn admit(
         order,
         crate::surface_projects::Message {
             origin,
+            session_id: session,
             conversation_id: &input.conversation_id,
             thread_id: &input.root_activity_id,
             event_id: event,
@@ -596,6 +597,71 @@ mod tests {
             .run
             .unwrap();
         assert_eq!(steer.session_id, started.session_id);
+        // The Gateway strips the app mention on Teams. A bare command
+        // still requires the sender's confirmation in the source thread.
+        let mut draft = event("1741000000201");
+        draft.prompt = "/project".into();
+        let reply = left
+            .accept_microsoft_teams_activity(PRINCIPAL, &draft)
+            .await
+            .unwrap()
+            .run
+            .unwrap()
+            .result
+            .unwrap();
+        assert!(reply.starts_with("Proposed Project"), "{reply}");
+        let token = reply
+            .split_once("--confirm ")
+            .unwrap()
+            .1
+            .split_whitespace()
+            .next()
+            .unwrap();
+        let mut confirm = event("1741000000202");
+        confirm.prompt = format!("/project --confirm {token} Review vendor bids");
+        // A permission change between proposing and confirming must not
+        // quietly give the Project more access or consume the draft.
+        right
+            .put_tag("builder", "Updated", vec!["files:read".into()])
+            .await
+            .unwrap();
+        let changed = right
+            .accept_microsoft_teams_activity(PRINCIPAL, &confirm)
+            .await
+            .unwrap()
+            .run
+            .unwrap();
+        assert!(
+            changed
+                .result
+                .unwrap()
+                .contains("permissions or context changed")
+        );
+        assert_eq!(
+            left.list_projects("operator:local", &Default::default())
+                .await
+                .unwrap()
+                .projects
+                .len(),
+            1
+        );
+        right.put_tag("builder", "Updated", vec![]).await.unwrap();
+        confirm.activity_id = "1741000000203".into();
+        let created = right
+            .accept_microsoft_teams_activity(PRINCIPAL, &confirm)
+            .await
+            .unwrap()
+            .run
+            .unwrap();
+        assert!(created.prompt.contains("Review vendor bids"), "{created:?}");
+        assert!(
+            left.list_projects("operator:local", &Default::default())
+                .await
+                .unwrap()
+                .projects
+                .iter()
+                .any(|p| p.starting_run_id == created.run_id)
+        );
         left.close().await;
         right.close().await;
     }

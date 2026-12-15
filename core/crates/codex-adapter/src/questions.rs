@@ -70,6 +70,7 @@ pub(crate) struct Tools {
     pub(crate) quiet: bool,
     /// `message_session`, for a turn whose Session a conflict lets message another.
     pub(crate) message_session: bool,
+    pub(crate) delegate_project: bool,
     /// `report_project`, for the owner Session of an open Project.
     pub(crate) report_project: Reporting,
     /// `list_tasks`, `create_task`, `update_task`, and `claim_task`, for the Project's
@@ -129,6 +130,7 @@ impl Tools {
             || self.schedule
             || self.close_sessions
             || self.quiet
+            || self.delegate_project
             || self.message_session
             || self.report_project.offered()
             || self.project_tasks.offered()
@@ -184,6 +186,9 @@ impl Tools {
         if self.quiet {
             manifest.push_str(QUIET_SUFFIX);
         }
+        if self.delegate_project {
+            manifest.push_str("+delegate-project-v1");
+        }
         if self.message_session {
             manifest.push_str(MESSAGE_SESSION_SUFFIX);
         }
@@ -211,6 +216,11 @@ impl Tools {
         }
         if params["tool"] == "stay_quiet" && self.quiet {
             return Ok(Arguments::Quiet(validate_quiet(params)?));
+        }
+        if params["tool"] == "delegate_project" && self.delegate_project {
+            return Ok(Arguments::DelegateProject(coordination::delegation(
+                params,
+            )?));
         }
         if params["tool"] == "message_session" && self.message_session {
             return Ok(Arguments::MessageSession(coordination::session_message(
@@ -438,6 +448,12 @@ impl Bridge {
                 .expect("tool specifications")
                 .push(quiet_spec());
         }
+        if self.tools.delegate_project {
+            specs[0]["tools"]
+                .as_array_mut()
+                .expect("tool specifications")
+                .push(coordination::delegation_spec());
+        }
         if self.tools.message_session {
             specs[0]["tools"]
                 .as_array_mut()
@@ -579,6 +595,11 @@ impl Bridge {
                         &self.token,
                         &self.secrets,
                     )
+                    .await?
+            }
+            Arguments::DelegateProject(input) if self.current.delegate_project && !self.asked => {
+                self.coordination
+                    .delegate_project(input, operation_id, &self.token, &self.secrets)
                     .await?
             }
             Arguments::MessageSession(message) if self.current.message_session && !self.asked => {
@@ -768,7 +789,7 @@ pub(crate) fn tool_specs(inventory: Inventory, reach: Reach) -> Value {
         )
     } else {
         (
-            "Ask the Project's creator, or this Tag's Sponsor (the person accountable for it), one question. After this returns, end your turn with a short reply and make no further tool calls. The answer arrives in this Session's next Run.",
+            "Ask one question of the operator for a duty event, the Project's creator for a Project, or this Tag's Sponsor otherwise. After this returns, end your turn with a short reply and make no further tool calls. The answer arrives in this Session's next Run.",
             16000,
         )
     };
@@ -1076,6 +1097,7 @@ mod tests {
             schedule: false,
             close_sessions: false,
             quiet: false,
+            delegate_project: false,
             message_session,
             report_project: Reporting::new(&AttemptCapabilities::default()),
             project_tasks: crate::project_tasks::Access::None,
@@ -1118,6 +1140,7 @@ mod tests {
             schedule: false,
             close_sessions: false,
             quiet: false,
+            delegate_project: false,
             message_session: false,
             report_project,
             project_tasks: crate::project_tasks::Access::None,

@@ -305,15 +305,24 @@ message Role {
   // Omission preserves the previous bindings. An empty list detaches them.
   ResourceSetReferences resource_sets = 12;
 }
-// One ongoing duty of a Role. A standing one becomes an ongoing Project, owned by each Tag
-// that holds the Role, for as long as the Tag holds it.
+// A standing duty can receive events through one active Role holder.
 message RoleResponsibility {
-  // Unique within the Role. The Control Plane sets a standing responsibility's empty ID to the
-  // first 12 hex digits of the SHA-256 of its text, so rewording one without an ID replaces its
-  // Projects.
+  // Unique within the Role. Empty standing IDs default to the first 12 hex digits
+  // of the SHA-256 of the text. Supply an ID to preserve routing across edits.
   string id = 1;
   string text = 2;
   bool standing = 3;
+  bool paused = 4;
+  // Reported spend across all holders and work Sessions for this duty ID.
+  optional uint64 budget_limit_minor = 5;
+  optional string budget_currency = 6;
+  // Total accepted Tasks, including work Sessions and their reports.
+  optional uint64 task_limit = 7;
+  // Intersect the holder's actions with this list. An empty list denies every action.
+  DutyRuntimeActions runtime_actions = 9;
+}
+message DutyRuntimeActions {
+  repeated string actions = 1;
 }
 enum RoleAssignmentStatus {
   ROLE_ASSIGNMENT_STATUS_UNSPECIFIED = 0;

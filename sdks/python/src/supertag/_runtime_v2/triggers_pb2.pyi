@@ -23,7 +23,7 @@ TRIGGER_DELIVERY_OUTCOME_BAD_SIGNATURE: TriggerDeliveryOutcome
 TRIGGER_DELIVERY_OUTCOME_REFUSED: TriggerDeliveryOutcome
 
 class Trigger(_message.Message):
-    __slots__ = ("trigger_id", "tag_id", "session_id", "secret", "dedupe", "prompt", "filter", "enabled", "revision", "created_at_ms", "updated_at_ms", "project_id", "project_closed")
+    __slots__ = ("trigger_id", "tag_id", "session_id", "secret", "dedupe", "prompt", "filter", "enabled", "revision", "created_at_ms", "updated_at_ms", "project_id", "project_closed", "role_id", "responsibility_id")
     TRIGGER_ID_FIELD_NUMBER: _ClassVar[int]
     TAG_ID_FIELD_NUMBER: _ClassVar[int]
     SESSION_ID_FIELD_NUMBER: _ClassVar[int]
@@ -37,6 +37,8 @@ class Trigger(_message.Message):
     UPDATED_AT_MS_FIELD_NUMBER: _ClassVar[int]
     PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
     PROJECT_CLOSED_FIELD_NUMBER: _ClassVar[int]
+    ROLE_ID_FIELD_NUMBER: _ClassVar[int]
+    RESPONSIBILITY_ID_FIELD_NUMBER: _ClassVar[int]
     trigger_id: str
     tag_id: str
     session_id: str
@@ -50,10 +52,12 @@ class Trigger(_message.Message):
     updated_at_ms: int
     project_id: str
     project_closed: bool
-    def __init__(self, trigger_id: _Optional[str] = ..., tag_id: _Optional[str] = ..., session_id: _Optional[str] = ..., secret: _Optional[str] = ..., dedupe: _Optional[str] = ..., prompt: _Optional[str] = ..., filter: _Optional[str] = ..., enabled: _Optional[bool] = ..., revision: _Optional[int] = ..., created_at_ms: _Optional[int] = ..., updated_at_ms: _Optional[int] = ..., project_id: _Optional[str] = ..., project_closed: _Optional[bool] = ...) -> None: ...
+    role_id: str
+    responsibility_id: str
+    def __init__(self, trigger_id: _Optional[str] = ..., tag_id: _Optional[str] = ..., session_id: _Optional[str] = ..., secret: _Optional[str] = ..., dedupe: _Optional[str] = ..., prompt: _Optional[str] = ..., filter: _Optional[str] = ..., enabled: _Optional[bool] = ..., revision: _Optional[int] = ..., created_at_ms: _Optional[int] = ..., updated_at_ms: _Optional[int] = ..., project_id: _Optional[str] = ..., project_closed: _Optional[bool] = ..., role_id: _Optional[str] = ..., responsibility_id: _Optional[str] = ...) -> None: ...
 
 class PutTriggerRequest(_message.Message):
-    __slots__ = ("trigger_id", "tag_id", "session_id", "secret", "dedupe", "prompt", "filter", "enabled", "project_id")
+    __slots__ = ("trigger_id", "tag_id", "session_id", "secret", "dedupe", "prompt", "filter", "enabled", "project_id", "role_id", "responsibility_id")
     TRIGGER_ID_FIELD_NUMBER: _ClassVar[int]
     TAG_ID_FIELD_NUMBER: _ClassVar[int]
     SESSION_ID_FIELD_NUMBER: _ClassVar[int]
@@ -63,6 +67,8 @@ class PutTriggerRequest(_message.Message):
     FILTER_FIELD_NUMBER: _ClassVar[int]
     ENABLED_FIELD_NUMBER: _ClassVar[int]
     PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
+    ROLE_ID_FIELD_NUMBER: _ClassVar[int]
+    RESPONSIBILITY_ID_FIELD_NUMBER: _ClassVar[int]
     trigger_id: str
     tag_id: str
     session_id: str
@@ -72,7 +78,9 @@ class PutTriggerRequest(_message.Message):
     filter: str
     enabled: bool
     project_id: str
-    def __init__(self, trigger_id: _Optional[str] = ..., tag_id: _Optional[str] = ..., session_id: _Optional[str] = ..., secret: _Optional[str] = ..., dedupe: _Optional[str] = ..., prompt: _Optional[str] = ..., filter: _Optional[str] = ..., enabled: _Optional[bool] = ..., project_id: _Optional[str] = ...) -> None: ...
+    role_id: str
+    responsibility_id: str
+    def __init__(self, trigger_id: _Optional[str] = ..., tag_id: _Optional[str] = ..., session_id: _Optional[str] = ..., secret: _Optional[str] = ..., dedupe: _Optional[str] = ..., prompt: _Optional[str] = ..., filter: _Optional[str] = ..., enabled: _Optional[bool] = ..., project_id: _Optional[str] = ..., role_id: _Optional[str] = ..., responsibility_id: _Optional[str] = ...) -> None: ...
 
 class GetTriggerRequest(_message.Message):
     __slots__ = ("trigger_id",)

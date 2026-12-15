@@ -597,6 +597,28 @@ async fn close_means_land_when_green(url: &str) {
         .unwrap();
     assert_eq!(discarded.close_reason(), WorkSessionCloseReason::Discarded);
     assert!(discarded.closed_at_ms >= closed_at);
+    let retry = store
+        .close_work_session(
+            OPERATOR,
+            &CloseWorkSessionRequest {
+                work_session_id: id.clone(),
+                discard: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(retry.closed_at_ms, discarded.closed_at_ms);
+    let detail = store.get_work_session(OPERATOR, &id).await.unwrap();
+    assert_eq!(
+        detail
+            .interventions
+            .iter()
+            .filter(|entry| entry.action == "discarded")
+            .count(),
+        1
+    );
+    assert_eq!(detail.interventions[0].actor, OPERATOR);
     assert_eq!(
         store.get_run(&running.run_id).await.unwrap().state(),
         RunState::Cancelled

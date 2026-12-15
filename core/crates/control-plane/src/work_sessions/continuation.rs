@@ -132,6 +132,7 @@ pub(crate) async fn may_continue_in(
 }
 
 pub(super) async fn budget_in(tx: &mut Transaction<'_, Any>, parent: &Run) -> Result<()> {
+    crate::duty_limits::check_work_in(tx, parent).await?;
     let count: i64 = sqlx::query_scalar(
         "SELECT (SELECT COUNT(*) FROM supertag_v2_work_session_starts WHERE starter_run_id=$1)
               + (SELECT COUNT(*) FROM supertag_v2_work_session_continuations WHERE starter_run_id=$1)",
@@ -246,6 +247,7 @@ impl Store {
             .fetch_one(&mut *tx)
             .await?;
         let child = run_row(&previous)?;
+        super::interventions::require_message_allowed_in(&mut tx, &child.run_id).await?;
         let running_child = child.state() == RunState::Running && lease_is_live(&previous, now)?;
         if !running_child
             && (!matches!(child.state(), RunState::Succeeded | RunState::Failed)

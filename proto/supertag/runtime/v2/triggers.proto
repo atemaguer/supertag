@@ -60,6 +60,10 @@ message Trigger {
   optional string project_id = 12;
   // The Project is completed or cancelled: the Trigger stays, and refuses every event.
   bool project_closed = 13;
+  // Together these address a Role duty. The Control Plane selects one active
+  // holder at each delivery. Omit tag_id, project_id and any Session on writes.
+  optional string role_id = 14;
+  optional string responsibility_id = 15;
 }
 
 // `trigger_id` is 1 to 63 lowercase letters, digits, and hyphens. `secret` is an absolute
@@ -77,6 +81,10 @@ message PutTriggerRequest {
   // An open Project. With it `session_id` is unset, and `tag_id` is empty or the Project's
   // owner Tag.
   optional string project_id = 9;
+  // Together these address a Role duty. The Control Plane selects one active
+  // holder at each delivery. Omit tag_id, project_id and any Session on writes.
+  optional string role_id = 10;
+  optional string responsibility_id = 11;
 }
 
 message GetTriggerRequest {

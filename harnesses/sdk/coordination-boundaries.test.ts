@@ -25,6 +25,7 @@ function register(
   extra: Record<string, unknown> = {},
   callBudgetMs?: number,
   conflictWarnings = false,
+  sessionId = "session",
 ) {
   const registered = new Map<string, { spec: { inputSchema: unknown }; handler: Handler }>();
   const requests: { method: string; input: Record<string, unknown> }[] = [];
@@ -64,7 +65,7 @@ function register(
     server as never,
     clients,
     {
-      run: { runId: "run", tagId: "lead", sessionId: "session" } as HarnessAttempt["run"],
+      run: { runId: "run", tagId: "lead", sessionId } as HarnessAttempt["run"],
       mayAskProjectQuestion: coordination.mayAskProjectQuestion ?? false,
       coordination: coordination as HarnessAttempt["coordination"],
     },
@@ -83,6 +84,12 @@ function register(
 
 const call = (handler: Handler | undefined, input: Record<string, unknown>) =>
   handler?.(input, { signal: new AbortController().signal });
+
+it("lets a duty event ask an operator without offering Project reporting", () => {
+  const duty = register({ mayAskProjectQuestion: true }, {}, undefined, false, "trigger/duty/lead");
+  expect(duty.tools).toContain("ask");
+  expect(duty.tools).not.toContain("report_project");
+});
 
 it("gives a Project's Session ask_tag and no tool that reaches another Tag", async () => {
   const project = register({
@@ -397,4 +404,39 @@ it("retries a call whose outcome is unknown with the same operation ID", async (
   reachable = true;
   await call(start, { title: "Other", instruction: "Build the thing" });
   expect(new Set(operations).size).toBe(2);
+});
+
+it("scopes delegation to admitted turns and reuses the operation for a retry", async () => {
+  expect(register({ maySendTagMessage: true }).tools).not.toContain("delegate_project");
+  const requests: Record<string, unknown>[] = [];
+  const turn = register(
+    { mayDelegateProject: true },
+    {
+      mailbox: {
+        async delegateProject(input: Record<string, unknown>) {
+          requests.push(input);
+          return {
+            ...input,
+            delegationId: "proposal-1",
+            state: "proposed",
+            reason: "",
+            childProjectId: "",
+          };
+        },
+      },
+    },
+  );
+  const handler = turn.registered.get("delegate_project")?.handler;
+  const args = { project: "sales", to: "finance", statement: "Compare costs", budgetMinor: 50 };
+  expect((await call(handler, { ...args, approve: true }))?.isError).toBe(true);
+  expect((await call(handler, { ...args, budgetMinor: 0 }))?.isError).toBe(true);
+  for (let i = 0; i < 2; i++) {
+    const result = await call(handler, args);
+    expect(JSON.parse(result?.content[0]?.text ?? "{}")).toMatchObject({ state: "proposed" });
+  }
+  expect(requests).toHaveLength(2);
+  expect(requests[0]).toEqual(requests[1]);
+  expect(requests[0]).toMatchObject({ projectId: "sales", tagId: "finance", budgetMinor: 50n });
+  await call(handler, { to: "finance", statement: "Compare costs", budgetMinor: 50 });
+  expect(requests[2]).toMatchObject({ projectId: "" });
 });

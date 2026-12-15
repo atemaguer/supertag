@@ -89,7 +89,9 @@ impl Store {
                 .await?
                 .is_some();
         let reaches_tags = is_root && !project_session;
+        let duty = duty_source_in(&mut tx, &run).await?.is_some();
         let may_ask_project_question = project.is_some()
+            || duty
             || sponsor_question_recipient_in(&mut tx, &run)
                 .await?
                 .is_some();
@@ -169,6 +171,10 @@ impl Store {
             may_use_workstream,
             may_read_mailbox: reaches_tags,
             may_send_tag_message: reaches_tags,
+            may_delegate_project: (duty
+                || project_session
+                || crate::mailbox::private_session(&session))
+                && crate::projects::delegation::authorized_run(&run),
             may_start_work_session,
             may_continue_work_session,
             may_close_work_session,
@@ -253,13 +259,17 @@ impl Store {
         }
         let run = crate::store::run_row(&row)?;
         let project_id = owner_session_project_in(&mut tx, &run).await?;
-        let recipient_user = if project_id.is_none() {
+        // For a non-Project question an empty recipient means operators only.
+        // A duty event is independent of the holder's personal Sponsor.
+        let recipient_user = if duty_source_in(&mut tx, &run).await?.is_some() {
+            Some(String::new())
+        } else if project_id.is_none() {
             sponsor_question_recipient_in(&mut tx, &run).await?
         } else {
             None
         };
         if project_id.is_none() && recipient_user.is_none() {
-            return Err(StoreError::FailedPrecondition("asking requires an open Project, or a root turn of a Tag with a Sponsor outside the Sponsor's own conversation".into()));
+            return Err(StoreError::FailedPrecondition("asking requires an open Project, a duty event, or a root turn of a Tag with a Sponsor outside the Sponsor's own conversation".into()));
         }
         crate::mcp_effects::require_no_pending_approval_in(&mut tx, &attempt.attempt_id).await?;
         sqlx::query("INSERT INTO supertag_v2_project_questions (attempt_id,run_id,project_id,recipient_user,operation_id,text,asked_at_ms) VALUES ($1,$2,$3,$4,$5,$6,$7)")
@@ -323,7 +333,32 @@ impl Store {
                 "question no longer waits for an answer".into(),
             ));
         }
-        let run = insert_run(&mut tx, order, &source.tag_id, &source.session_id, text).await?;
+        let run = if let Some((role, id)) = duty_source_in(&mut tx, &source).await? {
+            // Never turn an answer into unrestricted work. Recheck the same
+            // holder, current policy and allowance before consuming the question.
+            let mut run = crate::store::insert_duty_run(
+                &mut tx,
+                order,
+                &source.tag_id,
+                &source.session_id,
+                text,
+                &role,
+                &id,
+            )
+            .await?;
+            crate::duty_limits::record_in(
+                &mut tx,
+                &role,
+                &id,
+                &source.tag_id,
+                &mut run,
+                self.execution_now_ms(),
+            )
+            .await?;
+            run
+        } else {
+            insert_run(&mut tx, order, &source.tag_id, &source.session_id, text).await?
+        };
         if !question.project_id.is_empty() {
             project_link_run_in(&mut tx, &run).await?;
         }
@@ -423,7 +458,7 @@ pub(crate) async fn inbox_page_in(
     let mut items = vec![];
     let mut truncated = vec![];
     if wants(&cursor, InboxItemKind::Question) {
-        let rows = sqlx::query("SELECT q.* FROM supertag_v2_project_questions q JOIN supertag_v2_runs t ON t.run_id=q.run_id AND t.attempt_id=q.attempt_id LEFT JOIN supertag_v2_projects o ON o.project_id=q.project_id WHERE q.published_at_ms IS NOT NULL AND q.published_at_ms<=$1 AND q.published_order<=$2 AND q.answer_run_id IS NULL AND t.state=$3 AND ( (q.project_id IS NOT NULL AND o.status NOT IN ($4,$5) AND t.tag_id=o.owner_tag_id AND t.session_id=o.session_id AND ($6='' OR q.project_id=$6) AND ($8='' OR o.created_by=$8) AND q.closed_at_ms IS NULL) OR (q.recipient_user IS NOT NULL AND $6='' AND (substr(CAST($9 AS TEXT),1,9)='operator:' OR $9='user:'||q.recipient_user) AND q.closed_at_ms IS NULL) ) ORDER BY q.published_at_ms,q.run_id LIMIT $7")
+        let rows = sqlx::query("SELECT q.* FROM supertag_v2_project_questions q JOIN supertag_v2_runs t ON t.run_id=q.run_id AND t.attempt_id=q.attempt_id LEFT JOIN supertag_v2_projects o ON o.project_id=q.project_id WHERE q.published_at_ms IS NOT NULL AND q.published_at_ms<=$1 AND q.published_order<=$2 AND q.answer_run_id IS NULL AND t.state=$3 AND ( (q.project_id IS NOT NULL AND o.status NOT IN ($4,$5) AND t.tag_id=o.owner_tag_id AND t.session_id=o.session_id AND ($6='' OR q.project_id=$6) AND ($8='' OR o.created_by=$8) AND q.closed_at_ms IS NULL) OR (q.recipient_user IS NOT NULL AND $6='' AND (substr(CAST($9 AS TEXT),1,9)='operator:' OR (q.recipient_user<>'' AND $9='user:'||q.recipient_user)) AND q.closed_at_ms IS NULL) ) ORDER BY q.published_at_ms,q.run_id LIMIT $7")
             .bind(cursor.as_of_ms).bind(cursor.upper_order).bind(RunState::Succeeded as i64).bind(ProjectStatus::Completed as i64).bind(ProjectStatus::Cancelled as i64).bind(&cursor.project_id).bind((SCAN + 1) as i64).bind(creator).bind(principal).fetch_all(&mut **tx).await?;
         if rows.len() > SCAN {
             truncated.push(InboxItemKind::Question as i32);
@@ -441,7 +476,9 @@ pub(crate) async fn inbox_page_in(
                 attempt_id: Some(question.attempt_id),
                 operator_eligible: true,
                 actionable_since_ms: question.published_at_ms.unwrap_or(question.asked_at_ms),
-                reason: if question.project_id.is_empty() {
+                reason: if row.try_get::<Option<String>, _>("recipient_user")?.as_deref() == Some("") {
+                    "A Tag reported an exception during a standing responsibility and needs an operator's answer."
+                } else if question.project_id.is_empty() {
                     "A Tag you answer for finished a turn and waits for your answer."
                 } else {
                     "The Project owner finished a turn and waits for your answer."
@@ -1094,6 +1131,18 @@ fn mcp_login_command(server: &str) -> String {
     format!("supertag mcp login {server}")
 }
 
+/// Only the event's root Session can reach an operator. The durable
+/// assignment is required even if a caller knows the Session naming scheme.
+async fn duty_source_in(
+    tx: &mut Transaction<'_, Any>,
+    run: &Run,
+) -> Result<Option<(String, String)>> {
+    if !run.session_id.starts_with("trigger/duty/") {
+        return Ok(None);
+    }
+    crate::duty_limits::by_run_in(tx, &run.run_id).await
+}
+
 /// The User a Tag's own question goes to: its Sponsor (a personal Tag's owner, else the Sponsor
 /// an operator named), when the turn runs in the Tag's inbox Session or in a conversation with
 /// someone else. `None` for a Tag with no Sponsor and for every other Session.
@@ -1144,7 +1193,8 @@ async fn question_access_in(
     .fetch_one(&mut **tx)
     .await?;
     if owner.is_some_and(|owner| {
-        principal == format!("user:{owner}") || principal.starts_with("operator:")
+        (!owner.is_empty() && principal == format!("user:{owner}"))
+            || principal.starts_with("operator:")
     }) {
         Ok(())
     } else {

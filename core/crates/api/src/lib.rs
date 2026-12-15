@@ -500,6 +500,58 @@ fn projects_client(channel: ProtocolChannel) -> ProjectsClient<ProtocolChannel> 
 
 #[tonic::async_trait]
 impl Projects for Api {
+    async fn set_success_criterion(
+        &self,
+        request: Request<SuccessCriterion>,
+    ) -> Result<Response<Outcome>, Status> {
+        self.forward(request, |channel, request| async {
+            projects_client(channel)
+                .set_success_criterion(request)
+                .await
+        })
+        .await
+    }
+
+    async fn record_observation(
+        &self,
+        request: Request<CriterionObservation>,
+    ) -> Result<Response<Outcome>, Status> {
+        self.forward(request, |channel, request| async {
+            projects_client(channel).record_observation(request).await
+        })
+        .await
+    }
+
+    async fn get_outcome(
+        &self,
+        request: Request<GetOutcomeRequest>,
+    ) -> Result<Response<Outcome>, Status> {
+        self.forward(request, |channel, request| async {
+            projects_client(channel).get_outcome(request).await
+        })
+        .await
+    }
+
+    async fn decide_delegation(
+        &self,
+        request: Request<DecideDelegationRequest>,
+    ) -> std::result::Result<Response<ProjectDelegation>, Status> {
+        self.forward(request, |channel, request| async {
+            projects_client(channel).decide_delegation(request).await
+        })
+        .await
+    }
+
+    async fn list_delegations(
+        &self,
+        request: Request<ListDelegationsRequest>,
+    ) -> std::result::Result<Response<ListDelegationsResponse>, Status> {
+        self.forward(request, |channel, request| async {
+            projects_client(channel).list_delegations(request).await
+        })
+        .await
+    }
+
     async fn create_project(
         &self,
         request: Request<CreateProjectRequest>,

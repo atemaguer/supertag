@@ -27,6 +27,9 @@ impl Store {
         name("operation ID", &request.operation_id)?;
         required_text("live input", &request.text)?;
         let (mut tx, order) = self.write().await?;
+        if !crate::conversations::run_access_in(&mut tx, principal, &request.run_id).await? {
+            return Err(StoreError::NotFound("Run was not found".into()));
+        }
         let existing = session_inputs::by_key_in(
             &mut tx,
             &session_inputs::key(&[LIVE, principal, &request.operation_id]),
@@ -41,9 +44,6 @@ impl Store {
             }
             tx.rollback().await?;
             return Ok(input);
-        }
-        if !crate::conversations::run_access_in(&mut tx, principal, &request.run_id).await? {
-            return Err(StoreError::NotFound("Run was not found".into()));
         }
         let run = sqlx::query("SELECT * FROM supertag_v2_runs WHERE run_id=$1")
             .bind(&request.run_id)
@@ -103,6 +103,11 @@ impl Store {
             .as_ref()
             .is_some_and(|scope| scope.kind == crate::work_sessions::CHILD)
         {
+            crate::work_sessions::interventions::require_message_allowed_in(
+                &mut tx,
+                &request.run_id,
+            )
+            .await?;
             let active = run_in(&mut tx, &request.run_id).await?;
             crate::store::insert_run_from_snapshot(
                 &mut tx,
@@ -119,12 +124,28 @@ impl Store {
         if let Some(scope) = child_scope
             && scope.kind == crate::work_sessions::CHILD
         {
+            // Closing can leave the current Attempt running while its Workspace lands.
+            // Never let guidance add a turn after that boundary.
             let starter: String = sqlx::query_scalar(
-                    "SELECT COALESCE(k.starter_run_id,w.starter_run_id) FROM supertag_v2_work_session_runs k JOIN supertag_v2_work_sessions w ON w.work_session_id=k.work_session_id WHERE k.run_id=$1",
-                )
-                .bind(&scope.run_id)
-                .fetch_one(&mut *tx)
-                .await?;
+                "SELECT COALESCE(k.starter_run_id,w.starter_run_id)
+                 FROM supertag_v2_work_session_runs k
+                 JOIN supertag_v2_work_sessions w ON w.work_session_id=k.work_session_id
+                 WHERE k.run_id=$1 AND w.closed_at_ms IS NULL",
+            )
+            .bind(&scope.run_id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(|| StoreError::FailedPrecondition("this Work Session is closed".into()))?;
+            crate::work_sessions::interventions::record_in(
+                &mut tx,
+                order,
+                &scope.work_session_id,
+                &request.run_id,
+                principal,
+                "guided",
+                now,
+            )
+            .await?;
             sqlx::query("INSERT INTO supertag_v2_work_session_runs (run_id,work_session_id,kind,starter_run_id) VALUES ($1,$2,$3,$4)")
                     .bind(&follower.run_id).bind(&scope.work_session_id)
                     .bind(crate::work_sessions::CHILD).bind(starter).execute(&mut *tx).await?;

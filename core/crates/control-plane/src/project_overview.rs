@@ -445,6 +445,181 @@ impl Store {
     }
 }
 
+/// A later turn may make no changes. Check the commit it inherited even
+/// when the landing belongs to an earlier Run of the same Session.
+fn delivery_landed(landing: Option<&WorkspaceLanding>, head: &str, merge: bool) -> bool {
+    landing.is_some_and(|l| {
+        l.state() == WorkspaceLandingState::Landed
+            && l.delivery.as_ref().is_some_and(|d| d.head_commit == head)
+            && (!merge || l.mode() == WorkspaceLandingMode::Merge)
+    })
+}
+
+/// Only the current delivery of each Session counts. A branch push cannot
+/// satisfy a Work Session's required merge, and an old conflict cannot veto a
+/// newer landed delivery.
+async fn outstanding_delivery_in(
+    tx: &mut Transaction<'_, Any>,
+    id: &str,
+) -> Result<Option<String>> {
+    let rows = sqlx::query(
+        "SELECT t.session_id,t.workspace_remote,t.workspace_delivery,w.close_reason,w.work_session_id,
+                ll.landed_commit,l.payload
+         FROM supertag_v2_project_runs p
+         JOIN supertag_v2_runs t ON t.run_id=p.run_id AND p.project_id=$1
+         JOIN supertag_v2_workspace_heads h ON h.attempt_id=t.attempt_id
+         LEFT JOIN supertag_v2_work_sessions w ON w.work_session_id=t.session_id AND w.project_id=p.project_id
+         LEFT JOIN supertag_v2_local_landings ll ON ll.run_id=t.run_id
+         LEFT JOIN supertag_v2_workspace_landings l ON l.landing_id=(
+             SELECT latest.landing_id FROM supertag_v2_workspace_landings latest
+             WHERE latest.tag_id=t.tag_id AND latest.session_id=t.session_id AND latest.state<>$2
+             ORDER BY latest.created_order DESC LIMIT 1)
+         WHERE t.workspace_delivery IS NOT NULL
+           AND (w.close_reason IS NULL OR w.close_reason<>$3)
+         ORDER BY t.accepted_order",
+    )
+    .bind(id)
+    .bind(WorkspaceLandingState::Superseded as i64)
+    .bind(WorkSessionCloseReason::Discarded as i64)
+    .fetch_all(&mut **tx)
+    .await?;
+    for row in rows {
+        let Some(delivery) = crate::workspaces::delivery_from_row(&row)? else {
+            continue;
+        };
+        if delivery.head_commit == delivery.base_commit {
+            continue;
+        }
+        let session: String = row.try_get("session_id")?;
+        let remote: Vec<u8> = row.try_get("workspace_remote")?;
+        let reason: Option<i64> = row.try_get("close_reason")?;
+        if remote.is_empty() {
+            // A local Workspace has no catalog policy. Wait on explicit
+            // close-to-land or a recorded failure, never assume a merge.
+            let landed: Option<String> = row.try_get("landed_commit")?;
+            if landed.as_deref() == Some("")
+                || (landed.is_none()
+                    && reason.is_some_and(|v| {
+                        v == WorkSessionCloseReason::Tag as i64
+                            || v == WorkSessionCloseReason::Operator as i64
+                    }))
+            {
+                return Ok(Some(format!(
+                    "local delivery for Session {session} needs confirmation"
+                )));
+            }
+            continue;
+        }
+        let remote: Workspace = crate::policy::decode(&remote)?;
+        let landing: Option<WorkspaceLanding> = row
+            .try_get::<Option<Vec<u8>>, _>("payload")?
+            .as_deref()
+            .map(crate::policy::decode)
+            .transpose()?;
+        let child: Option<String> = row.try_get("work_session_id")?;
+        let merge = matches!(
+            remote.land.and_then(|v| v.mode),
+            Some(workspace_land::Mode::Merge(_))
+        );
+        if !delivery_landed(
+            landing.as_ref(),
+            &delivery.head_commit,
+            merge && child.is_some(),
+        ) {
+            return Ok(Some(format!(
+                "delivery for Session {session} has not landed"
+            )));
+        }
+    }
+    Ok(None)
+}
+
+/// The overview, review acceptance and finishing Run use the same durable
+/// records. Never infer completion from a page of Sessions or require a Task.
+pub(crate) async fn completion_blockers_in(
+    tx: &mut Transaction<'_, Any>,
+    project: &Project,
+    now_ms: i64,
+    manual: bool,
+) -> Result<Option<String>> {
+    let id = &project.project_id;
+    let mut issues = Vec::new();
+    let tasks = crate::project_tasks::list_in(tx, id, false).await?;
+    if !tasks.tasks.is_empty() {
+        let numbers = tasks
+            .tasks
+            .iter()
+            .take(10)
+            .map(|t| format!("#{}", t.number))
+            .collect::<Vec<_>>()
+            .join(", ");
+        issues.push(format!(
+            "unfinished Tasks ({}) {numbers}",
+            tasks.tasks.len()
+        ));
+    }
+    let approvals = crate::approvals::project_pending_count_in(tx, id, now_ms).await?;
+    if approvals > 0 {
+        issues.push(format!("pending approval requests ({approvals})"));
+    }
+    if crate::inbox::open_question_in(tx, &project.owner_tag_id, &project.session_id)
+        .await?
+        .is_some()
+    {
+        issues.push("unanswered question".into());
+    }
+    if crate::mailbox::project_asks::waiting_in(tx, id).await? {
+        issues.push("waiting for a Tag to answer".into());
+    }
+    if crate::commit_reviews::pending_project_in(tx, id).await? {
+        issues.push("pending commit review or review response".into());
+    }
+    if crate::work_sessions::reports::parent_has_pending_in(
+        tx,
+        &project.owner_tag_id,
+        &project.session_id,
+    )
+    .await?
+    {
+        issues.push("unfinished Work Session or outstanding report".into());
+    }
+    let delegations: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM supertag_v2_project_delegations WHERE parent_id=$1 AND state IN ('proposed','accepted')",
+    ).bind(id).fetch_one(&mut **tx).await?;
+    if delegations > 0 {
+        issues.push(format!("pending delegations ({delegations})"));
+    }
+    // Manual completion explicitly cancels the owner's Runs. A model or a
+    // reviewer must never silently cancel a queued correction or active work.
+    // A still-queued resume summary or idle reminder is superseded by the
+    // owner's result. Neither carries a user instruction or a child's report.
+    if !manual {
+        let active: Option<String> = sqlx::query_scalar(
+            "SELECT t.run_id FROM supertag_v2_runs t JOIN supertag_v2_project_runs p ON p.run_id=t.run_id
+             WHERE p.project_id=$1 AND (t.cleanup_pending=1
+                OR (t.state=$2 AND p.kind NOT IN ('resume','idle')) OR t.state IN ($3,$4,$5))
+             ORDER BY t.accepted_order LIMIT 1",
+        ).bind(id).bind(RunState::Queued as i64).bind(RunState::Claimed as i64)
+            .bind(RunState::Running as i64).bind(RunState::Uncertain as i64)
+            .fetch_optional(&mut **tx).await?;
+        if let Some(run) = active {
+            issues.push(format!("Run {run} is still outstanding"));
+        }
+    }
+    if let Some(issue) = outstanding_delivery_in(tx, id).await? {
+        issues.push(issue);
+    }
+    if let Some(issue) = crate::success_criteria::completion_blocker_in(tx, id, now_ms).await? {
+        issues.push(issue);
+    }
+    Ok((!issues.is_empty()).then(|| {
+        format!(
+            "Cannot complete Project {id} yet. Resolve {}",
+            issues.join(", ")
+        )
+    }))
+}
+
 /// The overview of one Project, read in `tx`. The caller has checked access.
 pub(crate) async fn overview_in(
     tx: &mut Transaction<'_, Any>,
@@ -510,13 +685,7 @@ pub(crate) async fn overview_in(
         }
     }
 
-    let pending_approvals: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM supertag_v2_approvals WHERE project_id=$1 AND state=$2",
-    )
-    .bind(&id)
-    .bind(ApprovalState::Pending as i64)
-    .fetch_one(&mut **tx)
-    .await?;
+    let pending_approvals = crate::approvals::project_pending_count_in(tx, &id, now_ms).await?;
 
     // What needs a person, each with the command that acts on it.
     let mut attention = vec![];
@@ -593,6 +762,20 @@ pub(crate) async fn overview_in(
         });
     }
 
+    if status == ProjectStatus::ReadyForReview
+        && let Some(message) = completion_blockers_in(tx, &project, now_ms, false).await?
+    {
+        attention.retain(|item| item.kind != ProjectAttentionKind::Review as i32);
+        attention.push(ProjectAttention {
+            kind: ProjectAttentionKind::Blocked as i32,
+            message,
+            next_actions: vec![format!(
+                "supertag project review {id} request-changes --feedback TEXT"
+            )],
+            ..Default::default()
+        });
+    }
+
     // The owner's conversation: its latest turns, oldest first.
     let mut conversation = vec![];
     for row in sqlx::query(&format!("SELECT {TURN_COLUMNS} FROM supertag_v2_runs t LEFT JOIN supertag_v2_project_runs ot ON ot.run_id=t.run_id LEFT JOIN supertag_v2_work_session_runs wt ON wt.run_id=t.run_id WHERE t.tag_id=$1 AND t.session_id=$2 ORDER BY t.accepted_order DESC LIMIT $3"))
@@ -636,12 +819,17 @@ pub(crate) async fn overview_in(
         })
         .collect();
     let tasks = crate::project_tasks::list_in(tx, &id, false).await?;
+    let mut budget = pool(&project, &model);
+    if let Some(available) = budget.available_minor.as_mut() {
+        let held = crate::projects::delegation::held_in(tx, &id).await?;
+        *available = available.saturating_sub(i64::try_from(held).unwrap_or(i64::MAX));
+    }
     Ok(ProjectOverview {
         tasks: tasks.tasks,
         done_tasks: tasks.done,
         project_created_at_ms: times.try_get("created_at_ms")?,
         project_updated_at_ms: times.try_get("updated_at_ms")?,
-        pool: Some(pool(&project, &model)),
+        pool: Some(budget),
         deadline: deadline(&model, now_ms),
         project: Some(project),
         as_of_ms: now_ms,
@@ -652,7 +840,7 @@ pub(crate) async fn overview_in(
         total_runs: total_runs as u32,
         next_offset,
         notices,
-        pending_approvals: pending_approvals as u32,
+        pending_approvals,
         total_sessions: (total_work + 1) as u32,
     })
 }
@@ -685,6 +873,34 @@ impl project_overviews_server::ProjectOverviews for ControlPlane {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn completion_requires_the_current_head_and_the_required_landing_mode() {
+        let mut landing = WorkspaceLanding {
+            state: WorkspaceLandingState::Landed as i32,
+            mode: WorkspaceLandingMode::Branch as i32,
+            delivery: Some(WorkspaceDeliveryReference {
+                head_commit: "current".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert!(!delivery_landed(None, "current", false));
+        assert!(!delivery_landed(Some(&landing), "newer", false));
+        assert!(delivery_landed(Some(&landing), "current", false));
+        assert!(!delivery_landed(Some(&landing), "current", true));
+        landing.mode = WorkspaceLandingMode::Merge as i32;
+        assert!(delivery_landed(Some(&landing), "current", true));
+        for state in [
+            WorkspaceLandingState::Queued,
+            WorkspaceLandingState::Claimed,
+            WorkspaceLandingState::Held,
+            WorkspaceLandingState::Conflict,
+        ] {
+            landing.state = state as i32;
+            assert!(!delivery_landed(Some(&landing), "current", true));
+        }
+    }
 
     #[test]
     fn excerpts_are_bounded_by_characters() {

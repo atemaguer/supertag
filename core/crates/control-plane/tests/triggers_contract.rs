@@ -29,6 +29,8 @@ fn put(id: &str, session: Option<&str>) -> PutTriggerRequest {
         prompt: "CI reported a failure. Find the cause: {{event}}".into(),
         filter: Some(r#"$.conclusion == "failure""#.into()),
         enabled: true,
+        role_id: None,
+        responsibility_id: None,
         project_id: None,
     }
 }

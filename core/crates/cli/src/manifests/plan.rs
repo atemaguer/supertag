@@ -1023,6 +1023,7 @@ impl<'a> Catalog<'a> {
                             .map(|prior| prior.tag_id.clone())
                             .unwrap_or_default()
                     }
+                    (None, None) if spec.role.is_some() => String::new(),
                     (None, None) => bail!("Schedule/{name} names neither a Tag nor a Project"),
                 };
                 let old = prior.as_ref();
@@ -1043,8 +1044,24 @@ impl<'a> Catalog<'a> {
                 self.planned_fields = vec![
                     field(
                         "spec.tag",
-                        old.map(|v| v.tag_id.as_bytes().to_vec()),
+                        old.map(|v| {
+                            if v.role_id.is_some() {
+                                Vec::new()
+                            } else {
+                                v.tag_id.as_bytes().to_vec()
+                            }
+                        }),
                         tag.as_bytes().to_vec(),
+                    ),
+                    field(
+                        "spec.role",
+                        old.map(|v| v.role_id.clone().unwrap_or_default().into_bytes()),
+                        spec.role.clone().unwrap_or_default().into_bytes(),
+                    ),
+                    field(
+                        "spec.responsibility",
+                        old.map(|v| v.responsibility_id.clone().unwrap_or_default().into_bytes()),
+                        spec.responsibility.clone().unwrap_or_default().into_bytes(),
                     ),
                     field(
                         "spec.project",
@@ -1067,7 +1084,9 @@ impl<'a> Catalog<'a> {
                 }
                 let unchanged = old.is_some_and(|value| {
                     matches!(value.state(), ScheduleState::Active | ScheduleState::Paused)
-                        && value.tag_id == tag
+                        && (spec.role.is_some() || value.tag_id == tag)
+                        && value.role_id == spec.role
+                        && value.responsibility_id == spec.responsibility
                         && value.project_id == project
                         && value.note == spec.note.trim()
                         && value.every.as_ref().is_some_and(|every| {
@@ -1083,6 +1102,8 @@ impl<'a> Catalog<'a> {
                         prior.is_some(),
                         Write::Schedule(PutScheduleRequest {
                             schedule_id: name.into(),
+                            role_id: spec.role,
+                            responsibility_id: spec.responsibility,
                             tag_id: tag,
                             note: spec.note,
                             every: spec.every,
@@ -1136,10 +1157,13 @@ impl<'a> Catalog<'a> {
                             .map(|prior| prior.tag_id.clone())
                             .unwrap_or_default()
                     }
+                    (None, None) if spec.role.is_some() => String::new(),
                     (None, None) => bail!("Trigger/{name} names neither a Tag nor a Project"),
                 };
                 let desired = PutTriggerRequest {
                     trigger_id: name.into(),
+                    role_id: spec.role,
+                    responsibility_id: spec.responsibility,
                     tag_id,
                     project_id,
                     session_id: trimmed(&spec.session),
@@ -1154,8 +1178,28 @@ impl<'a> Catalog<'a> {
                 self.planned_fields = vec![
                     field(
                         "spec.tag",
-                        old.map(|v| v.tag_id.as_bytes().to_vec()),
+                        old.map(|v| {
+                            if v.role_id.is_some() {
+                                Vec::new()
+                            } else {
+                                v.tag_id.as_bytes().to_vec()
+                            }
+                        }),
                         desired.tag_id.as_bytes().to_vec(),
+                    ),
+                    field(
+                        "spec.role",
+                        old.map(|v| v.role_id.clone().unwrap_or_default().into_bytes()),
+                        desired.role_id.clone().unwrap_or_default().into_bytes(),
+                    ),
+                    field(
+                        "spec.responsibility",
+                        old.map(|v| v.responsibility_id.clone().unwrap_or_default().into_bytes()),
+                        desired
+                            .responsibility_id
+                            .clone()
+                            .unwrap_or_default()
+                            .into_bytes(),
                     ),
                     field(
                         "spec.project",
@@ -1194,7 +1238,9 @@ impl<'a> Catalog<'a> {
                     ),
                 ];
                 let unchanged = old.is_some_and(|value| {
-                    value.tag_id == desired.tag_id
+                    (desired.role_id.is_some() || value.tag_id == desired.tag_id)
+                        && value.role_id == desired.role_id
+                        && value.responsibility_id == desired.responsibility_id
                         && value.project_id == desired.project_id
                         && value.session_id == desired.session_id
                         && value.secret == desired.secret

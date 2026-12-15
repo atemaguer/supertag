@@ -264,10 +264,10 @@ pub(crate) async fn follow_sponsors_in(
     tx: &mut Transaction<'_, Any>,
     tag_id: Option<&str>,
 ) -> Result<()> {
-    // Only a question asked outside a Project names a recipient: the Sponsor of its time.
+    // An empty recipient is an operator-only duty question, never a Sponsor question.
     sqlx::query(&format!(
         "UPDATE supertag_v2_project_questions SET recipient_user=({current})
-         WHERE recipient_user IS NOT NULL AND answer_run_id IS NULL
+         WHERE recipient_user<>'' AND answer_run_id IS NULL
          AND ({current})<>recipient_user
          AND ($1='' OR run_id IN (SELECT run_id FROM supertag_v2_runs WHERE tag_id=$1))",
         current = format_args!(
@@ -566,8 +566,16 @@ async fn retire_unused_in(
     .bind(RoleAssignmentStatus::Active as i64)
     .execute(&mut **tx)
     .await?;
-    // Without Roles the Tag wants no standing Project, so this only closes them.
-    crate::standing_projects::reconcile_tag_in(tx, "", tag_id, now_ms).await?;
+    // The next active holder can take future events. Recheck previous work first.
+    for role_id in sqlx::query_scalar::<_, String>(
+        "SELECT role_id FROM supertag_v2_role_assignments WHERE tag_id=$1 ORDER BY role_id",
+    )
+    .bind(tag_id)
+    .fetch_all(&mut **tx)
+    .await?
+    {
+        crate::duty_limits::reconcile_in(tx, &role_id, now_ms).await?;
+    }
     let row = sqlx::query(
         "UPDATE supertag_v2_tags SET retired_at_ms=$1,revision=revision+1
          WHERE tag_id=$2 RETURNING *",
@@ -737,8 +745,6 @@ async fn blockers(tx: &mut Transaction<'_, Any>, tag_id: &str) -> Result<Vec<Str
            UNION ALL
            SELECT 'Project ' || project_id || ' (owner)'
            FROM supertag_v2_projects o WHERE owner_tag_id=$1 AND status NOT IN ($6,$7)
-             AND NOT EXISTS (SELECT 1 FROM supertag_v2_standing_projects s
-               WHERE s.project_id=o.project_id AND s.released_at_ms IS NULL)
            UNION ALL
            SELECT 'Team ' || team_id || ' (member)' FROM supertag_v2_team_members WHERE tag_id=$1
          ) refs ORDER BY reason LIMIT 10",

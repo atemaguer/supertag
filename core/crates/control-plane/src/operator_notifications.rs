@@ -661,7 +661,11 @@ fn headline(kind: InboxItemKind, item: &InboxItem, blocking: bool) -> (String, O
             None => ("An approval request waits for a decision".into(), None),
         },
         InboxItemKind::Question => (
-            format!("Project {project} waits on your answer"),
+            if project.is_empty() {
+                "A Tag waits on your answer".into()
+            } else {
+                format!("Project {project} waits on your answer")
+            },
             Some(format!("supertag get question {}", item.run_id)),
         ),
         InboxItemKind::ProjectBudget => (

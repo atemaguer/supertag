@@ -75,7 +75,7 @@ pub struct ApprovalListArgs {
 /// `supertag question VERB`.
 #[derive(Subcommand)]
 pub enum QuestionCommand {
-    /// Answer a Project question in the owner's Session.
+    /// Answer a question in the Session that asked it.
     Answer {
         /// The Run that asked.
         run_id: String,
@@ -152,7 +152,7 @@ pub(crate) async fn list_items(connection: Connection, args: ItemListArgs) -> Re
     }))
 }
 
-/// The full question a Project Run asked.
+/// The full question a Run asked.
 pub(crate) async fn fetch_question(
     channel: ProtocolChannel,
     token: &str,

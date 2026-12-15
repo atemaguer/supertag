@@ -20,6 +20,27 @@ use crate::{Connection, connect_operator, request};
 
 #[derive(Subcommand)]
 pub enum ProjectCommand {
+    /// List requests for another Tag to own sustained work, optionally filtered by Project.
+    Delegations {
+        /// Restrict the list to requests from this Project.
+        project_id: Option<String>,
+    },
+    /// Approve or deny a request to fund another Tag's Project.
+    DecideDelegation {
+        /// Request ID from the list of delegations.
+        delegation_id: String,
+        #[arg(value_enum)]
+        decision: DelegationDecision,
+        /// Explain the decision to the requester.
+        #[arg(long)]
+        reason: String,
+        /// Additional amount for future requests to this Tag, in minor currency units.
+        #[arg(long, default_value_t = 0)]
+        preauthorize_minor: u64,
+        /// Reuse the same key when retrying this decision.
+        #[arg(long)]
+        operation_id: Option<String>,
+    },
     /// Record a Project and queue the owner's first Run.
     Create(Box<CreateArgs>),
     /// List commit review requests and recorded verdicts for a Project.
@@ -127,7 +148,7 @@ pub enum ProjectCommand {
         #[arg(long)]
         operation_id: Option<String>,
     },
-    /// List, add, change, reorder, or remove the Tasks of a Project's list.
+    /// List, add, change, reorder, or cancel the Tasks of a Project's list.
     #[command(subcommand)]
     Task(TaskCommand),
     /// Complete an open Project, ongoing or not, with an assessment of its
@@ -137,6 +158,10 @@ pub enum ProjectCommand {
         /// File holding the assessment; `-` reads standard input.
         #[arg(long)]
         summary_file: String,
+        /// Operator only. Record why the Project can end with unresolved work.
+        /// Shares the reason and assessment with the Project's home thread.
+        #[arg(long)]
+        override_reason: Option<String>,
         /// Refuse when the Project changed since this revision.
         #[arg(long)]
         expected_revision: Option<u64>,
@@ -150,14 +175,14 @@ pub enum ProjectCommand {
 /// list with their task tools.
 #[derive(Subcommand)]
 pub enum TaskCommand {
-    /// List the Project's Tasks that are not done, in order, and how many are done.
+    /// List active Tasks in order and count completed Tasks.
     List {
         project_id: String,
-        /// Done Tasks too.
+        /// Include completed and cancelled Tasks.
         #[arg(long)]
         all: bool,
     },
-    /// Add a Task to the Project's list. A title that matches a Task not done returns that Task.
+    /// Add a Task to the Project's list. A title that matches an active Task returns that Task.
     Create {
         project_id: String,
         /// Up to 200 characters on one line.
@@ -169,7 +194,7 @@ pub enum TaskCommand {
         #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
         position: Option<u32>,
     },
-    /// Change a Task's title, state, note, or place, or remove it. Moving it to open releases
+    /// Change a Task's title, state, note, or place, or cancel it. Moving it to open releases
     /// the Work Session that claimed it; moving it to blocked notifies the Project's conversation.
     Update {
         project_id: String,
@@ -187,9 +212,9 @@ pub enum TaskCommand {
         /// A new place in the list, from 1.
         #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
         position: Option<u32>,
-        /// Remove the Task from the list.
-        #[arg(long, conflicts_with_all = ["title", "state", "note", "position"])]
-        remove: bool,
+        /// The revision returned by the last list, create, or update.
+        #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
+        expected_revision: u64,
     },
 }
 
@@ -199,6 +224,7 @@ pub enum TaskState {
     InProgress,
     Blocked,
     Done,
+    Cancelled,
 }
 
 impl From<TaskState> for ProjectTaskState {
@@ -208,6 +234,7 @@ impl From<TaskState> for ProjectTaskState {
             TaskState::InProgress => Self::InProgress,
             TaskState::Blocked => Self::Blocked,
             TaskState::Done => Self::Done,
+            TaskState::Cancelled => Self::Cancelled,
         }
     }
 }
@@ -215,11 +242,14 @@ impl From<TaskState> for ProjectTaskState {
 pub(crate) fn task_output(task: &ProjectTask) -> Value {
     json!({
         "number": task.number,
+        "revision": task.revision,
+        "holder_session_ids": task.holder_session_ids,
         "title": task.title,
         "state": match task.state() {
             ProjectTaskState::InProgress => "in_progress",
             ProjectTaskState::Blocked => "blocked",
             ProjectTaskState::Done => "done",
+            ProjectTaskState::Cancelled => "cancelled",
             ProjectTaskState::Open | ProjectTaskState::Unspecified => "open",
         },
         "owner_session_id": (!task.owner_session_id.is_empty()).then_some(&task.owner_session_id),
@@ -277,7 +307,7 @@ async fn task(
             state,
             note,
             position,
-            remove,
+            expected_revision,
         } => {
             let updated = client
                 .update_task(request(
@@ -288,16 +318,13 @@ async fn task(
                         state: state.map_or(ProjectTaskState::Unspecified, Into::into) as i32,
                         note,
                         position: position.unwrap_or_default(),
-                        remove,
+                        expected_revision,
                     },
                     token,
                 )?)
                 .await?
                 .into_inner();
             let mut value = updated.task.as_ref().map(task_output).unwrap_or_default();
-            if remove {
-                value["removed"] = json!(true);
-            }
             if !updated.wake.is_empty() {
                 value["wake"] = json!(updated.wake);
             }
@@ -377,6 +404,25 @@ pub struct Action {
 }
 
 #[derive(Clone, Copy, ValueEnum)]
+pub enum DelegationDecision {
+    Approve,
+    Deny,
+}
+
+fn delegation_output(value: supertag_protocol::v2::ProjectDelegation) -> Value {
+    json!({
+        "delegation_id": value.delegation_id,
+        "project_id": value.project_id,
+        "tag_id": value.tag_id,
+        "statement": value.statement,
+        "budget_minor": value.budget_minor,
+        "state": value.state,
+        "child_project_id": value.child_project_id,
+        "reason": value.reason,
+    })
+}
+
+#[derive(Clone, Copy, ValueEnum)]
 pub enum ReviewDecision {
     Approve,
     RequestChanges,
@@ -432,7 +478,7 @@ pub struct ListArgs {
     cursor: String,
 }
 
-fn client(channel: ProtocolChannel) -> ProjectsClient<ProtocolChannel> {
+pub(crate) fn client(channel: ProtocolChannel) -> ProjectsClient<ProtocolChannel> {
     ProjectsClient::new(channel)
         .max_decoding_message_size(MAX_MESSAGE_BYTES)
         .max_encoding_message_size(MAX_MESSAGE_BYTES)
@@ -475,6 +521,49 @@ pub async fn run(connection: Connection, command: ProjectCommand) -> Result<()> 
     let mut client = client(channel);
     let mut requested_actions = None;
     let response = match command {
+        ProjectCommand::Delegations { project_id } => {
+            let page = client
+                .list_delegations(request(
+                    supertag_protocol::v2::ListDelegationsRequest {
+                        project_id: project_id.unwrap_or_default(),
+                    },
+                    &token,
+                )?)
+                .await?
+                .into_inner();
+            crate::terminal::print_json(&json!({
+                "delegations": page.delegations.into_iter().map(delegation_output).collect::<Vec<_>>(),
+            }))?;
+            return Ok(());
+        }
+        ProjectCommand::DecideDelegation {
+            delegation_id,
+            decision,
+            reason,
+            preauthorize_minor,
+            operation_id: id,
+        } => {
+            let approve = matches!(decision, DelegationDecision::Approve);
+            anyhow::ensure!(
+                approve || preauthorize_minor == 0,
+                "only an approval can preauthorize future requests"
+            );
+            let receipt = client
+                .decide_delegation(request(
+                    supertag_protocol::v2::DecideDelegationRequest {
+                        delegation_id,
+                        approve,
+                        reason,
+                        preauthorize_minor,
+                        operation_id: operation_id(id),
+                    },
+                    &token,
+                )?)
+                .await?
+                .into_inner();
+            crate::terminal::print_json(&delegation_output(receipt))?;
+            return Ok(());
+        }
         ProjectCommand::CommitReviews {
             project_id,
             limit,
@@ -670,6 +759,7 @@ pub async fn run(connection: Connection, command: ProjectCommand) -> Result<()> 
         ProjectCommand::Complete {
             project_id,
             summary_file,
+            override_reason,
             expected_revision,
             operation_id: id,
         } => {
@@ -688,6 +778,7 @@ pub async fn run(connection: Connection, command: ProjectCommand) -> Result<()> 
                     CompleteProjectRequest {
                         project_id,
                         summary: summary.trim().to_owned(),
+                        override_reason,
                         expected_revision,
                         operation_id: operation_id(id),
                     },
@@ -795,4 +886,48 @@ pub(crate) fn output(project: Project) -> Value {
         "updated_at_ms": project.updated_at_ms,
         "closed_at_ms": project.closed_at_ms,
     })
+}
+
+#[cfg(test)]
+mod task_tests {
+    use super::*;
+    use clap::Parser;
+
+    #[derive(Parser)]
+    struct Tasks {
+        #[command(subcommand)]
+        command: TaskCommand,
+    }
+
+    #[test]
+    fn cancellation_requires_a_revision_and_preserves_task_history() {
+        let args = ["task", "update", "sales", "4", "--state", "cancelled"];
+        assert!(Tasks::try_parse_from(args).is_err());
+        assert!(
+            Tasks::try_parse_from(args.into_iter().chain(["--expected-revision", "0"])).is_err()
+        );
+        let parsed =
+            Tasks::try_parse_from(args.into_iter().chain(["--expected-revision", "2"])).unwrap();
+        let TaskCommand::Update {
+            number,
+            state: Some(state),
+            expected_revision,
+            ..
+        } = parsed.command
+        else {
+            panic!("expected Task update")
+        };
+        assert_eq!(expected_revision, 2);
+        let output = task_output(&ProjectTask {
+            number,
+            state: ProjectTaskState::from(state) as i32,
+            revision: 3,
+            holder_session_ids: vec!["work/1".into()],
+            ..Default::default()
+        });
+        assert_eq!(output["number"], 4);
+        assert_eq!(output["state"], "cancelled");
+        assert_eq!(output["revision"], 3);
+        assert_eq!(output["holder_session_ids"], json!(["work/1"]));
+    }
 }

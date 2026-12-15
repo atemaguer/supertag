@@ -1661,6 +1661,31 @@ class ProjectsStub:
         Args:
             channel: A grpc.Channel.
         """
+        self.SetSuccessCriterion = channel.unary_unary(
+                '/supertag.runtime.v2.Projects/SetSuccessCriterion',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.SuccessCriterion.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Outcome.FromString,
+                _registered_method=True)
+        self.RecordObservation = channel.unary_unary(
+                '/supertag.runtime.v2.Projects/RecordObservation',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.CriterionObservation.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Outcome.FromString,
+                _registered_method=True)
+        self.GetOutcome = channel.unary_unary(
+                '/supertag.runtime.v2.Projects/GetOutcome',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.GetOutcomeRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Outcome.FromString,
+                _registered_method=True)
+        self.ListDelegations = channel.unary_unary(
+                '/supertag.runtime.v2.Projects/ListDelegations',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListDelegationsRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListDelegationsResponse.FromString,
+                _registered_method=True)
+        self.DecideDelegation = channel.unary_unary(
+                '/supertag.runtime.v2.Projects/DecideDelegation',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.DecideDelegationRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ProjectDelegation.FromString,
+                _registered_method=True)
         self.CreateProject = channel.unary_unary(
                 '/supertag.runtime.v2.Projects/CreateProject',
                 request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.CreateProjectRequest.SerializeToString,
@@ -1740,6 +1765,37 @@ class ProjectsStub:
 
 class ProjectsServicer:
     """Missing associated documentation comment in .proto file."""
+
+    def SetSuccessCriterion(self, request, context):
+        """Operator-only measurement for Projects and Role responsibilities.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def RecordObservation(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetOutcome(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ListDelegations(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def DecideDelegation(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
 
     def CreateProject(self, request, context):
         """Missing associated documentation comment in .proto file."""
@@ -1836,6 +1892,31 @@ class ProjectsServicer:
 
 def add_ProjectsServicer_to_server(servicer, server):
     rpc_method_handlers = {
+            'SetSuccessCriterion': grpc.unary_unary_rpc_method_handler(
+                    servicer.SetSuccessCriterion,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.SuccessCriterion.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Outcome.SerializeToString,
+            ),
+            'RecordObservation': grpc.unary_unary_rpc_method_handler(
+                    servicer.RecordObservation,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.CriterionObservation.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Outcome.SerializeToString,
+            ),
+            'GetOutcome': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetOutcome,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.GetOutcomeRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Outcome.SerializeToString,
+            ),
+            'ListDelegations': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListDelegations,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListDelegationsRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListDelegationsResponse.SerializeToString,
+            ),
+            'DecideDelegation': grpc.unary_unary_rpc_method_handler(
+                    servicer.DecideDelegation,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.DecideDelegationRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ProjectDelegation.SerializeToString,
+            ),
             'CreateProject': grpc.unary_unary_rpc_method_handler(
                     servicer.CreateProject,
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.CreateProjectRequest.FromString,
@@ -1921,6 +2002,141 @@ def add_ProjectsServicer_to_server(servicer, server):
  # This class is part of an EXPERIMENTAL API.
 class Projects:
     """Missing associated documentation comment in .proto file."""
+
+    @staticmethod
+    def SetSuccessCriterion(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.Projects/SetSuccessCriterion',
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.SuccessCriterion.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.Outcome.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def RecordObservation(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.Projects/RecordObservation',
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.CriterionObservation.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.Outcome.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetOutcome(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.Projects/GetOutcome',
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.GetOutcomeRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.Outcome.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListDelegations(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.Projects/ListDelegations',
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListDelegationsRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListDelegationsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def DecideDelegation(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.Projects/DecideDelegation',
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.DecideDelegationRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.ProjectDelegation.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
 
     @staticmethod
     def CreateProject(request,
@@ -3595,6 +3811,11 @@ class AttemptMailboxStub:
         Args:
             channel: A grpc.Channel.
         """
+        self.DelegateProject = channel.unary_unary(
+                '/supertag.runtime.v2.AttemptMailbox/DelegateProject',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.DelegateProjectRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ProjectDelegation.FromString,
+                _registered_method=True)
         self.ReadMailbox = channel.unary_unary(
                 '/supertag.runtime.v2.AttemptMailbox/ReadMailbox',
                 request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ReadMailboxRequest.SerializeToString,
@@ -3624,6 +3845,12 @@ class AttemptMailboxStub:
 
 class AttemptMailboxServicer:
     """Missing associated documentation comment in .proto file."""
+
+    def DelegateProject(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
 
     def ReadMailbox(self, request, context):
         """Missing associated documentation comment in .proto file."""
@@ -3662,6 +3889,11 @@ class AttemptMailboxServicer:
 
 def add_AttemptMailboxServicer_to_server(servicer, server):
     rpc_method_handlers = {
+            'DelegateProject': grpc.unary_unary_rpc_method_handler(
+                    servicer.DelegateProject,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.DelegateProjectRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ProjectDelegation.SerializeToString,
+            ),
             'ReadMailbox': grpc.unary_unary_rpc_method_handler(
                     servicer.ReadMailbox,
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ReadMailboxRequest.FromString,
@@ -3697,6 +3929,33 @@ def add_AttemptMailboxServicer_to_server(servicer, server):
  # This class is part of an EXPERIMENTAL API.
 class AttemptMailbox:
     """Missing associated documentation comment in .proto file."""
+
+    @staticmethod
+    def DelegateProject(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.AttemptMailbox/DelegateProject',
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.DelegateProjectRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.ProjectDelegation.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
 
     @staticmethod
     def ReadMailbox(request,
@@ -7712,6 +7971,11 @@ class HarnessMailboxStub:
         Args:
             channel: A grpc.Channel.
         """
+        self.DelegateProject = channel.unary_unary(
+                '/supertag.runtime.v2.HarnessMailbox/DelegateProject',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.DelegateProjectRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ProjectDelegation.FromString,
+                _registered_method=True)
         self.Read = channel.unary_unary(
                 '/supertag.runtime.v2.HarnessMailbox/Read',
                 request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.HarnessReadMailboxRequest.SerializeToString,
@@ -7746,6 +8010,12 @@ class HarnessMailboxStub:
 
 class HarnessMailboxServicer:
     """Missing associated documentation comment in .proto file."""
+
+    def DelegateProject(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
 
     def Read(self, request, context):
         """Missing associated documentation comment in .proto file."""
@@ -7788,6 +8058,11 @@ class HarnessMailboxServicer:
 
 def add_HarnessMailboxServicer_to_server(servicer, server):
     rpc_method_handlers = {
+            'DelegateProject': grpc.unary_unary_rpc_method_handler(
+                    servicer.DelegateProject,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.DelegateProjectRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ProjectDelegation.SerializeToString,
+            ),
             'Read': grpc.unary_unary_rpc_method_handler(
                     servicer.Read,
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.HarnessReadMailboxRequest.FromString,
@@ -7828,6 +8103,33 @@ def add_HarnessMailboxServicer_to_server(servicer, server):
  # This class is part of an EXPERIMENTAL API.
 class HarnessMailbox:
     """Missing associated documentation comment in .proto file."""
+
+    @staticmethod
+    def DelegateProject(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.HarnessMailbox/DelegateProject',
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.DelegateProjectRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.ProjectDelegation.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
 
     @staticmethod
     def Read(request,

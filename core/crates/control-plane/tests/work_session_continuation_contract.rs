@@ -178,8 +178,16 @@ async fn contract(url: String) {
 
     let outsider = submit(&store, "different-parent").await;
     let outsider = run(&store, &host, &outsider.run_id).await;
-    // A root turn in another Session of the same Tag may now relay a change.
-    // The steering contract exercises that route without queuing another child here.
+    // A different root cannot relay even for the same Tag.
+    assert!(matches!(
+        store
+            .continue_work_session(
+                &supertag_control_plane::AttemptAccess::new(&host, &outsider),
+                &next(&started.work_session_id, "wrong-parent"),
+            )
+            .await,
+        Err(StoreError::NotFound(_))
+    ));
     finish(&store, &host, &outsider, None).await;
     store
         .put_tag(
@@ -195,11 +203,7 @@ async fn contract(url: String) {
     let changed = run(&store, &host, &changed.run_id).await;
     finish(&store, &host, &changed, None).await;
     store
-        .put_tag(
-            "lead",
-            "New instructions without more authority",
-            vec!["files:read".into()],
-        )
+        .put_tag("lead", "Read access revoked", vec![])
         .await
         .unwrap();
     let later = submit(&store, "parent").await;
@@ -226,6 +230,8 @@ async fn contract(url: String) {
     assert_ne!(continued.latest_run_id, started.latest_run_id);
     let accepted = store.get_run(&continued.latest_run_id).await.unwrap();
     assert_eq!(accepted.instructions, later.instructions);
+    assert!(!parent.allowed_actions.is_empty());
+    assert!(accepted.allowed_actions.is_empty());
     assert_eq!(accepted.session_id, started.work_session_id);
     assert_eq!(accepted.workspace, later.workspace);
     let mut conflict = request.clone();

@@ -165,6 +165,10 @@ impl Store {
                 .await?;
         if let Some(id) = project_id {
             Box::pin(crate::projects::reconcile_in(&mut tx, &id, now_ms)).await?;
+            Box::pin(crate::projects::delegation::reconcile_ancestors_in(
+                &mut tx, &id, now_ms,
+            ))
+            .await?;
         }
         tx.commit().await?;
         Ok(())

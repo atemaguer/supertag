@@ -26,7 +26,7 @@ use crate::{
     },
 };
 
-mod direct;
+pub(crate) mod direct;
 pub(crate) mod project_asks;
 pub(crate) mod replies;
 pub(crate) mod session_messages;
@@ -843,6 +843,18 @@ impl mailbox_server::Mailbox for ControlPlane {
 }
 #[tonic::async_trait]
 impl attempt_mailbox_server::AttemptMailbox for ControlPlane {
+    async fn delegate_project(
+        &self,
+        request: Request<DelegateProjectRequest>,
+    ) -> std::result::Result<Response<ProjectDelegation>, Status> {
+        let auth = self.attempt(&request).await?;
+        Ok(Response::new(
+            self.store
+                .delegate_project(&auth, request.get_ref())
+                .await?,
+        ))
+    }
+
     async fn send_message(
         &self,
         request: Request<SendAttemptTagMessageRequest>,

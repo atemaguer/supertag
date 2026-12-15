@@ -278,7 +278,48 @@ message WatchChange {
   WatchReason reason = 9;
 }
 
+// One current definition per project:<id> or duty:<role-id>:<responsibility-id>.
+// On write revision is the expected current revision (zero to create).
+message SuccessCriterion {
+  string subject = 1;
+  string source = 2;
+  uint64 revision = 3;
+  double baseline = 4;
+  double target = 5;
+  bool at_most = 6;
+  uint64 max_age_ms = 7;
+  uint32 consecutive = 8;
+  uint32 wake_limit = 9;
+  string measure = 10;
+}
+
+message CriterionObservation {
+  string subject = 1;
+  string source = 2;
+  uint64 revision = 3;
+  int64 observed_at_ms = 4;
+  optional double value = 5; // Absent means explicitly unknown.
+  string event_id = 6;
+}
+
+message GetOutcomeRequest {
+  string subject = 1;
+}
+
+message Outcome {
+  SuccessCriterion criterion = 1;
+  repeated CriterionObservation observations = 2; // Latest 50 on this revision.
+  string status = 3; // unknown, met or missed
+  uint32 wakes = 4;
+}
+
 service Projects {
+  // Operator-only measurement for Projects and Role responsibilities.
+  rpc SetSuccessCriterion(SuccessCriterion) returns (Outcome);
+  rpc RecordObservation(CriterionObservation) returns (Outcome);
+  rpc GetOutcome(GetOutcomeRequest) returns (Outcome);
+  rpc ListDelegations(ListDelegationsRequest) returns (ListDelegationsResponse);
+  rpc DecideDelegation(DecideDelegationRequest) returns (ProjectDelegation);
   rpc CreateProject(CreateProjectRequest) returns (Project);
   rpc GetProject(GetProjectRequest) returns (Project);
   rpc ListProjects(ListProjectsRequest) returns (ListProjectsResponse);
@@ -614,6 +655,8 @@ message AttemptCapabilities {
   // offers (AttemptTagSessions ListTasks, CreateTask, UpdateTask, ClaimTask). Since protocol
   // 0.3.1.
   ProjectTaskAccess project_tasks = 25;
+  // The inbox may propose sustained work for another Tag.
+  bool may_delegate_project = 26;
 }
 
 // What a turn may do with its Project's Tasks. Since protocol 0.3.1.
@@ -707,6 +750,17 @@ message WorkSession {
   bool steering_offered = 17;
   // The newest running child, even when a steering fallback is already queued.
   optional string running_run_id = 18;
+  // WorkSessions.Get only. Up to 20 recent interventions visible to this reader,
+  // newest first. Guidance text stays on the Run.
+  repeated WorkSessionIntervention interventions = 19;
+}
+
+message WorkSessionIntervention {
+  string actor = 1;
+  // guided, cancelled, closed, discarded or pulled.
+  string action = 2;
+  string run_id = 3;
+  int64 at_ms = 4;
 }
 
 message WorkSessionQuestion {
@@ -848,6 +902,7 @@ message WakeSessionConflictResponse {
 }
 
 service AttemptMailbox {
+  rpc DelegateProject(DelegateProjectRequest) returns (ProjectDelegation);
   rpc ReadMailbox(ReadMailboxRequest) returns (ListMailboxMessagesResponse);
   rpc SendMessage(SendAttemptTagMessageRequest) returns (SendTagMessageResponse);
   // A Project's turn asks its own Tag's inbox Session.
@@ -1801,6 +1856,7 @@ message HarnessPostWorkstreamRequest {
 }
 
 service HarnessMailbox {
+  rpc DelegateProject(DelegateProjectRequest) returns (ProjectDelegation);
   rpc Read(HarnessReadMailboxRequest) returns (ListMailboxMessagesResponse);
   rpc SendMessage(HarnessSendTagMessageRequest) returns (SendTagMessageResponse);
   rpc ReadReviewPatch(HarnessReadReviewPatchRequest) returns (HarnessReviewPatch);
@@ -4243,14 +4299,15 @@ enum ProjectTaskState {
   PROJECT_TASK_STATE_IN_PROGRESS = 2;
   PROJECT_TASK_STATE_BLOCKED = 3;
   PROJECT_TASK_STATE_DONE = 4;
+  PROJECT_TASK_STATE_CANCELLED = 5;
 }
 
 // A Task: one item of a Project's list. The Project's conversation creates, edits, orders and
-// removes Tasks; a Work Session of the Project claims one and updates its state and note. Since
+// cancels Tasks; a Work Session of the Project claims one and updates its state and note. Since
 // protocol 0.3.1.
 message ProjectTask {
   string project_id = 1;
-  // Its number in the Project, from 1. A removed Task's number is not used again.
+  // Its number in the Project, from 1. A cancelled Task's number is not used again.
   uint32 number = 2;
   // 1 to 200 characters.
   string title = 3;
@@ -4262,12 +4319,16 @@ message ProjectTask {
   // Its place in the list, from 1.
   uint32 position = 7;
   int64 updated_at_ms = 8;
+  // Starts at 1. Supply the current revision when claiming or changing this Task.
+  uint64 revision = 9;
+  // In claim order, including repeat claims after release and the current holder.
+  repeated string holder_session_ids = 10;
 }
 
 // An operator names the Project; a turn leaves `project_id` empty for the Project it works in.
 message ListProjectTasksRequest {
   string project_id = 1;
-  // Done Tasks too. Without it, only Tasks that are not done.
+  // Include done and cancelled Tasks too.
   bool include_done = 2;
 }
 
@@ -4277,8 +4338,8 @@ message ListProjectTasksResponse {
   uint32 done = 2;
 }
 
-// A Project holds at most 200 Tasks that are not done. Creating a Task whose title matches one
-// that is not done returns that Task.
+// A Project holds at most 200 unfinished Tasks. Creating a Task whose title matches one
+// that is unfinished returns that Task.
 message CreateProjectTaskRequest {
   string project_id = 1;
   string title = 2;
@@ -4298,23 +4359,25 @@ message UpdateProjectTaskRequest {
   optional string note = 5;
   // A new place in the list, from 1; 0 leaves it.
   uint32 position = 6;
-  // Remove the Task from the list.
-  bool remove = 7;
+  reserved 7;
+  reserved "remove";
+  // Required. Read the latest Task before retrying a stale change.
+  uint64 expected_revision = 8;
 }
 
 message UpdateProjectTaskResponse {
-  // The Task as it now stands, or as it stood when it was removed.
+  // The Task as it now stands.
   ProjectTask task = 1;
   // A Task moved to blocked: whether the Project's conversation takes it as its next turn, or
   // why not, in words. Empty otherwise.
   string wake = 2;
 }
 
-// A Work Session claims a Task of its Project that no Session holds and that is not done. The
-// first claim wins; the Task is then in progress and the Session's until it moves it to open
-// or done.
+// A Work Session may hold one active Task. The first claim of an open Task wins.
 message ClaimProjectTaskRequest {
   uint32 number = 1;
+  // Required. Read the latest Task before retrying a stale claim.
+  uint64 expected_revision = 2;
 }
 
 message ProjectActionRequest {
@@ -4338,6 +4401,8 @@ message CompleteProjectRequest {
   string summary = 3;
   // When set, the Project must still be at this revision.
   optional uint64 expected_revision = 4;
+  // Operator only. Recorded with the assessment when bypassing unfinished work.
+  optional string override_reason = 5;
 }
 
 message ReplyDestination {
@@ -4598,4 +4663,41 @@ message ConnectorLease {
   uint64 valid_for_ms = 4;
   // Set when another owner holds the account.
   uint64 retry_after_ms = 5;
+}
+
+// An inbox requests sustained work from another Tag against a Project's budget.
+message DelegateProjectRequest {
+  string operation_id = 1;
+  string project_id = 2;
+  string tag_id = 3;
+  string statement = 4;
+  uint64 budget_minor = 5;
+}
+
+message DecideDelegationRequest {
+  string operation_id = 1;
+  string delegation_id = 2;
+  bool approve = 3;
+  string reason = 4;
+  // Additional amount authorized for future requests from this Project to this Tag.
+  uint64 preauthorize_minor = 5;
+}
+
+message ProjectDelegation {
+  string delegation_id = 1;
+  string project_id = 2;
+  string tag_id = 3;
+  string statement = 4;
+  uint64 budget_minor = 5;
+  string state = 6;
+  string child_project_id = 7;
+  string reason = 8;
+}
+
+message ListDelegationsRequest {
+  string project_id = 1;
+}
+
+message ListDelegationsResponse {
+  repeated ProjectDelegation delegations = 1;
 }

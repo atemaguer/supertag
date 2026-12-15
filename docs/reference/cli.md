@@ -39,7 +39,7 @@ Commands:
   surface-location  Bind a connector account's locations to a Tag and its policy
   host              Enroll, drain, resume, bind, and revoke Worker Hosts, and rotate their credentials
   placement         Choose which labelled Worker Hosts run a Tag, and explain waiting Runs
-  question          Answer questions Project Runs ask the operator
+  question          Answer questions a Tag sends to your inbox
   approval          Approve or deny actions waiting on an operator, or on you for your own personal Tag
   mcp               List this host's catalog MCP servers and log in to OAuth servers
   mailbox-grant     Manage permission to send direct messages between Tags
@@ -75,6 +75,7 @@ Commands:
   describe          Describe one resource in readable text
   delete            Delete one resource by kind and ID
   watch             Stream change notices, reconnecting from the last resume token
+  outcome           Set a measurable goal, record observations and check the result
   project           Manage a Project and inspect its owner's work
   help              Print this message or the help of the given subcommand(s)
 
@@ -1919,12 +1920,12 @@ Options:
 ## `supertag question`
 
 ```text
-Answer questions Project Runs ask the operator
+Answer questions a Tag sends to your inbox
 
 Usage: supertag question [OPTIONS] <COMMAND>
 
 Commands:
-  answer  Answer a Project question in the owner's Session
+  answer  Answer a question in the Session that asked it
   help    Print this message or the help of the given subcommand(s)
 
 Options:
@@ -1939,7 +1940,7 @@ Options:
 ## `supertag question answer`
 
 ```text
-Answer a Project question in the owner's Session
+Answer a question in the Session that asked it
 
 Usage: supertag question answer [OPTIONS] <RUN_ID> <TEXT>
 
@@ -3825,6 +3826,10 @@ Options:
           The Project to wake instead: the Schedule fires in its conversation, counts against its budget, and is cancelled when it closes
       --state-directory <STATE_DIRECTORY>
           Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+      --role <ROLE>
+          Role whose duty receives the wake-up
+      --responsibility <RESPONSIBILITY>
+          Standing responsibility ID within the Role
       --at <AT>
           Once: a duration ahead such as 90m, 2h, or 3d, or a time such as 2026-11-17T09:00
       --every <EVERY>
@@ -4114,7 +4119,8 @@ Commands:
   message           List the messages sent to or from a Tag [alias: messages]
   workstream-post   List a Team's newest Workstream posts, or those after a sequence [alias: workstream-posts]
   approval          Read the action, resource, and exact arguments an approval requests, or list approval history [alias: approvals]
-  question          Read the full question a Project Run asked [alias: questions]
+  outcome           Read a measured result and up to 50 recent observations [alias: outcomes]
+  question          Read the full question a Run asked [alias: questions]
   inbox-item        List the questions and work waiting for an operator [alias: inbox-items]
   schedule          Read one Schedule: its next time, recurrence, missed occurrences, and latest turn, or list the Schedules that have not finished [alias: schedules]
   trigger           Read one Trigger: the Tag it wakes, its prompt, filter, and deduplication, or list them [alias: triggers]
@@ -4852,10 +4858,29 @@ Options:
           Print help
 ```
 
+## `supertag get outcome`
+
+```text
+Read a measured result and up to 50 recent observations
+
+Usage: supertag get outcome [OPTIONS] <ID>
+
+Arguments:
+  <ID>  Use project:ID or duty:ROLE:RESPONSIBILITY
+
+Options:
+      --gateway <URL|NAME>
+          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --state-directory <STATE_DIRECTORY>
+          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+  -h, --help
+          Print help
+```
+
 ## `supertag get question`
 
 ```text
-Read the full question a Project Run asked
+Read the full question a Run asked
 
 Usage: supertag get question [OPTIONS] <ID>
 
@@ -5004,7 +5029,7 @@ Describe one resource in readable text
 Usage: supertag describe [OPTIONS] <KIND> <ID>
 
 Arguments:
-  <KIND>  The kind of resource. Only kinds read by ID can be described [possible values: tag, run, project, team, host, gateway, client, session, role, permission-set, context-set, resource-set, volume, volume-copy, workspace-volume, workspace, auth-key, user, operator-token, artifact, landing, reply, input, surface-account, surface-location, approval, question, schedule, trigger, memory]
+  <KIND>  The kind of resource. Only kinds read by ID can be described [possible values: tag, run, project, team, host, gateway, client, session, role, permission-set, context-set, resource-set, volume, volume-copy, workspace-volume, workspace, auth-key, user, operator-token, artifact, landing, reply, input, surface-account, surface-location, approval, outcome, question, schedule, trigger, memory]
   <ID>    The resource's ID or name
 
 Options:
@@ -5318,6 +5343,95 @@ Options:
           Print help
 ```
 
+## `supertag outcome`
+
+```text
+Set a measurable goal, record observations and check the result
+
+Usage: supertag outcome [OPTIONS] <COMMAND>
+
+Commands:
+  set      Define a measurable goal
+  observe  Submit a measurement
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+      --gateway <URL|NAME>
+          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --state-directory <STATE_DIRECTORY>
+          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+  -h, --help
+          Print help
+```
+
+## `supertag outcome set`
+
+```text
+Define a measurable goal
+
+Usage: supertag outcome set [OPTIONS] --measure <MEASURE> --source <SOURCE> --baseline <BASELINE> --target <TARGET> --max-age-ms <MAX_AGE_MS> <SUBJECT>
+
+Arguments:
+  <SUBJECT>  Use project:ID or duty:ROLE:RESPONSIBILITY
+
+Options:
+      --gateway <URL|NAME>
+          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --measure <MEASURE>
+          Measurement name and units
+      --source <SOURCE>
+          Label identifying the collector
+      --state-directory <STATE_DIRECTORY>
+          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+      --baseline <BASELINE>
+          Starting value for comparison
+      --target <TARGET>
+          Threshold that counts as success
+      --at-most
+          Meet the goal at or below the target. By default higher is better
+      --max-age-ms <MAX_AGE_MS>
+          How long a measurement stays current, in milliseconds
+      --consecutive <CONSECUTIVE>
+          Consecutive misses before alerting on ongoing work [default: 1]
+      --wake-limit <WAKE_LIMIT>
+          Maximum wake-ups for this revision. Zero only records measurements [default: 0]
+      --expected-revision <EXPECTED_REVISION>
+          Current revision, required when replacing an existing goal [default: 0]
+  -h, --help
+          Print help
+```
+
+## `supertag outcome observe`
+
+```text
+Submit a measurement
+
+Usage: supertag outcome observe [OPTIONS] --source <SOURCE> --revision <REVISION> --event-id <EVENT_ID> --observed-at-ms <OBSERVED_AT_MS> <SUBJECT>
+
+Arguments:
+  <SUBJECT>  Use project:ID or duty:ROLE:RESPONSIBILITY
+
+Options:
+      --gateway <URL|NAME>
+          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --source <SOURCE>
+          Collector label matching the goal
+      --revision <REVISION>
+          Revision returned when setting the goal
+      --state-directory <STATE_DIRECTORY>
+          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+      --event-id <EVENT_ID>
+          Stable identifier for retries of the same measurement
+      --observed-at-ms <OBSERVED_AT_MS>
+          Time measured, in Unix milliseconds
+      --value <VALUE>
+          Observed value in the units of the goal
+      --missing
+          Report that no value was available
+  -h, --help
+          Print help
+```
+
 ## `supertag project`
 
 ```text
@@ -5326,6 +5440,8 @@ Manage a Project and inspect its owner's work
 Usage: supertag project [OPTIONS] <COMMAND>
 
 Commands:
+  delegations          List requests for another Tag to own sustained work, optionally filtered by Project
+  decide-delegation    Approve or deny a request to fund another Tag's Project
   create               Record a Project and queue the owner's first Run
   commit-reviews       List commit review requests and recorded verdicts for a Project
   set-limits           Change the deadline or monetary limit
@@ -5336,7 +5452,7 @@ Commands:
   resume               Resume a paused Project
   cancel               Cancel the Project and its open Runs
   review               Approve the owner's assessment of a Project ready for review, or request changes with feedback the owner works from
-  task                 List, add, change, reorder, or remove the Tasks of a Project's list
+  task                 List, add, change, reorder, or cancel the Tasks of a Project's list
   complete             Complete an open Project, ongoing or not, with an assessment of its outcome and the results that support it. Its open Runs are cancelled
   help                 Print this message or the help of the given subcommand(s)
 
@@ -5345,6 +5461,51 @@ Options:
           Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
       --state-directory <STATE_DIRECTORY>
           Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+  -h, --help
+          Print help
+```
+
+## `supertag project delegations`
+
+```text
+List requests for another Tag to own sustained work, optionally filtered by Project
+
+Usage: supertag project delegations [OPTIONS] [PROJECT_ID]
+
+Arguments:
+  [PROJECT_ID]  Restrict the list to requests from this Project
+
+Options:
+      --gateway <URL|NAME>
+          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --state-directory <STATE_DIRECTORY>
+          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+  -h, --help
+          Print help
+```
+
+## `supertag project decide-delegation`
+
+```text
+Approve or deny a request to fund another Tag's Project
+
+Usage: supertag project decide-delegation [OPTIONS] --reason <REASON> <DELEGATION_ID> <DECISION>
+
+Arguments:
+  <DELEGATION_ID>  Request ID from the list of delegations
+  <DECISION>       [possible values: approve, deny]
+
+Options:
+      --gateway <URL|NAME>
+          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --reason <REASON>
+          Explain the decision to the requester
+      --preauthorize-minor <PREAUTHORIZE_MINOR>
+          Additional amount for future requests to this Tag, in minor currency units [default: 0]
+      --state-directory <STATE_DIRECTORY>
+          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+      --operation-id <OPERATION_ID>
+          Reuse the same key when retrying this decision
   -h, --help
           Print help
 ```
@@ -5627,14 +5788,14 @@ Options:
 ## `supertag project task`
 
 ```text
-List, add, change, reorder, or remove the Tasks of a Project's list
+List, add, change, reorder, or cancel the Tasks of a Project's list
 
 Usage: supertag project task [OPTIONS] <COMMAND>
 
 Commands:
-  list    List the Project's Tasks that are not done, in order, and how many are done
-  create  Add a Task to the Project's list. A title that matches a Task not done returns that Task
-  update  Change a Task's title, state, note, or place, or remove it. Moving it to open releases the Work Session that claimed it; moving it to blocked notifies the Project's conversation
+  list    List active Tasks in order and count completed Tasks
+  create  Add a Task to the Project's list. A title that matches an active Task returns that Task
+  update  Change a Task's title, state, note, or place, or cancel it. Moving it to open releases the Work Session that claimed it; moving it to blocked notifies the Project's conversation
   help    Print this message or the help of the given subcommand(s)
 
 Options:
@@ -5649,7 +5810,7 @@ Options:
 ## `supertag project task list`
 
 ```text
-List the Project's Tasks that are not done, in order, and how many are done
+List active Tasks in order and count completed Tasks
 
 Usage: supertag project task list [OPTIONS] <PROJECT_ID>
 
@@ -5658,7 +5819,7 @@ Arguments:
 
 Options:
       --all
-          Done Tasks too
+          Include completed and cancelled Tasks
       --gateway <URL|NAME>
           Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
       --state-directory <STATE_DIRECTORY>
@@ -5670,7 +5831,7 @@ Options:
 ## `supertag project task create`
 
 ```text
-Add a Task to the Project's list. A title that matches a Task not done returns that Task
+Add a Task to the Project's list. A title that matches an active Task returns that Task
 
 Usage: supertag project task create [OPTIONS] <PROJECT_ID> <TITLE>
 
@@ -5694,9 +5855,9 @@ Options:
 ## `supertag project task update`
 
 ```text
-Change a Task's title, state, note, or place, or remove it. Moving it to open releases the Work Session that claimed it; moving it to blocked notifies the Project's conversation
+Change a Task's title, state, note, or place, or cancel it. Moving it to open releases the Work Session that claimed it; moving it to blocked notifies the Project's conversation
 
-Usage: supertag project task update [OPTIONS] <PROJECT_ID> <NUMBER>
+Usage: supertag project task update [OPTIONS] --expected-revision <EXPECTED_REVISION> <PROJECT_ID> <NUMBER>
 
 Arguments:
   <PROJECT_ID>  
@@ -5708,15 +5869,15 @@ Options:
       --title <TITLE>
           A new title, up to 200 characters on one line
       --state <STATE>
-          A new state [possible values: open, in-progress, blocked, done]
+          A new state [possible values: open, in-progress, blocked, done, cancelled]
       --state-directory <STATE_DIRECTORY>
           Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
       --note <NOTE>
           A note of up to 500 characters; empty removes it
       --position <POSITION>
           A new place in the list, from 1
-      --remove
-          Remove the Task from the list
+      --expected-revision <EXPECTED_REVISION>
+          The revision returned by the last list, create, or update
   -h, --help
           Print help
 ```
@@ -5736,10 +5897,12 @@ Options:
           Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
       --summary-file <SUMMARY_FILE>
           File holding the assessment; `-` reads standard input
-      --expected-revision <EXPECTED_REVISION>
-          Refuse when the Project changed since this revision
+      --override-reason <OVERRIDE_REASON>
+          Operator only. Record why the Project can end with unresolved work. Shares the reason and assessment with the Project's home thread
       --state-directory <STATE_DIRECTORY>
           Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+      --expected-revision <EXPECTED_REVISION>
+          Refuse when the Project changed since this revision
       --operation-id <OPERATION_ID>
           Idempotency key: a retry with the same key returns the first result instead of acting twice. Defaults to a new key
   -h, --help

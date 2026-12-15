@@ -253,6 +253,8 @@ pub(crate) fn schedule_row(row: &AnyRow) -> Result<Schedule> {
         created_by: row.try_get("created_by")?,
         created_at_ms: row.try_get("created_at_ms")?,
         project_id: row.try_get("project_id")?,
+        role_id: row.try_get("role_id")?,
+        responsibility_id: row.try_get("responsibility_id")?,
         fire_count: row.try_get::<i64, _>("fire_count")? as u64,
         missed_count: row.try_get::<i64, _>("missed_count")? as u64,
         last_run_id: row.try_get("last_run_id")?,
@@ -333,6 +335,7 @@ async fn tag_limit_in(tx: &mut Transaction<'_, Any>, tag: &str) -> Result<()> {
 }
 
 struct NewSchedule<'a> {
+    duty: Option<(&'a str, &'a str)>,
     tag: &'a str,
     session: &'a str,
     audience: Option<&'a str>,
@@ -359,11 +362,11 @@ async fn insert_in(
         When::Every { cron, zone } => (None, Some(cron.clone()), Some(zone.name().to_owned())),
     };
     let due = first_due(value.when, now_ms)?;
-    sqlx::query("INSERT INTO supertag_v2_schedules (schedule_id,tag_id,session_id,audience_principal,note,at_ms,cron,time_zone,state,next_due_at_ms,created_by,origin_run_id,origin_attempt_id,project_id,created_at_ms,updated_at_ms) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$15)")
+    sqlx::query("INSERT INTO supertag_v2_schedules (schedule_id,tag_id,session_id,audience_principal,note,at_ms,cron,time_zone,state,next_due_at_ms,created_by,origin_run_id,origin_attempt_id,project_id,created_at_ms,updated_at_ms,role_id,responsibility_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$15,$16,$17)")
         .bind(&id).bind(value.tag).bind(value.session).bind(value.audience).bind(value.note)
         .bind(at).bind(cron).bind(zone).bind(value.state).bind(due).bind(value.created_by)
         .bind(value.origin.map(|(run, _)| run)).bind(value.origin.map(|(_, attempt)| attempt))
-        .bind(project).bind(now_ms)
+        .bind(project).bind(now_ms).bind(value.duty.map(|d|d.0)).bind(value.duty.map(|d|d.1))
         .execute(&mut **tx).await?;
     Ok(schedule_in(tx, &id).await?.0)
 }
@@ -455,6 +458,7 @@ pub(crate) async fn may_schedule_in(tx: &mut Transaction<'_, Any>, run: &Run) ->
         || crate::work_sessions::reserved_session(&run.session_id)
         || crate::mailbox::private_session(&run.session_id)
         || crate::memories::review_session(&run.session_id)
+        || run.session_id.starts_with("trigger/duty/")
     {
         return Ok(false);
     }
@@ -554,7 +558,15 @@ impl Store {
         crate::store::actor(principal)?;
         name("operation ID", &input.operation_id)?;
         let project = input.project_id.as_deref().filter(|id| !id.is_empty());
-        if project.is_none() {
+        let duty = crate::duty_events::target(
+            &input.role_id,
+            &input.responsibility_id,
+            &input.tag_id,
+            project,
+        )?;
+        if duty.is_some() {
+            crate::policy::operator(principal)?;
+        } else if project.is_none() {
             name("Tag ID", &input.tag_id)?;
             self.ensure_client_tag(principal, &input.tag_id).await?;
         }
@@ -567,6 +579,10 @@ impl Store {
             &input.time_zone,
             project,
         ))?;
+        let request = match duty {
+            Some(duty) => digest(&(request, duty))?,
+            None => request,
+        };
         let now = self.execution_now_ms();
         let when = parse_when(
             &input.at,
@@ -580,27 +596,36 @@ impl Store {
             tx.rollback().await?;
             return Ok(prior);
         }
-        let (tag, session, audience) = match project {
-            // The Project's conversation, which is no one person's.
-            Some(project) => {
-                let (tag, session) =
-                    project_target_in(&mut tx, principal, project, &input.tag_id).await?;
-                (tag, session, None)
+        let (tag, session, audience) = if let Some(target) = duty {
+            (
+                crate::duty_events::initial_holder_in(&mut tx, target).await?,
+                format!("trigger/duty/{}", Uuid::new_v4()),
+                None,
+            )
+        } else {
+            match project {
+                // The Project's conversation, which is no one person's.
+                Some(project) => {
+                    let (tag, session) =
+                        project_target_in(&mut tx, principal, project, &input.tag_id).await?;
+                    (tag, session, None)
+                }
+                // The conversation's latest Session, or the one its first message will open.
+                None => (
+                    input.tag_id.clone(),
+                    crate::conversations::session_in(&mut tx, principal, &input.tag_id)
+                        .await?
+                        .unwrap_or_else(crate::conversations::new_session_id),
+                    Some(principal),
+                ),
             }
-            // The conversation's latest Session, or the one its first message will open.
-            None => (
-                input.tag_id.clone(),
-                crate::conversations::session_in(&mut tx, principal, &input.tag_id)
-                    .await?
-                    .unwrap_or_else(crate::conversations::new_session_id),
-                Some(principal),
-            ),
         };
         crate::tags::require_active(&mut tx, &tag).await?;
         tag_limit_in(&mut tx, &tag).await?;
         let schedule = insert_in(
             &mut tx,
             NewSchedule {
+                duty,
                 tag: &tag,
                 session: &session,
                 audience,
@@ -637,7 +662,15 @@ impl Store {
         let id = input.schedule_id.as_str();
         crate::store::resource_id("Schedule ID", id)?;
         let project = input.project_id.as_deref().filter(|id| !id.is_empty());
-        if project.is_none() {
+        let duty = crate::duty_events::target(
+            &input.role_id,
+            &input.responsibility_id,
+            &input.tag_id,
+            project,
+        )?;
+        if duty.is_some() {
+            crate::policy::operator(principal)?;
+        } else if project.is_none() {
             crate::store::resource_id("Tag ID", &input.tag_id)?;
         }
         let note = note(&input.note)?;
@@ -657,13 +690,20 @@ impl Store {
         };
         let (mut tx, _) = self.write().await?;
         // The Project's owner Tag and conversation, or the operator's conversation with the Tag.
-        let (tag, target) = match project {
-            Some(project) => {
-                let (tag, session) =
-                    project_target_in(&mut tx, principal, project, &input.tag_id).await?;
-                (tag, Some(session))
+        let (tag, target) = if let Some(target) = duty {
+            (
+                crate::duty_events::initial_holder_in(&mut tx, target).await?,
+                Some(format!("trigger/duty/{}", Uuid::new_v4())),
+            )
+        } else {
+            match project {
+                Some(project) => {
+                    let (tag, session) =
+                        project_target_in(&mut tx, principal, project, &input.tag_id).await?;
+                    (tag, Some(session))
+                }
+                None => (input.tag_id.clone(), None),
             }
-            None => (input.tag_id.clone(), None),
         };
         crate::tags::require_active(&mut tx, &tag).await?;
         let prior = sqlx::query("SELECT * FROM supertag_v2_schedules WHERE schedule_id=$1")
@@ -685,6 +725,7 @@ impl Store {
                 insert_in(
                     &mut tx,
                     NewSchedule {
+                        duty,
                         tag: &tag,
                         session: &session,
                         audience,
@@ -701,7 +742,14 @@ impl Store {
             }
             Some(row) => {
                 let prior = schedule_row(&row)?;
-                if prior.tag_id != tag {
+                if prior.role_id != input.role_id
+                    || prior.responsibility_id != input.responsibility_id
+                {
+                    return Err(StoreError::FailedPrecondition(
+                        "a Schedule cannot change duties".into(),
+                    ));
+                }
+                if duty.is_none() && prior.tag_id != tag {
                     return Err(StoreError::FailedPrecondition(format!(
                         "Schedule {id} wakes Tag {}; delete it to declare it for another Tag",
                         prior.tag_id
@@ -796,7 +844,7 @@ impl Store {
                 missing.push(due);
             }
         }
-        let skipped = missing.len().saturating_sub(BACKFILL_MAX) as u32;
+        let mut skipped = missing.len().saturating_sub(BACKFILL_MAX) as u32;
         let mut run_ids = vec![];
         for due in missing.into_iter().take(BACKFILL_MAX) {
             let text = format!(
@@ -807,8 +855,10 @@ impl Store {
                 every.cron,
                 zone.name(),
             );
-            let run = queue_turn_in(&mut tx, &schedule, &row, due, &text, now).await?;
-            run_ids.push(run.run_id);
+            match queue_turn_in(&mut tx, &schedule, &row, due, &text, now).await? {
+                Some(run) => run_ids.push(run.run_id),
+                None => skipped += 1,
+            }
         }
         let (schedule, _) = schedule_in(&mut tx, &input.schedule_id).await?;
         tx.commit().await?;
@@ -964,6 +1014,7 @@ impl Store {
                 let schedule = insert_in(
                     &mut tx,
                     NewSchedule {
+                        duty: None,
                         tag: &run.tag_id,
                         session: &run.session_id,
                         audience: audience.as_deref(),
@@ -1130,6 +1181,11 @@ async fn fire_in(
     if claimed != 1 {
         return Ok(false);
     }
+    // A backfill may already have admitted this occurrence before the sweep ran.
+    if sqlx::query_scalar::<_,String>("SELECT run_id FROM supertag_v2_schedule_fires WHERE schedule_id=$1 AND due_at_ms=$2 AND run_id IS NOT NULL")
+        .bind(&schedule.schedule_id).bind(due).fetch_optional(&mut **tx).await?.is_some(){
+        return Ok(false);
+    }
     // At most one queued turn per Schedule: a slow Session never stacks identical wake-ups.
     if let Some(last) = &schedule.last_run_id {
         let queued: Option<i64> =
@@ -1158,8 +1214,21 @@ async fn fire_in(
         (now, default),
         received.as_deref(),
     )?;
-    queue_turn_in(tx, &schedule, row, due, &prompt, now).await?;
-    Ok(true)
+    if queue_turn_in(tx, &schedule, row, due, &prompt, now)
+        .await?
+        .is_some()
+    {
+        return Ok(true);
+    }
+    sqlx::query(
+        "UPDATE supertag_v2_schedules SET missed_count=missed_count+1 WHERE schedule_id=$1",
+    )
+    .bind(&schedule.schedule_id)
+    .execute(&mut **tx)
+    .await?;
+    sqlx::query("INSERT INTO supertag_v2_schedule_fires (schedule_id,due_at_ms,run_id,fired_at_ms) VALUES ($1,$2,NULL,$3)")
+        .bind(&schedule.schedule_id).bind(due).bind(now).execute(&mut **tx).await?;
+    Ok(false)
 }
 
 /// Queues one turn of a Schedule for its occurrence `due` and records the fire.
@@ -1170,7 +1239,27 @@ async fn queue_turn_in(
     due: i64,
     prompt: &str,
     now: i64,
-) -> Result<Run> {
+) -> Result<Option<Run>> {
+    if let Some((role, id)) = schedule
+        .role_id
+        .as_deref()
+        .zip(schedule.responsibility_id.as_deref())
+    {
+        let source = format!("schedule/{}/{due}", schedule.schedule_id);
+        let run = crate::duty_events::queue_in(tx, role, id, &source, prompt, now).await?;
+        if let Some(run) = &run {
+            record_fire_in(tx, schedule, due, run, now).await?;
+            sqlx::query(
+                "UPDATE supertag_v2_schedules SET tag_id=$1,session_id=$2 WHERE schedule_id=$3",
+            )
+            .bind(&run.tag_id)
+            .bind(&run.session_id)
+            .bind(&schedule.schedule_id)
+            .execute(&mut **tx)
+            .await?;
+        }
+        return Ok(run);
+    }
     let session = match &schedule.audience {
         // A conversation's next turn goes to its latest Session.
         Some(principal) => {
@@ -1226,11 +1315,7 @@ async fn queue_turn_in(
             }
         }
     }
-    // A backfill turns an occurrence that coalesced (a fire without a turn) into one with a turn.
-    sqlx::query("INSERT INTO supertag_v2_schedule_fires (schedule_id,due_at_ms,run_id,fired_at_ms) VALUES ($1,$2,$3,$4) ON CONFLICT (schedule_id,due_at_ms) DO UPDATE SET run_id=excluded.run_id, fired_at_ms=excluded.fired_at_ms")
-        .bind(&schedule.schedule_id).bind(due).bind(&run.run_id).bind(now).execute(&mut **tx).await?;
-    sqlx::query("UPDATE supertag_v2_schedules SET fire_count=fire_count+1,last_run_id=$1,last_fired_at_ms=$2 WHERE schedule_id=$3")
-        .bind(&run.run_id).bind(now).bind(&schedule.schedule_id).execute(&mut **tx).await?;
+    record_fire_in(tx, schedule, due, &run, now).await?;
     // The fire is the turn's input. It acts for the conversation's person, so their next message
     // folds into this turn; in a surface thread, for the connector account that routes it.
     let requester = match &schedule.audience {
@@ -1263,7 +1348,22 @@ async fn queue_turn_in(
         now,
     )
     .await?;
-    Ok(run)
+    Ok(Some(run))
+}
+
+async fn record_fire_in(
+    tx: &mut Transaction<'_, Any>,
+    schedule: &Schedule,
+    due: i64,
+    run: &Run,
+    now: i64,
+) -> Result<()> {
+    // A backfill turns an occurrence that coalesced (a fire without a turn) into one with a turn.
+    sqlx::query("INSERT INTO supertag_v2_schedule_fires (schedule_id,due_at_ms,run_id,fired_at_ms) VALUES ($1,$2,$3,$4) ON CONFLICT (schedule_id,due_at_ms) DO UPDATE SET run_id=excluded.run_id, fired_at_ms=excluded.fired_at_ms")
+        .bind(&schedule.schedule_id).bind(due).bind(&run.run_id).bind(now).execute(&mut **tx).await?;
+    sqlx::query("UPDATE supertag_v2_schedules SET fire_count=fire_count+1,last_run_id=$1,last_fired_at_ms=$2 WHERE schedule_id=$3")
+        .bind(&run.run_id).bind(now).bind(&schedule.schedule_id).execute(&mut **tx).await?;
+    Ok(())
 }
 
 /// The fired turn's prompt. The conversation hides it; `describe run` shows it.
@@ -1408,7 +1508,7 @@ pub(crate) async fn retire_tag_in(
     tag: &str,
     now: i64,
 ) -> Result<()> {
-    sqlx::query("UPDATE supertag_v2_schedules SET state=$1,next_due_at_ms=NULL,updated_at_ms=$2 WHERE tag_id=$3 AND state IN ($4,$5,$6)")
+    sqlx::query("UPDATE supertag_v2_schedules SET state=$1,next_due_at_ms=NULL,updated_at_ms=$2 WHERE tag_id=$3 AND role_id IS NULL AND state IN ($4,$5,$6)")
         .bind(CANCELLED).bind(now).bind(tag).bind(STAGED).bind(ACTIVE).bind(PAUSED)
         .execute(&mut **tx).await?;
     Ok(())

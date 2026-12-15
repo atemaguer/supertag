@@ -239,7 +239,7 @@ async fn contract(url: String) {
     assert_eq!(
         thread_replies(&url, HOME).await,
         [format!(
-            "Started Project {}: Validate scheduling; this is not approval to deploy\nbuilder owns it, and this thread is its home. Reply here to steer it, or say @SuperTag approve, pause, or resume.",
+            "Started Project {}: Validate scheduling; this is not approval to deploy\nbuilder owns it, and this thread is its home. Reply here to steer it, or say @SuperTag status, approve, pause, or resume.",
             project.project_id
         )]
     );
@@ -557,6 +557,23 @@ async fn contract(url: String) {
             "This thread's Project {id} is complete, so it takes no new messages. Start a new thread for new work."
         )
     );
+    // Even after closure, checking status is a settled reply, never an owner turn.
+    let request = event(
+        "EvSTATUS",
+        "1794470013.100000",
+        HOME,
+        true,
+        "<@UBOT1> status",
+    );
+    let status = accept(&store, request.clone()).await;
+    answered(
+        &store,
+        &url,
+        &status,
+        &format!("Project {id} — completed\n"),
+    )
+    .await;
+    assert_eq!(accept(&store, request).await.run_id, status.run_id);
     // Each action on the Project is audited under the same person, with its outcome.
     let audited = store
         .list_audit_entries(&ListAuditEntriesRequest {
@@ -601,6 +618,7 @@ async fn contract(url: String) {
             ok("project.resume"),
             ok("project.approve"),
             refused("project.message"),
+            ok("project.status"),
         ]
     );
     // Each committed entry after the restart reached the log once, when its event committed.
@@ -640,6 +658,73 @@ async fn contract(url: String) {
     .await;
     assert_eq!(empty.state(), RunState::Succeeded);
     assert_eq!(projects(&store).await.len(), 1);
+    // A second authorized participant cannot confirm Alice's draft.
+    let thread = "1794480000.100000";
+    let source = accept(
+        &store,
+        event(
+            "EvCOMPARE",
+            thread,
+            thread,
+            true,
+            "<@UBOT1> Compare lost opportunities",
+        ),
+    )
+    .await;
+    let draft = accept(
+        &store,
+        event(
+            "EvDRAFT",
+            "1794480000.200000",
+            thread,
+            true,
+            "<@UBOT1> /project",
+        ),
+    )
+    .await;
+    let reply = draft.result.unwrap();
+    assert!(
+        reply.starts_with("Proposed Project\nCompare lost opportunities"),
+        "{reply}"
+    );
+    assert!(!reply.contains("Validate scheduling"));
+    let token = reply
+        .split_once("--confirm ")
+        .unwrap()
+        .1
+        .split_whitespace()
+        .next()
+        .unwrap();
+    let text = format!("<@UBOT1> /project --confirm {token}");
+    let mut copied = event("EvCOPY", "1794480000.300000", thread, true, &text);
+    copied.actor_id = "UBOB1".into();
+    assert!(
+        accept(&store, copied)
+            .await
+            .result
+            .unwrap()
+            .starts_with("No current proposal")
+    );
+    assert_eq!(projects(&store).await.len(), 1);
+    store.close().await;
+    let store = Store::open(&url).await.unwrap();
+    let confirmed = event("EvCONFIRM", "1794480000.400000", thread, true, &text);
+    let created = accept(&store, confirmed.clone()).await;
+    assert_eq!(created, accept(&store, confirmed).await);
+    let listed = projects(&store).await;
+    assert_eq!(listed.len(), 2, "{created:?}");
+    let project = listed
+        .iter()
+        .find(|p| p.starting_run_id == created.run_id)
+        .unwrap();
+    assert_eq!(project.outcome, "Compare lost opportunities");
+    assert_eq!(source.allowed_actions, created.allowed_actions);
+    assert!(
+        thread_replies(&url, thread)
+            .await
+            .iter()
+            .any(|r| r.contains(&source.run_id))
+    );
     store.close().await;
 }
 
@@ -728,6 +813,7 @@ async fn delete_location(store: &Store, step: &str, location: &str) {
 /// invocation elsewhere, is refused without changing the Project.
 async fn refused(store: &Store, project: &str, sequence: &mut u32, why: &str) {
     for (thread, text) in [
+        (HOME, "<@UBOT1> status"),
         (HOME, "<@UBOT1> approve"),
         (HOME, "<@UBOT1> pause"),
         (HOME, "<@UBOT1> resume"),

@@ -84,12 +84,12 @@ if root.joinpath("project-tasks-mode").exists():
     coordination_tools.extend([
         ("list_tasks", {}),
         # Another Session holds Task 1: the refusal comes back to the model.
-        ("claim_task", {"number": 1}),
-        ("claim_task", {"number": 2}),
+        ("claim_task", {"expectedRevision": 1, "number": 1}),
+        ("claim_task", {"expectedRevision": 1, "number": 2}),
         # A Work Session changes no title, and adds no Task: refused without a call.
-        ("update_task", {"number": 2, "title": "Mine"}),
+        ("update_task", {"expectedRevision": 2, "number": 2, "title": "Mine"}),
         ("create_task", {"title": "Mine"}),
-        ("update_task", {"number": 2, "state": "blocked", "note": "Needs the token synthetic-codex-provider-secret"}),
+        ("update_task", {"expectedRevision": 2, "number": 2, "state": "blocked", "note": "Needs the token synthetic-codex-provider-secret"}),
     ])
 
 if root.joinpath("quiet-mode").exists():

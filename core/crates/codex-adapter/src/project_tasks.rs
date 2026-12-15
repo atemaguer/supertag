@@ -1,5 +1,5 @@
 //! A Project's task list as Codex tools: `list_tasks`, `create_task`, `update_task`, and
-//! `claim_task`. The Project's conversation creates, edits, orders and removes Tasks; a Work
+//! `claim_task`. The Project's conversation creates, edits, orders and cancels Tasks; a Work
 //! Session of the Project claims one and changes the state and note of a Task it claimed. The
 //! Control Plane enforces both; the tools a turn registers follow its capabilities.
 use anyhow::{Context, Result, ensure};
@@ -20,19 +20,20 @@ use crate::coordination::response;
 
 const TITLE_MAX: usize = 200;
 const NOTE_MAX: usize = 500;
-const STATES: [(&str, ProjectTaskState); 4] = [
+const STATES: [(&str, ProjectTaskState); 5] = [
     ("open", ProjectTaskState::Open),
     ("in_progress", ProjectTaskState::InProgress),
     ("blocked", ProjectTaskState::Blocked),
     ("done", ProjectTaskState::Done),
+    ("cancelled", ProjectTaskState::Cancelled),
 ];
 
 /// The same words as the TypeScript adapters' tools.
-pub(crate) const LIST_DESCRIPTION: &str = "List this Project's Tasks in order: each with its number, title, state (open, in_progress, blocked, or done), the Work Session that claimed it, and its note. Done Tasks are left out unless includeDone is set. Each turn of the Project starts with the list in brief.";
-pub(crate) const CREATE_DESCRIPTION: &str = "Add a Task to this Project's list: a title of up to 200 characters, a note of up to 500, and its place (position, from 1; last by default). Work Sessions of the Project claim open Tasks and work on them. A title that matches a Task not done returns that Task. A Project holds at most 200 Tasks that are not done.";
-pub(crate) const UPDATE_DESCRIPTION: &str = "Change a Task of this Project's list by its number: its title, state (open, in_progress, blocked, or done), note, or place (position, from 1), or remove it. Moving a Task to open releases the Work Session that claimed it.";
-pub(crate) const WORK_UPDATE_DESCRIPTION: &str = "Change the state (open, in_progress, blocked, or done) or note of a Task you claimed, by its number. open gives it back to the list for another Session; blocked tells the Project's conversation, with your note, so say there what you need; done finishes it.";
-pub(crate) const CLAIM_DESCRIPTION: &str = "Claim an open Task of this Project's list by its number before you work on it. The first claim wins: a Task another Session holds is refused. A claimed Task is in progress and yours until you move it to open or done with update_task.";
+pub(crate) const LIST_DESCRIPTION: &str = "List active Tasks with number, revision, title, state, holder history and note. Set includeDone to see done and cancelled Tasks too. After a stale revision, read the Task again and reconsider the change.";
+pub(crate) const CREATE_DESCRIPTION: &str = "Add a Task with a title of up to 200 characters, an optional note of up to 500 and a position starting at 1 (last by default). A matching active title returns the existing Task. A Project holds at most 200 active Tasks.";
+pub(crate) const UPDATE_DESCRIPTION: &str = "Change a Task's title, state, note or position (from 1). Use the revision you read as expectedRevision. Setting open releases the claim. Setting cancelled permanently cancels the Task and keeps its history.";
+pub(crate) const WORK_UPDATE_DESCRIPTION: &str = "Change the state or note of your claimed Task. Use the latest returned revision as expectedRevision. open releases it, blocked tells the Project's conversation what you need in your note, and done finishes it.";
+pub(crate) const CLAIM_DESCRIPTION: &str = "Claim one open Task before working on it. Use the revision you read as expectedRevision. Use the returned revision for the next update. Blocking keeps the claim. Opening or finishing releases it.";
 
 /// Which task tools a turn offers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -62,8 +63,8 @@ impl Access {
     pub(crate) fn suffix(self) -> &'static str {
         match self {
             Self::None => "",
-            Self::Work => "+project-tasks-work-v1",
-            Self::Coordinate => "+project-tasks-v1",
+            Self::Work => "+project-tasks-work-v2",
+            Self::Coordinate => "+project-tasks-v2",
         }
     }
 
@@ -74,7 +75,9 @@ impl Access {
             (_, Call::List(_)) => true,
             (Self::Work, Call::Claim(_)) => true,
             (Self::Work, Call::Update(update)) => {
-                update.title.is_none() && update.position.is_none() && !update.remove
+                update.title.is_none()
+                    && update.position.is_none()
+                    && update.state.as_deref() != Some("cancelled")
             }
             (Self::Coordinate, Call::Create(_) | Call::Update(_)) => true,
             _ => false,
@@ -125,14 +128,16 @@ pub(crate) struct Update {
     state: Option<String>,
     note: Option<String>,
     position: Option<u32>,
-    #[serde(default)]
-    remove: bool,
+    #[serde(rename = "expectedRevision")]
+    expected_revision: u64,
 }
 
 #[derive(Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Claim {
     number: u32,
+    #[serde(rename = "expectedRevision")]
+    expected_revision: u64,
 }
 
 fn title(value: &str) -> Result<()> {
@@ -159,7 +164,7 @@ fn state(value: &str) -> Result<ProjectTaskState> {
         .iter()
         .find(|(name, _)| *name == value)
         .map(|(_, state)| *state)
-        .context("state must be one of open, in_progress, blocked, or done")
+        .context("state must be one of open, in_progress, blocked, done, or cancelled")
 }
 
 fn state_name(state: ProjectTaskState) -> &'static str {
@@ -198,6 +203,10 @@ pub(crate) fn arguments(params: &Value) -> Result<Option<Call>> {
             let update: Update = serde_json::from_value(parse("update_task")?)
                 .context("invalid Codex update_task arguments")?;
             ensure!(update.number > 0, "number counts from 1");
+            ensure!(
+                update.expected_revision > 0,
+                "expectedRevision counts from 1"
+            );
             update.title.as_deref().map(title).transpose()?;
             update.note.as_deref().map(note).transpose()?;
             update.state.as_deref().map(state).transpose()?;
@@ -211,6 +220,10 @@ pub(crate) fn arguments(params: &Value) -> Result<Option<Call>> {
             let claim: Claim = serde_json::from_value(parse("claim_task")?)
                 .context("invalid Codex claim_task arguments")?;
             ensure!(claim.number > 0, "number counts from 1");
+            ensure!(
+                claim.expected_revision > 0,
+                "expectedRevision counts from 1"
+            );
             Call::Claim(claim)
         }
         _ => return Ok(None),
@@ -220,7 +233,11 @@ pub(crate) fn arguments(params: &Value) -> Result<Option<Call>> {
 
 pub(crate) fn tool_specs(access: Access) -> Vec<Value> {
     let number = json!({"type":"integer","minimum":1,"description":"The Task's number, as the list names it."});
-    let states = json!({"type":"string","enum":STATES.map(|(name, _)| name)});
+    let revision =
+        json!({"type":"integer","minimum":1,"description":"The revision of the Task you read."});
+    let states = json!({"type":"string","enum":STATES.iter()
+        .filter(|(_, state)| access == Access::Coordinate || *state != ProjectTaskState::Cancelled)
+        .map(|(name, _)| name).collect::<Vec<_>>()});
     let note_schema = json!({"type":"string","maxLength":NOTE_MAX});
     let list = json!({
         "type":"function","name":"list_tasks",
@@ -236,15 +253,15 @@ pub(crate) fn tool_specs(access: Access) -> Vec<Value> {
             json!({
                 "type":"function","name":"claim_task",
                 "description":CLAIM_DESCRIPTION,
-                "inputSchema":{"type":"object","properties":{"number":number},
-                    "required":["number"],"additionalProperties":false}
+                "inputSchema":{"type":"object","properties":{"number":number,"expectedRevision":revision},
+                    "required":["number","expectedRevision"],"additionalProperties":false}
             }),
             json!({
                 "type":"function","name":"update_task",
                 "description":WORK_UPDATE_DESCRIPTION,
                 "inputSchema":{"type":"object","properties":{
-                    "number":number,"state":states,"note":note_schema
-                },"required":["number"],"additionalProperties":false}
+                    "number":number,"expectedRevision":revision,"state":states,"note":note_schema
+                },"required":["number","expectedRevision"],"additionalProperties":false}
             }),
         ],
         Access::Coordinate => vec![
@@ -262,13 +279,12 @@ pub(crate) fn tool_specs(access: Access) -> Vec<Value> {
                 "type":"function","name":"update_task",
                 "description":UPDATE_DESCRIPTION,
                 "inputSchema":{"type":"object","properties":{
-                    "number":number,
+                    "number":number,"expectedRevision":revision,
                     "title":{"type":"string","minLength":1,"maxLength":TITLE_MAX},
                     "state":states,
                     "note":note_schema,
-                    "position":{"type":"integer","minimum":1},
-                    "remove":{"type":"boolean"}
-                },"required":["number"],"additionalProperties":false}
+                    "position":{"type":"integer","minimum":1}
+                },"required":["number","expectedRevision"],"additionalProperties":false}
             }),
         ],
     }
@@ -278,6 +294,8 @@ pub(crate) fn tool_specs(access: Access) -> Vec<Value> {
 pub(crate) fn task_view(task: &ProjectTask) -> Value {
     let mut value = json!({
         "number": task.number,
+        "revision": task.revision,
+        "holderSessionIds": task.holder_session_ids,
         "title": task.title,
         "state": state_name(task.state()),
         "position": task.position,
@@ -369,7 +387,7 @@ impl Client {
                         .unwrap_or(ProjectTaskState::Unspecified) as i32,
                     note: update.note.as_deref().map(redact),
                     position: update.position.unwrap_or_default(),
-                    remove: update.remove,
+                    expected_revision: update.expected_revision,
                 };
                 crate::coordination::confirm(budget, async || {
                     self.client
@@ -382,6 +400,7 @@ impl Client {
             Call::Claim(claim) => {
                 let input = ClaimProjectTaskRequest {
                     number: claim.number,
+                    expected_revision: claim.expected_revision,
                 };
                 crate::coordination::confirm(budget, async || {
                     self.client.claim_task(request(input, token)?).await
@@ -394,12 +413,13 @@ impl Client {
             Ok(value) => response(crate::auth::redact(value.to_string(), secrets), true),
             Err(failure) => {
                 let tool = call.name();
-                crate::coordination::failed(
-                    tool,
-                    failure,
-                    &crate::coordination::no_answer(tool),
-                    secrets,
-                )
+                let unknown = match call {
+                    Call::Claim(_) | Call::Update(_) => format!(
+                        "{tool} got no answer from SuperTag. Check list_tasks with includeDone before retrying."
+                    ),
+                    _ => crate::coordination::no_answer(tool),
+                };
+                crate::coordination::failed(tool, failure, &unknown, secrets)
             }
         })
     }
@@ -432,15 +452,35 @@ mod tests {
         assert!(
             call(
                 "update_task",
-                json!({"number":1,"state":"blocked","note":"why"})
+                json!({"expectedRevision":1,"number":1,"state":"blocked","note":"why"})
             )
             .is_ok()
         );
-        assert!(call("update_task", json!({"number":1,"state":"stuck"})).is_err());
-        assert!(call("update_task", json!({"number":0})).is_err());
-        assert!(call("update_task", json!({"number":1,"owner":"me"})).is_err());
-        assert!(call("claim_task", json!({"number":3})).is_ok());
-        assert!(call("claim_task", json!({})).is_err());
+        assert!(
+            call(
+                "update_task",
+                json!({"expectedRevision":1,"number":1,"state":"stuck"})
+            )
+            .is_err()
+        );
+        assert!(call("update_task", json!({"expectedRevision":1,"number":0})).is_err());
+        assert!(
+            call(
+                "update_task",
+                json!({"expectedRevision":1,"number":1,"owner":"me"})
+            )
+            .is_err()
+        );
+        assert!(call("claim_task", json!({"expectedRevision":1,"number":3})).is_ok());
+        assert!(call("claim_task", json!({"number":3})).is_err());
+        assert!(call("update_task", json!({"number":3,"expectedRevision":0})).is_err());
+        assert!(
+            call(
+                "update_task",
+                json!({"number":3,"expectedRevision":1,"remove":true})
+            )
+            .is_err()
+        );
         assert!(call("read_project", json!({})).unwrap().is_none());
     }
 
@@ -470,15 +510,33 @@ mod tests {
         }
         let parse = |tool: &str, input: Value| call(tool, input).unwrap().unwrap();
         let work = Access::Work;
-        assert!(work.allows(&parse("claim_task", json!({"number":1}))));
-        assert!(work.allows(&parse("update_task", json!({"number":1,"state":"done"}))));
-        assert!(!work.allows(&parse("update_task", json!({"number":1,"title":"x"}))));
-        assert!(!work.allows(&parse("update_task", json!({"number":1,"remove":true}))));
+        assert!(work.allows(&parse(
+            "claim_task",
+            json!({"expectedRevision":1,"number":1})
+        )));
+        assert!(work.allows(&parse(
+            "update_task",
+            json!({"expectedRevision":1,"number":1,"state":"done"})
+        )));
+        assert!(!work.allows(&parse(
+            "update_task",
+            json!({"expectedRevision":1,"number":1,"title":"x"})
+        )));
+        assert!(!work.allows(&parse(
+            "update_task",
+            json!({"expectedRevision":1,"number":1,"state":"cancelled"})
+        )));
         assert!(!work.allows(&parse("create_task", json!({"title":"x"}))));
         let lead = Access::Coordinate;
         assert!(lead.allows(&parse("create_task", json!({"title":"x"}))));
-        assert!(lead.allows(&parse("update_task", json!({"number":1,"remove":true}))));
-        assert!(!lead.allows(&parse("claim_task", json!({"number":1}))));
+        assert!(lead.allows(&parse(
+            "update_task",
+            json!({"expectedRevision":1,"number":1,"state":"cancelled"})
+        )));
+        assert!(!lead.allows(&parse(
+            "claim_task",
+            json!({"expectedRevision":1,"number":1})
+        )));
         assert!(!Access::None.allows(&parse("list_tasks", json!({}))));
     }
 
@@ -487,6 +545,8 @@ mod tests {
         assert_eq!(
             task_view(&ProjectTask {
                 number: 2,
+                revision: 4,
+                holder_session_ids: vec!["work/1".into()],
                 title: "Docs".into(),
                 state: ProjectTaskState::Blocked as i32,
                 owner_session_id: "work/1".into(),
@@ -494,18 +554,19 @@ mod tests {
                 position: 1,
                 ..Default::default()
             }),
-            json!({"number":2,"title":"Docs","state":"blocked","position":1,
+            json!({"number":2,"revision":4,"holderSessionIds":["work/1"],"title":"Docs","state":"blocked","position":1,
                    "claimedBy":"work/1","note":"Needs a token"})
         );
         assert_eq!(
             task_view(&ProjectTask {
                 number: 3,
+                revision: 1,
                 title: "Parser".into(),
                 state: ProjectTaskState::Open as i32,
                 position: 2,
                 ..Default::default()
             }),
-            json!({"number":3,"title":"Parser","state":"open","position":2})
+            json!({"number":3,"revision":1,"holderSessionIds":[],"title":"Parser","state":"open","position":2})
         );
     }
 }

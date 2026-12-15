@@ -93,6 +93,10 @@ message Schedule {
   // Changes when its spec or state changes (declared again, paused, resumed, cancelled), not
   // when it fires.
   uint64 revision = 17;
+  // Together these address a Role duty. The Control Plane selects one active
+  // holder at each delivery. Omit tag_id, project_id and any Session on writes.
+  optional string role_id = 18;
+  optional string responsibility_id = 19;
 }
 
 // Exactly one of `at` and `every`.
@@ -112,6 +116,10 @@ message CreateScheduleRequest {
   // Operators only: an open Project whose conversation the Schedule fires in, in place of the
   // caller's conversation with the Tag. `tag_id` is then empty or the Project's owner Tag.
   optional string project_id = 7;
+  // Together these address a Role duty. The Control Plane selects one active
+  // holder at each delivery. Omit tag_id, project_id and any Session on writes.
+  optional string role_id = 8;
+  optional string responsibility_id = 9;
 }
 
 message GetScheduleRequest {
@@ -130,6 +138,10 @@ message PutScheduleRequest {
   // conversation with the Tag. `tag_id` is then empty or the Project's owner Tag. It cannot
   // change once the Schedule exists.
   optional string project_id = 6;
+  // Together these address a Role duty. The Control Plane selects one active
+  // holder at each delivery. Omit tag_id, project_id and any Session on writes.
+  optional string role_id = 7;
+  optional string responsibility_id = 8;
 }
 
 // A repeated backfill finds the occurrences it replayed already have turns, and queues none.

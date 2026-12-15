@@ -378,13 +378,19 @@ enum ResponsibilitySpec {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct DetailedResponsibility {
     #[serde(default)]
     id: String,
     text: String,
     #[serde(default)]
     standing: bool,
+    #[serde(default)]
+    paused: bool,
+    budget_limit_minor: Option<u64>,
+    budget_currency: Option<String>,
+    task_limit: Option<u64>,
+    runtime_actions: Option<Vec<String>>,
 }
 
 impl From<ResponsibilitySpec> for RoleResponsibility {
@@ -398,6 +404,13 @@ impl From<ResponsibilitySpec> for RoleResponsibility {
                 id: item.id,
                 text: item.text,
                 standing: item.standing,
+                paused: item.paused,
+                budget_limit_minor: item.budget_limit_minor,
+                budget_currency: item.budget_currency,
+                task_limit: item.task_limit,
+                runtime_actions: item
+                    .runtime_actions
+                    .map(|actions| DutyRuntimeActions { actions }),
             },
         }
     }
@@ -792,7 +805,11 @@ pub(crate) fn context_json(set: ContextSet) -> Result<Value> {
 pub(crate) fn role_json(role: Role) -> Value {
     json!({
         "role_id":role.role_id, "name":role.name, "purpose":role.purpose,
-        "responsibilities":role.responsibilities.iter().map(|item| json!({"id":item.id, "text":item.text, "standing":item.standing})).collect::<Vec<_>>(),
+        "responsibilities":role.responsibilities.iter().map(|item| json!({
+            "id":item.id, "text":item.text, "standing":item.standing, "paused":item.paused,
+            "budget_limit_minor":item.budget_limit_minor, "budget_currency":item.budget_currency,
+            "task_limit":item.task_limit, "runtime_actions":item.runtime_actions.as_ref().map(|r| &r.actions)
+        })).collect::<Vec<_>>(),
         "instructions":role.instructions, "success":role.success,
         "resource_set_ids":role.resource_sets.as_ref().map(|r| r.ids.as_slice()).unwrap_or_default(),
         "permission_set_ids":role.permission_set_ids, "context_set_ids":role.context_set_ids,

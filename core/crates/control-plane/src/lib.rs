@@ -18,6 +18,8 @@ mod commit_reviews;
 mod connector_leases;
 mod context;
 mod conversations;
+mod duty_events;
+mod duty_limits;
 mod effect_receipts;
 mod enrollments;
 mod execution_report;
@@ -59,6 +61,7 @@ mod spend;
 mod standing_projects;
 mod start_rates;
 mod store;
+mod success_criteria;
 mod surface_policy;
 mod surface_projects;
 mod tag_sessions;
@@ -618,8 +621,9 @@ impl operator_server::Operator for ControlPlane {
     ) -> Result<Response<Run>, Status> {
         let principal = self.actor(&request)?;
         let run_id = request.into_inner().run_id;
-        self.store.ensure_run_access(&principal, &run_id).await?;
-        Ok(Response::new(self.store.cancel_run(&run_id).await?))
+        Ok(Response::new(
+            self.store.cancel_run_as(&principal, &run_id).await?,
+        ))
     }
 
     async fn resolve_attempt(

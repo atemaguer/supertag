@@ -411,6 +411,155 @@ async fn run_claimed(store: &Store, host: &HostAuthority, assignment: Assignment
     finish(store, host, &attempt).await;
 }
 
+/// Two operators sharing a Tag see their own private work and the same shared research.
+/// Even when a child relation is missing, the open list must respect the parent audience.
+async fn viewers(url: String) {
+    const BOB: &str = "operator:bob";
+    let store = Store::open(&url).await.unwrap();
+    let host = support::register_host(&store, "worker").await;
+    put(&store, "sales", None).await.unwrap();
+    let mut private = Vec::new();
+    for (person, title) in [(OP, "Alice private"), (BOB, "Bob private")] {
+        let parent = store
+            .send_message(
+                person,
+                &SendMessageRequest {
+                    tag_id: "sales".into(),
+                    operation_id: Uuid::new_v4().to_string(),
+                    text: "Compare my leads".into(),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap()
+            .run
+            .unwrap();
+        let turn = run(&store, &host, &parent.run_id).await;
+        let work = store
+            .start_work_session(
+                &supertag_control_plane::AttemptAccess::new(&host, &turn),
+                &start("private", title),
+            )
+            .await
+            .unwrap();
+        finish(&store, &host, &turn).await;
+        drain(&store, &host).await;
+        private.push(work);
+    }
+
+    let parent = submit(&store, "sales", "shared").await;
+    let turn = run(&store, &host, &parent.run_id).await;
+    let access = supertag_control_plane::AttemptAccess::new(&host, &turn);
+    let research = store
+        .start_work_session(&access, &start("research", "Lost opportunities"))
+        .await
+        .unwrap();
+    store
+        .start_work_session(&access, &start("review", "Review notes"))
+        .await
+        .unwrap();
+    finish(&store, &host, &turn).await;
+    let child = run(&store, &host, &research.latest_run_id).await;
+    let request = QueueInputRequest {
+        run_id: child.run_id.clone(),
+        operation_id: "narrow".into(),
+        text: "Focus on the west region".into(),
+    };
+    let offered = store.queue_input(BOB, &request).await.unwrap();
+    assert_eq!(
+        store.queue_input(BOB, &request).await.unwrap().input_id,
+        offered.input_id
+    );
+    let scoped = ListWorkSessionsRequest {
+        parent_tag_id: "sales".into(),
+        parent_session_id: "shared".into(),
+        ..Default::default()
+    };
+    for person in [OP, BOB] {
+        let rows = store
+            .list_work_sessions(person, &scoped)
+            .await
+            .unwrap()
+            .work_sessions;
+        assert_eq!(rows.len(), 2);
+        let active = rows
+            .iter()
+            .find(|row| row.work_session_id == research.work_session_id)
+            .unwrap();
+        assert_eq!(
+            active.running_run_id.as_deref(),
+            Some(child.run_id.as_str())
+        );
+        assert_eq!(active.latest_run_id, offered.follower_run_id);
+        assert!(active.project_id.is_none());
+        let detail = store
+            .get_work_session(person, &research.work_session_id)
+            .await
+            .unwrap();
+        assert_eq!(detail.interventions.len(), 1);
+        assert_eq!(detail.interventions[0].actor, BOB);
+        assert_eq!(detail.interventions[0].run_id, child.run_id);
+    }
+    for (person, other) in [(OP, &private[1]), (BOB, &private[0])] {
+        assert!(matches!(
+            store.get_work_session(person, &other.work_session_id).await,
+            Err(StoreError::NotFound(_))
+        ));
+        assert!(matches!(
+            store
+                .list_visible_events(person, &other.latest_run_id, 0, 10)
+                .await,
+            Err(StoreError::NotFound(_))
+        ));
+        assert!(matches!(
+            store
+                .queue_input(
+                    person,
+                    &QueueInputRequest {
+                        run_id: other.latest_run_id.clone(),
+                        operation_id: "private-probe".into(),
+                        ..request.clone()
+                    }
+                )
+                .await,
+            Err(StoreError::NotFound(_))
+        ));
+    }
+    // Reproduce the legacy open-list repair case, this time for a private parent.
+    let mut database = sqlx::AnyConnection::connect(&url).await.unwrap();
+    sqlx::query("DELETE FROM supertag_v2_work_session_runs WHERE run_id=$1")
+        .bind(&private[0].latest_run_id)
+        .execute(&mut database)
+        .await
+        .unwrap();
+    database.close().await.unwrap();
+    for (person, own) in [(OP, &private[0]), (BOB, &private[1])] {
+        let mut all = ListWorkSessionsRequest {
+            parent_tag_id: "sales".into(),
+            limit: 1,
+            ..Default::default()
+        };
+        let mut ids = Vec::new();
+        loop {
+            let page = store.list_work_sessions(person, &all).await.unwrap();
+            ids.extend(
+                page.work_sessions
+                    .into_iter()
+                    .map(|row| row.work_session_id),
+            );
+            if page.next_cursor.is_empty() {
+                break;
+            }
+            assert_ne!(page.next_cursor, all.cursor);
+            all.cursor = page.next_cursor;
+        }
+        assert_eq!(ids.len(), 3);
+        assert!(ids.contains(&own.work_session_id));
+        assert!(ids.contains(&research.work_session_id));
+    }
+    store.close().await;
+}
+
 /// Fourteen days without activity close a Work Session; continuing it reopens it under the limit
 /// and is refused at it, while an explicit close stays final.
 async fn reopen_and_idle(url: String) {
@@ -681,6 +830,11 @@ async fn sqlite_work_session_limit_contract() {
         directory.path().join("upgrade.db").display()
     ))
     .await;
+    viewers(format!(
+        "sqlite://{}?mode=rwc",
+        directory.path().join("viewers.db").display()
+    ))
+    .await;
     reopen_and_idle(format!(
         "sqlite://{}?mode=rwc",
         directory.path().join("idle.db").display()
@@ -696,7 +850,7 @@ async fn postgres_work_session_limit_contract() {
     let admin_url = std::fs::read_to_string(path).unwrap();
     let mut admin = sqlx::PgConnection::connect(admin_url.trim()).await.unwrap();
     let mut urls = vec![];
-    for kind in ["limit", "upgrade", "idle"] {
+    for kind in ["limit", "upgrade", "idle", "viewers"] {
         let name = format!("supertag_ws_{kind}_{}", Uuid::new_v4().simple());
         admin
             .execute(format!("CREATE DATABASE {name}").as_str())
@@ -706,6 +860,7 @@ async fn postgres_work_session_limit_contract() {
         url.set_path(&name);
         urls.push((name, url.to_string()));
     }
+    let viewers_url = urls[3].1.clone();
     let (limit, upgrade_url, idle) = (urls[0].1.clone(), urls[1].1.clone(), urls[2].1.clone());
     let result = tokio::task::LocalSet::new()
         .run_until(async move {
@@ -713,6 +868,7 @@ async fn postgres_work_session_limit_contract() {
                 contract(limit).await;
                 upgrade(upgrade_url).await;
                 reopen_and_idle(idle).await;
+                viewers(viewers_url).await;
             })
             .await
         })
