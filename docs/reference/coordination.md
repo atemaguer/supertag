@@ -36,7 +36,7 @@ Three rules cover every exchange in SuperTag.
    on an approval. The reply arrives as that Session's next Run.
 3. **One address rule.** A work Session may address only the Session that started it. A
    Project's conversation may address the work Sessions it started and its own Tag's inbox,
-   with `ask_tag`. Only a Tag's inbox turns and its conversations with people reach other Tags:
+   with `ask_tag`. Only a Tag's inbox and conversations with people send ordinary messages to other Tags:
    they address the work Sessions they started, Tags in their Team, and the Workstream. To get
    another Tag's work, a Project asks its own Tag, and the inbox turn messages the other Tag.
    The rule has one exception: a Session whose changes conflict with another Session's, as a
@@ -98,8 +98,8 @@ Project, in every Session, draws on the Project's one budget pool.
 
 A person creates a Project from any conversation with `/project <outcome>`. The command must
 start the person's own message; in a Slack or Microsoft Teams channel, it follows the mention of
-the app: `@SuperTag /project <outcome>`. The Control Plane parses only that message, never history,
-quotes, code, or model output, and the message never reaches a turn. The Control Plane creates
+the app: `@SuperTag /project <outcome>`. The Control Plane accepts commands only in the
+person’s current message. Quotes, code, and model output cannot issue commands. The Control Plane creates
 the Project itself, answers with its ID, and starts its first turn at once:
 
 - The conversation's Tag owns it. Its ID is the outcome's first words and a random suffix, such
@@ -110,8 +110,15 @@ the Project itself, answers with its ID, and starts its first turn at once:
   `/project` creates it with their own authority, and the conversation is its home. The Project has
   the conversation's audience: only that person's turns see it. The Control Plane alone records
   which conversation created a Project; no command or API call can set it.
-- `/project` with no outcome creates nothing; the answer says how to write the command. Use
-  `supertag project create` to set a deadline or a budget.
+- A bare `/project` proposes a statement from a recent human request in the same conversation
+  or thread. Without a suitable request, it asks for an outcome. The person who requested the
+  draft can send `/project --confirm TOKEN` there within 30 minutes, optionally appending a
+  replacement statement. A new draft for the same request replaces that person's previous token.
+  Retrying a confirmation cannot create a second Project.
+- Confirmation links the source [Run](../concepts/runs.md#run) in place. The Project receives
+  the confirmed statement. The original history keeps its audience. If the effective permissions
+  or context changed, SuperTag refuses the handoff.
+- Use `supertag project create` to set a deadline or a budget.
 
 ### Project runtime actions
 
@@ -261,7 +268,7 @@ Anyone who may create Projects in that channel may do this.
 assessment, recorded with `ready_for_review`, becomes the completion summary.
 `supertag project review ID request-changes --feedback TEXT` returns it to `working` with that
 feedback as the owner's next turn. `supertag project complete ID --summary-file FILE` completes
-any open Project with an operator's assessment.
+an open Project with a supplied assessment, subject to the [completion checks](#completing-a-project).
 
 ### Asking a person
 
@@ -269,6 +276,10 @@ A Project's turn calls `ask {text}` with one concise question, then ends its tur
 Run ends waiting. The question reaches the person in the home thread and as a `question` item
 in the operator inbox. An answer from `supertag question answer` or from the home
 thread becomes the conversation's next turn. The same tool in a work Session asks the Session that started it.
+
+In the Session handling a [standing responsibility](../guides/triggers.md#read-a-routine-result-or-answer-an-exception),
+`ask` sends an exception to the operator inbox. An operator's answer consumes a turn
+under the same duty and requires the same Tag to remain eligible.
 
 ### Work Sessions
 
@@ -322,6 +333,15 @@ The relay identifies its source and grants no authority. A withdrawn offer runs 
 follow-up Run. Cursor and OpenCode queue the follow-up because they do not accept live input.
 An operator can offer input to a running Run with `supertag run input RUN_ID TEXT` or press
 `s` on a running work Session in the terminal UI. The input receipt shows its delivery state.
+When using `LiveInputs.QueueInput`, target `running_run_id` even if `latest_run_id` points to
+a queued follow-up. Retry with the same operation ID, Run ID and text to recover the receipt.
+New guidance is refused once the work Session closes, even if the Run is still finishing.
+
+Cancelling the Run leaves the work Session open. Closing the work Session cancels queued turns
+and can start landing its changes. Discarding also stops the current Run and withdraws pending
+landing. `WorkSessions.Get` returns up to 20 recent interventions in `interventions`, newest
+first. Each records the actor, action, affected Run and time. Readers see only actions on Runs
+they can read. Guidance text stays on the Run.
 
 A work Session that another Tag started for a Project before the upgrade that removed
 cross-Tag work Sessions keeps running and still reports to the Project's conversation. Nothing
@@ -353,40 +373,47 @@ Tag. When it needs something from another Tag, it asks its own Tag's inbox Sessi
 
 A Project keeps a list of **Tasks**, the steps of its plan, so its conversation and its work
 Sessions agree on who does what. A Task has a number, a title (up to 200 characters), a state
-(`open`, `in_progress`, `blocked`, or `done`), the work Session that claimed it, a note (up to
-500 characters), and a place in the list. The Control Plane stores the list and enforces who
-changes it:
+(`open`, `in_progress`, `blocked`, `done`, or `cancelled`), the work Session that claimed it,
+a note (up to 500 characters), and a place in the list. The Control Plane stores the list
+and enforces who can change it.
 
-- The Project's conversation, on every turn, and an operator create, edit, order, and remove
+- The Project's conversation, on every turn, and an operator create, edit, order, and cancel
   Tasks with `create_task` and `update_task`, or `supertag project task create` and
   `supertag project task update`.
 - A work Session of the Project claims a Task with `claim_task` and changes only the state and
-  note of a Task it claimed. It cannot add, rename, move, or remove Tasks.
-- Claims are atomic: when two work Sessions claim one Task, the first wins and the other is
-  refused with the Session that holds it. A work Session claims only an `open` Task and holds
-  one at a time. The claim sets `in_progress`. Blocking the Task keeps its claim.
+  note of a Task it claimed. It cannot add, rename, move, or cancel Tasks.
+- When two work Sessions claim one Task, only the first succeeds. A work Session can claim
+  only an `open` Task and holds one at a time. The claim sets `in_progress`. Blocking the
+  Task keeps its claim.
 - Moving a Task to `open` releases it. Marking it `done` records the holder and frees the Session
   for another Task. Only an operator or the Project's conversation can reopen completed work.
 - When a work Session closes, the Control Plane releases unfinished Tasks on its next sweep
   after Runs, cleanup, pending landings and approvals settle. It waits while the Project is
   paused. A Task in progress returns to `open`. A blocked Task stays blocked. Both keep their notes.
-- A Project holds at most 200 Tasks that are not done. Creating a Task whose title matches one
-  that is not done returns that Task, so a retried call adds nothing. A removed Task's number is
-  not used again.
+- Cancellation is final. The Task keeps its number, note and claim history. It no longer
+  counts toward the limit of 200 active Tasks or the number completed. Active Tasks are open,
+  in progress or blocked. Creating a Task with an active Task's title returns that Task.
 - A closed Project's list no longer changes.
 
-Every turn of the Project's conversation and of its work Sessions starts with the list in its
-instructions, in compact form: each Task that is not done, in order, with its state, its
-holder (`yours` for the reading work Session), and a blocked Task's note, then how many are
-done. When more than 50 Tasks remain, the first 50 shown prioritize the reader's claim,
-then blocked Tasks. `list_tasks` reads the whole list, and `read_project`,
-`supertag describe project`, and `supertag project task list` show it too.
+Each Task has a revision that starts at 1. When calling `claim_task` or `update_task`,
+pass the revision you read as `expectedRevision`. Use the returned revision for your next
+change, even within the same turn. The CLI takes `--expected-revision`. If a change fails
+because the revision is stale, or you lose the reply, check the current Task before trying
+again. Someone may have claimed it, edited it or changed its position.
 
-Tasks wake nobody, with one exception: when a work Session or an operator moves a Task to
-`blocked`, the Project's conversation takes it as its next turn, with the Task's note. The
-notice counts against the [wake limits](#wake-limits) as a Tag's message does; over a limit the
-Task is still blocked, nobody is woken, and the conversation reads it at its next turn.
-`update_task` says which happened.
+The Project's conversation and its work Sessions start each turn with a compact list of up
+to 50 active Tasks, prioritizing the reader's claim and blocked Tasks. The list includes
+each Task's revision, state and holder, notes for blocked or previously claimed work, and
+the number completed. Use `list_tasks`, `read_project`, `supertag describe project` or
+`supertag project task list` to inspect active Tasks and their claim history. To include
+completed and cancelled Tasks, set `includeDone` on `list_tasks` or pass `--all` to
+`supertag project task list`.
+
+When a work Session or operator moves a Task to `blocked`, the Project's conversation
+receives its note. If a queued work Session report will already show the blocker, the
+Control Plane uses that report. Otherwise it requests a turn under the usual
+[wake limits](#wake-limits). If a limit prevents the turn, the Task stays blocked for the
+conversation to see next time. `update_task` says which happened.
 
 ### Open work Sessions
 
@@ -479,9 +506,20 @@ Statuses are `working`, `blocked`, `limited`, `ready_for_review`, `completed` an
 
 ### Completing a Project
 
-- A completion records an assessment of the outcome, citing its evidence. It is an explicit
-  recorded decision, not automatic verification. A signal from the owner's turn uses the turn's
-  result as the assessment; `project complete` takes it from `--summary-file`.
+- A completion records an assessment of the outcome, citing its evidence. The owner supplies
+  the turn's result. Direct completion takes an assessment from `--summary-file`.
+- Before the owner completes a Project or a reviewer accepts it, SuperTag checks for unfinished
+  Tasks, outstanding Runs and reports, unanswered questions, pending approvals, commit reviews,
+  delegations and required deliveries. A configured success criterion needs current evidence
+  meeting its target. Projects with no Tasks can complete.
+- When a check fails, the owner's Run still finishes. SuperTag records the unresolved items.
+  If nothing else will resume the work and limits allow it, the owner gets one follow-up turn.
+  Failed review leaves the Project ready for review. Resolve the items or request changes.
+- Direct completion can cancel outstanding owner Runs. Only an operator can bypass unresolved
+  work with `--override-reason TEXT`. The reason must be nonblank and becomes part of the
+  recorded assessment. An owner completion, accepted review or override sends a bounded report
+  to the home thread when available. It includes the assessment, completed Task count if nonzero,
+  and any criterion reading. Direct completion without an override skips the report.
 - An owner stops at `ready_for_review` instead when the statement asks for a person's review, and
   an operator approves it or sends changes with `project review`.
 - A Project created with `--ongoing` is a continuing responsibility. Only an operator ends it.
@@ -664,6 +702,9 @@ tool the turn does not get; it does not only leave it out of the list.
 | A work Session's report turn in a conversation | The Session reads, `close_session` for the reported work Session, and `continue_session` for it when it asked a question |
 | A work Session's turn | `ask`, `set_session_summary`, and `read_session`, `read_turn`, `read_trace`, and `search_traces` of its own Session; in a Project, also `list_tasks`, `claim_task`, and `update_task` |
 
+An eligible Project, duty or inbox turn can also request [sustained work from another Tag](../guides/tag-messaging.md#delegate-sustained-work)
+with `delegate_project`. Its receipt distinguishes a proposal from an accepted Project.
+
 A turn of any kind also gets `message_session` while a [conflict warning](#conflict-warnings)
 lets its Session message another.
 
@@ -687,8 +728,9 @@ In a conversation, a person directs the work, so only a person's turn starts new
 turn's context there names the tools it lacks, `start_session` and, when it also cannot continue
 the work Session, `continue_session`, and says why.
 
-Only a Tag's inbox and its conversations with people reach other Tags. A Project's
-conversation asks its own Tag's inbox instead; see [Asking the Tag](#asking-the-tag).
+For a short request to another Tag, a Project asks its own Tag's inbox to send a
+message. See [Asking the Tag](#asking-the-tag). For work that needs a separate owner and
+budget, an authorized Project or duty can [request a new Project](../guides/tag-messaging.md#delegate-sustained-work).
 
 A work Session sees only its own work: it cannot message another Tag, start more work, or read
 the Tag's other Sessions or Projects. It may reread its own earlier turns with `read_session`,
@@ -710,6 +752,7 @@ when the Tag makes the call; see [Approval requests](#approval-requests). The [a
 | `create_task` | `title` (up to 200 characters), optional `note` (up to 500), `position` (from 1; last by default) | Adds a Task to the Project's list. The Project's conversation only |
 | `update_task` | `number`, optional `title`, `state`, `note`, `position`, `remove`; a work Session passes only `state` and `note` | Changes a Task. Moving it to `open` releases its claim; a work Session's move to `blocked` wakes the Project's conversation |
 | `claim_task` | `number` | Claims a Task for this work Session; the first claim wins. Work Sessions of a Project only |
+| `delegate_project` | `project` (omit for the current duty), `to` (Tag ID), `statement` (up to 8,000 bytes), `budgetMinor` (positive integer) | Requests a Project with its own owner and a share of the requester's budget |
 | `ask_tag` | `text` (up to 8,000 characters) | Asks the Project's own Tag; the inbox answer is the Project's next turn. See [Asking the Tag](#asking-the-tag) |
 | `send_message` | `to`, `text` (up to 8,000 characters), optional `replyTo` (the ID of the message it answers) or commit review; or, in an inbox turn, `project`, `replyTo` and `text` | Delivers a message to another Tag's Mailbox, or answers one of the Tag's Projects |
 | `message_session` | `session` (`TAG_ID/SESSION_ID`, as the warning or the turn's instructions give it), `text` (up to 8,000 characters) | Messages the one Session whose changes conflict with this Session's. See [Conflict warnings](#conflict-warnings) |

@@ -31,27 +31,21 @@ each Run tells it what to do now.
 A Role describes the job. The live, tracked work is a **Project**: an outcome a Tag owns, with
 a status. A `Reliability Engineer` Role lists "keep main green" among its responsibilities and
 holds the standards and permissions for reliability work. If a statement would make sense on two
-Tags, put it in a Role; if it has a deadline, a budget, or a status of its own, make it a
+Tags, put it in a Role; if it has an outcome and a status of its own, make it a
 Project.
 
 ### Standing responsibilities
 
-Most responsibilities only describe the job. Mark one **standing** when every Tag in the job
-should track it as live work. For each Tag that holds the Role, the Control Plane keeps one open,
-ongoing Project per standing responsibility, owned by that Tag:
+Most responsibilities describe the job. Mark one **standing** to direct routine events to
+a Tag holding that Role. For example, a support team can check for overdue tickets every
+morning with a Schedule, or receive an alert about a new ticket through a Trigger. Assigning
+the Role does not start a Run or create a Project.
 
-- Assigning the Role, or adding or marking a standing responsibility, opens the Project. Like any
-  new Project, it starts a first turn of the Tag.
-- Removing the Role from the Tag, or removing or unmarking the responsibility, cancels the
-  Project. It is closed, not deleted, so its history stays.
-- Changing the Role again changes nothing for responsibilities that stay.
-
-The Control Plane finds a standing responsibility's Project by the Role and the responsibility's
-ID. Give a standing responsibility an `id` to keep its Project when you reword it; without one,
-its ID comes from its text, so rewording it cancels the old Project and opens a new one. A
-Project keeps the outcome text it started with. If you cancel a standing Project yourself, the
-Control Plane does not reopen it until the Tag loses and regains the responsibility. A standing
-Project does not keep its Tag from retiring: retiring the Tag cancels it.
+One active Tag takes the event, even if several hold the Role. SuperTag picks the first
+eligible Tag in Tag ID order. Removing the assignment or retiring the Tag changes who
+can receive the next event. Set a limit on turns or spending for the duty. Use a stable
+responsibility ID so edits to its wording keep the same event sources and limits.
+See [Role responsibilities](../reference/resource-model.md#role-responsibilities).
 
 A Tag can hold several Roles, as a person can hold more than one job. All active Roles listed on
 a Tag apply to all of that Tag's work. Assign only Roles that can coexist. Two Roles that set one execution setting, such as the model, to different values
@@ -97,6 +91,7 @@ spec:
     - id: dependency-audit
       text: Keep the dependency audit free of known high-severity vulnerabilities.
       standing: true
+      taskLimit: 100
   instructions: Require evidence and state unresolved risk.
   success: No change reaches customers with an unreviewed data path.
   contextSets:
@@ -132,8 +127,7 @@ medium or high effort. A Tag's own settings override its Roles'. See
 [execution settings](../reference/resource-model.md#execution-settings).
 
 Apply the Tag manifest again whenever its Role list changes. Removing a Role from `Tag.spec.roles`
-removes its instructions and sets from future Runs, and cancels the Tag's Projects for the
-Role's standing responsibilities. A Role's status shows which Tags use it, but you edit
+removes its instructions and sets from future Runs and ends eligibility for its duties. A Role's status shows which Tags use it, but you edit
 the Tags to change that list.
 
 ## How a Role carries knowledge and permissions

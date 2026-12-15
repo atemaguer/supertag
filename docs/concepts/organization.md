@@ -41,7 +41,7 @@ Organization: one set of policies, one record of the work
 | Delegated authority and access rights | Permission Set |
 | Playbooks, procedures, training material | Skills |
 | Goal with success measures, budget, and deadline | Project |
-| Standing duty, such as on-call or triage | An ongoing Project |
+| Standing duty, such as on-call or triage | A Role responsibility |
 | The one accountable owner | The Tag that owns the Project |
 | The person who answers for a team member | The Tag's Sponsor |
 | Team, department, or division | Team, under another Team |
@@ -88,8 +88,8 @@ for the result. Accountability stays with the owner even when others do the work
 | Consulted | Team members it messages, and the people it asks |
 | Informed | Everyone who reads the Team's Workstream |
 
-A standing duty works the same way. Make the Project ongoing and the Tag keeps acting on it as
-new reports and alerts arrive, until an operator ends it.
+A [standing responsibility](roles.md#standing-responsibilities) lets a Role holder respond to
+new reports and alerts. Create an ongoing Project when the work needs its own tracked outcome.
 
 ## Structure: a tree of Teams, each with a lead
 

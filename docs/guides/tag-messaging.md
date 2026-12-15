@@ -147,6 +147,44 @@ The answer becomes the Project's next turn. Only the inbox turn sends to a Proje
 to one of its own Tag's Projects with an unanswered question. While an answer is due, the
 Project waits instead of going idle.
 
+## Delegate sustained work
+
+For a short question, send a message. For work that needs its own owner and budget, a
+Project or its Tag's inbox can use `delegate_project`. For example, Sales could ask Finance
+to investigate lost renewals. An accepted request starts a new Project owned by Finance.
+Its result or failure goes back to the requester.
+
+```json
+{
+  "project": "renewal-analysis",
+  "to": "finance",
+  "statement": "Check the lost renewals against invoice history and report discrepancies.",
+  "budgetMinor": 500
+}
+```
+
+The amount comes from the requesting Project's budget in minor currency units, such as
+500 cents for a US dollar budget. A turn handling a [Role duty](ongoing-responsibilities.md)
+can omit `project` to use that duty's budget. The recipient must allow requests from the
+sender. The requesting turn and its source need `mailbox:send` without a per-call approval
+requirement. The tool cannot approve its own request. Each source can have up to four
+open requests at once. Delegations cannot loop back to an earlier owner.
+
+When the receipt says `proposed`, an operator can review the statement, recipient and amount.
+List requests without a Project ID to include duties. Use the returned delegation ID to
+approve or deny one request.
+
+```sh
+supertag project delegations
+supertag project delegations renewal-analysis
+supertag project decide-delegation DELEGATION_ID approve --reason "Within the renewal review budget"
+```
+
+To decline, use `deny` in place of `approve` and explain why with `--reason`. To allow
+future requests from the same source to that Tag, add `--preauthorize-minor` on approval.
+It sets the remaining allowance for those requests. The default is zero. Check the returned
+state before assuming work started. A failed request includes the reason.
+
 ## Request a commit review
 
 A Project can have another Tag, such as one on another Team, review a Git commit its work

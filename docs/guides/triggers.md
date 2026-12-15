@@ -192,7 +192,66 @@ A path starts with `$` and names fields with `.name` and array items with `[0]`,
 
 `dedupe` names the field that holds the source's own event ID, such as `$.id` or
 `$.delivery.uuid`. An event whose ID an accepted event carried in the last 7 days is a duplicate.
-Without `dedupe`, every matching event wakes the Tag.
+Without `dedupe`, every matching event wakes the Tag when the Trigger names a Tag or Project.
+
+## Route CRM events and scheduled checks to one duty
+
+A **Role** describes work that Tags can take on. A standing responsibility is a duty that can
+receive events. For example, a sales team can check new leads as they arrive and scan for
+overdue leads every hour. Neither action opens a Project.
+
+First assign the `sales` Role to at least one Tag. Give its `follow-up` responsibility
+`standing: true` and a limit such as `taskLimit: 100`. See [Roles](../reference/resource-model.md#role-responsibilities).
+Create a secret as above and apply this Trigger manifest.
+
+```yaml
+apiVersion: supertag/v1
+kind: Trigger
+metadata:
+  name: crm
+spec:
+  role: sales
+  responsibility: follow-up
+  secret: {file: ./crm.secret}
+  dedupe: "$.id"
+  prompt: "Check this lead and report any overdue response. {{event}}"
+```
+
+Send signed events such as `{"id":"crm-51","lead":51}` to `/triggers/crm`. Use unique event
+IDs across all sources for the duty. SuperTag refuses a missing ID and suppresses repeats for
+seven days across Triggers targeting that duty, even when the holder changes.
+
+A **Schedule** wakes a Tag at a specified time. Add an hourly check for the same duty.
+
+```sh
+supertag schedule create --role sales --responsibility follow-up --every '0 * * * *' 'Check for overdue leads and report exceptions.'
+```
+
+Each accepted event or check starts a fresh Session for the active holder whose Tag ID sorts
+first. The holder needs access to the CRM to check other leads. If the duty is paused, has
+no holder or has reached its limit, a Trigger records a refusal and a Schedule counts a missed
+occurrence.
+
+### Read a routine result or answer an exception
+
+An operator can look up the Run that handled a lead with `supertag trigger deliveries crm`.
+For the hourly check, find `last_run_id` with `supertag get schedule ID`. Use
+`supertag get run RUN_ID` to read the result. Routine replies stay on the Run.
+
+When a lead has no owner, the Tag can call `ask` with “Lead 51 has no owner. Who should
+handle it?” and finish its turn. The question goes to the operator inbox. To answer,
+use the Run ID shown on the question.
+
+```sh
+supertag get inbox-item --kind question
+supertag get question RUN_ID
+supertag question answer RUN_ID "Route this lead to the West sales desk."
+```
+
+Only operators can read or answer a duty question. An answer starts another turn in the
+same Session and counts against the duty's limits. If the Tag no longer holds the duty
+or the duty has no allowance left, the question stays open. A new holder receives
+new events only.
 
 ## Change or remove a Trigger
 

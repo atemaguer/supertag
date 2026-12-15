@@ -173,7 +173,8 @@ the conversation.
 
 - **The update is rejected as stale.** Another change happened since the revision you passed with
   `--expected-revision`. Refresh the Project and retry with its current revision.
-- **`approve` is refused.** The Project is not `ready_for_review`. Message it instead.
+- **`approve` is refused.** Check that the Project is `ready_for_review`. Resolve any
+  [outstanding items](../reference/coordination.md#completing-a-project) or request changes.
 - **A message is refused.** A completed or cancelled Project takes no more messages. Create a
   new Project for new direction.
 - **The Project did not act on a message.** Check `supertag describe project ID` for a pause

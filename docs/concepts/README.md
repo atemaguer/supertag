@@ -51,8 +51,7 @@ A [Role](roles.md) describes a job, like a job description: its purpose, its res
 how the Tag works in it, and what success looks like, with access through Permission Sets and
 knowledge through Context Sets. Release management and security review are examples. A Tag can
 hold several Roles, and the Tag reads them on every Run. The live, tracked work is a Project.
-A Role's **standing** responsibilities become Projects: each Tag that holds the Role owns one
-ongoing Project per standing responsibility for as long as it holds the Role.
+A Role's **standing** responsibilities can receive routine events through one active holder.
 
 Each concept answers one question:
 
