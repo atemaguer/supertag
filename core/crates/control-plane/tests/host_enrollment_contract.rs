@@ -5,7 +5,7 @@ use std::sync::{
 
 use sha2::{Digest, Sha256};
 use sqlx::{Connection, Executor};
-use supertag_control_plane::{HostAuthority, Store, StoreError};
+use supertag_control_plane::{HostAuthority, Role, Store, StoreError};
 use supertag_protocol::v2::*;
 use uuid::Uuid;
 
@@ -412,6 +412,121 @@ async fn host_enrollment_contract(url: &str) {
         revoked_local
     );
     store.close().await;
+}
+
+/// A Gateway seeded with credential A, then B by another deployment of the same database, is
+/// seeded with A again when the deployment moves back: A becomes its current credential as a new
+/// revision. A digest another enrollee or an Auth Key holds is still refused.
+async fn gateway_reseed_contract(url: &str) {
+    let clock = Arc::new(AtomicI64::new(NOW));
+    let store = open(url, &clock).await;
+    let laptop = digest("laptop gateway");
+    let hosted = digest("hosted gateway");
+    store
+        .seed_enrollment(Role::Gateway, "local", &laptop)
+        .await
+        .unwrap();
+    store
+        .seed_enrollment(Role::Gateway, "local", &hosted)
+        .await
+        .unwrap();
+    assert!(store.resolve_credential(&laptop).await.unwrap().is_none());
+    store
+        .seed_enrollment(Role::Gateway, "local", &laptop)
+        .await
+        .unwrap();
+    let resolved = store.resolve_credential(&laptop).await.unwrap().unwrap();
+    assert_eq!(resolved.role, PrincipalRole::Gateway as i32);
+    assert_eq!(resolved.name, "local");
+    assert!(store.resolve_credential(&hosted).await.unwrap().is_none());
+    store
+        .seed_enrollment(Role::Gateway, "local", &laptop)
+        .await
+        .unwrap();
+    store
+        .seed_enrollment(Role::Gateway, "local", &hosted)
+        .await
+        .unwrap();
+    assert!(store.resolve_credential(&hosted).await.unwrap().is_some());
+
+    let other = digest("other gateway");
+    store
+        .seed_enrollment(Role::Gateway, "other", &other)
+        .await
+        .unwrap();
+    let key = digest("edge gateway key");
+    store
+        .create_auth_key(
+            "operator:local",
+            &CreateAuthKeyRequest {
+                name: "edge".into(),
+                role: PrincipalRole::Gateway.into(),
+                operation_id: "edge-key".into(),
+                key_digest: key.clone(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    for (taken, what) in [(&other, "another enrollee's"), (&key, "an Auth Key's")] {
+        let error = store
+            .seed_enrollment(Role::Gateway, "local", taken)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&error, StoreError::Conflict(message) if message.contains("already in use")),
+            "{what} credential: {error}"
+        );
+    }
+    assert!(store.resolve_credential(&hosted).await.unwrap().is_some());
+    assert_eq!(
+        store
+            .resolve_credential(&other)
+            .await
+            .unwrap()
+            .unwrap()
+            .name,
+        "other"
+    );
+    store.close().await;
+}
+
+#[tokio::test]
+async fn sqlite_gateway_reseed_contract() {
+    let directory = tempfile::tempdir().unwrap();
+    let url = format!(
+        "sqlite://{}?mode=rwc",
+        directory.path().join("gateways.db").display()
+    );
+    gateway_reseed_contract(&url).await;
+}
+
+#[tokio::test]
+#[ignore = "requires SUPERTAG_RUST_TEST_POSTGRES_URL_FILE for a dedicated PostgreSQL test server"]
+async fn postgres_gateway_reseed_contract() {
+    let path = std::env::var_os("SUPERTAG_RUST_TEST_POSTGRES_URL_FILE")
+        .expect("PostgreSQL test URL file required");
+    let admin_url = std::fs::read_to_string(path).unwrap();
+    let name = format!("supertag_rust_gateway_{}", Uuid::new_v4().simple());
+    let mut admin = sqlx::PgConnection::connect(admin_url.trim()).await.unwrap();
+    admin
+        .execute(format!("CREATE DATABASE {name}").as_str())
+        .await
+        .unwrap();
+    let mut url = url::Url::parse(admin_url.trim()).unwrap();
+    url.set_path(&name);
+    let outcome = tokio::task::LocalSet::new()
+        .run_until(async move {
+            tokio::task::spawn_local(async move { gateway_reseed_contract(url.as_str()).await })
+                .await
+        })
+        .await;
+    admin
+        .execute(format!("DROP DATABASE {name} WITH (FORCE)").as_str())
+        .await
+        .unwrap();
+    admin.close().await.unwrap();
+    outcome.expect("PostgreSQL Gateway reseed contract failed");
 }
 
 #[tokio::test]

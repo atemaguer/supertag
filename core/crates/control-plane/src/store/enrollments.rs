@@ -479,8 +479,9 @@ impl Store {
     /// Restarting with the same credential changes nothing. A Gateway's different credential
     /// replaces the recorded one, as rotation would, since a setting is how such a credential
     /// changes; a database imported from another deployment needs that, as its `gateway:local`
-    /// was the other deployment's. A host's different credential, or a name an Auth Key
-    /// enrolled, is a conflict.
+    /// was the other deployment's. That includes the Gateway's own earlier credential, so a
+    /// deployment that moves back restores it as a new revision. A host's different credential,
+    /// or a name an Auth Key enrolled, is a conflict.
     pub async fn seed_enrollment(&self, role: Role, id: &str, token_digest: &[u8]) -> Result<()> {
         enrollee_name(id)?;
         if role == Role::Client {
@@ -511,12 +512,12 @@ impl Store {
                     role.as_str()
                 )));
             }
-            credential_unused_in(&mut transaction, &token).await?;
+            credential_unused_by_others_in(&mut transaction, &token, role, id).await?;
             let revision: i64 = row.try_get("credential_revision")?;
             sqlx::query("UPDATE supertag_v2_enrollments SET token_digest=$1,credential_revision=$2 WHERE role=$3 AND name=$4 AND credential_revision=$5")
                 .bind(&token).bind(revision + 1).bind(role.as_str()).bind(id).bind(revision)
                 .execute(&mut *transaction).await?;
-            sqlx::query("INSERT INTO supertag_v2_enrollment_secrets (token_digest,role,name,credential_revision) VALUES ($1,$2,$3,$4)")
+            sqlx::query("INSERT INTO supertag_v2_enrollment_secrets (token_digest,role,name,credential_revision) VALUES ($1,$2,$3,$4) ON CONFLICT (token_digest) DO UPDATE SET credential_revision=excluded.credential_revision")
                 .bind(&token).bind(role.as_str()).bind(id).bind(revision + 1)
                 .execute(&mut *transaction).await?;
             transaction.commit().await?;
@@ -924,6 +925,26 @@ pub(super) async fn credential_unused_in(
         .bind(token)
         .fetch_optional(&mut **transaction)
         .await?;
+    in_use(used)
+}
+
+/// As [`credential_unused_in`], except that the enrollee's own earlier credentials are allowed.
+async fn credential_unused_by_others_in(
+    transaction: &mut Transaction<'_, Any>,
+    token: &str,
+    role: Role,
+    id: &str,
+) -> Result<()> {
+    let used: Option<String> = sqlx::query_scalar("SELECT key_digest FROM supertag_v2_auth_keys WHERE key_digest=$1 UNION SELECT token_digest FROM supertag_v2_enrollment_secrets WHERE token_digest=$1 AND NOT (role=$2 AND name=$3) UNION SELECT secret_digest FROM supertag_v2_operator_token_secrets WHERE secret_digest=$1")
+        .bind(token)
+        .bind(role.as_str())
+        .bind(id)
+        .fetch_optional(&mut **transaction)
+        .await?;
+    in_use(used)
+}
+
+fn in_use(used: Option<String>) -> Result<()> {
     if used.is_some() {
         return Err(StoreError::Conflict("credential is already in use".into()));
     }
