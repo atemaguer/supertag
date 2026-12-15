@@ -1143,11 +1143,20 @@ async fn exercise(database_url: &str) -> Result<()> {
         "--summary-file",
         summary_path,
     ];
+    // The documentation Session is still open. Only a reasoned operator
+    // override may complete the Project while this work is outstanding.
+    let (success, _, stderr) = invoke(&home, &complete, None).await?;
+    ensure!(
+        !success && stderr.contains("unfinished Work Session"),
+        "{stderr}"
+    );
+    let mut complete = complete.to_vec();
+    complete.extend(["--override-reason", "Docs review moved to follow-up."]);
     let completed = json_of(&home, &complete, None).await?;
     assert_eq!(completed["status"], "PROJECT_STATUS_COMPLETED");
     assert_eq!(
         completed["completion_summary"],
-        "Launched to all regions.\nChecks: smoke tests passed."
+        "Operator override: Docs review moved to follow-up.\n\nLaunched to all regions.\nChecks: smoke tests passed."
     );
     let described = ok(
         &home,
@@ -1157,7 +1166,7 @@ async fn exercise(database_url: &str) -> Result<()> {
     .await?;
     ensure!(
         described.starts_with(
-            "Project launch: completed\nOutcome: Launch the release\nResult: Launched to all regions.\n  Checks: smoke tests passed.\n"
+            "Project launch: completed\nOutcome: Launch the release\nResult: Operator override: Docs review moved to follow-up.\n  \n  Launched to all regions.\n  Checks: smoke tests passed.\n"
         ),
         "{described}"
     );
@@ -1225,7 +1234,7 @@ async fn exercise(database_url: &str) -> Result<()> {
         "{timeline}"
     );
     ensure!(
-        timeline.contains("Project launch is completed.\nResult: Launched to all regions."),
+        timeline.contains("Project launch is completed.\nResult: Operator override: Docs review moved to follow-up."),
         "{timeline}"
     );
     let (success, _, stderr) = invoke(
