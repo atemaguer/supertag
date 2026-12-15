@@ -9,6 +9,11 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-15
+
+Upgrade the Control Plane, Gateways, Worker Hosts and clients together. Protocol 0.4.0
+cannot connect to peers on 0.3.x.
+
 ### Added
 
 - Find and steer work Sessions, turn a conversation into a Project with `/project`, and check unfinished work before completion. Tags can handle Role duties without a Project, delegate work and track measurable Outcomes. This adds migrations 0163–0170 and protocol 0.4.0. Review limits before resuming migrated duty schedules.
