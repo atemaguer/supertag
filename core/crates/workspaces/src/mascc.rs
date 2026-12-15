@@ -89,17 +89,23 @@ fn store_environment(store: Option<&Store>) -> Vec<(&'static str, &OsStr)> {
         .unwrap_or_default()
 }
 
-/// The features in `mascc version --json` that SuperTag uses when they are there.
+/// The features in `mascc version --json` that SuperTag uses. A Worker Host coordinates a remote
+/// Workspace across hosts only with a mascc that has all of them ([`Version::missing`]).
 pub mod feature {
-    /// `mascc sync remote-id <url>` prints a remote's identity (mascc's M8).
+    /// `mascc sync remote-id <url>` prints a remote's identity.
     pub const SYNC_REMOTE_ID: &str = "sync-remote-id";
     /// `mascc sync --once --refs-in <git dir>` reads the remote's refs and objects from a git
-    /// directory whose `refs/mascc/*` and `refs/heads/*` mirror the remote's (mascc's M4),
-    /// instead of from a bundle and `refs.json`.
+    /// directory whose `refs/mascc/*` and `refs/heads/*` mirror the remote's.
     pub const SYNC_REFS_IN_GIT_DIR: &str = "sync-refs-in-git-dir";
     /// `mascc land --record <commit>` takes a commit the store's repositories lack, such as a
-    /// landing on the remote (mascc's M3).
+    /// landing on the remote.
     pub const LAND_RECORD_UNKNOWN_COMMIT: &str = "land-record-unknown-commit";
+    /// Every feature SuperTag uses.
+    pub const USED: [&str; 3] = [
+        SYNC_REMOTE_ID,
+        SYNC_REFS_IN_GIT_DIR,
+        LAND_RECORD_UNKNOWN_COMMIT,
+    ];
 }
 
 /// What `mascc version --json` says of the installed mascc, as far as SuperTag reads it.
@@ -116,28 +122,28 @@ impl Version {
     pub fn has(&self, feature: &str) -> bool {
         self.features.contains(feature)
     }
+
+    /// The features SuperTag uses ([`feature::USED`]) that this mascc lacks.
+    pub fn missing(&self) -> Vec<&'static str> {
+        feature::USED
+            .into_iter()
+            .filter(|feature| !self.has(feature))
+            .collect()
+    }
 }
 
-/// Asks mascc what it is and can do (`mascc version --json`), in `directory`. `None` when this
-/// mascc has no `version` command, as development builds before it don't: SuperTag then takes
-/// it to have no optional feature, and uses its fallbacks.
-pub async fn version(executable: &Path, directory: &Path) -> Result<Option<Version>> {
+/// Asks mascc what it is and can do (`mascc version --json`), in `directory`.
+pub async fn version(executable: &Path, directory: &Path) -> Result<Version> {
     let mut command = Command::new(executable);
     command.args(["version", "--json"]);
-    let output = output(command, directory, TIMEOUT, &[]).await?;
-    if !output.status.success() {
-        if String::from_utf8_lossy(&output.stderr).contains("unknown command") {
-            return Ok(None);
-        }
-        succeeded(&output)?;
-    }
-    let value: serde_json::Value = serde_json::from_slice(&output.stdout)
-        .context("mascc version did not print a JSON object")?;
+    let printed = run(command, directory, TIMEOUT, &[]).await?;
+    let value: serde_json::Value =
+        serde_json::from_slice(&printed).context("mascc version did not print a JSON object")?;
     ensure!(
         value.is_object(),
         "mascc version did not print a JSON object"
     );
-    Ok(Some(Version {
+    Ok(Version {
         version: value["version"]
             .as_str()
             .and_then(one_line)
@@ -157,20 +163,12 @@ pub async fn version(executable: &Path, directory: &Path) -> Result<Option<Versi
             })
             .map(str::to_owned)
             .collect(),
-    }))
+    })
 }
 
-/// The identity mascc gives the remote `url`: mascc's own (`mascc sync remote-id <url>`) when
-/// `version` says it has that command, else a copy of its rule.
-pub async fn remote_id(
-    executable: &Path,
-    directory: &Path,
-    version: Option<&Version>,
-    url: &str,
-) -> Result<String> {
-    if !version.is_some_and(|version| version.has(feature::SYNC_REMOTE_ID)) {
-        return Ok(fallback_remote_id(url));
-    }
+/// The identity mascc gives the remote `url` (`mascc sync remote-id <url>`), which every host of
+/// the remote agrees on.
+pub async fn remote_id(executable: &Path, directory: &Path, url: &str) -> Result<String> {
     let mut command = Command::new(executable);
     command.args(["sync", "remote-id"]).arg(url);
     let printed = run(command, directory, TIMEOUT, &[]).await?;
@@ -182,50 +180,6 @@ pub async fn remote_id(
     Ok(id)
 }
 
-/// mascc's identity of a remote URL (`spec/distributed.md` §5): its host and path, without
-/// user, scheme, port 22 or 443, or a trailing `/` or `.git`; a local path's real path. A copy
-/// of mascc's `remote_identity` (mascc 473f63a), quirks included, since every host must agree.
-///
-/// TODO(mascc M8): delete once every supported mascc has `sync remote-id`; it is kept only for
-/// mascc builds without that command.
-fn fallback_remote_id(url: &str) -> String {
-    let url = url.trim();
-    let (host, path) = if let Some((_, rest)) = url.split_once("://") {
-        let rest = rest.rsplit_once('@').map_or(rest, |(_, rest)| rest);
-        match rest.split_once('/') {
-            Some((host, path)) => (host.to_owned(), path.to_owned()),
-            None => (rest.to_owned(), String::new()),
-        }
-    } else if let Some((host, path)) = url.split_once(':').filter(|(host, _)| !host.contains('/')) {
-        // scp-style `user@host:path`.
-        (
-            host.rsplit_once('@')
-                .map_or(host, |(_, host)| host)
-                .to_owned(),
-            path.to_owned(),
-        )
-    } else {
-        let real = std::fs::canonicalize(url).map_or_else(
-            |_| url.to_owned(),
-            |path| path.to_string_lossy().into_owned(),
-        );
-        (String::new(), real)
-    };
-    let host = host.to_ascii_lowercase();
-    let host = match host.split_once(':') {
-        Some((name, "22" | "443")) => name.to_owned(),
-        _ => host,
-    };
-    let path = path
-        .trim_end_matches('/')
-        .trim_end_matches(".git")
-        .trim_start_matches('/');
-    if host.is_empty() {
-        format!("/{path}")
-    } else {
-        format!("{host}/{path}")
-    }
-}
 /// The longest workspace id accepted from mascc.
 const MAX_ID_BYTES: usize = 128;
 /// The most of a title, or of mascc's reason for failing, that is passed on.
@@ -317,51 +271,11 @@ pub async fn holds_commit(repository: &Path, commit: &str) -> bool {
     )
 }
 
-/// Makes `store` before its first attach in this process: `mascc setup` in `repository`, a bare
-/// state repository of the store's remote, with the store's variables, as mascc's
-/// docs/host-managed-checkouts.md gives it for a host-managed store. With `MASCC_STORE` it
-/// writes nothing into the repository or the home, and running it again changes nothing, so a
-/// restarted Worklet runs it once more.
-///
-/// TODO(mascc M5): mascc 473f63a refuses a store's first attach with "mascc is not set up ...
-/// no mascc store". mascc will make attach create the store on first use (dist-host-followups);
-/// then gate this off on that feature and delete it.
-async fn set_up(
-    limit: Duration,
-    executable: &Path,
-    repository: &Path,
-    store: &Store,
-) -> Result<()> {
-    static READY: std::sync::Mutex<BTreeSet<PathBuf>> = std::sync::Mutex::new(BTreeSet::new());
-    let ready = |store: &Store| {
-        READY
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .contains(&store.directory)
-    };
-    if ready(store) {
-        return Ok(());
-    }
-    let mut command = Command::new(executable);
-    command.arg("setup");
-    run(command, repository, limit, &store.environment())
-        .await
-        .context("mascc setup")?;
-    READY
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .insert(store.directory.clone());
-    Ok(())
-}
-
 async fn attach_within(
     limit: Duration,
     executable: &Path,
     attach: &Attach<'_>,
 ) -> Result<Attached> {
-    if let Some(store) = attach.store {
-        set_up(limit, executable, attach.repository, store).await?;
-    }
     let mut command = Command::new(executable);
     command
         .args(["workspace", "attach"])
@@ -658,8 +572,8 @@ const MAX_REFS: usize = 4096;
 
 /// One exchange of the store's records with the other hosts', with this host moving the refs:
 /// `mascc sync --once --refs-in <refs_in> --refs-out <refs_out> --repo <repository> --json`.
-/// `refs_in` holds the remote's `refs/mascc/hosts/*` and `refs/mascc/wip/*` as this host
-/// fetched them. mascc writes what to push into `refs_out`, which counts as pushed only after
+/// `refs_in` is a git directory whose `refs/mascc/hosts/*`, `refs/mascc/wip/*` and
+/// `refs/heads/*` are the remote's as this host fetched them. mascc writes what to push into `refs_out`, which counts as pushed only after
 /// [`acknowledge`]. `repository` is one of the store's repositories.
 pub async fn sync(
     executable: &Path,
@@ -1355,12 +1269,18 @@ mod tests {
             format!("MASCC_STORE={}", remote.directory.display()),
             "MASCC_SYNC_CONTENT=metadata".to_owned(),
         ];
-        // `env | sort` puts them in this order: setup, attach, land and hold.
+        // `env | sort` puts them in this order: attach, land and hold. The store needs no
+        // `mascc setup`: mascc makes it at first use.
         assert_eq!(
             store_lines(&log),
-            [&expected[..], &expected, &expected, &expected].concat()
+            [&expected[..], &expected, &expected].concat()
         );
-        assert_eq!(log.lines().next(), Some("argv=setup"));
+        assert!(
+            log.lines()
+                .next()
+                .unwrap()
+                .starts_with("argv=workspace attach")
+        );
         assert!(log.contains("argv=land --record def456 --task builder/work/1 --target main"));
         // A local Workspace's calls name none.
         std::fs::remove_file(root.join("log")).unwrap();
@@ -1565,90 +1485,47 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_installed_mascc_says_what_it_can_do_or_is_taken_to_do_nothing_optional() {
+    async fn the_installed_mascc_says_what_it_can_do_and_names_remotes() {
         let temporary = tempfile::tempdir().unwrap();
         let root = temporary.path().canonicalize().unwrap();
         let current = stub(
             &root,
             r#"printf '{"version": "0.1.0", "git": {"ok": true, "version": "2.47"}, "features": ["sync-remote-id", "bad name", 7, "sync-refs-in-git-dir"]}'"#,
         );
-        let said = version(&current, &root).await.unwrap().unwrap();
+        let said = version(&current, &root).await.unwrap();
         assert_eq!(said.version, "0.1.0");
         assert!(said.git_ok);
         assert!(said.has(feature::SYNC_REMOTE_ID) && said.has(feature::SYNC_REFS_IN_GIT_DIR));
         assert_eq!(said.features.len(), 2);
+        assert_eq!(said.missing(), [feature::LAND_RECORD_UNKNOWN_COMMIT]);
         let no_git = stub(&root, r#"printf '{"version": "0.1.0", "features": []}'"#);
-        assert!(!version(&no_git, &root).await.unwrap().unwrap().git_ok);
-        // A development build without `version`.
+        let no_git = version(&no_git, &root).await.unwrap();
+        assert!(!no_git.git_ok);
+        assert_eq!(no_git.missing(), feature::USED);
+        // A mascc without `version`, or one that fails, says nothing SuperTag can use.
         let older = stub(
             &root,
             "printf \"mascc: unknown command 'version'\\n\\nusage: mascc <command>\\n\" >&2; exit 1",
         );
-        assert_eq!(version(&older, &root).await.unwrap(), None);
+        assert!(version(&older, &root).await.is_err());
         let broken = stub(&root, "echo 'store is corrupt' >&2; exit 1");
         assert!(version(&broken, &root).await.is_err());
 
-        // mascc's own remote identity when it has the command, its rule copied otherwise.
+        // mascc names the remote.
         let naming = stub(&root, "printf 'github.com/acme/app\\n'");
         assert_eq!(
-            remote_id(
-                &naming,
-                &root,
-                Some(&said),
-                "https://github.com/acme/app.git"
-            )
-            .await
-            .unwrap(),
+            remote_id(&naming, &root, "https://github.com/acme/app.git")
+                .await
+                .unwrap(),
             "github.com/acme/app"
         );
         let log = std::fs::read_to_string(root.join("log")).unwrap();
         assert!(log.contains("argv=sync remote-id https://github.com/acme/app.git"));
-        let unused = root.join("unused");
-        for version in [None, Some(&Version::default())] {
-            assert_eq!(
-                remote_id(&unused, &root, version, "git@GitHub.com:acme/app.git")
-                    .await
-                    .unwrap(),
-                "github.com/acme/app"
-            );
-        }
-    }
-
-    #[test]
-    fn the_fallback_remote_identity_is_mascc_s_rule() {
-        let temporary = tempfile::tempdir().unwrap();
-        let bare = temporary.path().join("app.git");
-        std::fs::create_dir(&bare).unwrap();
-        let real = bare.canonicalize().unwrap();
-        let real = real.to_string_lossy();
-        // mascc's own cases, then SuperTag's remote forms.
-        for (url, id) in [
-            ("git@github.com:o/r.git", "github.com/o/r"),
-            ("ssh://git@github.com/o/r", "github.com/o/r"),
-            ("https://github.com/o/r.git", "github.com/o/r"),
-            ("https://user@GitHub.com/o/r/", "github.com/o/r"),
-            ("ssh://git@github.com:22/o/r.git", "github.com/o/r"),
-            ("https://host:8443/x.git", "host:8443/x"),
-            ("/nonexistent/remote.git", "/nonexistent/remote"),
-            (
-                "https://x-access-token@github.com:443/acme/app.git",
-                "github.com/acme/app",
-            ),
-            (
-                "ssh://git@git.example.com:2222/acme/app.git",
-                "git.example.com:2222/acme/app",
-            ),
-            ("http://localhost:8080/app.git", "localhost:8080/app"),
-            ("https://github.com", "github.com/"),
-            // A `file://` remote is its path as written, as mascc reads it.
-            ("file:///srv/git/app.git", "/srv/git/app"),
-        ] {
-            assert_eq!(fallback_remote_id(url), id, "{url}");
-        }
-        // A local path is its real path, without `.git`.
-        assert_eq!(
-            fallback_remote_id(&format!("{}/", bare.display())),
-            real.strip_suffix(".git").unwrap()
+        let silent = stub(&root, "printf ''");
+        assert!(
+            remote_id(&silent, &root, "https://github.com/acme/app.git")
+                .await
+                .is_err()
         );
     }
 }

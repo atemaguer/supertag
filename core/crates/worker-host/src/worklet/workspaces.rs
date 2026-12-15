@@ -1940,7 +1940,7 @@ mod tests {
         assert_eq!(
             fs::read_to_string(&remote_log)?,
             format!(
-                "setup store={store} machine=st-0123abcd.0123456789abcdef remote=git.example.com/acme/project content=metadata\nworkspace attach {checkout} --repo {root} --base base --target main --start {start} --task builder/work/8 --agent Builder --json store={store} machine=st-0123abcd.0123456789abcdef remote=git.example.com/acme/project content=metadata\n",
+                "workspace attach {checkout} --repo {root} --base base --target main --start {start} --task builder/work/8 --agent Builder --json store={store} machine=st-0123abcd.0123456789abcdef remote=git.example.com/acme/project content=metadata\n",
                 checkout = checkout.path.display(),
                 root = root.display(),
                 start = held.start_commit,

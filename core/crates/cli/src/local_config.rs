@@ -224,19 +224,60 @@ enum WorkspaceMapping {
         /// Command that must pass on a Session's merge before `land.merge`'s branch moves to it.
         #[serde(default)]
         check: Option<WorkspaceCheck>,
-        /// The absolute path of a mascc executable, which is told of each Run checkout, of
-        /// Claude Code's tool calls in it, and of each Session this machine merges.
+        /// The mascc that is told of each Run checkout, of Claude Code's tool calls in it, and
+        /// of each Session this machine merges.
         #[serde(default)]
-        mascc: Option<PathBuf>,
+        mascc: Option<MasccSetting>,
     },
     Remote {
         remote: bool,
-        /// The absolute path of a mascc executable: with the Workspace resource's `mascc`, this
-        /// host attaches each Run checkout to it and exchanges its records with the other
-        /// Worker Hosts through the remote.
+        /// The mascc this host attaches each Run checkout to and, with the Workspace resource's
+        /// `mascc`, exchanges its records with the other Worker Hosts through the remote.
         #[serde(default)]
-        mascc: Option<PathBuf>,
+        mascc: Option<MasccSetting>,
     },
+}
+/// A Workspace mapping's `mascc`: `true` for the mascc released beside this supertag, `false`
+/// for none, or the absolute path of another mascc executable.
+#[derive(Clone, Deserialize)]
+#[serde(untagged)]
+enum MasccSetting {
+    Bundled(bool),
+    Path(PathBuf),
+}
+impl MasccSetting {
+    /// The checked executable this setting names, for the running supertag; none for `false`.
+    fn executable(&self) -> Result<Option<PathBuf>> {
+        self.executable_beside(|| {
+            std::env::current_exe()?
+                .canonicalize()
+                .context("resolve the running supertag")
+        })
+    }
+    /// As [`Self::executable`], with `supertag` locating the running supertag executable.
+    fn executable_beside(
+        &self,
+        supertag: impl FnOnce() -> Result<PathBuf>,
+    ) -> Result<Option<PathBuf>> {
+        match self {
+            Self::Bundled(false) => Ok(None),
+            Self::Bundled(true) => {
+                // A release keeps mascc beside supertag, where its installer unpacks both.
+                let bundled = supertag()?.with_file_name("mascc");
+                supertag_workspaces::mascc::validate(&bundled).with_context(|| {
+                    format!(
+                        "mascc: true uses the mascc beside supertag, {}; install SuperTag from a release, or give mascc an absolute path",
+                        bundled.display()
+                    )
+                })?;
+                Ok(Some(bundled))
+            }
+            Self::Path(path) => {
+                supertag_workspaces::mascc::validate(path)?;
+                Ok(Some(path.clone()))
+            }
+        }
+    }
 }
 /// A local Workspace's landing check: `{command, timeout-seconds}`.
 #[derive(Clone, Deserialize)]
@@ -278,7 +319,7 @@ impl WorkspaceMapping {
         Option<&Land>,
         Option<&str>,
         Option<&WorkspaceCheck>,
-        Option<&Path>,
+        Option<&MasccSetting>,
     )> {
         match self {
             Self::Path(path) => Some((path, None, None, None, None)),
@@ -293,7 +334,7 @@ impl WorkspaceMapping {
                 land.as_ref(),
                 setup.as_deref(),
                 check.as_ref(),
-                mascc.as_deref(),
+                mascc.as_ref(),
             )),
             Self::Remote { .. } => None,
         }
@@ -947,9 +988,13 @@ pub(crate) fn parse(
                     );
                 };
                 setups.push(OsString::from(format!("--remote-workspace={id}")));
+                let mascc = mascc
+                    .as_ref()
+                    .map(MasccSetting::executable)
+                    .transpose()
+                    .with_context(|| format!("Workspace {id}"))?
+                    .flatten();
                 if let Some(mascc) = mascc {
-                    supertag_workspaces::mascc::validate(mascc)
-                        .with_context(|| format!("Workspace {id}"))?;
                     let mut flag = OsString::from(format!("--workspace-mascc={id}="));
                     flag.push(mascc);
                     setups.push(flag);
@@ -960,10 +1005,12 @@ pub(crate) fn parse(
                 continue;
             };
             let path = resolve_path(base, path)?;
-            if let Some(mascc) = mascc {
-                supertag_workspaces::mascc::validate(mascc)
-                    .with_context(|| format!("Workspace {id}"))?;
-            }
+            let mascc = mascc
+                .map(MasccSetting::executable)
+                .transpose()
+                .with_context(|| format!("Workspace {id}"))?
+                .flatten();
+            let mascc = mascc.as_deref();
             let check = match check {
                 None => None,
                 Some(check) => {
@@ -2187,6 +2234,44 @@ secrets:
             "Workspace app: mascc must be an absolute path, not bin/mascc"
         );
         assert!(config("{remote: false}".into()).is_err());
+        // `false` names none; `true` the mascc beside the running supertag, which a test
+        // binary has none of.
+        let off = config("{path: ./app, land: {merge: main}, mascc: false}".into()).unwrap();
+        assert_eq!(off.hosts[0].session_branches["app"].mascc, None);
+        let error = refused("{remote: true, mascc: true}".into());
+        assert!(
+            error.starts_with("Workspace app: mascc: true uses the mascc beside supertag, /")
+                && error.contains("give mascc an absolute path"),
+            "{error}"
+        );
+    }
+    #[test]
+    fn mascc_true_is_the_mascc_beside_the_running_supertag() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = tempfile::tempdir().unwrap();
+        let supertag = directory.path().join("supertag");
+        let beside = directory.path().join("mascc");
+        let resolve = || MasccSetting::Bundled(true).executable_beside(|| Ok(supertag.clone()));
+        assert!(format!("{:#}", resolve().unwrap_err()).contains(&format!(
+            "mascc {} is not an executable file",
+            beside.display()
+        )));
+        std::fs::write(&beside, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&beside, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(resolve().unwrap(), Some(beside.clone()));
+        // A path overrides it.
+        assert_eq!(
+            MasccSetting::Path(beside.clone())
+                .executable_beside(|| unreachable!())
+                .unwrap(),
+            Some(beside)
+        );
+        assert_eq!(
+            MasccSetting::Bundled(false)
+                .executable_beside(|| unreachable!())
+                .unwrap(),
+            None
+        );
     }
     #[test]
     fn one_host_maps_several_workspaces_each_with_its_own_source() {

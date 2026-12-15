@@ -8,7 +8,8 @@ Builds happen in disposable source, HOME, and Cargo target directories. With
 --cargo-cache, Cargo's registry and target directory live in that directory instead, so CI can
 restore third-party dependency builds; every workspace crate is still rebuilt from the snapshot.
 The output includes the CLI, the terminal UI (compiled by the Bun pinned in .bun-version),
-and the private Node runtime helpers.
+mascc at the release mascc.lock pins (from --mascc-dir, or downloaded from mascc's public GitHub
+Release, and checked against the lock before the build starts), and the private Node runtime helpers.
 Node 22.13+ (22.x), Git, and optional provider credentials remain external.
 macOS binaries, and the native library the terminal UI embeds, are signed only with --sign-command. No upload, registry publication, or state migration is performed.
 """
@@ -25,9 +26,10 @@ import tempfile
 import time
 import tomllib
 
-from native_archive import (ArchiveError, REPO, SHIP_TUI, build_cli, build_tui, bun_version, check_tui, check_versions,
-                            copy_bounded, copy_tui_notices, digest, native_platform, publish_files, require, version_from_repo,
-                            MAX_BINARY_BYTES, PLATFORMS)
+from native_archive import (ArchiveError, REPO, SHIP_TUI, build_cli, build_tui, bun_version, check_mascc, check_tui,
+                            check_versions, copy_bounded, copy_tui_notices, digest, mascc_lock, native_platform,
+                            publish_files, require, stage_mascc, version_from_repo, MASCC_LOCK, MAX_BINARY_BYTES,
+                            MAX_LICENSE_BYTES, PLATFORMS)
 from node_bridges import PACKAGES, stage_workspace
 from release_archive import BINARIES, create_release, extract_release, validate_release
 
@@ -114,11 +116,13 @@ def signing_environment():
             if name in os.environ}
 
 
-def sign_binaries(command, stage, version):
-    """Sign and notarize the staged macOS binaries before the archive records their digests."""
+def sign_binaries(command, stage, version, lock):
+    """Sign and notarize the staged macOS binaries, mascc included, before the archive records
+    their digests."""
     env = signing_environment()
-    subprocess.run([str(command), str(stage), *BINARIES], env=env, check=True)
+    subprocess.run([str(command), str(stage), *BINARIES, "mascc"], env=env, check=True)
     check_versions(stage / "supertag", stage / "supertag-tui" if SHIP_TUI else None, version)
+    check_mascc(stage / "mascc", lock)
     if SHIP_TUI:
         check_tui(stage / "supertag-tui", native_platform())
 
@@ -139,7 +143,7 @@ def mark_sources_changed(source):
 
 
 def assemble(repo, commit, output, profile="release", *, smoke=False, install_smoke=False, expected_platform=None,
-             sign_command=None, cargo_cache=None):
+             sign_command=None, cargo_cache=None, mascc_dir=None):
     platform = native_platform()
     require(expected_platform is None or platform == expected_platform, "builder does not match the expected platform")
     require(sign_command is None or platform.startswith("darwin-"), "only macOS binaries are signed")
@@ -147,6 +151,8 @@ def assemble(repo, commit, output, profile="release", *, smoke=False, install_sm
     with tempfile.TemporaryDirectory(prefix="supertag-release-build-") as temporary:
         scratch = Path(temporary)
         source, identity = snapshot(repo, commit, scratch)
+        # The commit's mascc.lock pins mascc; a tarball that differs refuses the build before it starts.
+        mascc = stage_mascc(platform, scratch / "mascc", mascc_dir, source)
         if cargo_cache is not None:
             mark_sources_changed(source)
         env = build_environment(scratch, cargo_cache)
@@ -170,8 +176,14 @@ def assemble(repo, commit, output, profile="release", *, smoke=False, install_sm
         for name, path in binaries:
             copy_bounded(path, stage / name, MAX_BINARY_BYTES)
             (stage / name).chmod(0o755)
+        copy_bounded(mascc / "mascc", stage / "mascc", MAX_BINARY_BYTES)
+        (stage / "mascc").chmod(0o755)
+        (stage / "licenses/mascc").mkdir(parents=True)
+        for name in ("LICENSE", "THIRD-PARTY-LICENSES"):
+            copy_bounded(mascc / name, stage / "licenses/mascc" / name, MAX_LICENSE_BYTES)
+            (stage / "licenses/mascc" / name).chmod(0o644)
         if sign_command is not None:
-            sign_binaries(sign_command, stage, version)
+            sign_binaries(sign_command, stage, version, mascc_lock(source))
         for name in ("LICENSE", "NOTICE"):
             copy_bounded(source / name, stage / name, 1024 * 1024)
             (stage / name).chmod(0o644)
@@ -278,6 +290,8 @@ def main():
     package.add_argument("--install-smoke", action="store_true", help="also verify fresh install/reinstall before publishing local output; implies --smoke")
     package.add_argument("--smoke", action="store_true", help="also build test equipment and verify the extracted CLI, terminal UI, and helpers")
     package.add_argument("--cargo-cache", type=Path, help="keep Cargo's registry and target directory in DIR (home/, target/) so third-party dependency builds can be reused; workspace crates are always rebuilt")
+    package.add_argument("--mascc-dir", type=Path, metavar="DIR",
+                         help=f"take the mascc tarball {MASCC_LOCK} pins from DIR instead of downloading it")
     package.add_argument("--sign-command", type=Path, help="macOS only: run COMMAND --library PATH to sign the terminal UI's native library before it is embedded, and COMMAND STAGE BINARY... to sign and notarize the binaries before archiving")
     verify = commands.add_parser("verify")
     verify.add_argument("archive", type=Path)
@@ -290,7 +304,8 @@ def main():
             print(assemble(args.repo.resolve(), args.commit, args.output, args.profile, smoke=args.smoke, install_smoke=args.install_smoke,
                            expected_platform=args.expect_platform,
                            sign_command=args.sign_command.resolve(strict=True) if args.sign_command else None,
-                           cargo_cache=args.cargo_cache.resolve() if args.cargo_cache else None))
+                           cargo_cache=args.cargo_cache.resolve() if args.cargo_cache else None,
+                           mascc_dir=args.mascc_dir.resolve(strict=True) if args.mascc_dir else None))
         elif args.command == "verify":
             manifest = validate_release(args.archive)
             print(json.dumps({key: value for key, value in manifest.items() if key != "entries"}, indent=2))
