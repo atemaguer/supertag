@@ -596,6 +596,9 @@ export class TuiGateway implements Gateway {
   async projects(): Promise<Project[]> {
     return this.state.projects(await this.ready());
   }
+  async projectOverview(projectId: string) {
+    return this.state.projectOverview(await this.ready(), projectId);
+  }
   async project(projectId: string): Promise<Project> {
     return this.state.project(await this.ready(), projectId);
   }
@@ -611,8 +614,24 @@ export class TuiGateway implements Gateway {
   async runResult(runId: string) {
     return this.state.runResult(await this.ready(), runId);
   }
-  async steerRun(runId: string, text: string) {
-    return this.state.steerRun(await this.ready(), runId, text);
+  async steerRun(runId: string, text: string, operationId: string) {
+    return this.state.steerRun(await this.ready(), runId, text, operationId);
+  }
+  async workSession(workSessionId: string) {
+    return this.state.workSession(await this.ready(), workSessionId);
+  }
+  async continueWorkSession(
+    work: Pick<WorkSession, "workSessionId">,
+    text: string,
+    operationId: string,
+  ) {
+    return this.state.continueWorkSession(await this.ready(), work, text, operationId);
+  }
+  async cancelRun(runId: string) {
+    return this.state.cancelRun(await this.ready(), runId);
+  }
+  async closeWorkSession(workSessionId: string, discard: boolean) {
+    return this.state.closeWorkSession(await this.ready(), workSessionId, discard);
   }
   async inbox(): Promise<InboxItem[]> {
     return this.state.inbox(await this.ready());

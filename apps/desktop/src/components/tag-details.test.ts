@@ -404,3 +404,35 @@ it("discards a previous Gateway's delayed list and shows empty work on reconnect
   expect(host.textContent).toContain("No open work Sessions.");
   expect(host.textContent).not.toContain("Other gateway");
 });
+
+it("opens only an owned Project on demand and follows its evidence to Run activity", async () => {
+  const project = {
+    projectId: "launch",
+    outcome: "Launch campaign",
+    ownerTagId: "lead",
+    status: "working",
+  };
+  const projectOverview = vi.fn(async () => ({
+    project,
+    sections: [{ heading: "Results", lines: [{ text: "Copy approved", runId: "consent" }] }],
+  }));
+  const gateway = {
+    projects: async () => [
+      project,
+      { ...project, ownerTagId: "finance", outcome: "Reconcile receipts" },
+    ],
+    projectOverview,
+  } as unknown as Gateway;
+  const onActivity = vi.fn();
+  await act(async () =>
+    root.render(createElement(TagDetails, { gateway, tag, onActivity, onClose() {} })),
+  );
+  expect(host.textContent).toContain("Launch campaign");
+  expect(host.textContent).not.toContain("Reconcile receipts");
+  expect(projectOverview).not.toHaveBeenCalled();
+  await act(async () => host.querySelector<HTMLButtonElement>(".work-toggle")?.click());
+  expect(projectOverview).toHaveBeenCalledWith("launch");
+  expect(host.textContent).toContain("Copy approved");
+  act(() => host.querySelector<HTMLButtonElement>(".work-links button")?.click());
+  expect(onActivity).toHaveBeenCalledWith("consent", expect.anything());
+});

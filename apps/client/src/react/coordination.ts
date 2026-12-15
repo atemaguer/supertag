@@ -9,6 +9,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { InboxItem, Project, Team, WorkSession } from "../model/coordination";
 import { describe } from "../model/errors";
 import type { Gateway, WatchUpdate } from "../model/gateway";
+import type { ProjectOverview } from "../model/project-overview";
 import { useWatchRefresh, type WatchFeed } from "./watch";
 
 export interface Coordination {
@@ -123,4 +124,40 @@ export function useWorkSessions(
   return snapshot?.gateway === gateway && snapshot.tagId === tagId && snapshot.parents === parents
     ? snapshot
     : undefined;
+}
+
+/** One expanded Project. Hide a previous Gateway's data even before the next read starts. */
+export function useProjectOverview(
+  gateway: Gateway,
+  watch: WatchFeed | undefined,
+  projectId: string,
+) {
+  const [snapshot, setSnapshot] = useState<{
+    gateway: Gateway;
+    projectId: string;
+    view?: ProjectOverview;
+    error?: string;
+  }>();
+  const read = useCallback(
+    async (signal: AbortSignal) => {
+      if (!gateway.projectOverview) return;
+      try {
+        const view = await gateway.projectOverview(projectId);
+        if (!signal.aborted) setSnapshot({ gateway, projectId, view });
+      } catch (error) {
+        if (!signal.aborted) setSnapshot({ gateway, projectId, error: describe(error) });
+        return false;
+      }
+    },
+    [gateway, projectId],
+  );
+  const affected = useCallback(
+    (update: WatchUpdate) =>
+      update.kind === "work" || (update.kind === "project" && update.projectId === projectId),
+    [projectId],
+  );
+  const refresh = useWatchRefresh(read, READ_INTERVAL, watch, affected);
+  const current =
+    snapshot?.gateway === gateway && snapshot.projectId === projectId ? snapshot : undefined;
+  return { view: current?.view, error: current?.error, refresh };
 }

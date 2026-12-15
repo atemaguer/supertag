@@ -205,7 +205,7 @@ export function newProjectId(outcome: string, random: () => number = Math.random
 
 /**
  * Whether `text` is the `/project` command, and its outcome: `/project Ship it` is `"Ship it"`, and
- * `/project` alone is `""` (it opens the form). Anything else is `undefined`.
+ * `/project` alone is `""` (it requests a draft). Anything else is `undefined`.
  */
 export function projectOutcome(text: string): string | undefined {
   const trimmed = text.trim();
@@ -232,7 +232,7 @@ export function projectHomeLine(project: Project): string | undefined {
   const said = (text: string) => (summary ? `${text}: ${summary}` : text);
   switch (project.status) {
     case "ready_for_review":
-      return `${said(`Project ${id} is ready for your review`)} · open it under Projects to approve or request changes`;
+      return `${said(`Project ${id} is ready for your review`)} · open it under Projects to check the evidence`;
     case "completed":
       return said(`Project ${id} is complete`);
     case "cancelled":
@@ -368,6 +368,48 @@ export interface WorkSession {
   approvals?: { approvalId: string; summary: string }[];
   closedAtMs?: number;
   closeReason?: string;
+  /** Recent interventions, newest first, when reading this Work Session in detail. */
+  interventions?: { actor: string; action: string; runId: string; atMs: number }[];
+}
+
+/** A conversation or Project parent can relay a message once the turn finishes. */
+export function canContinueWorkSession(work: WorkSession): boolean {
+  return (
+    (work.closedAtMs === undefined || work.closeReason === "idle") &&
+    work.tagId === work.parentTagId &&
+    !work.runningRunId &&
+    !work.approvals?.length &&
+    (work.latestRunState === "succeeded" || work.latestRunState === "failed") &&
+    (!!work.projectId || work.parentSessionId.startsWith("conversation/"))
+  );
+}
+
+export interface GuidanceReceipt {
+  state: string;
+  followerRunId?: string | undefined;
+  followerState?: string;
+}
+
+/** An offer is not a delivery confirmation. A rejected live offer keeps its queued Run. */
+export function guidanceReceipt({ state, followerRunId, followerState }: GuidanceReceipt): string {
+  switch (state) {
+    case "accepted":
+      return "The running Run accepted your guidance.";
+    case "pending":
+    case "dispatching":
+      return "Guidance offered to the running Run. Delivery is pending.";
+    case "rejected":
+    case "withdrawn":
+    case "retried":
+      if (!followerRunId) return "The running Run did not accept your guidance.";
+      if (followerState && followerState !== "queued")
+        return `Guidance assigned to follow-up Run ${followerRunId} · ${followerState}.`;
+      return `Guidance queued for follow-up Run ${followerRunId}.`;
+    case "failed":
+      return "Guidance delivery failed.";
+    default:
+      return "Guidance delivery is uncertain. Check the Run before sending again.";
+  }
 }
 
 export function workOrigin(work: WorkSession): string {

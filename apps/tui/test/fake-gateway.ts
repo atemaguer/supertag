@@ -6,6 +6,10 @@
 import { Code, ConnectError, createClient, createRouterTransport } from "@connectrpc/connect";
 import { Enrollments } from "../../../harnesses/sdk/src/rust-harness/gen/supertag/runtime/v2/placement_pb";
 import {
+  ProjectAttentionKind,
+  ProjectOverviews,
+} from "../../../harnesses/sdk/src/rust-harness/gen/supertag/runtime/v2/project_overview_pb";
+import {
   ApprovalState,
   AttemptCleanup,
   AttemptDecision,
@@ -16,6 +20,8 @@ import {
   HostPhase,
   Inbox,
   type InboxItemKind,
+  LiveInputState,
+  LiveInputs,
   NetworkLogs,
   Operator,
   OperatorEvents,
@@ -27,6 +33,7 @@ import {
   Teams,
   type WatchEvent,
   WatchKind,
+  WorkSessionCloseReason,
   WorkSessions,
 } from "../../../harnesses/sdk/src/rust-harness/gen/supertag/runtime/v2/runtime_pb";
 import {
@@ -94,6 +101,8 @@ export interface FakeWorkSession {
   latestRunId: string;
   latestRunState: RunState;
   runningRunId?: string;
+  question?: string;
+  interventions?: { actor: string; action: string; runId: string; atMs: bigint }[];
   projectId?: string;
   reportRunId?: string;
   headCommit?: string;
@@ -156,6 +165,7 @@ export class FakeGateway {
   refuseSends: string | undefined;
   /** When true, a sent message gets an automatic reply. */
   autoReply = true;
+  projectDetails: Record<string, unknown> = {};
   projects: FakeProject[] = [];
   /** Projects created through the Gateway, in order, with each request. */
   readonly createdProjects: Record<string, unknown>[] = [];
@@ -179,6 +189,10 @@ export class FakeGateway {
   posts: { postId: string; teamId: string; authorTagId: string; body: string; sequence: number }[] =
     [];
   workSessions: FakeWorkSession[] = [];
+  readonly guidance: { runId: string; text: string; operationId: string }[] = [];
+  refuseGuidance = false;
+  readonly cancelled: string[] = [];
+  readonly closures: { workSessionId: string; discard: boolean }[] = [];
   /** Activity lines of a Run, for `ListEvents`. */
   activity = new Map<string, string[]>();
   schedules: { scheduleId: string; tagId: string; note: string; state: ScheduleState }[] = [];
@@ -355,6 +369,7 @@ export class FakeGateway {
       latestRunId: work.latestRunId,
       latestRunState: work.latestRunState,
       runningRunId: work.runningRunId,
+      question: work.question ? { text: work.question } : undefined,
       projectId: work.projectId,
       ...(work.reportRunId
         ? { reportRunId: work.reportRunId, reportRunState: RunState.SUCCEEDED }
@@ -407,6 +422,10 @@ export class FakeGateway {
         whoAmI: () => ({ principal: fake.principal, role: 1 }),
       } as never);
       router.service(Operator, {
+        cancelRun: ({ runId }: { runId: string }) => {
+          fake.cancelled.push(runId);
+          return { runId, state: RunState.CANCELLED };
+        },
         listTags: () => ({
           tags: fake.tags.map((tag) => ({
             tagId: tag.tagId,
@@ -501,6 +520,7 @@ export class FakeGateway {
           };
         },
         getRun: (request: { runId: string }) => {
+          if (request.runId === "fallback") return { runId: request.runId, state: RunState.QUEUED };
           const uncertain = fake.uncertainRun(request.runId);
           if (uncertain)
             return {
@@ -521,6 +541,20 @@ export class FakeGateway {
             runId: request.runId,
             state: RunState.SUCCEEDED,
             result: `The report of ${request.runId}`,
+          };
+        },
+      } as never);
+      router.service(ProjectOverviews, {
+        getProjectOverview: (request: { projectId: string }) => {
+          const found = fake.projects.find((project) => project.projectId === request.projectId);
+          if (!found) throw new ConnectError("no Project", Code.NotFound);
+          return {
+            project: fake.projectMessage(found),
+            attention:
+              found.status === ProjectStatus.READY_FOR_REVIEW
+                ? [{ kind: ProjectAttentionKind.REVIEW, message: "Ready for review" }]
+                : [],
+            ...fake.projectDetails,
           };
         },
       } as never);
@@ -662,7 +696,38 @@ export class FakeGateway {
           nextCursor: "",
         }),
       } as never);
+      router.service(LiveInputs, {
+        queueInput: ({
+          runId,
+          text,
+          operationId,
+        }: {
+          runId: string;
+          text: string;
+          operationId: string;
+        }) => {
+          fake.guidance.push({ runId, text, operationId });
+          if (fake.refuseGuidance) throw new ConnectError("Receipt lost", Code.Unavailable);
+          return { state: LiveInputState.REJECTED, followerRunId: "fallback" };
+        },
+      } as never);
+      const getWork = (id: string) => {
+        const work = fake.workSessions.find((entry) => entry.workSessionId === id);
+        if (!work) throw new ConnectError("Missing work", Code.NotFound);
+        return { ...fake.workSessionMessage(work), interventions: work.interventions };
+      };
       router.service(WorkSessions, {
+        get: ({ workSessionId }: { workSessionId: string }) => getWork(workSessionId),
+        close: ({ workSessionId, discard }: { workSessionId: string; discard: boolean }) => {
+          fake.closures.push({ workSessionId, discard });
+          return {
+            ...getWork(workSessionId),
+            closedAtMs: 1n,
+            closeReason: discard
+              ? WorkSessionCloseReason.DISCARDED
+              : WorkSessionCloseReason.OPERATOR,
+          };
+        },
         list: (request: { parentTagId: string; parentSessionId: string }) => ({
           workSessions: fake.workSessions
             .filter(
@@ -845,10 +910,12 @@ export class FakeGateway {
       conversations: createClient(Conversations, transport),
       events: createClient(OperatorEvents, transport),
       enrollments: createClient(Enrollments, transport),
+      projectOverviews: createClient(ProjectOverviews, transport),
       projects: createClient(Projects, transport),
       inbox: createClient(Inbox, transport),
       teams: createClient(Teams, transport),
       workSessions: createClient(WorkSessions, transport),
+      liveInputs: createClient(LiveInputs, transport),
       workspaceLandings: createClient(WorkspaceLandings, transport),
       schedules: createClient(Schedules, transport),
       networkLogs: createClient(NetworkLogs, transport),

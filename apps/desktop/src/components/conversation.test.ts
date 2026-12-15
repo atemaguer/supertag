@@ -6,6 +6,7 @@ import { act, createElement, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ConversationPane, type Draft } from "./conversation";
+import type { PendingApproval } from "./needs-you";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 // happy-dom has no ResizeObserver, which the transcript's stick-to-bottom scrolling uses.
@@ -37,10 +38,11 @@ afterEach(() => {
   host.remove();
 });
 
-function Pane({ gateway }: { gateway: Gateway }) {
+function Pane({ gateway, approvals }: { gateway: Gateway; approvals?: PendingApproval[] }) {
   const [draft, setDraft] = useState<Draft>({ text: "" });
   return createElement(ConversationPane, {
     gateway,
+    ...(approvals ? { approvals } : {}),
     tag,
     draft,
     updateDraft: (update) => setDraft(update),
@@ -440,4 +442,61 @@ it("shows work under its starting message without requesting Tag-wide work", asy
   expect(openWorkSessions).not.toHaveBeenCalled();
   expect(host.querySelectorAll(".work-toggle")).toHaveLength(1);
   expect(host.querySelector(".exchange")?.textContent).toContain("Compare customers");
+  const approvals = [
+    { approvalId: "other", tagId: "lead", runId: "unrelated", summary: "Review finance notes" },
+    { approvalId: "exact", tagId: "lead", runId: "latest", summary: "Send sales summary" },
+  ];
+  await act(async () => root.render(createElement(Pane, { gateway, approvals })));
+  const toggle = host.querySelector<HTMLButtonElement>(".work-toggle");
+  expect(toggle?.textContent).toContain("waiting for approval");
+  await act(async () => toggle?.click());
+  const link = host.querySelector<HTMLButtonElement>(".work-detail .work-links button");
+  expect(link?.textContent).toContain("Review approval · Send sales summary");
+  expect(host.querySelector(".work-detail")?.textContent).not.toContain("Review finance notes");
+  await act(async () => link?.click());
+  expect(document.activeElement?.id).toBe("approval-exact");
+  expect(openWorkSessions).not.toHaveBeenCalled();
+});
+
+it("links the Project from its home reply without treating later ordinary answers as commands", async () => {
+  const home: Message = {
+    order: 1,
+    run: {
+      runId: "home",
+      tagId: "lead",
+      sessionId: "c1",
+      prompt: "/project --confirm token Launch",
+      state: "succeeded",
+      result: "Created Project launch: Launch",
+    },
+  };
+  const unrelated: Message = {
+    order: 2,
+    run: { ...home.run, runId: "other", prompt: "Repeat your answer" },
+  };
+  const projectOverview = vi
+    .fn<NonNullable<Gateway["projectOverview"]>>()
+    .mockRejectedValue("Project unavailable.");
+  const gateway: Gateway = {
+    scope: "test",
+    tags: async () => [tag],
+    conversations: async () => [],
+    messages: async () => ({ conversationId: "c1", messages: [unrelated, home] }),
+    send: async () => home,
+    events: async () => [],
+    markRead: async () => {
+      throw new Error("not listed");
+    },
+    readCache: async () => undefined,
+    writeCache: async () => {},
+    projectOverview,
+  };
+  act(() => root.render(createElement(Pane, { gateway })));
+  await flush();
+  const links = host.querySelectorAll<HTMLButtonElement>(".work-toggle");
+  expect(links).toHaveLength(1);
+  expect(projectOverview).not.toHaveBeenCalled();
+  await act(async () => links[0]?.click());
+  expect(projectOverview).toHaveBeenCalledWith("launch");
+  expect(host.textContent).toContain("Project unavailable.");
 });

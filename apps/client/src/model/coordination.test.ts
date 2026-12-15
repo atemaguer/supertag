@@ -76,7 +76,7 @@ describe("Projects", () => {
     expect(
       projectHomeLine(project({ status: "ready_for_review", completionSummary: "Live.\nMore" })),
     ).toBe(
-      "Project ship-sso is ready for your review: Live. · open it under Projects to approve or request changes",
+      "Project ship-sso is ready for your review: Live. · open it under Projects to check the evidence",
     );
     expect(projectHomeLine(project({ status: "completed" }))).toBe("Project ship-sso is complete");
     expect(projectHomeLine(project({ status: "cancelled" }))).toBe(

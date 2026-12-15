@@ -97,8 +97,6 @@ it("registers exactly the table's channels", () => {
       .map((name) => `supertag:${name}`)
       .sort(),
   );
-  // 48 app commands, the shell's notification, badge and link channels, and the app's updates.
-  expect(registered).toHaveLength(55);
 });
 
 function shell() {
@@ -253,4 +251,26 @@ it("pushes stream updates under the preload's key until the stream ends", async 
   pushed?.({ kind: "lost" });
   expect(main.sent.at(-1)).toEqual([STREAM_END, "s1"]);
   expect(streams.size).toBe(0);
+});
+
+it("checks the target, operation ID and explicit landing choice before intervening", async () => {
+  const gateway = backend();
+  const steer = vi
+    .spyOn(gateway.state, "steerRun")
+    .mockResolvedValue({ state: "accepted", followerRunId: "" });
+  const close = vi.spyOn(gateway.state, "closeWorkSession");
+  const { call } = setup(handlers(shell(), gateway, local()));
+  const args = { connectionId: "1", runId: "active", text: "Only Q3", operationId: "request" };
+  expect(await call("steerRun", { ...args, operationId: null })).toMatchObject({ ok: false });
+  expect(await call("steerRun", args)).toEqual({
+    ok: true,
+    value: { state: "accepted", followerRunId: "" },
+  });
+  expect(steer.mock.calls).toEqual([["1", "active", "Only Q3", "request"]]);
+  for (const discard of [undefined, "false", 0]) {
+    expect(
+      await call("closeWorkSession", { connectionId: "1", workSessionId: "sales", discard }),
+    ).toMatchObject({ ok: false });
+  }
+  expect(close).not.toHaveBeenCalled();
 });

@@ -130,7 +130,7 @@ export function event(value: RunEvent): WindowEvent {
 }
 
 /** Why a work Session closed, as the app shows it after "closed: ". */
-function closeReason(reason: WorkSessionCloseReason): string | undefined {
+export function closeReason(reason: WorkSessionCloseReason): string | undefined {
   switch (reason) {
     case WorkSessionCloseReason.IDLE:
       return "idle";
@@ -144,6 +144,8 @@ function closeReason(reason: WorkSessionCloseReason): string | undefined {
       return "Project closed";
     case WorkSessionCloseReason.UPGRADE:
       return "finished before the upgrade";
+    case WorkSessionCloseReason.DISCARDED:
+      return "discarded";
     case WorkSessionCloseReason.MERGED:
       return "pull request merged";
     default:

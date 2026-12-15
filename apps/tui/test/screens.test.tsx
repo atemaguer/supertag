@@ -10,6 +10,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { HarnessMemory } from "@supertag/client/model";
+import { ProjectAttentionKind } from "../../../harnesses/sdk/src/rust-harness/gen/supertag/runtime/v2/project_overview_pb";
 import {
   AttemptCleanup,
   AttemptDecision,
@@ -114,16 +115,29 @@ test("the rail lists open Projects with spend or hold, the inbox, and Teams", as
 
 test("a Project shows what describe project shows, and m messages its owner", async () => {
   const fake = coordinated();
+  fake.projectDetails = {
+    attention: [{ message: "Confirm the launch date", runId: "launch" }],
+    sessions: [{ title: "Sales", summary: "Sent the proposal", latestRunId: "proposal" }],
+    tasks: [{ number: 2, title: "Schedule kickoff" }],
+  };
   current = setup(fake);
   const screen = await render(current, { width: 120, height: 40 });
   await screen.waitFor("Waiting on you (2)");
   // lead, engineer, reviewer, then the first Project.
   await railDown(screen, 3);
   const frame = await screen.waitFor("ship-sso · working");
+  const detail = await screen.waitFor("Schedule kickoff");
+  expect(detail).toContain("Confirm the launch date · Run launch");
+  expect(detail).toContain("Sent the proposal · Run proposal");
   expect(frame).toContain("Owner: lead");
   expect(frame).not.toContain("Team: release");
   expect(frame).toContain("Budget: $12.50 of $300.00 spent · $287.50 left");
   await screen.press("TAB");
+  await screen.press("v");
+  await screen.waitFor("The report of launch");
+  await screen.press("ARROW_DOWN");
+  await screen.waitFor("The report of proposal");
+  await screen.press("ESCAPE");
   await screen.press("m");
   await screen.waitFor("Message lead");
   await screen.type("Use the main branch");
@@ -163,19 +177,52 @@ test("a Project ready for review is approved with a, and its home line says so",
   await screen.close();
 });
 
-test("/project alone opens the form; it creates with a budget, and r starts one that did not", async () => {
+test("a blocked review shows the outstanding decision and keeps changes available", async () => {
+  const fake = coordinated();
+  if (fake.projects[0]) fake.projects[0].status = ProjectStatus.READY_FOR_REVIEW;
+  fake.projectDetails = {
+    attention: [
+      { kind: ProjectAttentionKind.BLOCKED, message: "Cannot complete until procurement approves" },
+    ],
+  };
+  current = setup(fake);
+  const screen = await render(current, { width: 140, height: 40 });
+  await screen.waitFor("Waiting on you (2)");
+  await railDown(screen, 3);
+  const frame = await screen.waitFor("Cannot complete until procurement approves");
+  expect(frame).not.toContain("a approve");
+  expect(frame).toContain("c request changes");
+  await screen.press("TAB");
+  await screen.press("a");
+  await screen.press("c");
+  await screen.waitFor("What should change?");
+  expect(fake.reviews).toEqual([]);
+  await screen.close();
+});
+
+test("/project alone asks the conversation for an editable outcome", async () => {
+  current = setup(coordinated());
+  const screen = await render(current);
+  await screen.waitFor("Message lead");
+  await screen.type("/project");
+  await screen.waitFor("/project <outcome>");
+  await screen.press("RETURN");
+  await screen.waitFor("/project <outcome> · A Project the Tag owns");
+  await screen.press("RETURN");
+  await screen.waitFor("Process requests: /project");
+  expect(current.fake.sent.map((message) => message.text)).toEqual(["/project"]);
+  expect(current.fake.createdProjects).toEqual([]);
+  await screen.close();
+});
+
+test("/new-project opens the form; it creates with a budget, and r starts one that did not", async () => {
   const fake = coordinated();
   fake.unstartedProjects = 1;
   current = setup(fake);
   const screen = await render(current, { width: 120, height: 40 });
   await screen.waitFor("Message lead");
-  // `/project` in the popup takes an outcome: Enter writes `/project `, and Enter with none opens the
-  // form.
-  await screen.type("/project");
-  const popup = await screen.waitFor("/project <outcome>");
-  expect(popup).not.toContain("/help");
-  await screen.press("RETURN");
-  await screen.waitFor("/project <outcome> · A Project the Tag owns");
+  await screen.type("/new-project");
+  await screen.waitFor("/new-project");
   await screen.press("RETURN");
   await screen.waitFor("New Project for lead");
   expect(fake.sent).toEqual([]);
@@ -208,7 +255,7 @@ test("the Project form refuses a budget it cannot read", async () => {
   const screen = await render(current);
   await screen.waitFor("Message lead");
   await screen.press("k", { ctrl: true });
-  await screen.type("create project");
+  await screen.type("new project with budget");
   await screen.press("RETURN");
   await screen.waitFor("New Project for lead");
   await screen.type("Anything");
@@ -1046,5 +1093,118 @@ test("conversation readers cannot switch to the operator work list", async () =>
   expect(await screen.waitFor("No turn of this conversation")).not.toContain("a all open");
   await screen.press("a");
   await screen.waitFor("Work Sessions · conversation");
+  await screen.close();
+});
+
+test("work guidance retries the running Run and separates cancellation, close and discard", async () => {
+  const fake = new FakeGateway(TAGS);
+  fake.addTurn("lead", "Hello", "Good morning");
+  fake.workSessions = [
+    {
+      workSessionId: "work/1",
+      title: "Pipeline review",
+      tagId: "lead",
+      parentSessionId: "conversation/lead",
+      runningRunId: "active",
+      latestRunId: "later",
+      latestRunState: RunState.QUEUED,
+    },
+  ];
+  current = setup(fake);
+  const screen = await render(current, { width: 120, height: 40 });
+  await screen.waitFor("Good morning");
+  await screen.press("ARROW_UP");
+  await screen.waitFor("Pipeline review");
+  fake.refuseGuidance = true;
+  await screen.press("s");
+  await screen.waitFor("Steer Run active");
+  await screen.type("Review renewals");
+  await screen.press("ARROW_LEFT");
+  await screen.press("RETURN");
+  await screen.waitFor("Enter retry");
+  fake.refuseGuidance = false;
+  await screen.press("RETURN");
+  await screen.waitFor("Guidance queued for follow-up Run fallback");
+  expect(fake.guidance).toHaveLength(2);
+  expect(fake.guidance[0]).toMatchObject({ runId: "active", text: "Review renewals" });
+  expect(fake.guidance[0]?.operationId).toBeTruthy();
+  expect(fake.guidance[1]).toEqual(fake.guidance[0]);
+  await screen.press("c");
+  await screen.waitFor("Cancel Run active?");
+  expect(fake.cancelled).toHaveLength(0);
+  await screen.press("RETURN");
+  await screen.waitFor("Cancelled Run active");
+  expect(fake.cancelled).toEqual(["active"]);
+  expect(fake.closures).toHaveLength(0);
+  await screen.press("x");
+  await screen.waitFor("Discard Session?");
+  await screen.press("ESCAPE");
+  await screen.waitFor("Enter expand");
+  expect(fake.closures).toHaveLength(0);
+  await screen.press("e");
+  await screen.waitFor("may start landing");
+  await screen.press("RETURN");
+  await screen.waitFor("work/1 · closed");
+  await screen.press("x");
+  await screen.waitFor("withdraws pending changes");
+  await screen.press("RETURN");
+  await screen.waitFor("work/1 · closed: discarded");
+  expect(fake.closures).toEqual([
+    { workSessionId: "work/1", discard: false },
+    { workSessionId: "work/1", discard: true },
+  ]);
+  await screen.close();
+});
+
+test("facts go to the work parent while decisions go through the matching Inbox approval", async () => {
+  const fake = coordinated();
+  fake.addTurn("lead", "Hello", "Good morning");
+  fake.workSessions = [
+    {
+      workSessionId: "work/2",
+      title: "Publish findings",
+      tagId: "lead",
+      parentSessionId: "conversation/lead",
+      latestRunId: "run-a",
+      latestRunState: RunState.SUCCEEDED,
+    },
+    {
+      workSessionId: "work/1",
+      title: "Pipeline review",
+      tagId: "lead",
+      parentSessionId: "conversation/lead",
+      latestRunId: "run-fact",
+      latestRunState: RunState.SUCCEEDED,
+      question: "Which segment?",
+      interventions: [{ actor: "operator:jules", action: "guided", runId: "run-fact", atMs: 1n }],
+    },
+  ];
+  current = setup(fake);
+  const screen = await render(current, { width: 120, height: 40 });
+  await screen.waitFor("Good morning");
+  await screen.press("ARROW_UP");
+  await screen.waitFor("Pipeline review");
+  await screen.press("f");
+  expect(await screen.waitFor("Which segment?")).toContain("Messages cannot grant approval");
+  await screen.type("Renewals");
+  await screen.press("RETURN");
+  await screen.waitFor("Sent to the parent");
+  expect(fake.sent[0]?.text).toContain("continue_session for Work Session work/1");
+  expect(fake.sent[0]?.text).toContain("Renewals");
+  expect(fake.decisions).toHaveLength(0);
+  await screen.press("RETURN");
+  expect(await screen.waitFor("operator:jules guided run-fact")).not.toContain(
+    "i approval in Inbox",
+  );
+  await screen.press("ARROW_UP");
+  expect(await screen.waitFor("i approval in Inbox")).not.toContain("f ask parent");
+  await screen.press("i");
+  await screen.waitFor("lead asks to workstream:post on release");
+  await screen.press("d");
+  await screen.waitFor("Why is it denied?");
+  await screen.type("Hold");
+  await screen.press("RETURN");
+  await screen.waitFor("Denied.");
+  expect(fake.decisions).toEqual([{ approvalId: "ap-1", approve: false, reason: "Hold" }]);
   await screen.close();
 });

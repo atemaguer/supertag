@@ -2829,7 +2829,7 @@ button.sidebar-update:not(:disabled):hover {
   line-height: 1.6;
   color: var(--muted);
 }
-.work-detail p {
+.work-detail > p {
   margin: 6px 0;
   white-space: pre-wrap;
   color: var(--text);
@@ -2845,6 +2845,16 @@ button.sidebar-update:not(:disabled):hover {
 }
 .work-links button:hover {
   text-decoration: underline;
+}
+.work-detail .needs-you {
+  max-width: 100%;
+  min-width: 0;
+}
+.work-detail > p[role="alert"] {
+  color: var(--accent);
+}
+.work-controls button {
+  color: var(--text-2);
 }
 .work-events {
   white-space: pre-wrap;

@@ -33,8 +33,18 @@ export function gatewaySession(connectionId: string, scope: string, principal?: 
     listRunFiles: (runId, path) => api.listRunFiles({ connectionId, runId, path }),
     readRunFile: (runId, path) => api.readRunFile({ connectionId, runId, path }),
     revealRunFile: (runId, path) => api.revealRunFile({ connectionId, runId, path }),
+    projects: () => api.listProjects({ connectionId }),
+    projectOverview: (projectId) => api.projectOverview({ connectionId, projectId }),
     workSessions: (tagId, sessionId) => api.listWorkSessions({ connectionId, tagId, sessionId }),
     runActivity: (runId) => api.runActivity({ connectionId, runId }),
+    workSession: (workSessionId) => api.workSession({ connectionId, workSessionId }),
+    steerRun: (runId, text, operationId) =>
+      api.steerRun({ connectionId, runId, text, operationId }),
+    continueWorkSession: ({ workSessionId }, text, operationId) =>
+      api.continueWorkSession({ connectionId, workSessionId, text, operationId }),
+    cancelRun: (runId) => api.cancelRun({ connectionId, runId }),
+    closeWorkSession: (workSessionId, discard) =>
+      api.closeWorkSession({ connectionId, workSessionId, discard }),
     runResult: (runId) => api.runResult({ connectionId, runId }),
     tagActivity: (tagId) => api.tagActivity({ connectionId, tagId }),
     schedules: (tagId) => api.listSchedules({ connectionId, tagId }),

@@ -19,11 +19,11 @@ import {
   useState,
 } from "react";
 import { DetailsDisclosure } from "./details-disclosure";
+import { TagProjects } from "./project-overview";
 import { ScheduleList } from "./schedules";
 import { relativeTime } from "./sidebar";
 import { TagAvatar } from "./tag-avatar";
 import { Button } from "./ui/button";
-
 import { OpenWork, type ViewActivity } from "./work-sessions";
 
 type InspectorTab = "overview" | "network";
@@ -250,6 +250,11 @@ function Overview({
         )}
       </DetailsDisclosure>
       <ScheduleList gateway={gateway} watch={watch} tagId={tag.tagId} />
+      {gateway.projects && gateway.projectOverview && (
+        <DetailsDisclosure title="Projects" icon={<ListTree size={16} aria-hidden />}>
+          <TagProjects gateway={gateway} tagId={tag.tagId} watch={watch} onActivity={onActivity} />
+        </DetailsDisclosure>
+      )}
       {gateway.openWorkSessions && (
         <DetailsDisclosure title="Open work" icon={<ListTree size={16} aria-hidden />} defaultOpen>
           <OpenWork gateway={gateway} tagId={tag.tagId} watch={watch} onActivity={onActivity} />

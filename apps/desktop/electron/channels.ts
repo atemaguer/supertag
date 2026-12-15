@@ -16,6 +16,7 @@ import type {
   FollowUpdate,
   GatewayActivation,
   GatewayList,
+  GuidanceReceipt,
   HarnessMemory,
   HarnessMemoryList,
   HostPhases,
@@ -25,6 +26,8 @@ import type {
   MessagePage,
   NetworkLog,
   NewTag,
+  Project,
+  ProjectOverview,
   ReadMessages,
   RestartStep,
   RunEvent,
@@ -94,8 +97,18 @@ export interface Commands {
   stopConversationFollow: Call<{ followId: string }, void>;
   // Tags
   listTags: Call<Connected, Tag[]>;
+  listProjects: Call<Connected, Project[]>;
+  projectOverview: Call<Connected & { projectId: string }, ProjectOverview>;
   listWorkSessions: Call<Connected & { tagId: string; sessionId: string }, WorkSession[]>;
   runActivity: Call<Connected & { runId: string }, string[]>;
+  workSession: Call<Connected & { workSessionId: string }, WorkSession>;
+  steerRun: Call<Connected & { runId: string; text: string; operationId: string }, GuidanceReceipt>;
+  continueWorkSession: Call<
+    Connected & { workSessionId: string; text: string; operationId: string },
+    { runId: string }
+  >;
+  cancelRun: Call<Connected & { runId: string }, void>;
+  closeWorkSession: Call<Connected & { workSessionId: string; discard: boolean }, WorkSession>;
   runResult: Call<Connected & { runId: string }, { state: string; result: string }>;
   tagActivity: Call<Connected & { tagId: string }, TagActivity>;
   listTagOptions: Call<Connected, TagOptions>;
@@ -193,8 +206,15 @@ export const CHANNELS = {
   startConversationFollow: "stream",
   stopConversationFollow: "call",
   listTags: "call",
+  listProjects: "call",
+  projectOverview: "call",
   listWorkSessions: "call",
   runActivity: "call",
+  workSession: "call",
+  steerRun: "call",
+  continueWorkSession: "call",
+  cancelRun: "call",
+  closeWorkSession: "call",
   runResult: "call",
   tagActivity: "call",
   listTagOptions: "call",

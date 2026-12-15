@@ -4,6 +4,7 @@
  * the connection changed is dropped, so nothing of one Gateway reaches a view of another.
  * Switching ends the Watch and every follow of the connection it replaces.
  */
+
 import { hostname } from "node:os";
 import {
   HostPhase,
@@ -49,6 +50,7 @@ import { Cursor, runFollow } from "./follow";
 import { type DiscoverLocal, discover, LOCAL, status } from "./local";
 import { branchToFollow, optionsOf, putTagRequest, workspaceRequest } from "./new-tag";
 import { loadProfiles, type Profiles, saveProfiles, storeDirectory } from "./profiles";
+import { getProjectOverview } from "./project-overview";
 import { place } from "./run-files";
 import { Code } from "./sdk";
 import { CALL, isAuthKey, MAX_PAGES, Session, type SessionOptions, type Tls } from "./session";
@@ -618,6 +620,10 @@ export class GatewayState {
     return this.call(connectionId, (session) => coordination.listProjects(session.client));
   }
 
+  projectOverview(connectionId: string, projectId: string) {
+    return this.call(connectionId, (session) => getProjectOverview(session.client, projectId));
+  }
+
   project(connectionId: string, projectId: string): Promise<Project> {
     return this.call(connectionId, (session) => coordination.getProject(session.client, projectId));
   }
@@ -656,8 +662,37 @@ export class GatewayState {
     return this.call(connectionId, (session) => coordination.runResult(session.client, runId));
   }
 
-  steerRun(connectionId: string, runId: string, text: string) {
-    return this.call(connectionId, (session) => coordination.steerRun(session.client, runId, text));
+  steerRun(connectionId: string, runId: string, text: string, operationId: string) {
+    return this.call(connectionId, (session) =>
+      coordination.steerRun(session.client, runId, text, operationId),
+    );
+  }
+
+  workSession(connectionId: string, workSessionId: string) {
+    return this.call(connectionId, (session) =>
+      coordination.getWorkSession(session.client, workSessionId),
+    );
+  }
+
+  continueWorkSession(
+    connectionId: string,
+    work: Pick<WorkSession, "workSessionId">,
+    text: string,
+    operationId: string,
+  ) {
+    return this.call(connectionId, (session) =>
+      coordination.continueWorkSession(session.client, work.workSessionId, text, operationId),
+    );
+  }
+
+  cancelRun(connectionId: string, runId: string) {
+    return this.call(connectionId, (session) => coordination.cancelRun(session.client, runId));
+  }
+
+  closeWorkSession(connectionId: string, workSessionId: string, discard: boolean) {
+    return this.call(connectionId, (session) =>
+      coordination.closeWorkSession(session.client, workSessionId, discard),
+    );
   }
 
   /** The inbox items an operator decides. */
