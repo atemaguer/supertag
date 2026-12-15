@@ -83,7 +83,7 @@ class GetProjectOverviewRequest(_message.Message):
     def __init__(self, project_id: _Optional[str] = ..., limit: _Optional[int] = ..., offset: _Optional[int] = ...) -> None: ...
 
 class ProjectOverview(_message.Message):
-    __slots__ = ("project", "as_of_ms", "pool", "deadline", "attention", "sessions", "conversation", "runs", "total_runs", "next_offset", "notices", "pending_approvals", "total_sessions", "project_created_at_ms", "project_updated_at_ms")
+    __slots__ = ("project", "as_of_ms", "pool", "deadline", "attention", "sessions", "conversation", "runs", "total_runs", "next_offset", "notices", "pending_approvals", "total_sessions", "tasks", "done_tasks", "project_created_at_ms", "project_updated_at_ms")
     PROJECT_FIELD_NUMBER: _ClassVar[int]
     AS_OF_MS_FIELD_NUMBER: _ClassVar[int]
     POOL_FIELD_NUMBER: _ClassVar[int]
@@ -97,6 +97,8 @@ class ProjectOverview(_message.Message):
     NOTICES_FIELD_NUMBER: _ClassVar[int]
     PENDING_APPROVALS_FIELD_NUMBER: _ClassVar[int]
     TOTAL_SESSIONS_FIELD_NUMBER: _ClassVar[int]
+    TASKS_FIELD_NUMBER: _ClassVar[int]
+    DONE_TASKS_FIELD_NUMBER: _ClassVar[int]
     PROJECT_CREATED_AT_MS_FIELD_NUMBER: _ClassVar[int]
     PROJECT_UPDATED_AT_MS_FIELD_NUMBER: _ClassVar[int]
     project: _runtime_pb2.Project
@@ -112,9 +114,11 @@ class ProjectOverview(_message.Message):
     notices: _containers.RepeatedCompositeFieldContainer[ProjectLimitNotice]
     pending_approvals: int
     total_sessions: int
+    tasks: _containers.RepeatedCompositeFieldContainer[_runtime_pb2.ProjectTask]
+    done_tasks: int
     project_created_at_ms: int
     project_updated_at_ms: int
-    def __init__(self, project: _Optional[_Union[_runtime_pb2.Project, _Mapping]] = ..., as_of_ms: _Optional[int] = ..., pool: _Optional[_Union[ProjectBudgetPool, _Mapping]] = ..., deadline: _Optional[_Union[ProjectDeadlineView, _Mapping]] = ..., attention: _Optional[_Iterable[_Union[ProjectAttention, _Mapping]]] = ..., sessions: _Optional[_Iterable[_Union[ProjectSessionView, _Mapping]]] = ..., conversation: _Optional[_Iterable[_Union[ProjectTurn, _Mapping]]] = ..., runs: _Optional[_Iterable[_Union[ProjectTurn, _Mapping]]] = ..., total_runs: _Optional[int] = ..., next_offset: _Optional[int] = ..., notices: _Optional[_Iterable[_Union[ProjectLimitNotice, _Mapping]]] = ..., pending_approvals: _Optional[int] = ..., total_sessions: _Optional[int] = ..., project_created_at_ms: _Optional[int] = ..., project_updated_at_ms: _Optional[int] = ...) -> None: ...
+    def __init__(self, project: _Optional[_Union[_runtime_pb2.Project, _Mapping]] = ..., as_of_ms: _Optional[int] = ..., pool: _Optional[_Union[ProjectBudgetPool, _Mapping]] = ..., deadline: _Optional[_Union[ProjectDeadlineView, _Mapping]] = ..., attention: _Optional[_Iterable[_Union[ProjectAttention, _Mapping]]] = ..., sessions: _Optional[_Iterable[_Union[ProjectSessionView, _Mapping]]] = ..., conversation: _Optional[_Iterable[_Union[ProjectTurn, _Mapping]]] = ..., runs: _Optional[_Iterable[_Union[ProjectTurn, _Mapping]]] = ..., total_runs: _Optional[int] = ..., next_offset: _Optional[int] = ..., notices: _Optional[_Iterable[_Union[ProjectLimitNotice, _Mapping]]] = ..., pending_approvals: _Optional[int] = ..., total_sessions: _Optional[int] = ..., tasks: _Optional[_Iterable[_Union[_runtime_pb2.ProjectTask, _Mapping]]] = ..., done_tasks: _Optional[int] = ..., project_created_at_ms: _Optional[int] = ..., project_updated_at_ms: _Optional[int] = ...) -> None: ...
 
 class ProjectBudgetPool(_message.Message):
     __slots__ = ("measure", "currency", "limit_minor", "spent_minor", "available_minor", "overrun_minor", "exhausted", "unknown_cost_attempts", "estimated_cost_attempts")

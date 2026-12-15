@@ -570,6 +570,36 @@ impl Projects for Api {
         .await
     }
 
+    async fn list_tasks(
+        &self,
+        request: Request<ListProjectTasksRequest>,
+    ) -> Result<Response<ListProjectTasksResponse>, Status> {
+        self.forward(request, |channel, request| async {
+            projects_client(channel).list_tasks(request).await
+        })
+        .await
+    }
+
+    async fn create_task(
+        &self,
+        request: Request<CreateProjectTaskRequest>,
+    ) -> Result<Response<ProjectTask>, Status> {
+        self.forward(request, |channel, request| async {
+            projects_client(channel).create_task(request).await
+        })
+        .await
+    }
+
+    async fn update_task(
+        &self,
+        request: Request<UpdateProjectTaskRequest>,
+    ) -> Result<Response<UpdateProjectTaskResponse>, Status> {
+        self.forward(request, |channel, request| async {
+            projects_client(channel).update_task(request).await
+        })
+        .await
+    }
+
     async fn pause_project(
         &self,
         request: Request<ProjectActionRequest>,

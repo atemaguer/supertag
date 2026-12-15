@@ -1228,6 +1228,8 @@ impl Store {
             sessions,
             total_sessions: overview.total_sessions,
             as_of_ms: overview.as_of_ms,
+            tasks: overview.tasks,
+            done_tasks: overview.done_tasks,
         })
     }
 }
@@ -1244,6 +1246,54 @@ impl ControlPlane {
 
 #[tonic::async_trait]
 impl attempt_tag_sessions_server::AttemptTagSessions for ControlPlane {
+    async fn list_tasks(
+        &self,
+        request: Request<ListProjectTasksRequest>,
+    ) -> std::result::Result<Response<ListProjectTasksResponse>, Status> {
+        let host = self.attempt(&request).await?;
+        Ok(Response::new(
+            self.store
+                .list_attempt_tasks(&host, request.get_ref())
+                .await?,
+        ))
+    }
+
+    async fn create_task(
+        &self,
+        request: Request<CreateProjectTaskRequest>,
+    ) -> std::result::Result<Response<ProjectTask>, Status> {
+        let host = self.attempt(&request).await?;
+        Ok(Response::new(
+            self.store
+                .create_attempt_task(&host, request.get_ref())
+                .await?,
+        ))
+    }
+
+    async fn update_task(
+        &self,
+        request: Request<UpdateProjectTaskRequest>,
+    ) -> std::result::Result<Response<UpdateProjectTaskResponse>, Status> {
+        let host = self.attempt(&request).await?;
+        Ok(Response::new(
+            self.store
+                .update_attempt_task(&host, request.get_ref())
+                .await?,
+        ))
+    }
+
+    async fn claim_task(
+        &self,
+        request: Request<ClaimProjectTaskRequest>,
+    ) -> std::result::Result<Response<UpdateProjectTaskResponse>, Status> {
+        let host = self.attempt(&request).await?;
+        Ok(Response::new(
+            self.store
+                .claim_attempt_task(&host, request.get_ref())
+                .await?,
+        ))
+    }
+
     async fn list_sessions(
         &self,
         request: Request<ListTagSessionsRequest>,

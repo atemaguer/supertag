@@ -1801,6 +1801,17 @@ pub(crate) async fn hand_over_in(
             holder
         },
     });
+    // Every turn of the Project's Sessions reads its task list as the turn starts.
+    if let Some(tasks) = crate::project_tasks::section_in(tx, run).await? {
+        if run.encoded_len() + tasks.len() + 16 > crate::store::MAX_RUN_MESSAGE_BYTES {
+            run.instructions.push_str(&format!(
+                "\n\nProject {}'s task list was left out of this turn: with it the turn would pass SuperTag's size limit. Read it with list_tasks.",
+                project.project_id
+            ));
+        } else {
+            run.instructions.push_str(&tasks);
+        }
+    }
     if project.instructions.is_empty() || !(project.conversation || project.first) {
         return Ok(());
     }
@@ -2370,6 +2381,39 @@ pub(crate) async fn project_sweep_in(tx: &mut Transaction<'_, Any>, now_ms: i64)
 
 #[tonic::async_trait]
 impl projects_server::Projects for ControlPlane {
+    async fn list_tasks(
+        &self,
+        request: Request<ListProjectTasksRequest>,
+    ) -> std::result::Result<Response<ListProjectTasksResponse>, Status> {
+        let principal = self.principal(&request, "operator:")?;
+        Ok(Response::new(
+            self.store
+                .list_project_tasks(&principal, request.get_ref())
+                .await?,
+        ))
+    }
+    async fn create_task(
+        &self,
+        request: Request<CreateProjectTaskRequest>,
+    ) -> std::result::Result<Response<ProjectTask>, Status> {
+        let principal = self.principal(&request, "operator:")?;
+        Ok(Response::new(
+            self.store
+                .create_project_task(&principal, request.get_ref())
+                .await?,
+        ))
+    }
+    async fn update_task(
+        &self,
+        request: Request<UpdateProjectTaskRequest>,
+    ) -> std::result::Result<Response<UpdateProjectTaskResponse>, Status> {
+        let principal = self.principal(&request, "operator:")?;
+        Ok(Response::new(
+            self.store
+                .update_project_task(&principal, request.get_ref())
+                .await?,
+        ))
+    }
     async fn create_project(
         &self,
         request: Request<CreateProjectRequest>,

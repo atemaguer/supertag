@@ -42,6 +42,7 @@ mod policy;
 pub mod portable;
 pub mod project_limits;
 mod project_overview;
+mod project_tasks;
 mod projects;
 mod remote_workspaces;
 mod replies;

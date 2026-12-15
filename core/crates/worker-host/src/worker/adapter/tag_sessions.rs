@@ -7,13 +7,16 @@
 use supertag_protocol::{
     MAX_MESSAGE_BYTES,
     v2::{
-        DeleteTraceResponse, FindTagTraceRequest, ListTagProjectsRequest, ListTagProjectsResponse,
-        ListTagSessionsRequest, ListTagSessionsResponse, ReadTagProjectRequest,
-        ReadTagSessionRequest, ReadTagSessionResponse, ReadTagTraceRequest, ReadTagTraceResponse,
-        ReadTagTurnRequest, ReadTagTurnResponse, SearchTagSessionsRequest,
-        SearchTagSessionsResponse, SearchTracesRequest, SearchTracesResponse,
-        SetTagSessionSummaryRequest, SetTagSessionSummaryResponse, StoredTraceObject,
-        TagProjectView, TagTraceSubagent, TraceBackend, TraceObject, VolumeObjectGrant,
+        ClaimProjectTaskRequest, CreateProjectTaskRequest, DeleteTraceResponse,
+        FindTagTraceRequest, ListProjectTasksRequest, ListProjectTasksResponse,
+        ListTagProjectsRequest, ListTagProjectsResponse, ListTagSessionsRequest,
+        ListTagSessionsResponse, ProjectTask, ReadTagProjectRequest, ReadTagSessionRequest,
+        ReadTagSessionResponse, ReadTagTraceRequest, ReadTagTraceResponse, ReadTagTurnRequest,
+        ReadTagTurnResponse, SearchTagSessionsRequest, SearchTagSessionsResponse,
+        SearchTracesRequest, SearchTracesResponse, SetTagSessionSummaryRequest,
+        SetTagSessionSummaryResponse, StoredTraceObject, TagProjectView, TagTraceSubagent,
+        TraceBackend, TraceObject, UpdateProjectTaskRequest, UpdateProjectTaskResponse,
+        VolumeObjectGrant,
         harness_tag_sessions_server::{HarnessTagSessions, HarnessTagSessionsServer},
     },
 };
@@ -111,6 +114,62 @@ impl Bridge {
 // one per Run and the Control Plane replays it, so it is repeated the same way.
 #[tonic::async_trait]
 impl HarnessTagSessions for Bridge {
+    async fn list_tasks(
+        &self,
+        request: Request<ListProjectTasksRequest>,
+    ) -> Result<Response<ListProjectTasksResponse>, Status> {
+        self.authenticate(&request)?;
+        self.readable().await?;
+        let input = request.into_inner();
+        self.retry(input, |request| {
+            let mut client = self.coordination.tag_sessions.clone();
+            async move { client.list_tasks(request).await }
+        })
+        .await
+    }
+
+    async fn create_task(
+        &self,
+        request: Request<CreateProjectTaskRequest>,
+    ) -> Result<Response<ProjectTask>, Status> {
+        self.authenticate(&request)?;
+        self.readable().await?;
+        let input = request.into_inner();
+        self.retry(input, |request| {
+            let mut client = self.coordination.tag_sessions.clone();
+            async move { client.create_task(request).await }
+        })
+        .await
+    }
+
+    async fn update_task(
+        &self,
+        request: Request<UpdateProjectTaskRequest>,
+    ) -> Result<Response<UpdateProjectTaskResponse>, Status> {
+        self.authenticate(&request)?;
+        self.readable().await?;
+        let input = request.into_inner();
+        self.retry(input, |request| {
+            let mut client = self.coordination.tag_sessions.clone();
+            async move { client.update_task(request).await }
+        })
+        .await
+    }
+
+    async fn claim_task(
+        &self,
+        request: Request<ClaimProjectTaskRequest>,
+    ) -> Result<Response<UpdateProjectTaskResponse>, Status> {
+        self.authenticate(&request)?;
+        self.readable().await?;
+        let input = request.into_inner();
+        self.retry(input, |request| {
+            let mut client = self.coordination.tag_sessions.clone();
+            async move { client.claim_task(request).await }
+        })
+        .await
+    }
+
     async fn list_sessions(
         &self,
         request: Request<ListTagSessionsRequest>,

@@ -33,6 +33,13 @@ service AttemptTagSessions {
   // `set_session_summary`: replaces the summary of the caller's own Session. Since protocol
   // 0.1.6.
   rpc SetSummary(SetTagSessionSummaryRequest) returns (SetTagSessionSummaryResponse);
+  // The task list of the Project this turn works in: `list_tasks`, `create_task`,
+  // `update_task`, and `claim_task`, as AttemptCapabilities.project_tasks allows. Requests leave
+  // `project_id` empty. Since protocol 0.3.1.
+  rpc ListTasks(ListProjectTasksRequest) returns (ListProjectTasksResponse);
+  rpc CreateTask(CreateProjectTaskRequest) returns (ProjectTask);
+  rpc UpdateTask(UpdateProjectTaskRequest) returns (UpdateProjectTaskResponse);
+  rpc ClaimTask(ClaimProjectTaskRequest) returns (UpdateProjectTaskResponse);
 }
 
 // Served by a Worker Host to its harness adapter. The Worker Host sets `attempt` from the
@@ -52,6 +59,13 @@ service HarnessTagSessions {
   // `set_session_summary`: replaces the summary of the caller's own Session. Since protocol
   // 0.1.6.
   rpc SetSummary(SetTagSessionSummaryRequest) returns (SetTagSessionSummaryResponse);
+  // The task list of the Project this turn works in: `list_tasks`, `create_task`,
+  // `update_task`, and `claim_task`, as AttemptCapabilities.project_tasks allows. Requests leave
+  // `project_id` empty. Since protocol 0.3.1.
+  rpc ListTasks(ListProjectTasksRequest) returns (ListProjectTasksResponse);
+  rpc CreateTask(CreateProjectTaskRequest) returns (ProjectTask);
+  rpc UpdateTask(UpdateProjectTaskRequest) returns (UpdateProjectTaskResponse);
+  rpc ClaimTask(ClaimProjectTaskRequest) returns (UpdateProjectTaskResponse);
 }
 
 // Who sees a Session from the Tag's other Sessions.
@@ -381,4 +395,8 @@ message TagProjectView {
   repeated ProjectSessionView sessions = 6;
   uint32 total_sessions = 7;
   int64 as_of_ms = 8;
+  // The Project's Tasks that are not done, in list order, and how many are done. Since protocol
+  // 0.3.1.
+  repeated ProjectTask tasks = 9;
+  uint32 done_tasks = 10;
 }

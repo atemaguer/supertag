@@ -38,6 +38,7 @@ pub(crate) enum Arguments {
     Start(StartSession),
     Continue(ContinueSession),
     TagSessions(crate::tag_sessions::Call),
+    ProjectTasks(crate::project_tasks::Call),
     CloseSession(String, bool),
     Schedule(crate::schedules::Call),
     Report(crate::questions::ProjectReport),

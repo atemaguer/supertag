@@ -11,6 +11,7 @@ mod mascc;
 mod native_memory;
 mod notifications;
 mod pricing;
+mod project_tasks;
 mod questions;
 mod recap;
 mod remote;
@@ -164,6 +165,7 @@ pub async fn run(options: CodexOptions, bootstrap: AdapterBootstrap) -> Result<(
         // turn, so the tool is registered though no conflict is recorded yet.
         message_session: capabilities.may_message_session || options.mascc.is_some(),
         report_project: questions::Reporting::new(&capabilities),
+        project_tasks: project_tasks::Access::new(&capabilities),
     };
     let reread = tools.tag_sessions.offered();
     let observer = options.mascc.clone().map(|attachment| {

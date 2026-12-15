@@ -1721,6 +1721,21 @@ class ProjectsStub:
                 request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.CompleteProjectRequest.SerializeToString,
                 response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Project.FromString,
                 _registered_method=True)
+        self.ListTasks = channel.unary_unary(
+                '/supertag.runtime.v2.Projects/ListTasks',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListProjectTasksRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListProjectTasksResponse.FromString,
+                _registered_method=True)
+        self.CreateTask = channel.unary_unary(
+                '/supertag.runtime.v2.Projects/CreateTask',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.CreateProjectTaskRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ProjectTask.FromString,
+                _registered_method=True)
+        self.UpdateTask = channel.unary_unary(
+                '/supertag.runtime.v2.Projects/UpdateTask',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.UpdateProjectTaskRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.UpdateProjectTaskResponse.FromString,
+                _registered_method=True)
 
 
 class ProjectsServicer:
@@ -1799,6 +1814,25 @@ class ProjectsServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def ListTasks(self, request, context):
+        """The Project's Tasks, as its coordinating conversation manages them. Since protocol 0.3.1.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def CreateTask(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def UpdateTask(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_ProjectsServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -1861,6 +1895,21 @@ def add_ProjectsServicer_to_server(servicer, server):
                     servicer.CompleteProject,
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.CompleteProjectRequest.FromString,
                     response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Project.SerializeToString,
+            ),
+            'ListTasks': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListTasks,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListProjectTasksRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListProjectTasksResponse.SerializeToString,
+            ),
+            'CreateTask': grpc.unary_unary_rpc_method_handler(
+                    servicer.CreateTask,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.CreateProjectTaskRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.ProjectTask.SerializeToString,
+            ),
+            'UpdateTask': grpc.unary_unary_rpc_method_handler(
+                    servicer.UpdateTask,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.UpdateProjectTaskRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.UpdateProjectTaskResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -2187,6 +2236,87 @@ class Projects:
             '/supertag.runtime.v2.Projects/CompleteProject',
             supertag_dot_runtime_dot_v2_dot_runtime__pb2.CompleteProjectRequest.SerializeToString,
             supertag_dot_runtime_dot_v2_dot_runtime__pb2.Project.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListTasks(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.Projects/ListTasks',
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListProjectTasksRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.ListProjectTasksResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def CreateTask(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.Projects/CreateTask',
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.CreateProjectTaskRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.ProjectTask.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def UpdateTask(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.Projects/UpdateTask',
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.UpdateProjectTaskRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.UpdateProjectTaskResponse.FromString,
             options,
             channel_credentials,
             insecure,

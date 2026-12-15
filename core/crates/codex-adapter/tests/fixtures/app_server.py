@@ -80,6 +80,18 @@ if root.joinpath("tag-sessions-mode").exists():
         ("read_project", {"projectId": "docs"}),
     ])
 
+if root.joinpath("project-tasks-mode").exists():
+    coordination_tools.extend([
+        ("list_tasks", {}),
+        # Another Session holds Task 1: the refusal comes back to the model.
+        ("claim_task", {"number": 1}),
+        ("claim_task", {"number": 2}),
+        # A Work Session changes no title, and adds no Task: refused without a call.
+        ("update_task", {"number": 2, "title": "Mine"}),
+        ("create_task", {"title": "Mine"}),
+        ("update_task", {"number": 2, "state": "blocked", "note": "Needs the token synthetic-codex-provider-secret"}),
+    ])
+
 if root.joinpath("quiet-mode").exists():
     coordination_tools.append(("stay_quiet", {"note": "CI is green synthetic-codex-provider-secret"}))
 

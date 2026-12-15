@@ -44,6 +44,10 @@ message ProjectOverview {
   uint32 pending_approvals = 14;
   // Every Session of the Project; at most 100 are listed.
   uint32 total_sessions = 15;
+  // The Project's Tasks that are not done, in list order, and how many are done. Since protocol
+  // 0.3.1.
+  repeated ProjectTask tasks = 16;
+  uint32 done_tasks = 17;
   int64 project_created_at_ms = 5400;
   // When the Project's status, limits or summary last changed.
   int64 project_updated_at_ms = 5401;

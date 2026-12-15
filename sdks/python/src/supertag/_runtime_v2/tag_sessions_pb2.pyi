@@ -357,7 +357,7 @@ class ReadTagProjectRequest(_message.Message):
     def __init__(self, project_id: _Optional[str] = ...) -> None: ...
 
 class TagProjectView(_message.Message):
-    __slots__ = ("project", "pool", "deadline", "notices", "sessions", "total_sessions", "as_of_ms")
+    __slots__ = ("project", "pool", "deadline", "notices", "sessions", "total_sessions", "as_of_ms", "tasks", "done_tasks")
     PROJECT_FIELD_NUMBER: _ClassVar[int]
     POOL_FIELD_NUMBER: _ClassVar[int]
     DEADLINE_FIELD_NUMBER: _ClassVar[int]
@@ -365,6 +365,8 @@ class TagProjectView(_message.Message):
     SESSIONS_FIELD_NUMBER: _ClassVar[int]
     TOTAL_SESSIONS_FIELD_NUMBER: _ClassVar[int]
     AS_OF_MS_FIELD_NUMBER: _ClassVar[int]
+    TASKS_FIELD_NUMBER: _ClassVar[int]
+    DONE_TASKS_FIELD_NUMBER: _ClassVar[int]
     project: _runtime_pb2.Project
     pool: _project_overview_pb2.ProjectBudgetPool
     deadline: _project_overview_pb2.ProjectDeadlineView
@@ -372,4 +374,6 @@ class TagProjectView(_message.Message):
     sessions: _containers.RepeatedCompositeFieldContainer[_project_overview_pb2.ProjectSessionView]
     total_sessions: int
     as_of_ms: int
-    def __init__(self, project: _Optional[_Union[_runtime_pb2.Project, _Mapping]] = ..., pool: _Optional[_Union[_project_overview_pb2.ProjectBudgetPool, _Mapping]] = ..., deadline: _Optional[_Union[_project_overview_pb2.ProjectDeadlineView, _Mapping]] = ..., notices: _Optional[_Iterable[_Union[_project_overview_pb2.ProjectLimitNotice, _Mapping]]] = ..., sessions: _Optional[_Iterable[_Union[_project_overview_pb2.ProjectSessionView, _Mapping]]] = ..., total_sessions: _Optional[int] = ..., as_of_ms: _Optional[int] = ...) -> None: ...
+    tasks: _containers.RepeatedCompositeFieldContainer[_runtime_pb2.ProjectTask]
+    done_tasks: int
+    def __init__(self, project: _Optional[_Union[_runtime_pb2.Project, _Mapping]] = ..., pool: _Optional[_Union[_project_overview_pb2.ProjectBudgetPool, _Mapping]] = ..., deadline: _Optional[_Union[_project_overview_pb2.ProjectDeadlineView, _Mapping]] = ..., notices: _Optional[_Iterable[_Union[_project_overview_pb2.ProjectLimitNotice, _Mapping]]] = ..., sessions: _Optional[_Iterable[_Union[_project_overview_pb2.ProjectSessionView, _Mapping]]] = ..., total_sessions: _Optional[int] = ..., as_of_ms: _Optional[int] = ..., tasks: _Optional[_Iterable[_Union[_runtime_pb2.ProjectTask, _Mapping]]] = ..., done_tasks: _Optional[int] = ...) -> None: ...

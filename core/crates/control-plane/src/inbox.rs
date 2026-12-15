@@ -130,6 +130,11 @@ impl Store {
             portfolio.push_str(&schedules);
         }
         let may_stay_quiet = crate::attention::may_stay_quiet_in(&mut tx, &run).await?;
+        // A closed Project's list no longer changes.
+        let project_tasks = match crate::project_tasks::access_in(&mut tx, &run).await? {
+            Some((id, access)) if crate::project_tasks::open_in(&mut tx, &id).await? => access,
+            _ => ProjectTaskAccess::Unspecified,
+        };
         let tag: String = row.try_get("tag_id")?;
         let may_use_workstream = !review
             && !project_session
@@ -158,6 +163,7 @@ impl Store {
         .await?;
         tx.commit().await?;
         Ok(AttemptCapabilities {
+            project_tasks: project_tasks as i32,
             may_message_session: session_note.is_some(),
             may_ask_project_question,
             may_use_workstream,

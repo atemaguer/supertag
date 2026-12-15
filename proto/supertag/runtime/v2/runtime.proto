@@ -292,6 +292,10 @@ service Projects {
   rpc ReviewProject(ReviewProjectRequest) returns (Project);
   // An operator completes a Project with an assessment of its outcome.
   rpc CompleteProject(CompleteProjectRequest) returns (Project);
+  // The Project's Tasks, as its coordinating conversation manages them. Since protocol 0.3.1.
+  rpc ListTasks(ListProjectTasksRequest) returns (ListProjectTasksResponse);
+  rpc CreateTask(CreateProjectTaskRequest) returns (ProjectTask);
+  rpc UpdateTask(UpdateProjectTaskRequest) returns (UpdateProjectTaskResponse);
 }
 
 service Inbox {
@@ -606,6 +610,21 @@ message AttemptCapabilities {
   // Session to this turn's Session, or another Session messaged it about one, and both are open.
   // `delivery_note` lists the Sessions it reaches. Since protocol 0.2.1.
   bool may_message_session = 24;
+  // The Project task tools a turn of a Project's Session or of a Work Session of a Project
+  // offers (AttemptTagSessions ListTasks, CreateTask, UpdateTask, ClaimTask). Since protocol
+  // 0.3.1.
+  ProjectTaskAccess project_tasks = 25;
+}
+
+// What a turn may do with its Project's Tasks. Since protocol 0.3.1.
+enum ProjectTaskAccess {
+  // No Project, or a closed one: no task tools.
+  PROJECT_TASK_ACCESS_UNSPECIFIED = 0;
+  // A Work Session of the Project: `list_tasks`, `claim_task`, and `update_task` of the state and
+  // note of a Task it claimed.
+  PROJECT_TASK_ACCESS_WORK = 1;
+  // The Project's own conversation: `list_tasks`, `create_task`, and `update_task` of any Task.
+  PROJECT_TASK_ACCESS_COORDINATE = 2;
 }
 
 // Operators see the work started in Sessions they can access.
@@ -4214,6 +4233,87 @@ message SetProjectInstructionsRequest {
   string operation_id = 2;
   optional uint64 expected_revision = 3;
   string instructions = 4;
+}
+
+// Where a Task of a Project's list stands. Since protocol 0.3.1.
+enum ProjectTaskState {
+  PROJECT_TASK_STATE_UNSPECIFIED = 0;
+  PROJECT_TASK_STATE_OPEN = 1;
+  PROJECT_TASK_STATE_IN_PROGRESS = 2;
+  PROJECT_TASK_STATE_BLOCKED = 3;
+  PROJECT_TASK_STATE_DONE = 4;
+}
+
+// A Task: one item of a Project's list. The Project's conversation creates, edits, orders and
+// removes Tasks; a Work Session of the Project claims one and updates its state and note. Since
+// protocol 0.3.1.
+message ProjectTask {
+  string project_id = 1;
+  // Its number in the Project, from 1. A removed Task's number is not used again.
+  uint32 number = 2;
+  // 1 to 200 characters.
+  string title = 3;
+  ProjectTaskState state = 4;
+  // The Work Session that claimed it; empty when no Session holds it.
+  string owner_session_id = 5;
+  // At most 500 characters.
+  string note = 6;
+  // Its place in the list, from 1.
+  uint32 position = 7;
+  int64 updated_at_ms = 8;
+}
+
+// An operator names the Project; a turn leaves `project_id` empty for the Project it works in.
+message ListProjectTasksRequest {
+  string project_id = 1;
+  // Done Tasks too. Without it, only Tasks that are not done.
+  bool include_done = 2;
+}
+
+// Tasks in list order, and how many are done.
+message ListProjectTasksResponse {
+  repeated ProjectTask tasks = 1;
+  uint32 done = 2;
+}
+
+// A Project holds at most 200 Tasks that are not done. Creating a Task whose title matches one
+// that is not done returns that Task.
+message CreateProjectTaskRequest {
+  string project_id = 1;
+  string title = 2;
+  string note = 3;
+  // Its place in the list, from 1; 0 puts it last.
+  uint32 position = 4;
+}
+
+// Changes what is set. A Work Session may change only `state` and `note`, of a Task it
+// claimed. Moving a Task to open releases its claim.
+message UpdateProjectTaskRequest {
+  string project_id = 1;
+  uint32 number = 2;
+  optional string title = 3;
+  // Unspecified leaves it.
+  ProjectTaskState state = 4;
+  optional string note = 5;
+  // A new place in the list, from 1; 0 leaves it.
+  uint32 position = 6;
+  // Remove the Task from the list.
+  bool remove = 7;
+}
+
+message UpdateProjectTaskResponse {
+  // The Task as it now stands, or as it stood when it was removed.
+  ProjectTask task = 1;
+  // A Task moved to blocked: whether the Project's conversation takes it as its next turn, or
+  // why not, in words. Empty otherwise.
+  string wake = 2;
+}
+
+// A Work Session claims a Task of its Project that no Session holds and that is not done. The
+// first claim wins; the Task is then in progress and the Session's until it moves it to open
+// or done.
+message ClaimProjectTaskRequest {
+  uint32 number = 1;
 }
 
 message ProjectActionRequest {

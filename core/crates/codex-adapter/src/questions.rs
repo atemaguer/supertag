@@ -72,6 +72,9 @@ pub(crate) struct Tools {
     pub(crate) message_session: bool,
     /// `report_project`, for the owner Session of an open Project.
     pub(crate) report_project: Reporting,
+    /// `list_tasks`, `create_task`, `update_task`, and `claim_task`, for the Project's
+    /// conversation and its Work Sessions.
+    pub(crate) project_tasks: crate::project_tasks::Access,
 }
 
 /// Whether a turn offers `report_project`, and which statuses it offers.
@@ -128,6 +131,7 @@ impl Tools {
             || self.quiet
             || self.message_session
             || self.report_project.offered()
+            || self.project_tasks.offered()
     }
 
     /// Names the tools a native thread registers. A checkpointed thread resumes only with the
@@ -184,6 +188,7 @@ impl Tools {
             manifest.push_str(MESSAGE_SESSION_SUFFIX);
         }
         manifest.push_str(self.report_project.suffix());
+        manifest.push_str(self.project_tasks.suffix());
         manifest
     }
 
@@ -223,6 +228,12 @@ impl Tools {
         {
             return Ok(Arguments::Schedule(call));
         }
+        if self.project_tasks.offered()
+            && params["namespace"] == "supertag"
+            && let Some(call) = crate::project_tasks::arguments(params)?
+        {
+            return Ok(Arguments::ProjectTasks(call));
+        }
         if (self.tag_sessions.offered() || self.session_summary)
             && params["namespace"] == "supertag"
             && let Some(call) = crate::tag_sessions::arguments(params)?
@@ -248,6 +259,7 @@ pub(crate) struct Bridge {
     /// The turn's reports to the operator's mascc, when its checkout is attached to one.
     pub(crate) mascc: Option<crate::mascc::Observer>,
     tag_sessions: crate::tag_sessions::Client,
+    project_tasks: crate::project_tasks::Client,
     schedules: crate::schedules::Client,
     calls: BTreeMap<String, (Arguments, Value)>,
     secrets: Vec<String>,
@@ -281,6 +293,7 @@ impl Bridge {
             tools,
             current,
             tag_sessions: crate::tag_sessions::Client::new(channel.clone()),
+            project_tasks: crate::project_tasks::Client::new(channel.clone()),
             schedules: crate::schedules::Client::new(channel.clone()),
             coordination: coordination::Client::new(channel),
             mascc: None,
@@ -406,6 +419,12 @@ impl Bridge {
                     &self.capabilities.time_zone,
                     std::time::SystemTime::now().into(),
                 ));
+        }
+        if self.tools.project_tasks.offered() {
+            specs[0]["tools"]
+                .as_array_mut()
+                .expect("tool specifications")
+                .extend(crate::project_tasks::tool_specs(self.tools.project_tasks));
         }
         if self.tools.report_project.offered() {
             specs[0]["tools"]
@@ -618,6 +637,15 @@ impl Bridge {
                     && !self.asked =>
             {
                 self.tag_sessions
+                    .call(call, &self.token, &self.secrets)
+                    .await?
+            }
+            Arguments::ProjectTasks(call)
+                if self.current.project_tasks.allows(call)
+                    && crate::project_tasks::Access::new(&self.capabilities).allows(call)
+                    && !self.asked =>
+            {
+                self.project_tasks
                     .call(call, &self.token, &self.secrets)
                     .await?
             }
@@ -1050,6 +1078,7 @@ mod tests {
             quiet: false,
             message_session,
             report_project: Reporting::new(&AttemptCapabilities::default()),
+            project_tasks: crate::project_tasks::Access::None,
         };
         let params = json!({"namespace":"supertag","tool":"message_session","arguments":{
             "session":"helper/work/1","text":"Keep charge()'s signature"}});
@@ -1091,6 +1120,7 @@ mod tests {
             quiet: false,
             message_session: false,
             report_project,
+            project_tasks: crate::project_tasks::Access::None,
         };
         let params = call(json!({"status":"completed","summary":"Done"}));
         assert!(matches!(

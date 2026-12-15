@@ -635,7 +635,10 @@ pub(crate) async fn overview_in(
             message: notice.message,
         })
         .collect();
+    let tasks = crate::project_tasks::list_in(tx, &id, false).await?;
     Ok(ProjectOverview {
+        tasks: tasks.tasks,
+        done_tasks: tasks.done,
         project_created_at_ms: times.try_get("created_at_ms")?,
         project_updated_at_ms: times.try_get("updated_at_ms")?,
         pool: Some(pool(&project, &model)),

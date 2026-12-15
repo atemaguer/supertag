@@ -15,6 +15,66 @@ impl ApiTransfers {
 
 #[tonic::async_trait]
 impl attempt_tag_sessions_server::AttemptTagSessions for ApiTransfers {
+    async fn list_tasks(
+        &self,
+        request: Request<ListProjectTasksRequest>,
+    ) -> Result<Response<ListProjectTasksResponse>, Status> {
+        self.api()
+            .forward_attempt(request, |channel, request| async {
+                attempt_tag_sessions_client::AttemptTagSessionsClient::new(channel)
+                    .max_decoding_message_size(MAX_MESSAGE_BYTES)
+                    .max_encoding_message_size(MAX_MESSAGE_BYTES)
+                    .list_tasks(request)
+                    .await
+            })
+            .await
+    }
+
+    async fn create_task(
+        &self,
+        request: Request<CreateProjectTaskRequest>,
+    ) -> Result<Response<ProjectTask>, Status> {
+        self.api()
+            .forward_attempt(request, |channel, request| async {
+                attempt_tag_sessions_client::AttemptTagSessionsClient::new(channel)
+                    .max_decoding_message_size(MAX_MESSAGE_BYTES)
+                    .max_encoding_message_size(MAX_MESSAGE_BYTES)
+                    .create_task(request)
+                    .await
+            })
+            .await
+    }
+
+    async fn update_task(
+        &self,
+        request: Request<UpdateProjectTaskRequest>,
+    ) -> Result<Response<UpdateProjectTaskResponse>, Status> {
+        self.api()
+            .forward_attempt(request, |channel, request| async {
+                attempt_tag_sessions_client::AttemptTagSessionsClient::new(channel)
+                    .max_decoding_message_size(MAX_MESSAGE_BYTES)
+                    .max_encoding_message_size(MAX_MESSAGE_BYTES)
+                    .update_task(request)
+                    .await
+            })
+            .await
+    }
+
+    async fn claim_task(
+        &self,
+        request: Request<ClaimProjectTaskRequest>,
+    ) -> Result<Response<UpdateProjectTaskResponse>, Status> {
+        self.api()
+            .forward_attempt(request, |channel, request| async {
+                attempt_tag_sessions_client::AttemptTagSessionsClient::new(channel)
+                    .max_decoding_message_size(MAX_MESSAGE_BYTES)
+                    .max_encoding_message_size(MAX_MESSAGE_BYTES)
+                    .claim_task(request)
+                    .await
+            })
+            .await
+    }
+
     async fn list_sessions(
         &self,
         request: Request<ListTagSessionsRequest>,

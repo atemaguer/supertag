@@ -914,6 +914,102 @@ impl HarnessTagSessions for HarnessFixture {
             ..Default::default()
         }))
     }
+    async fn list_tasks(
+        &self,
+        request: Request<supertag_protocol::v2::ListProjectTasksRequest>,
+    ) -> Result<Response<supertag_protocol::v2::ListProjectTasksResponse>, Status> {
+        self.authenticate(&request)?;
+        assert_eq!(request.get_ref().project_id, "");
+        self.observed
+            .lock()
+            .await
+            .tag_session_calls
+            .push("list_tasks");
+        Ok(Response::new(
+            supertag_protocol::v2::ListProjectTasksResponse {
+                tasks: vec![fixture_task("task-list-receipt", 1)],
+                done: 3,
+            },
+        ))
+    }
+    async fn create_task(
+        &self,
+        request: Request<supertag_protocol::v2::CreateProjectTaskRequest>,
+    ) -> Result<Response<supertag_protocol::v2::ProjectTask>, Status> {
+        self.authenticate(&request)?;
+        self.observed
+            .lock()
+            .await
+            .tag_session_calls
+            .push("create_task");
+        Ok(Response::new(fixture_task(&request.get_ref().title, 1)))
+    }
+    async fn update_task(
+        &self,
+        request: Request<supertag_protocol::v2::UpdateProjectTaskRequest>,
+    ) -> Result<Response<supertag_protocol::v2::UpdateProjectTaskResponse>, Status> {
+        self.authenticate(&request)?;
+        let input = request.get_ref();
+        assert_eq!(
+            (
+                input.number,
+                input.state,
+                input.note.as_deref(),
+                input.title.as_deref()
+            ),
+            (
+                2,
+                supertag_protocol::v2::ProjectTaskState::Blocked as i32,
+                Some("Needs the token [REDACTED]"),
+                None
+            )
+        );
+        self.observed
+            .lock()
+            .await
+            .tag_session_calls
+            .push("update_task");
+        Ok(Response::new(
+            supertag_protocol::v2::UpdateProjectTaskResponse {
+                task: Some(fixture_task("task-update-receipt", 2)),
+                wake: "The Project's conversation takes this as its next turn.".into(),
+            },
+        ))
+    }
+    async fn claim_task(
+        &self,
+        request: Request<supertag_protocol::v2::ClaimProjectTaskRequest>,
+    ) -> Result<Response<supertag_protocol::v2::UpdateProjectTaskResponse>, Status> {
+        self.authenticate(&request)?;
+        if request.get_ref().number == 1 {
+            return Err(Status::failed_precondition(
+                "Task 1 is claimed by Session work/other",
+            ));
+        }
+        self.observed
+            .lock()
+            .await
+            .tag_session_calls
+            .push("claim_task");
+        Ok(Response::new(
+            supertag_protocol::v2::UpdateProjectTaskResponse {
+                task: Some(fixture_task("task-claim-receipt", 2)),
+                wake: String::new(),
+            },
+        ))
+    }
+}
+
+fn fixture_task(title: &str, number: u32) -> supertag_protocol::v2::ProjectTask {
+    supertag_protocol::v2::ProjectTask {
+        project_id: "docs".into(),
+        number,
+        title: title.into(),
+        state: supertag_protocol::v2::ProjectTaskState::InProgress as i32,
+        owner_session_id: "work/codex".into(),
+        position: number,
+        ..Default::default()
+    }
 }
 
 #[tonic::async_trait]
@@ -3892,6 +3988,52 @@ async fn native_tag_session_tools_read_and_carry_the_portfolio() -> Result<()> {
             assert!(!logs.contains("tag-search-receipt"));
         }
     }
+    Ok(())
+}
+
+/// A Work Session of a Project registers `list_tasks`, `claim_task`, and `update_task`; a call
+/// it may not make, such as a rename or `create_task`, is refused without reaching the Control
+/// Plane, and a lost claim comes back to the model with its reason.
+#[tokio::test]
+async fn native_project_task_tools_follow_the_turns_access() -> Result<()> {
+    let native = NativeFixture::new(&successful("Took a Task"), "exit 0")?;
+    std::fs::write(native.directory.path().join("project-tasks-mode"), "")?;
+    let server = HarnessProcess::configured_tools(
+        &["files:read"],
+        None,
+        "Take a Task",
+        false,
+        Some(AttemptCapabilities {
+            project_tasks: supertag_protocol::v2::ProjectTaskAccess::Work as i32,
+            ..Default::default()
+        }),
+    )
+    .await?;
+    run(native.options(), server.bootstrap.clone()).await?;
+    let observed = server.observed.lock().await;
+    let outcome = observed.outcome.as_ref().context("outcome")?;
+    ensure!(outcome.succeeded, "{}", outcome.result);
+    let saved = outcome.checkpoint.clone().context("checkpoint")?;
+    assert!(
+        String::from_utf8_lossy(&saved.payload)
+            .contains(r#""tool_manifest":"none-v1+project-tasks-work-v1""#)
+    );
+    assert_eq!(
+        observed.tag_session_calls,
+        ["list_tasks", "claim_task", "update_task"]
+    );
+    let logs = native.read("requests.jsonl")?;
+    for receipt in [
+        "task-list-receipt",
+        "Task 1 is claimed by Session work/other",
+        "task-claim-receipt",
+        "task-update-receipt",
+        "takes this as its next turn",
+        "This coordination action was refused for the current Attempt.",
+    ] {
+        assert!(logs.contains(receipt), "{receipt} missing from {logs}");
+    }
+    assert!(!logs.contains(KEY));
     Ok(())
 }
 
