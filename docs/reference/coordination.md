@@ -362,9 +362,13 @@ changes it:
 - A work Session of the Project claims a Task with `claim_task` and changes only the state and
   note of a Task it claimed. It cannot add, rename, move, or remove Tasks.
 - Claims are atomic: when two work Sessions claim one Task, the first wins and the other is
-  refused with the Session that holds it. A claimed Task is `in_progress` and stays its
-  Session's until that Session, the conversation, or an operator moves it to `open`, which
-  releases it, or `done`. A done Task is not claimed again.
+  refused with the Session that holds it. A work Session claims only an `open` Task and holds
+  one at a time. The claim sets `in_progress`. Blocking the Task keeps its claim.
+- Moving a Task to `open` releases it. Marking it `done` records the holder and frees the Session
+  for another Task. Only an operator or the Project's conversation can reopen completed work.
+- When a work Session closes, the Control Plane releases unfinished Tasks on its next sweep
+  after Runs, cleanup, pending landings and approvals settle. It waits while the Project is
+  paused. A Task in progress returns to `open`. A blocked Task stays blocked. Both keep their notes.
 - A Project holds at most 200 Tasks that are not done. Creating a Task whose title matches one
   that is not done returns that Task, so a retried call adds nothing. A removed Task's number is
   not used again.
@@ -373,7 +377,8 @@ changes it:
 Every turn of the Project's conversation and of its work Sessions starts with the list in its
 instructions, in compact form: each Task that is not done, in order, with its state, its
 holder (`yours` for the reading work Session), and a blocked Task's note, then how many are
-done. At most 50 Tasks are shown. `list_tasks` reads the whole list, and `read_project`,
+done. When more than 50 Tasks remain, the first 50 shown prioritize the reader's claim,
+then blocked Tasks. `list_tasks` reads the whole list, and `read_project`,
 `supertag describe project`, and `supertag project task list` show it too.
 
 Tasks wake nobody, with one exception: when a work Session or an operator moves a Task to

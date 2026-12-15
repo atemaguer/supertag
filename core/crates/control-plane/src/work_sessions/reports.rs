@@ -482,6 +482,7 @@ impl Store {
         let now = self.execution_now_ms();
         sweep_in(&mut tx, now).await?;
         super::close_idle_in(&mut tx, now).await?;
+        crate::project_tasks::release_closed_in(&mut tx, now).await?;
         tx.commit().await?;
         Ok(())
     }
