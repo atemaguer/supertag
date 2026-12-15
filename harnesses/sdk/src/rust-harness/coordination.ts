@@ -238,7 +238,7 @@ const schemas = {
     .refine((input) =>
       input.project === undefined
         ? input.to !== undefined && (input.replyTo === undefined || input.review === undefined)
-        : input.to === undefined && input.review === undefined && input.replyTo === undefined,
+        : input.to === undefined && input.review === undefined,
     ),
   ask_tag: z.strictObject({ text: nonblankText(8000) }),
   // `session` is `TAG_ID/SESSION_ID`, as a conflict warning or a received message gave it.
@@ -1470,13 +1470,19 @@ export function registerCoordinationTools(
   }
   // The inbox Session's answer to one of its Tag's Projects: text only, and it runs as the
   // Project's next turn.
-  const answerProject = async (project: string, text: string, signal: AbortSignal) => {
+  const answerProject = async (
+    project: string,
+    text: string,
+    signal: AbortSignal,
+    replyTo?: string,
+  ) => {
     if (safeText(project) !== project) return response("Provide a valid Project ID.", true);
     try {
       const { message, duplicate } = await call(signal, (config) =>
         mailbox.sendMessage(
           {
-            operationId: operationKey("answer", [project, text]),
+            operationId: operationKey("answer", [project, text, ...(replyTo ? [replyTo] : [])]),
+            replyTo: replyTo ?? "",
             recipientProjectId: project,
             text,
           },
@@ -1498,7 +1504,7 @@ export function registerCoordinationTools(
       return failed(
         "send_message",
         error,
-        retrySame("send_message", "sent the answer", "project and text"),
+        retrySame("send_message", "sent the answer", "project, text and replyTo"),
       );
     }
     return response("The answer could not be verified.", true);
@@ -1552,7 +1558,7 @@ export function registerCoordinationTools(
       "send_message",
       {
         description:
-          "Send a private message that another Tag handles in a later turn of its own; it wakes the Tag. When it answers a message, give that message's id as replyTo. Record progress and decisions with post instead. At most 3 new messages per Run. In this Tag's inbox, answer one of this Tag's Projects that asked with project instead of to; the answer runs as the Project's next turn. To request review of a Project's verified commit, provide the full commit hash. To record a verdict, provide the review request ID and verdict. If approval is pending, finish this turn and wait for the decision.",
+          "Send a private message that another Tag handles in a later turn of its own; it wakes the Tag. When it answers a message, give that message's id as replyTo. Record progress and decisions with post instead. At most 3 new messages per Run. In this Tag's inbox, answer one of this Tag's Projects that asked with project instead of to and the project-message id as replyTo; the answer runs as the Project's next turn. To request review of a Project's verified commit, provide the full commit hash. To record a verdict, provide the review request ID and verdict. If approval is pending, finish this turn and wait for the decision.",
         inputSchema: schemas.send_message,
         _meta: meta,
       },
@@ -1571,7 +1577,7 @@ export function registerCoordinationTools(
             }).success
           )
             return response("Provide valid direct message text.", true);
-          if (project !== undefined) return answerProject(project, safe, tool.signal);
+          if (project !== undefined) return answerProject(project, safe, tool.signal, replyTo);
           const to = recipient ?? "";
           const kind = reviewSubmission(review);
           if (!harnessAttempt.coordination?.maySendTagMessage && kind?.case !== "commit")

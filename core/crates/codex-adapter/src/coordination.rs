@@ -362,7 +362,7 @@ pub(crate) fn arguments(params: &Value, inventory: Inventory, reach: Reach) -> R
                 Some(project) => {
                     message.to.is_empty()
                         && message.review.is_none()
-                        && message.reply_to.is_none()
+                        && message.reply_to.as_deref().is_none_or(bounded_identity)
                         && bounded_identity(project)
                 }
                 None => {
@@ -614,7 +614,7 @@ fn messaging_specs(inventory: Inventory) -> Vec<Value> {
     if inventory >= Inventory::Direct {
         let mut send = json!({
             "type":"function", "name":"send_message",
-            "description":"Send a private message to another Tag; it wakes the Tag for a turn of its own. When it answers a message, give that message's id as replyTo. Record progress and decisions with post instead. In this Tag's inbox, answer one of this Tag's Projects that asked with project instead of to. A pending approval requires ending the turn and waiting for a decision.",
+            "description":"Send a private message to another Tag; it wakes the Tag for a turn of its own. When it answers a message, give that message's id as replyTo. Record progress and decisions with post instead. In this Tag's inbox, answer one of this Tag's Projects that asked with project instead of to and the project-message id as replyTo. A pending approval requires ending the turn and waiting for a decision.",
             "inputSchema":{"type":"object","properties":{
                 "to":{"type":"string","minLength":1,"maxLength":256},
                 "project":{"type":"string","minLength":1,"maxLength":256},
@@ -624,7 +624,7 @@ fn messaging_specs(inventory: Inventory) -> Vec<Value> {
         });
         if inventory.supports_reviews() {
             send["description"] = json!(
-                "Send a private message that another Tag handles in a later turn of its own; it wakes the Tag. When it answers a message, give that message's id as replyTo. Record progress and decisions with post instead. At most 3 new messages per Run. In this Tag's inbox, answer one of this Tag's Projects that asked with project instead of to. To request review of a Project's verified commit, provide the full commit hash. To record a verdict, provide the review request ID and verdict. A pending approval requires ending the turn and waiting for a decision."
+                "Send a private message that another Tag handles in a later turn of its own; it wakes the Tag. When it answers a message, give that message's id as replyTo. Record progress and decisions with post instead. At most 3 new messages per Run. In this Tag's inbox, answer one of this Tag's Projects that asked with project instead of to and the project-message id as replyTo. To request review of a Project's verified commit, provide the full commit hash. To record a verdict, provide the review request ID and verdict. A pending approval requires ending the turn and waiting for a decision."
             );
             send["inputSchema"]["properties"]["review"] = json!({
                 "type":"object", "additionalProperties":false, "properties":{
@@ -1033,7 +1033,7 @@ impl Client {
                 let unknown = retry_same(
                     "send_message",
                     "sent the message",
-                    "to, project, text, review and type",
+                    "to, project, text, review and replyTo",
                 );
                 return Ok(failed("send_message", failure, &unknown, secrets));
             }
@@ -2043,7 +2043,7 @@ mod tests {
         let typed = json!({"namespace":"supertag","tool":"send_message",
             "arguments":{"to":"other","text":"Typed.","type":"question"}});
         assert!(arguments(&typed, Inventory::DirectReview, Reach::Tags).is_err());
-        // A reply names the message it answers; a Project answer and a review do not.
+        // A reply names the message it answers; a review cannot be a reply.
         let reply = |extra: Value| {
             let mut call = json!({"namespace":"supertag","tool":"send_message",
                 "arguments":{"text":"Yes.","replyTo":"message-1"}});
@@ -2054,7 +2054,8 @@ mod tests {
             arguments(&call, Inventory::DirectReview, Reach::Tags)
         };
         assert!(reply(json!({"to":"other"})).is_ok());
-        assert!(reply(json!({"project":"goal"})).is_err());
+        assert!(reply(json!({"project":"goal"})).is_ok());
+        assert!(reply(json!({"project":"goal","replyTo":""})).is_err());
         assert!(reply(json!({"to":"other","replyTo":"two\nlines"})).is_err());
         assert!(reply(json!({"to":"other","review":{"commit":"ab".repeat(20)}})).is_err());
         let send_schema = |inventory| {

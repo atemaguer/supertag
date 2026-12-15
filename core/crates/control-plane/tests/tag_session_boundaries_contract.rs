@@ -213,6 +213,16 @@ async fn contract(url: &str) {
             .await,
         Err(StoreError::Conflict(_))
     ));
+    let pricing = store
+        .ask_attempt_tag(
+            &access,
+            &AskAttemptTagRequest {
+                operation_id: "pricing".into(),
+                text: "Ask Finance for pricing".into(),
+            },
+        )
+        .await
+        .unwrap();
     // The turn ends with nothing running: it waits for the answer and is not woken as idle.
     finish(&store, &host, &first).await;
     let waiting = store.get_project(OPERATOR, "goal").await.unwrap();
@@ -248,6 +258,58 @@ async fn contract(url: &str) {
         .await
         .unwrap();
     assert_eq!(sent.message.unwrap().recipient_tag_id, "helper");
+    // No answer can consume a different ask, even with the same text.
+    assert!(inbox.prompt.contains(&pricing.message_id));
+    let mut reply = answer("pricing-reply", "goal", "Approved.");
+    assert!(matches!(
+        store.send_attempt_tag_message(&inbox_access, &reply).await,
+        Err(StoreError::FailedPrecondition(reason)) if reason.contains("replyTo")
+    ));
+    reply.reply_to = "unrelated-id".into();
+    assert!(matches!(
+        store.send_attempt_tag_message(&inbox_access, &reply).await,
+        Err(StoreError::FailedPrecondition(_))
+    ));
+    reply.reply_to = pricing.message_id.clone();
+    let first_reply = store
+        .send_attempt_tag_message(&inbox_access, &reply)
+        .await
+        .unwrap();
+    store.close().await;
+    let store = open(url, &clock).await;
+    let retry = store
+        .send_attempt_tag_message(&inbox_access, &reply)
+        .await
+        .unwrap();
+    assert!(retry.duplicate);
+    assert_eq!(
+        first_reply.message.unwrap().message_id,
+        retry.message.unwrap().message_id
+    );
+    let mut reused = reply.clone();
+    reused.reply_to = asked.message_id.clone();
+    assert!(matches!(
+        store.send_attempt_tag_message(&inbox_access, &reused).await,
+        Err(StoreError::Conflict(_))
+    ));
+    reply.operation_id = "already-answered".into();
+    assert!(matches!(
+        store.send_attempt_tag_message(&inbox_access, &reply).await,
+        Err(StoreError::FailedPrecondition(_))
+    ));
+    let (finance, finance_attempt) = start(&store, &host, &project.session_id).await;
+    assert!(finance.prompt.contains(&pricing.message_id));
+    finish(&store, &host, &finance_attempt).await;
+    assert_eq!(
+        store
+            .get_project(OPERATOR, "goal")
+            .await
+            .unwrap()
+            .idle_since_ms,
+        None
+    );
+
+    // One open question remains, so a reply without an ID is unambiguous.
     // It answers the Project: the answer names the Project and no recipient Tag.
     let answered = store
         .send_attempt_tag_message(
@@ -286,6 +348,7 @@ async fn contract(url: &str) {
 
     // The answer runs as the Project's next turn.
     let (next, next_attempt) = start(&store, &host, &project.session_id).await;
+    assert!(next.prompt.contains(&asked.message_id));
     assert!(next.prompt.contains("<tag-answer>"), "{}", next.prompt);
     assert!(
         next.prompt.contains("Helper approved it"),
@@ -375,7 +438,78 @@ async fn contract(url: &str) {
         Err(StoreError::PermissionDenied)
     ));
     finish(&store, &host, &person_attempt).await;
+
+    // Drain helper's earlier direct messages before racing a cancellation.
+    clock.fetch_add(5_000, Ordering::SeqCst);
+    store.sweep_mailbox().await.unwrap();
+    let (_, helper) = start(&store, &host, "inbox:helper").await;
+    finish(&store, &host, &helper).await;
+    Box::pin(cancel_during_reply(&store, &host, &clock)).await;
     store.close().await;
+}
+
+async fn cancel_during_reply(store: &Store, host: &HostAuthority, clock: &AtomicI64) {
+    // Exercise a concurrent cancellation in a separate inbox without unrelated mail.
+    store
+        .put_tag("finance", "Review prices", vec![])
+        .await
+        .unwrap();
+    let deal = store
+        .create_project(
+            OPERATOR,
+            &CreateProjectRequest {
+                operation_id: "deal".into(),
+                project_id: "deal".into(),
+                owner_tag_id: "finance".into(),
+                outcome: "Confirm pricing".into(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let (_, owner) = start(store, host, &deal.session_id).await;
+    let mut requests = vec![];
+    for id in ["tax", "quote"] {
+        let sent = store
+            .ask_attempt_tag(
+                &AttemptAccess::new(host, &owner),
+                &AskAttemptTagRequest {
+                    operation_id: id.into(),
+                    text: id.into(),
+                },
+            )
+            .await
+            .unwrap();
+        requests.push(SendAttemptTagMessageRequest {
+            reply_to: sent.message_id,
+            ..answer(id, "deal", "Confirmed")
+        });
+    }
+    finish(store, host, &owner).await;
+    clock.fetch_add(5_000, Ordering::SeqCst);
+    store.sweep_mailbox().await.unwrap();
+    let (_, finance) = start(store, host, "inbox:finance").await;
+    let finance_access = AttemptAccess::new(host, &finance);
+    let cancel = ProjectActionRequest {
+        operation_id: "cancel-deal".into(),
+        project_id: "deal".into(),
+        reason: "No longer needed".into(),
+    };
+    let (sent, cancelled) = tokio::join!(
+        store.send_attempt_tag_message(&finance_access, &requests[0]),
+        store.cancel_project(OPERATOR, &cancel)
+    );
+    cancelled.unwrap();
+    match sent {
+        Ok(sent) => assert!(sent.message.unwrap().run_id.is_some()),
+        Err(StoreError::FailedPrecondition(reason)) => assert!(reason.contains("closed")),
+        Err(e) => panic!("{e}"),
+    }
+    assert!(matches!(
+        store.send_attempt_tag_message(&finance_access, &requests[1]).await,
+        Err(StoreError::FailedPrecondition(reason)) if reason.contains("closed")
+    ));
+    finish(store, host, &finance).await;
 }
 
 /// A Project whose owner turn failed gets one more turn that says so, rather than staying
