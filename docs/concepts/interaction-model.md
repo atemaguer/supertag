@@ -70,38 +70,3 @@ Control Plane and available Worker Hosts.
 
 See [Run SuperTag from your coding agent](../guides/coding-agent-operator.md) for setup
 and the working loop.
-
-## Compare `/goal`, Projects in coding agents, and SuperTag
-
-Two features in coding agents cover part of this model. As of **November 2026**, their documentation
-describes them as follows:
-
-| Feature | Documented behavior | How SuperTag relates |
-| --- | --- | --- |
-| [`/goal` in Claude Code](https://code.claude.com/docs/en/goal) | Sets a completion condition for the current session. After each turn, a model checks the condition, and Claude keeps working until it holds. | A SuperTag Project is a completion condition for a team. It lasts across sessions and machines, and budgets and approvals apply. |
-| [`/goal` in Codex](https://learn.chatgpt.com/docs/developer-commands?surface=cli) | Keeps a goal attached to the active chat while work continues. You can edit, pause, resume, or clear it. | A SuperTag Project belongs to the organization, not to one chat. |
-| [Projects in Claude Code](https://code.claude.com/docs/en/claude-projects) | One conversation starts a thread for each task and runs the threads as parallel cloud sessions that share repositories, instructions, and memory. | A conversation with a Tag can start a work Session for each longer run, as many running as Worker Hosts have capacity for, and the Tag reports each result back in that conversation. Each Tag has its own permissions and runs on the hosts you choose. |
-| [Projects in Cursor](https://cursor.com/docs/agent/projects) | A coordinator agent plans the work, delegates it to agents running in parallel on Cloud Agents, and returns finished work to you. Teammates can join a Cursor Project, each with their own coordinator, and the coordinators sync with each other. | The owning Tag plans the work and starts Work Sessions for it, and asks other Team members for their part through its inbox; they run on Worker Hosts you connect, with any supported harness. Teammates' Tags message each other and share their Team's Workstream, on different coding agents and machines. |
-
-These features change. The questions below help you compare their documented behavior with
-SuperTag without assuming that the products use the same contracts.
-
-| Decision | SuperTag | What to check in the coding agent's documentation |
-| --- | --- | --- |
-| Where does work run? | Runs execute on eligible Worker Hosts bound to their Tags. | Which local or hosted environments execute work, and who configures them. |
-| Who reviews? | The owner reviews submitted results; the outcome can require a separate reviewer or a person's approval. | Who assesses changes and what makes a result final. |
-| What is the goal contract? | A SuperTag Project records the outcome, owner, limits, status, and completion assessment across Sessions. | How goals, success criteria, and completion persist between sessions. |
-| Can several people direct work? | Multiplayer lets people continue shared work through configured collaboration tools, under access rules. Teammates' Tags message each other and settle details without involving you. | How people share direction, results, and access. |
-| How is spending controlled? | Project budgets with a currency cap provider-reported spend; reporting delays can produce overruns. | Which spending limits apply, what they count, and when they stop execution. |
-
-Choose a single coding-agent chat, with or without `/goal`, when you can supervise one bounded
-change and assess the result yourself.
-Choose Projects in Claude Code or Cursor when their documented execution, review, sharing, and
-spending behavior meet your needs within the coding product you already use. Choose SuperTag when you want persistent,
-proactive, multiplayer actors for engineering work: Tags that keep the goal between pieces of work,
-act on their responsibilities without being asked, coordinate with your teammates' Tags, and run on
-the coding agents and machines you choose.
-
-For details, see [multiplayer](multiplayer.md),
-[Worker Hosts, Worklets, Workers, and harnesses](workers.md), and
-[monetary budgets](../reference/coordination.md#monetary-budgets).

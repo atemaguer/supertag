@@ -165,7 +165,7 @@ Most of these records are inspectable but not declaratively applied. A Project m
 declared in a manifest; see [Declared Projects](#declared-projects). So
 may a recurring Schedule; see [Declared Schedules](#declared-schedules). A Trigger is only
 declared; see [Declared Triggers](#declared-triggers).
-Otherwise a Project comes from `supertag project create` or a person's `/goal` message,
+Otherwise a Project comes from `supertag project create` or a person's `/project` message,
 a Team from `supertag team create`, a Schedule from a Tag's `schedule` tool or
 `supertag schedule create`, and a Tag's Memory from its harness. A Team's Workstream exists with the Team. Status is never
 declared: owners and operators record it explicitly. The execution records report what the service

@@ -417,8 +417,8 @@ async fn exercise(database: &str) {
     assert!(conversation.last_activity_at_ms > 0);
     assert!(conversation.working);
     assert_eq!(conversation.read_order, 0);
-    let goal = store
-        .send_message(ALICE, &send("/goal", "goal-reply"))
+    let command = store
+        .send_message(ALICE, &send("/project", "project-reply"))
         .await
         .unwrap();
     let listed = store
@@ -434,12 +434,12 @@ async fn exercise(database: &str) {
             ALICE,
             &MarkConversationReadRequest {
                 tag_id: "engineer".into(),
-                order: goal.order,
+                order: command.order,
             },
         )
         .await
         .unwrap();
-    assert_eq!(read.read_order, goal.order);
+    assert_eq!(read.read_order, command.order);
     assert_eq!(read.unread_count, 0);
     // A mark never moves back, and another principal's list is its own.
     let read = store
@@ -452,7 +452,7 @@ async fn exercise(database: &str) {
         )
         .await
         .unwrap();
-    assert_eq!(read.read_order, goal.order);
+    assert_eq!(read.read_order, command.order);
     let bobs = store
         .list_conversations(BOB, &ListConversationsRequest {})
         .await

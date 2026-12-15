@@ -81,7 +81,7 @@ struct Project {
     project_id: String,
     status: ProjectStatus,
     outcome: String,
-    /// The Session whose `/goal` created it.
+    /// The Session whose `/project` created it.
     home_session: Option<String>,
     /// Paused or at a limit: its queued turns wait.
     held: bool,
@@ -330,7 +330,7 @@ impl Facts {
     }
 
     /// Whether the viewer's Session started it: a Work Session it started, or a Project its
-    /// `/goal` created.
+    /// `/project` created.
     fn started_by(&self, session: &str, viewer: &Viewer) -> bool {
         self.work.get(session).is_some_and(|work| {
             work.parent_tag == viewer.run.tag_id && work.parent_session == viewer.run.session_id

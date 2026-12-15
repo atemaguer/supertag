@@ -17,6 +17,15 @@ test("rejects bare terms in prose, headings, and link labels", () => {
     3,
   );
 });
+test("rejects /goal, even in code and examples", () => {
+  assert.equal(
+    checkVocabulary(
+      "example.md",
+      "Send `/goal Ship it`.\n```sh\n/goal Ship it\n```\nproject/goal\n",
+    ).length,
+    2,
+  );
+});
 test("preserves resource names, wrapped terms, and code identifiers", () => {
   assert.deepEqual(
     checkVocabulary(

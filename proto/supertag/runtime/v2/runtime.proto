@@ -555,7 +555,7 @@ message AttemptCapabilities {
   // (AttemptTagSessions); a Work Session's own Run reads only its own Session
   // (`may_read_own_session`).
   bool may_read_tag_sessions = 9;
-  // A person's `/goal <outcome>` message creates its Project in the Control
+  // A person's `/project <outcome>` message creates its Project in the Control
   // Plane and never reaches a turn.
   reserved 10;
   reserved "may_create_project";

@@ -56,6 +56,12 @@ export function checkVocabulary(name, text) {
       `${name}:${before.split("\n").length}: use ${replacement}, not ${match[0].replace(/\s+/gu, " ")}`,
     );
   }
+  // `/project <outcome>` creates a Project; `/goal` is gone, even in code and examples.
+  for (const match of text.matchAll(/(?<![\w./-])\/goal\b/gu)) {
+    problems.push(
+      `${name}:${text.slice(0, match.index).split("\n").length}: use /project, not /goal`,
+    );
+  }
   return problems;
 }
 

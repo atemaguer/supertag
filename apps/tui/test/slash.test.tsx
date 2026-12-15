@@ -25,7 +25,7 @@ test("/ lists every command above the composer, and typing narrows them", async 
   const screen = await render(current);
   await screen.waitFor("Message lead");
   await screen.type("/");
-  let frame = await screen.waitFor("/goal <outcome>");
+  let frame = await screen.waitFor("/project <outcome>");
   for (const entry of availableCommands({ tag: true }))
     if (entry.slash) expect(frame).toContain(`/${entry.slash.name}`);
   // The `/` stays in the composer.
@@ -33,7 +33,7 @@ test("/ lists every command above the composer, and typing narrows them", async 
   await screen.type("sch");
   frame = await screen.waitFor("/schedules");
   expect(frame).not.toContain("/memory");
-  expect(frame).not.toContain("/goal <outcome>");
+  expect(frame).not.toContain("/project <outcome>");
   await screen.type("x");
   await screen.waitFor("No matching commands");
   await screen.close();
@@ -44,7 +44,7 @@ test("↑ and ↓ choose a command and Enter runs it, leaving the composer empty
   const screen = await render(current);
   await screen.waitFor("Message lead");
   await screen.type("/");
-  await screen.waitFor("/goal <outcome>");
+  await screen.waitFor("/project <outcome>");
   // Sorted by name: /activity, /fold, /gateways, … ; ↑ from the first wraps to the last, /work.
   await screen.press("ARROW_DOWN");
   await screen.press("ARROW_DOWN");
@@ -76,15 +76,15 @@ test("Tab completes the name; a command that takes an argument waits for it", as
   await screen.waitFor("Schedules · lead");
   await screen.press("ESCAPE");
 
-  await screen.type("/go");
-  await screen.waitFor("/goal <outcome>");
+  await screen.type("/proj");
+  await screen.waitFor("/project <outcome>");
   await screen.press("TAB");
-  frame = await screen.waitFor("/goal <outcome> · A Project the Tag owns");
-  expect(composer(frame)).toContain("/goal");
+  frame = await screen.waitFor("/project <outcome> · A Project the Tag owns");
+  expect(composer(frame)).toContain("/project");
   await screen.type("Ship it");
   await screen.press("RETURN");
-  await screen.waitFor("Process requests: /goal Ship it");
-  expect(current.fake.sent.map((sent) => sent.text)).toEqual(["/goal Ship it"]);
+  await screen.waitFor("Process requests: /project Ship it");
+  expect(current.fake.sent.map((sent) => sent.text)).toEqual(["/project Ship it"]);
   await screen.close();
 });
 
@@ -125,7 +125,7 @@ test("a / later in a message, or a path, is plain text", async () => {
   await screen.waitFor("Message lead");
   await screen.type("fix /etc/hosts");
   await screen.settle();
-  expect(screen.frame()).not.toContain("/goal <outcome>");
+  expect(screen.frame()).not.toContain("/project <outcome>");
   await screen.press("RETURN");
   await screen.waitFor("Process requests: fix /etc/hosts");
   await screen.type("/usr/bin/env");

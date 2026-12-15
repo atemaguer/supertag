@@ -9,6 +9,10 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Changed
+
+- The command that creates a Project in a conversation is now `/project <outcome>`, in the CLI, desktop app, terminal UI, Slack and Microsoft Teams. `/goal` no longer creates one.
+
 ## [0.3.41] - 2026-12-15
 
 ### Added

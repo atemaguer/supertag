@@ -293,7 +293,7 @@ async fn admit(
 ) -> Result<Admission> {
     let actor = format!("teams:{}", input.actor_id);
     // The Gateway forwards only messages that mention the app, with the mention removed, so
-    // the message itself is the command: `@SuperTag /goal <outcome>` arrives as `/goal ...`.
+    // the message itself is the command: `@SuperTag /project <outcome>` arrives as `/project ...`.
     let handled = Box::pin(crate::surface_projects::handle_in(
         tx,
         order,
@@ -513,14 +513,14 @@ mod tests {
                 .unwrap(),
             3
         );
-        // `@SuperTag /goal <outcome>` arrives without its mention and starts a Project whose
+        // `@SuperTag /project <outcome>` arrives without its mention and starts a Project whose
         // home is a new thread. The thread hears its ID at once, through its latest activity.
         let home = "1741000000100";
-        let mut goal = event("1741000000101");
-        goal.root_activity_id = home.into();
-        goal.prompt = "/goal Ship the release notes".into();
+        let mut command = event("1741000000101");
+        command.root_activity_id = home.into();
+        command.prompt = "/project Ship the release notes".into();
         let started = left
-            .accept_microsoft_teams_activity(PRINCIPAL, &goal)
+            .accept_microsoft_teams_activity(PRINCIPAL, &command)
             .await
             .unwrap()
             .run
@@ -568,11 +568,11 @@ mod tests {
             .unwrap();
         assert_eq!(route.root_activity_id, home);
         assert_eq!(route.conversation_id, input.conversation_id);
-        // The home thread directs that Project: another `/goal` is answered, and any other
+        // The home thread directs that Project: another `/project` is answered, and any other
         // message is its next turn.
-        let mut again = goal.clone();
+        let mut again = command.clone();
         again.activity_id = "1741000000102".into();
-        again.prompt = "/goal Another".into();
+        again.prompt = "/project Another".into();
         let answered = left
             .accept_microsoft_teams_activity(PRINCIPAL, &again)
             .await
@@ -586,7 +586,7 @@ mod tests {
                 .unwrap()
                 .starts_with("This thread already directs Project")
         );
-        let mut steer = goal.clone();
+        let mut steer = command.clone();
         steer.activity_id = "1741000000103".into();
         steer.prompt = "Focus on the API changes".into();
         let steer = left

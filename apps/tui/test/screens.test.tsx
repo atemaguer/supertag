@@ -148,7 +148,7 @@ test("a Project ready for review is approved with a, and its home line says so",
   }
   fake.addTurn(
     "lead",
-    "/goal Ship single sign-on",
+    "/project Ship single sign-on",
     "Created Project ship-sso: Ship single sign-on\nlead owns it, and its first turn has started.",
   );
   current = setup(fake);
@@ -163,19 +163,19 @@ test("a Project ready for review is approved with a, and its home line says so",
   await screen.close();
 });
 
-test("/goal alone opens the form; it creates with a budget, and r starts one that did not", async () => {
+test("/project alone opens the form; it creates with a budget, and r starts one that did not", async () => {
   const fake = coordinated();
   fake.unstartedProjects = 1;
   current = setup(fake);
   const screen = await render(current, { width: 120, height: 40 });
   await screen.waitFor("Message lead");
-  // `/goal` in the popup takes an outcome: Enter writes `/goal `, and Enter with none opens the
+  // `/project` in the popup takes an outcome: Enter writes `/project `, and Enter with none opens the
   // form.
-  await screen.type("/goal");
-  const popup = await screen.waitFor("/goal <outcome>");
+  await screen.type("/project");
+  const popup = await screen.waitFor("/project <outcome>");
   expect(popup).not.toContain("/help");
   await screen.press("RETURN");
-  await screen.waitFor("/goal <outcome> · A Project the Tag owns");
+  await screen.waitFor("/project <outcome> · A Project the Tag owns");
   await screen.press("RETURN");
   await screen.waitFor("New Project for lead");
   expect(fake.sent).toEqual([]);
@@ -220,22 +220,25 @@ test("the Project form refuses a budget it cannot read", async () => {
   await screen.close();
 });
 
-test("/goal with an outcome goes to the conversation like any message", async () => {
+test("/project with an outcome goes to the conversation like any message", async () => {
   current = setup(coordinated());
   const screen = await render(current);
   await screen.waitFor("Message lead");
-  await screen.type("/goal Ship it");
+  await screen.type("/project Ship it");
   await screen.press("RETURN");
-  await screen.waitFor("Process requests: /goal Ship it");
-  // From the palette too: `/goal OUTCOME` there leaves only Create Project, and sends it.
+  await screen.waitFor("Process requests: /project Ship it");
+  // From the palette too: `/project OUTCOME` there leaves only Create Project, and sends it.
   await screen.press("k", { ctrl: true });
   await screen.waitFor("Search Tags");
-  await screen.type("/goal Ship that");
+  await screen.type("/project Ship that");
   const palette = await screen.waitFor("Create Project");
   expect(palette).not.toContain("Keyboard shortcuts");
   await screen.press("RETURN");
-  await screen.waitFor("Process requests: /goal Ship that");
-  expect(current.fake.sent.map((sent) => sent.text)).toEqual(["/goal Ship it", "/goal Ship that"]);
+  await screen.waitFor("Process requests: /project Ship that");
+  expect(current.fake.sent.map((sent) => sent.text)).toEqual([
+    "/project Ship it",
+    "/project Ship that",
+  ]);
   await screen.close();
 });
 

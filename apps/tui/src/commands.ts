@@ -11,7 +11,7 @@ export type CommandPanel =
   | "gateways"
   | "help"
   | "newTag"
-  | "goal"
+  | "newProject"
   | "work"
   | "memory"
   | "schedules"
@@ -88,12 +88,12 @@ const panel = (
 
 export const COMMANDS: readonly Command[] = [
   {
-    id: "goal",
+    id: "newProject",
     title: "Create Project",
     description: "A Project the Tag owns; alone, the form",
-    slash: { name: "goal", argument: { hint: "<outcome>", message: true } },
+    slash: { name: "project", argument: { hint: "<outcome>", message: true } },
     available: withTag,
-    run: (actions) => actions.open("goal"),
+    run: (actions) => actions.open("newProject"),
   },
   {
     id: "new-tag",
@@ -210,7 +210,7 @@ export function slashNames(entry: Command): string[] {
   return entry.slash ? [entry.slash.name, ...(entry.slash.aliases ?? [])] : [];
 }
 
-/** How the command shows in the popup and the shortcuts screen: `/goal <outcome>`. */
+/** How the command shows in the popup and the shortcuts screen: `/project <outcome>`. */
 export function slashLabel(entry: Command, name = entry.slash?.name): string {
   const hint = entry.slash?.argument?.hint;
   return name ? `/${name}${hint ? ` ${hint}` : ""}` : "";

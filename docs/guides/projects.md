@@ -64,7 +64,7 @@ See [monetary budgets](../reference/coordination.md#the-budget-pool) and
 Send `lead` a goal in its conversation, from the desktop app or the CLI:
 
 ```sh
-supertag message lead "/goal Customers are billed for metered usage. Done when the billing reconciliation suite passes and a billing review accepts the change."
+supertag message lead "/project Customers are billed for metered usage. Done when the billing reconciliation suite passes and a billing review accepts the change."
 ```
 
 The Control Plane creates the Project, answers in the conversation with its ID, and starts the
@@ -218,9 +218,9 @@ accepted and waits until one can. If nothing starts, find the waiting Run under 
 ## 2. Create it from a collaboration thread instead
 
 In a verified Slack or Microsoft Teams channel, an authenticated person can start a Project by
-mentioning the app with `/goal`:
+mentioning the app with `/project`:
 
-> @SuperTag /goal Customers can see their current usage in the dashboard, verified by the
+> @SuperTag /project Customers can see their current usage in the dashboard, verified by the
 > end-to-end usage dashboard suite, within two weeks and a $2,000 budget.
 
 SuperTag creates the Project and answers with its ID. That thread becomes the Project's home
@@ -230,7 +230,7 @@ owner as its next turn. See
 
 Rules:
 
-- Only `/goal`, at the start of a person's own message and right after the mention, creates a
+- Only `/project`, at the start of a person's own message and right after the mention, creates a
   Project. An ordinary mention cannot, and the Tag cannot create one on its own. Quoted commands and
   commands embedded in other text do not count.
 - The Project inherits the requesting turn's runtime permission ceiling. The request cannot

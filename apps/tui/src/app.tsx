@@ -92,7 +92,7 @@ type Overlay =
   | "gateways"
   | "help"
   | "newTag"
-  | "goal"
+  | "newProject"
   | "work"
   | PanelKind
   | undefined;
@@ -744,7 +744,7 @@ function Workspace({
           />
         </Centered>
       ) : null}
-      {overlay === "goal" && tag ? (
+      {overlay === "newProject" && tag ? (
         <Centered>
           <ProjectForm
             gateway={gateway}

@@ -262,7 +262,7 @@ the actions its owner Tag's Permission Sets allow, resolved once at creation:
 | Project created | Default runtime actions |
 | --- | --- |
 | By an operator (`supertag project create`, API) | Union across the sets the owner holds itself and its active Roles |
-| From a collaboration thread (`@SuperTag /goal`) | The invoking Run's: the Tag's own sets, its Roles, and the Permission Sets activated at that location |
+| From a collaboration thread (`@SuperTag /project`) | The invoking Run's: the Tag's own sets, its Roles, and the Permission Sets activated at that location |
 
 An operator's explicit list narrows the default and never widens it. A Run in the Project
 receives the actions within the Project's list. Approval travels with the action: the action

@@ -2,7 +2,7 @@
 //!
 //! Only the authenticated invocation is parsed: the Gateway forwards a verified,
 //! allowlisted human's own message text, never history, quotes, or model output.
-//! `/goal <outcome>`, after a mention of the app where the provider requires one, makes the
+//! `/project <outcome>`, after a mention of the app where the provider requires one, makes the
 //! thread the new Project's home.
 //! In a home thread, `@SuperTag approve`, `pause`, and `resume` act on that
 //! Project, and any other message is the Project's next turn. Every
@@ -33,8 +33,8 @@ pub(crate) enum Command {
     Resume,
 }
 
-/// The explicit Project command: `/goal <outcome>` as the start of a message.
-pub(crate) const GOAL: &str = "/goal";
+/// The explicit Project command: `/project <outcome>` as the start of a message.
+pub(crate) const PROJECT: &str = "/project";
 
 /// Recognize a command in a message that already addresses the app: a private conversation, or
 /// a Microsoft Teams message whose mention of the app the Gateway removed. The command must be
@@ -55,7 +55,7 @@ pub(crate) fn parse(text: &str) -> Option<Command> {
     if word("resume") {
         return Some(Command::Resume);
     }
-    let after = strip_prefix_ignore_case(body, GOAL)?;
+    let after = strip_prefix_ignore_case(body, PROJECT)?;
     if !(after.is_empty() || after.starts_with(char::is_whitespace)) {
         return None;
     }
@@ -67,7 +67,7 @@ pub(crate) fn parse(text: &str) -> Option<Command> {
 }
 
 /// Recognize a command only at the start of a Slack message, right after a mention of the app:
-/// `@SuperTag /goal <outcome>`.
+/// `@SuperTag /project <outcome>`.
 pub(crate) fn parse_mentioned(text: &str) -> Option<Command> {
     let text = text.trim_start();
     let rest = if let Some(rest) = strip_prefix_ignore_case(text, "@SuperTag") {
@@ -265,7 +265,7 @@ pub(crate) async fn handle_in(
                     order,
                     &message,
                     message.origin.tag_id,
-                    "Say which outcome the Project should achieve: @SuperTag /goal <outcome>.",
+                    "Say which outcome the Project should achieve: @SuperTag /project <outcome>.",
                     now_ms,
                 )
                 .await?,
@@ -376,7 +376,7 @@ async fn create_in(
     crate::artifact_context::resolve_in(tx, &mut run, now_ms).await?;
     projects::project_link_run_in(tx, &run).await?;
     projects::set_starting_run_in(tx, &project_id, &run.run_id).await?;
-    // The person's `/goal` message is the new Project Session's first input.
+    // The person's `/project` message is the new Project Session's first input.
     crate::surface_policy::surface_input_in(
         tx,
         &run,
@@ -766,29 +766,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn recognizes_only_a_leading_goal_command() {
+    fn recognizes_only_a_leading_project_command() {
         assert_eq!(
-            parse("/goal Launch product\nwithin $2,000"),
+            parse("/project Launch product\nwithin $2,000"),
             Some(Command::Create("Launch product\nwithin $2,000".into()))
         );
         assert_eq!(
-            parse("  /GOAL  Validate scheduling "),
+            parse("  /PROJECT  Validate scheduling "),
             Some(Command::Create("Validate scheduling".into()))
         );
-        assert_eq!(parse("/goal"), Some(Command::Invalid));
-        assert_eq!(parse("/goal   "), Some(Command::Invalid));
+        assert_eq!(parse("/project"), Some(Command::Invalid));
+        assert_eq!(parse("/project   "), Some(Command::Invalid));
         assert_eq!(parse("approve."), Some(Command::Approve));
         assert_eq!(parse("Pause!"), Some(Command::Pause));
         for text in [
-            "> /goal launch",
-            "&gt; /goal launch",
-            "Please say /goal launch",
-            "`/goal launch`",
-            "```/goal launch```",
-            "```\n/goal launch\n```",
-            "/goals launch",
-            "/goallaunch",
-            "goal launch",
+            "> /project launch",
+            "&gt; /project launch",
+            "Please say /project launch",
+            "`/project launch`",
+            "```/project launch```",
+            "```\n/project launch\n```",
+            "/projects launch",
+            "/projectlaunch",
+            "project launch",
             "@SuperTag project launch",
             "Help me inspect this scheduling product",
         ] {
@@ -799,35 +799,38 @@ mod tests {
     #[test]
     fn recognizes_only_an_authenticated_leading_invocation() {
         assert_eq!(
-            parse_mentioned("<@U123> /goal Launch product\nwithin $2,000"),
+            parse_mentioned("<@U123> /project Launch product\nwithin $2,000"),
             Some(Command::Create("Launch product\nwithin $2,000".into()))
         );
         assert_eq!(
-            parse_mentioned("@supertag /GOAL  Validate scheduling "),
+            parse_mentioned("@supertag /PROJECT  Validate scheduling "),
             Some(Command::Create("Validate scheduling".into()))
         );
-        assert_eq!(parse_mentioned("@SuperTag /goal"), Some(Command::Invalid));
         assert_eq!(
-            parse_mentioned("@SuperTag /goal   "),
+            parse_mentioned("@SuperTag /project"),
+            Some(Command::Invalid)
+        );
+        assert_eq!(
+            parse_mentioned("@SuperTag /project   "),
             Some(Command::Invalid)
         );
         assert_eq!(parse_mentioned("<@U1> approve."), Some(Command::Approve));
         assert_eq!(parse_mentioned("@SuperTag Pause!"), Some(Command::Pause));
         assert_eq!(parse_mentioned("@SuperTag resume"), Some(Command::Resume));
         for text in [
-            "> @SuperTag /goal launch",
-            "&gt; @SuperTag /goal launch",
-            "Please say @SuperTag /goal launch",
-            "```@SuperTag /goal launch```",
-            "@SuperTag `/goal launch`",
-            "@SuperTag explain goals",
-            "@SuperTag /goals launch",
-            "@SuperTag/goal launch",
+            "> @SuperTag /project launch",
+            "&gt; @SuperTag /project launch",
+            "Please say @SuperTag /project launch",
+            "```@SuperTag /project launch```",
+            "@SuperTag `/project launch`",
+            "@SuperTag explain projects",
+            "@SuperTag /projects launch",
+            "@SuperTag/project launch",
             "@SuperTag project launch",
-            "/goal launch",
-            "<@u1> /goal launch",
-            "<@U1|name> /goal launch",
-            "<#C1> /goal launch",
+            "/project launch",
+            "<@u1> /project launch",
+            "<@U1|name> /project launch",
+            "<#C1> /project launch",
             "@SuperTag pause the deploy",
             "Help me inspect this scheduling product",
         ] {

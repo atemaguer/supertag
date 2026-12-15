@@ -132,7 +132,7 @@ export async function* claudeQuery(
   // Keep input open until a turn has ended with none running; each one that finishes starts a
   // new turn, whose result is checked again.
   //
-  // Check-ins bound how long background work can hold input open, as Claude Code's /goal does.
+  // Check-ins bound how long background work can hold input open, as Claude Code's own goal command does.
   // Once a turn has ended with background work still running, a check-in turn is sent after the
   // current interval, asking the model to inspect that work and stop anything stuck. Model
   // activity cancels a pending check-in, and the next turn that ends with background work still

@@ -46,7 +46,7 @@ async fn surface_project(store: &Store, thread: &str, outcome: &str) -> Project 
                 &format!("Ev{thread}"),
                 thread,
                 thread,
-                &format!("@SuperTag /goal {outcome}"),
+                &format!("@SuperTag /project {outcome}"),
             ),
         )
         .await

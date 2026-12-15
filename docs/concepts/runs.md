@@ -416,7 +416,7 @@ support, SuperTag delivers the message to that exact Attempt using the harness's
 steering behavior. An accepted input is not also executed as a separate Run, unless the harness
 withdraws it unread at the final result, as described below. Messages with different execution
 requirements or authority wait for a separate execution, and so does input queued by someone
-other than the person the running turn answers: it waits for its own turn. A `/goal` message never
+other than the person the running turn answers: it waits for its own turn. A `/project` message never
 reaches a turn: the Control Plane creates its Project and answers it. SuperTag never interrupts a
 running turn for a new message.
 

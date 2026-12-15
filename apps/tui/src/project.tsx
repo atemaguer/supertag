@@ -1,7 +1,7 @@
 /**
  * Projects: the view of one (what `supertag describe project` shows, kept current), where
  * `m` sends its owner a follow-up and, while it is ready for review, `a` approves it and `c` asks
- * for changes; and the form `/goal` opens to create one owned by the selected Tag, with a
+ * for changes; and the form `/project` opens to create one owned by the selected Tag, with a
  * budget. A created Project starts its owner's first turn; when it could not start, `r`
  * starts it once that is fixed.
  */

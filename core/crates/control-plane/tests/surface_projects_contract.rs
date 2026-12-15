@@ -171,9 +171,9 @@ async fn contract(url: String) {
     // Ordinary, quoted, embedded, or fenced text never starts a Project.
     for (index, text) in [
         "Help me inspect this scheduling product",
-        "> @SuperTag /goal Validate scheduling",
-        "Someone wrote: @SuperTag /goal Validate scheduling",
-        "```\n@SuperTag /goal Validate scheduling\n```",
+        "> @SuperTag /project Validate scheduling",
+        "Someone wrote: @SuperTag /project Validate scheduling",
+        "```\n@SuperTag /project Validate scheduling\n```",
     ]
     .into_iter()
     .enumerate()
@@ -196,7 +196,7 @@ async fn contract(url: String) {
             "1794460000.200000",
             ordinary_thread,
             false,
-            "<@UBOB1> /goal Launch the product",
+            "<@UBOB1> /project Launch the product",
         ),
     )
     .await;
@@ -211,7 +211,7 @@ async fn contract(url: String) {
         HOME,
         HOME,
         true,
-        "<@UBOT1> /goal Validate scheduling; this is not approval to deploy",
+        "<@UBOT1> /project Validate scheduling; this is not approval to deploy",
     );
     let (left, right) = tokio::join!(
         store.accept_slack_event(PRINCIPAL, &start),
@@ -327,7 +327,7 @@ async fn contract(url: String) {
             "1794470003.100000",
             HOME,
             true,
-            "@SuperTag /goal Another",
+            "@SuperTag /project Another",
         ),
     )
     .await;
@@ -634,7 +634,7 @@ async fn contract(url: String) {
             empty_thread,
             empty_thread,
             true,
-            "@SuperTag /goal",
+            "@SuperTag /project",
         ),
     )
     .await;
@@ -731,9 +731,9 @@ async fn refused(store: &Store, project: &str, sequence: &mut u32, why: &str) {
         (HOME, "<@UBOT1> approve"),
         (HOME, "<@UBOT1> pause"),
         (HOME, "<@UBOT1> resume"),
-        (HOME, "<@UBOT1> /goal Another"),
+        (HOME, "<@UBOT1> /project Another"),
         (HOME, "Keep going"),
-        ("1794470900.100000", "<@UBOT1> /goal"),
+        ("1794470900.100000", "<@UBOT1> /project"),
     ] {
         *sequence += 1;
         let ts = format!("1794471000.{sequence:06}");
@@ -767,7 +767,7 @@ async fn gated(url: String) {
     put_location(&store, "bind", "home", "builder", true).await;
     let starting = accept(
         &store,
-        event("EvSTART", HOME, HOME, true, "<@UBOT1> /goal Ship it"),
+        event("EvSTART", HOME, HOME, true, "<@UBOT1> /project Ship it"),
     )
     .await;
     let project = projects(&store).await.remove(0);

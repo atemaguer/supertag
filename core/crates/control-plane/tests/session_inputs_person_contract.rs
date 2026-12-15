@@ -342,10 +342,10 @@ async fn live_input_requesters(f: &Fixture) {
     f.finish(&attempt).await;
 }
 
-/// `/goal` is answered by the Control Plane at once: its message is bound to its settled Run.
+/// `/project` is answered by the Control Plane at once: its message is bound to its settled Run.
 async fn goal_message(f: &Fixture) {
-    let goal = f.send("/goal Ship the release", "goal").await;
-    let run = run_of(&goal);
+    let command = f.send("/project Ship the release", "project").await;
+    let run = run_of(&command);
     assert_eq!(f.state(&run).await, RunState::Succeeded);
     let row = f.input(&run).await;
     assert_eq!((row.kind, row.run_id.as_deref()), (2, Some(run.as_str())));

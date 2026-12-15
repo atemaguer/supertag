@@ -236,8 +236,8 @@ async fn tag_reads_its_sessions_and_the_project_its_goal_created(database: Strin
         "{summary}"
     );
 
-    // `/goal` creates the Project in the Control Plane, as Alice, and answers without a turn.
-    let command_turn = alice.say("/goal Publish the v2 release notes").await?;
+    // `/project` creates the Project in the Control Plane, as Alice, and answers without a turn.
+    let command_turn = alice.say("/project Publish the v2 release notes").await?;
     assert_eq!(command_turn.state(), RunState::Succeeded);
     let answer = alice.result(&command_turn.run_id).await?;
     let project = answer

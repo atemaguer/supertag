@@ -655,7 +655,7 @@ impl Store {
 }
 
 /// Creates a Project in the caller's transaction, its starting Run at `order`. Only a
-/// conversation's `/goal` command passes `home_run`: the conversation Run the Project is made
+/// conversation's `/project` command passes `home_run`: the conversation Run the Project is made
 /// from, whose audience it has (TS `Project.surfaceRunId`); no public request sets it. A Run
 /// makes one Project, whose ID is then its operation ID, so a retry replays it and a changed
 /// request conflicts. The caller checks the principal may address the owner Tag.

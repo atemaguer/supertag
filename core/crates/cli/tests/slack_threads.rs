@@ -1640,7 +1640,7 @@ async fn slack_thread_starts_and_steers_an_project(database: String) -> Result<(
         "EvPROJECT",
         THREAD,
         true,
-        "<@UBOT1> /goal Validate the fixture",
+        "<@UBOT1> /project Validate the fixture",
     );
     assert_eq!(signed(&http, &start).await?, reqwest::StatusCode::OK);
     let starting = receipt(&mut connector, &credentials, &start).await?;

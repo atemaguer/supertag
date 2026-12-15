@@ -2,7 +2,7 @@
  * The palette (Ctrl-K): "Search Tags, conversations, settings…". Tags first, with their Alt-N
  * keys, then the registry's commands with their keys and `/` names; typing narrows both by name,
  * letters in order. ↑ ↓ move, Enter runs, Esc closes. `/name ARGUMENT` typed here leaves only
- * that command, and Enter runs it with the argument: `/goal OUTCOME` sends it to the
+ * that command, and Enter runs it with the argument: `/project OUTCOME` sends it to the
  * conversation on screen.
  */
 import { useRef, useState } from "react";

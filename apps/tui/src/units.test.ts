@@ -83,11 +83,11 @@ it("keeps preferences owner-only and ignores a bad file", () => {
 
 it("opens commands only for a / at the start, with no space or second / after it", () => {
   expect(slashQuery("/")).toBe("");
-  expect(slashQuery("/go")).toBe("go");
-  expect(slashQuery("/goal ship")).toBeUndefined();
+  expect(slashQuery("/proj")).toBe("proj");
+  expect(slashQuery("/project ship")).toBeUndefined();
   expect(slashQuery("/usr/bin")).toBeUndefined();
   expect(slashQuery("fix /etc/hosts")).toBeUndefined();
-  expect(slashHead("/goal  Ship it ")).toEqual({ name: "goal", argument: "Ship it" });
+  expect(slashHead("/project  Ship it ")).toEqual({ name: "project", argument: "Ship it" });
   expect(slashHead("/usr/bin")).toBeUndefined();
 });
 
@@ -101,6 +101,6 @@ it("ranks commands by the start of a name, then within it, then by description",
   expect(names("exi")).toEqual(["exit"]);
   expect(names("wake")).toEqual(["schedules"]);
   expect(names("zzz")).toEqual([]);
-  expect(availableCommands({ tag: false }).map((entry) => entry.id)).not.toContain("goal");
+  expect(availableCommands({ tag: false }).map((entry) => entry.id)).not.toContain("newProject");
   expect(new Set(COMMANDS.map((entry) => entry.id)).size).toBe(COMMANDS.length);
 });

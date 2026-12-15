@@ -2,13 +2,13 @@ import { describe, expect, it } from "vitest";
 import {
   createdProjectId,
   formatMoney,
-  goalOutcome,
   newProjectId,
   type Project,
   parseBudget,
   projectDetail,
   projectHold,
   projectHomeLine,
+  projectOutcome,
   shortMoney,
   type WorkSession,
   workState,
@@ -65,7 +65,7 @@ describe("Projects", () => {
     expect(projectDetail(project())).toBe("");
   });
 
-  it("finds the Project a /goal reply created, and what its home line says", () => {
+  it("finds the Project a /project reply created, and what its home line says", () => {
     expect(
       createdProjectId("Created Project ship-sso: Ship SSO\nlead owns it, and its first turn"),
     ).toBe("ship-sso");
@@ -83,11 +83,11 @@ describe("Projects", () => {
     );
   });
 
-  it("reads /goal and names new Projects from their outcome", () => {
-    expect(goalOutcome("/goal")).toBe("");
-    expect(goalOutcome("  /goal   Ship it  ")).toBe("Ship it");
-    expect(goalOutcome("/goals")).toBeUndefined();
-    expect(goalOutcome("hello")).toBeUndefined();
+  it("reads /project and names new Projects from their outcome", () => {
+    expect(projectOutcome("/project")).toBe("");
+    expect(projectOutcome("  /project   Ship it  ")).toBe("Ship it");
+    expect(projectOutcome("/projects")).toBeUndefined();
+    expect(projectOutcome("hello")).toBeUndefined();
     expect(newProjectId("Ship SSO to all customers!", () => 0.5)).toBe("ship-sso-to-88888888");
     expect(newProjectId("!!!", () => 0)).toBe("project-00000000");
   });

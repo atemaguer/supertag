@@ -5,7 +5,7 @@
 # (OSC 9 through tmux passthrough), and sees the status line follow the Gateway stopping and
 # starting again, after which a message still round-trips. Then the screens around conversations, on Tags it creates
 # on the stack's labeled hosts: answers a Project's question and approves a Workstream post
-# from the inbox, creates a Project with /goal and messages its owner, expands a Work Session,
+# from the inbox, creates a Project with /project and messages its owner, expands a Work Session,
 # pauses a Schedule, reads Activity and a Team, and creates a Tag with Ctrl-N.
 # Last it saves a Gateway with `supertag connect`, switches to it, forgets it with
 # `supertag disconnect`, quits with Ctrl-C and checks the terminal was restored.
@@ -155,14 +155,14 @@ for _ in 1 2; do
   fi
   sleep 0.5
 done
-# /goal from the composer's commands: Enter writes `/goal `, and Enter with no outcome opens
+# /project from the composer's commands: Enter writes `/project `, and Enter with no outcome opens
 # the form; the Project starts and m messages its owner.
 palette planner
 wait_for "Message planner"
-t send-keys -t e2e -l "/go"
-wait_for "/goal <outcome>"
+t send-keys -t e2e -l "/proj"
+wait_for "/project <outcome>"
 t send-keys -t e2e Enter
-wait_for "/goal <outcome> · "
+wait_for "/project <outcome> · "
 t send-keys -t e2e Enter
 wait_for "New Project for planner"
 t send-keys -t e2e -l "Check the e2e $$"

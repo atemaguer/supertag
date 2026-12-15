@@ -48,13 +48,13 @@ happens in work Sessions of the owner Tag started beneath it.
 
 ### A worked example
 
-Maya runs `@SuperTag /goal Ship SSO for the admin app` in a Slack channel where the Tag
+Maya runs `@SuperTag /project Ship SSO for the admin app` in a Slack channel where the Tag
 `planner` listens. SuperTag creates the Project `ship-sso-for-7f3a9c2e`, says so in the thread,
 and starts its conversation there.
 
 ```text
 #admin-app thread
-  Maya      @SuperTag /goal Ship SSO for the admin app
+  Maya      @SuperTag /project Ship SSO for the admin app
   SuperTag  Started Project ship-sso-for-7f3a9c2e: Ship SSO for the admin app
   planner   Starting. I'll build the provider and get it reviewed.
             ├─ work Session "SAML provider"                       → reports back
@@ -96,9 +96,9 @@ Project, in every Session, draws on the Project's one budget pool.
 - Retrying the same definition returns the existing record with its current status. A different
   definition with the same ID is refused.
 
-A person creates a Project from any conversation with `/goal <outcome>`. The command must
+A person creates a Project from any conversation with `/project <outcome>`. The command must
 start the person's own message; in a Slack or Microsoft Teams channel, it follows the mention of
-the app: `@SuperTag /goal <outcome>`. The Control Plane parses only that message, never history,
+the app: `@SuperTag /project <outcome>`. The Control Plane parses only that message, never history,
 quotes, code, or model output, and the message never reaches a turn. The Control Plane creates
 the Project itself, answers with its ID, and starts its first turn at once:
 
@@ -107,10 +107,10 @@ the Project itself, answers with its ID, and starts its first turn at once:
 - From a Slack or Microsoft Teams thread, that thread is its home: later messages there steer it,
   its turns answer there, and the runtime actions are what that location grants the Tag.
 - From a conversation in the desktop app or the API, the person who wrote
-  `/goal` creates it with their own authority, and the conversation is its home. The Project has
+  `/project` creates it with their own authority, and the conversation is its home. The Project has
   the conversation's audience: only that person's turns see it. The Control Plane alone records
   which conversation created a Project; no command or API call can set it.
-- `/goal` with no outcome creates nothing; the answer says how to write the command. Use
+- `/project` with no outcome creates nothing; the answer says how to write the command. Use
   `supertag project create` to set a deadline or a budget.
 
 ### Project runtime actions
@@ -156,7 +156,7 @@ supertag project set-instructions handbook --clear
   Session that already started keeps what its first turn received.
 - `--instructions-file -` reads standard input. `--clear` removes the instructions.
 - Whoever creates the Project may set them. Afterwards only an operator changes them, and not
-  on a completed or cancelled Project. A Project created with `/goal` starts with none.
+  on a completed or cancelled Project. A Project created with `/project` starts with none.
 - A change adds one to the Project's revision and is recorded in the audit log.
 - A Run that is already at SuperTag's size limit for one turn cannot carry them. That turn is
   told the Project's instructions were left out, and to say so in its reply.
@@ -190,7 +190,7 @@ supertag project create handbook --owner writer --workspace docs --workspace-ref
 - Permissions do not change: the Project's turns run with the owner Tag's Permission Sets,
   narrowed by the Project's [runtime actions](#project-runtime-actions).
 - Only an operator names a Workspace, because it widens what the Tag's Runs can touch. A
-  Project created with `/goal` or by a client always uses the Tag's.
+  Project created with `/project` or by a client always uses the Tag's.
 - Creation is refused when no Worker Host bound to the owner Tag serves the Workspace and
   everything it references. The refusal names the Workspace.
 - The Workspace is fixed once the Project exists, as a Session keeps its Workspace. Work in
@@ -741,7 +741,7 @@ open question and when it was asked, so the owner knows it still waits. An open 
 of the owner's conversation waits the same way, until it is decided or the Project closes.
 While either waits, a turn that ends with nothing running gets no idle wake.
 
-No tool creates a Project. A person's `/goal` creates one; see
+No tool creates a Project. A person's `/project` creates one; see
 [Creating a Project](#creating-a-project).
 
 ### Reading a turn's trace
@@ -900,7 +900,7 @@ produced, so it can decide which to read, continue, or close. Each entry carries
 A queued turn of a paused Project, or of one at a limit, waits, so that Session reads as `open`.
 
 Filters narrow the list. `kind` and `state` take one or more values; `startedHere: true` keeps the
-work Sessions this Session started and the Projects its `/goal` created. Memory review Sessions
+work Sessions this Session started and the Projects its `/project` created. Memory review Sessions
 are not listed.
 
 In a turn of a Project's conversation, `list_sessions` lists that Project's work Sessions, open

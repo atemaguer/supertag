@@ -227,7 +227,7 @@ export function ConversationPane({
     // The popup is open (it takes Enter itself, unless keys landed together): never send.
     if (slash.submit(value)) return;
     const text = value.trim();
-    // `/name` runs the command; `/goal OUTCOME` is a message the Gateway reads. A command that
+    // `/name` runs the command; `/project OUTCOME` is a message the Gateway reads. A command that
     // takes no argument, given one (`/help me with this`), and `/anything else` are messages.
     const named = namedCommand(text, commands);
     const argument = named?.command.slash?.argument;

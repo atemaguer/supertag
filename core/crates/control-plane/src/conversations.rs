@@ -35,8 +35,8 @@ pub(crate) fn private_session(session_id: &str) -> bool {
     session_id.starts_with(SESSION_PREFIX)
 }
 
-/// The outcome of a `/goal` message, or `Some(None)` for `/goal` without one.
-fn goal_command(text: &str) -> Option<Option<String>> {
+/// The outcome of a `/project` message, or `Some(None)` for `/project` without one.
+fn project_command(text: &str) -> Option<Option<String>> {
     match crate::surface_projects::parse(text)? {
         Command::Create(outcome) => Some(Some(outcome)),
         Command::Invalid => Some(None),
@@ -44,10 +44,10 @@ fn goal_command(text: &str) -> Option<Option<String>> {
     }
 }
 
-/// Creates the Project a `/goal` message asks for, owned by the conversation's Tag and homed in
+/// Creates the Project a `/project` message asks for, owned by the conversation's Tag and homed in
 /// the message's Run, and returns the Control Plane's answer to the message. A request the
 /// Control Plane refuses is answered with the reason, and nothing is created.
-async fn goal_in(
+async fn answer_project_command(
     tx: &mut Transaction<'_, Any>,
     principal: &str,
     run: &Run,
@@ -57,7 +57,7 @@ async fn goal_in(
     let Some(outcome) = outcome else {
         return Ok(format!(
             "Say which outcome the Project should achieve: {} <outcome>.",
-            crate::surface_projects::GOAL
+            crate::surface_projects::PROJECT
         ));
     };
     let request = CreateProjectRequest {
@@ -265,11 +265,12 @@ impl Store {
             requester: principal,
             audience: principal,
         };
-        // `/goal <outcome>` creates the Project here: the Tag owns it, this conversation is its
+        // `/project <outcome>` creates the Project here: the Tag owns it, this conversation is its
         // home, and the Control Plane answers the message itself.
-        if let Some(goal) = goal_command(&input.text) {
+        if let Some(outcome) = project_command(&input.text) {
             crate::session_inputs::admit_bound_in(&mut tx, &run, own, now).await?;
-            let answer = goal_in(&mut tx, principal, &run, goal.as_deref(), now).await?;
+            let answer =
+                answer_project_command(&mut tx, principal, &run, outcome.as_deref(), now).await?;
             crate::surface_projects::settle_in(&mut tx, &run.run_id, &answer, now).await?;
             let entry = HistoryEntry {
                 run_id: run.run_id,

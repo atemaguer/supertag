@@ -199,7 +199,7 @@ async fn audience_at(
     .await?
     {
         let created_by: String = project.try_get("created_by")?;
-        // A Project a conversation created with `/goal` has that conversation's
+        // A Project a conversation created with `/project` has that conversation's
         // audience (TS `surfaceSessionId`), and one whose notices go to an operator-chosen
         // thread has that thread's (TS `notificationRunId`).
         let home: Option<String> = match project.try_get("home_run_id")? {

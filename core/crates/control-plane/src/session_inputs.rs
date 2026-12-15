@@ -129,7 +129,7 @@ pub(crate) async fn admit_in(
     insert_in(tx, run, input, false, now).await
 }
 
-/// [`admit_in`] for a Run settled at admission, such as a `/goal` command the Control Plane
+/// [`admit_in`] for a Run settled at admission, such as a `/project` command the Control Plane
 /// answers itself: the input is bound to it at once.
 pub(crate) async fn admit_bound_in(
     tx: &mut Transaction<'_, Any>,

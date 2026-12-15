@@ -32,8 +32,8 @@ client, transcript rules and React hooks with the desktop app through `@supertag
   message sent waits in the outbox, on disk, until the Gateway accepts it, and is sent again at
   the next launch; another can be sent meanwhile, and Ctrl-R sends every one not delivered
   again, oldest first. `/` as a message's first character lists the commands above the composer
-  (see [Commands](#commands)). `/goal OUTCOME` goes to the conversation like any message, and
-  the Gateway creates a Project the Tag owns; `/goal` alone opens the new Project form. ↑ on
+  (see [Commands](#commands)). `/project OUTCOME` goes to the conversation like any message, and
+  the Gateway creates a Project the Tag owns; `/project` alone opens the new Project form. ↑ on
   an empty message opens Work Sessions.
 - **A Project** (selected in the list): what `supertag describe project` shows, kept current.
   `m` sends its owner a follow-up in the Project's Session and shows the reply (Esc keeps the
@@ -58,7 +58,7 @@ client, transcript rules and React hooks with the desktop app through `@supertag
   `supertag workspace add`. Operators only.
 - **The palette** (Ctrl-K): Tags with their Alt-N keys (which open one at once, there too),
   found by name, ID or latest message, then every [command](#commands) with its key and `/`
-  name: Create Project (typing `/goal OUTCOME` there sends it), New Tag, Open inbox, Work
+  name: Create Project (typing `/project OUTCOME` there sends it), New Tag, Open inbox, Work
   Sessions, Memory (what the Tag's harness keeps on this machine, with the changes Work Sessions
   proposed to it; `x` deletes one), Schedules (`p` pauses or resumes, `x` deletes), Network
   (operators only), Activity, Gateways, Fold, Keyboard shortcuts, Quit. Esc or Ctrl-K closes it.
@@ -144,7 +144,7 @@ popup, the palette, the keys outside a panel, and the Keyboard shortcuts screen 
 
 | Command | Key | Does |
 | --- | --- | --- |
-| `/goal <outcome>` | | With an outcome, sends `/goal OUTCOME` to the conversation; alone, opens the new Project form |
+| `/project <outcome>` | | With an outcome, sends `/project OUTCOME` to the conversation; alone, opens the new Project form |
 | `/new` | Ctrl-N | New Tag |
 | `/inbox` | | Opens the first inbox item |
 | `/work` | ↑ on an empty message | Work Sessions |
@@ -159,11 +159,11 @@ popup, the palette, the keys outside a panel, and the Keyboard shortcuts screen 
 the composer. It lists every command by name with its description; typing narrows them (the start
 of a name first, then within it, then a word of the description; at most 10). ↑ ↓ (Ctrl-P
 Ctrl-N) choose, wrapping around; Tab completes the name; Enter runs a command that takes no
-argument and empties the composer, and writes one that takes an argument as `/goal ` to type it
+argument and empties the composer, and writes one that takes an argument as `/project ` to type it
 after (a line over the composer shows its hint). Esc closes the popup and keeps the text (typing
 opens it again); Ctrl-C closes it and drops the text. A space after the name closes it. Enter never
 sends while it is open. A `/` later in a message, a path such as `/usr/bin` (a second `/`), and a
-name no command has are sent as text. Sent in full, `/name` runs the command, and `/goal OUTCOME`
+name no command has are sent as text. Sent in full, `/name` runs the command, and `/project OUTCOME`
 goes to the conversation; a command that takes no argument, given one (`/help me with this`), is a
 message.
 
@@ -225,7 +225,7 @@ approval. It never touches `~/.supertag`. `stack.sh tui` runs Bun with a short `
 sh scripts/stack.sh up && sh scripts/stack.sh tag engineer && sh scripts/stack.sh tag lead
 sh scripts/stack.sh tui --gateway local   # try it
 sh scripts/tmux-e2e.sh engineer           # send, paste, Alt-2, notify, the Gateway restarting, inbox,
-                                          # /goal, Work Sessions, Schedules, a Team, New Tag,
+                                          # /project, Work Sessions, Schedules, a Team, New Tag,
                                           # save and forget a Gateway
 TUI_BINARY=/tmp/supertag-tui/dist/supertag-tui-darwin-arm64 SUPERTAG_CLI=../../core/target/debug/supertag \
   bun bench/first-paint.ts 10             # first paint in a PTY, 30 ms round trip

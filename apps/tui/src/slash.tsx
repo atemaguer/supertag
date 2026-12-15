@@ -32,7 +32,7 @@ export interface Slash {
   open: boolean;
   matches: SlashMatch[];
   selected: number;
-  /** The command being given its argument (`/goal `), whose hint shows over the composer. */
+  /** The command being given its argument (`/project `), whose hint shows over the composer. */
   awaiting: Command | undefined;
   /** The composer's text changed (before the next render). */
   input(text: string): void;
@@ -163,7 +163,7 @@ export function SlashPopup({ slash }: { slash: Slash }) {
   );
 }
 
-/** Over the composer while a command waits for its argument: `/goal <outcome> · …`. */
+/** Over the composer while a command waits for its argument: `/project <outcome> · …`. */
 export function ArgumentHint({ command }: { command: Command }) {
   return (
     <text fg={color.faint} flexShrink={0} wrapMode="none">

@@ -1,6 +1,6 @@
 //! A Tag's root turns read its other Sessions and its Projects (TS `tag-sessions.test.ts`):
 //! who sees which Session, search and paging, the Work Session refusal, `read_project`
-//! scoping, the portfolio, and the Project a conversation's `/goal` creates.
+//! scoping, the portfolio, and the Project a conversation's `/project` creates.
 mod support;
 
 use std::collections::BTreeSet;
@@ -1042,14 +1042,14 @@ async fn contract(url: &str) {
     );
     finish(&store, &host, &b2, "Only the docs audit").await;
 
-    // `/goal` creates the Project in the Control Plane, as Alice, and answers without a turn.
-    let goal = SendMessageRequest {
+    // `/project` creates the Project in the Control Plane, as Alice, and answers without a turn.
+    let command = SendMessageRequest {
         tag_id: "owner".into(),
-        text: "/goal Publish the v2 release notes by Friday".into(),
+        text: "/project Publish the v2 release notes by Friday".into(),
         operation_id: Uuid::new_v4().to_string(),
         ..Default::default()
     };
-    let a3 = store.send_message(ALICE, &goal).await.unwrap();
+    let a3 = store.send_message(ALICE, &command).await.unwrap();
     let a3 = a3.run.unwrap();
     assert_eq!(a3.state(), RunState::Succeeded);
     assert_eq!(a3.session_id, alice_session);
@@ -1064,22 +1064,22 @@ async fn contract(url: &str) {
     assert_eq!(project.owner_tag_id, "owner");
     assert_eq!(project.outcome, "Publish the v2 release notes by Friday");
     // A retried message replays its answer and creates nothing more.
-    let again = store.send_message(ALICE, &goal).await.unwrap();
+    let again = store.send_message(ALICE, &command).await.unwrap();
     assert_eq!(again.run.unwrap().run_id, a3.run_id);
-    let mut changed = goal.clone();
-    changed.text = "/goal Something else".into();
+    let mut changed = command.clone();
+    changed.text = "/project Something else".into();
     assert!(matches!(
         store.send_message(ALICE, &changed).await,
         Err(StoreError::Conflict(_))
     ));
-    // `/goal` without an outcome creates nothing.
-    let empty = say(&store, ALICE, "/goal").await;
+    // `/project` without an outcome creates nothing.
+    let empty = say(&store, ALICE, "/project").await;
     assert_eq!(empty.state(), RunState::Succeeded);
     assert!(
         empty
             .result
             .unwrap()
-            .starts_with("Say which outcome the Project should achieve: /goal <outcome>.")
+            .starts_with("Say which outcome the Project should achieve: /project <outcome>.")
     );
     let created = project.clone();
 
@@ -1141,7 +1141,7 @@ async fn contract(url: &str) {
     );
     finish(&store, &host, &a4, "Two").await;
 
-    // The home a `/goal` Project inherits is recorded by the Control Plane alone: an
+    // The home a `/project` Project inherits is recorded by the Control Plane alone: an
     // operation ID naming a conversation Run, or naming the Project a Run made, plants none.
     let a5 = say(&store, ALICE, "Anything new?").await;
     let a5 = claim(&store, &host, &a5.run_id).await;

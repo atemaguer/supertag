@@ -204,17 +204,17 @@ export function newProjectId(outcome: string, random: () => number = Math.random
 }
 
 /**
- * Whether `text` is the `/goal` command, and its outcome: `/goal Ship it` is `"Ship it"`, and
- * `/goal` alone is `""` (it opens the form). Anything else is `undefined`.
+ * Whether `text` is the `/project` command, and its outcome: `/project Ship it` is `"Ship it"`, and
+ * `/project` alone is `""` (it opens the form). Anything else is `undefined`.
  */
-export function goalOutcome(text: string): string | undefined {
+export function projectOutcome(text: string): string | undefined {
   const trimmed = text.trim();
-  const match = /^\/goal(?:\s+([\s\S]*))?$/u.exec(trimmed);
+  const match = /^\/project(?:\s+([\s\S]*))?$/u.exec(trimmed);
   return match ? (match[1] ?? "").trim() : undefined;
 }
 
 /**
- * The Project a reply says `/goal` created: the Gateway answers `Created Project ID: …`.
+ * The Project a reply says `/project` created: the Gateway answers `Created Project ID: …`.
  * The reply is the home of that Project in the conversation.
  */
 export function createdProjectId(reply: string): string | undefined {

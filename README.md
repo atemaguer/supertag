@@ -298,7 +298,7 @@ Follow up in the same conversation with another `supertag message lead`. When yo
 it part of a job, start a Project like this.
 
 ```sh
-supertag message lead "/goal Add a test for an uncovered edge case. Done when the new test and its suite pass. Ask me before changing application code."
+supertag message lead "/project Add a test for an uncovered edge case. Done when the new test and its suite pass. Ask me before changing application code."
 ```
 
 A Codex lead runs the tests. A Claude Code lead set up without Docker or the unsandboxed opt-in
