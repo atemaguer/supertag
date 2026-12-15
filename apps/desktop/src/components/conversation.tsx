@@ -75,6 +75,7 @@ import { TagDetails } from "./tag-details";
 import { Button } from "./ui/button";
 import { Textarea } from "./ui/textarea";
 import { WhereItRuns } from "./where-it-runs";
+import { useConversationWork, WorkRows } from "./work-sessions";
 
 const interval = 2_500;
 
@@ -351,6 +352,7 @@ export function ConversationPane({
   const activityShown = activityLive ?? clamp(activityWidth, ACTIVITY_WIDTH.min, activityMax());
 
   const messages = useMemo(() => shownMessages(history.messages), [history.messages]);
+  const work = useConversationWork(gateway, watch, tagId, messages);
   const dividers = useMemo(() => timeDividers(messages), [messages]);
   const joined = useMemo(() => joinedReplies(messages), [messages]);
   const reportSummary = useRef(onSummary);
@@ -431,6 +433,13 @@ export function ConversationPane({
                         message.run.runId === lastSent ? deliveryStatus(message) : undefined
                       }
                       divider={dividers.get(message.run.runId)}
+                      work={
+                        <WorkRows
+                          gateway={gateway}
+                          sessions={work.get(turnId) ?? []}
+                          onActivity={viewActivity}
+                        />
+                      }
                       onActivity={viewActivity}
                       resolveAttempt={gateway.resolveAttempt}
                     />
@@ -548,7 +557,9 @@ export function ConversationPane({
                 runId={activeRun}
                 run={messages.find((message) => message.run.runId === activeRun)?.run}
                 latest={latestEvent(messages, activeRun)}
-                pushed={follow.connected}
+                pushed={
+                  follow.connected && messages.some((message) => message.run.runId === activeRun)
+                }
                 onClose={() => {
                   setActiveRun(undefined);
                   activityTrigger.current?.focus();
@@ -556,6 +567,7 @@ export function ConversationPane({
               />
             ) : (
               <TagDetails
+                onActivity={viewActivity}
                 gateway={gateway}
                 watch={watch}
                 tag={tag}

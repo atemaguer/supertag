@@ -89,6 +89,9 @@ type GatewayChannels =
   | "startConversationFollow"
   | "stopConversationFollow"
   | "listTags"
+  | "listWorkSessions"
+  | "runActivity"
+  | "runResult"
   | "tagActivity"
   | "listTagOptions"
   | "hostPhases"
@@ -168,6 +171,10 @@ export function gatewayHandlers(
       state.stopFollow(text(args.followId));
     },
     listTags: (args) => state.tags(text(args.connectionId)),
+    listWorkSessions: (args) =>
+      state.workSessions(text(args.connectionId), text(args.tagId), text(args.sessionId)),
+    runActivity: (args) => state.runActivity(text(args.connectionId), text(args.runId)),
+    runResult: (args) => state.runResult(text(args.connectionId), text(args.runId)),
     tagActivity: (args) => state.tagActivity(text(args.connectionId), text(args.tagId)),
     listTagOptions: (args) => state.tagOptions(text(args.connectionId)),
     hostPhases: (args) => state.hostPhases(text(args.connectionId)),

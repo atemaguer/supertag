@@ -97,8 +97,8 @@ it("registers exactly the table's channels", () => {
       .map((name) => `supertag:${name}`)
       .sort(),
   );
-  // 45 app commands, the shell's notification, badge and link channels, and the app's updates.
-  expect(registered).toHaveLength(52);
+  // 48 app commands, the shell's notification, badge and link channels, and the app's updates.
+  expect(registered).toHaveLength(55);
 });
 
 function shell() {

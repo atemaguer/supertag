@@ -386,3 +386,58 @@ it("shows the Tag's Schedules in its details panel, never in the conversation", 
   expect(details?.querySelector(".schedule-note")?.textContent).toBe("Summarise the week");
   expect(host.querySelector(".conversation .schedules")).toBeNull();
 });
+
+it("shows work under its starting message without requesting Tag-wide work", async () => {
+  const first: Message = {
+    order: 1,
+    run: {
+      runId: "start",
+      tagId: "lead",
+      sessionId: "c1",
+      prompt: "Research sales",
+      state: "succeeded",
+      result: "Checking.",
+    },
+  };
+  const report: Message = {
+    order: 2,
+    run: { runId: "report", tagId: "lead", sessionId: "c1", state: "succeeded", result: "Done." },
+    workSessionReportId: "s1",
+  };
+  const workSessions = vi.fn(async () => [
+    {
+      workSessionId: "s1",
+      title: "Compare customers",
+      tagId: "lead",
+      parentTagId: "lead",
+      parentSessionId: "c1",
+      starterRunId: "start",
+      latestRunId: "latest",
+      latestRunState: "succeeded",
+      reportRunId: "report",
+      reportRunState: "succeeded",
+    },
+  ]);
+  const openWorkSessions = vi.fn();
+  const gateway: Gateway = {
+    scope: "test",
+    tags: async () => [tag],
+    conversations: async () => [],
+    messages: async () => ({ conversationId: "c1", messages: [report, first] }),
+    send: async () => first,
+    events: async () => [],
+    markRead: async () => {
+      throw new Error("not listed");
+    },
+    readCache: async () => undefined,
+    writeCache: async () => {},
+    workSessions,
+    openWorkSessions,
+  };
+  act(() => root.render(createElement(Pane, { gateway })));
+  await flush();
+  expect(workSessions).toHaveBeenCalledWith("lead", "c1");
+  expect(openWorkSessions).not.toHaveBeenCalled();
+  expect(host.querySelectorAll(".work-toggle")).toHaveLength(1);
+  expect(host.querySelector(".exchange")?.textContent).toContain("Compare customers");
+});

@@ -36,6 +36,7 @@ import type {
   TagActivity,
   TagOptions,
   WatchUpdate,
+  WorkSession,
 } from "@supertag/client/model";
 import type { SetupCheck } from "../src/gateway";
 import type { UpdateStatus } from "./update-state";
@@ -93,6 +94,9 @@ export interface Commands {
   stopConversationFollow: Call<{ followId: string }, void>;
   // Tags
   listTags: Call<Connected, Tag[]>;
+  listWorkSessions: Call<Connected & { tagId: string; sessionId: string }, WorkSession[]>;
+  runActivity: Call<Connected & { runId: string }, string[]>;
+  runResult: Call<Connected & { runId: string }, { state: string; result: string }>;
   tagActivity: Call<Connected & { tagId: string }, TagActivity>;
   listTagOptions: Call<Connected, TagOptions>;
   /** How many Worker Hosts are in each phase; refused for a connection that is not an operator. */
@@ -189,6 +193,9 @@ export const CHANNELS = {
   startConversationFollow: "stream",
   stopConversationFollow: "call",
   listTags: "call",
+  listWorkSessions: "call",
+  runActivity: "call",
+  runResult: "call",
   tagActivity: "call",
   listTagOptions: "call",
   hostPhases: "call",

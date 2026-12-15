@@ -23,6 +23,8 @@ export function gatewaySession(connectionId: string, scope: string, principal?: 
     deleteHarnessMemory: (memoryId) => api.deleteHarnessMemory({ connectionId, memoryId }),
     ...(principal?.startsWith("operator:")
       ? {
+          openWorkSessions: (tagId: string) =>
+            api.listWorkSessions({ connectionId, tagId, sessionId: "" }),
           networkLogs: (tagId: string) => api.listNetworkLogs({ connectionId, tagId }),
           hostPhases: () => api.hostPhases({ connectionId }),
         }
@@ -31,6 +33,9 @@ export function gatewaySession(connectionId: string, scope: string, principal?: 
     listRunFiles: (runId, path) => api.listRunFiles({ connectionId, runId, path }),
     readRunFile: (runId, path) => api.readRunFile({ connectionId, runId, path }),
     revealRunFile: (runId, path) => api.revealRunFile({ connectionId, runId, path }),
+    workSessions: (tagId, sessionId) => api.listWorkSessions({ connectionId, tagId, sessionId }),
+    runActivity: (runId) => api.runActivity({ connectionId, runId }),
+    runResult: (runId) => api.runResult({ connectionId, runId }),
     tagActivity: (tagId) => api.tagActivity({ connectionId, tagId }),
     schedules: (tagId) => api.listSchedules({ connectionId, tagId }),
     changeSchedule: (scheduleId, action) =>

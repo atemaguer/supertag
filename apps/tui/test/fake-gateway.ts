@@ -93,6 +93,8 @@ export interface FakeWorkSession {
   parentSessionId: string;
   latestRunId: string;
   latestRunState: RunState;
+  runningRunId?: string;
+  projectId?: string;
   reportRunId?: string;
   headCommit?: string;
   baseCommit?: string;
@@ -352,6 +354,8 @@ export class FakeGateway {
       tagId: work.tagId,
       latestRunId: work.latestRunId,
       latestRunState: work.latestRunState,
+      runningRunId: work.runningRunId,
+      projectId: work.projectId,
       ...(work.reportRunId
         ? { reportRunId: work.reportRunId, reportRunState: RunState.SUCCEEDED }
         : {}),
@@ -664,7 +668,7 @@ export class FakeGateway {
             .filter(
               (work) =>
                 work.tagId === request.parentTagId &&
-                work.parentSessionId === request.parentSessionId,
+                (!request.parentSessionId || work.parentSessionId === request.parentSessionId),
             )
             .map((work) => fake.workSessionMessage(work)),
           nextCursor: "",

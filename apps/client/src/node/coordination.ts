@@ -484,7 +484,25 @@ export async function listWorkSessions(
     if (listed.nextCursor === "" || listed.nextCursor === cursor) break;
     cursor = listed.nextCursor;
   }
-  return found;
+  // A continuation can move a row between pages. Keep a single row per Session.
+  const sessions = [...new Map(found.map((work) => [work.workSessionId, work])).values()];
+  if (!parentSessionId && sessions.length) {
+    // Only the operator's open list may query the operator inbox. Never associate
+    // requests by Tag or Project alone: several Sessions can be waiting there.
+    const byRun = new Map(sessions.map((work) => [work.latestRunId, work]));
+    for (const work of sessions) if (work.runningRunId) byRun.set(work.runningRunId, work);
+    for (const item of await listInbox(client)) {
+      const work = byRun.get(item.runId);
+      if (work && item.approval && item.approval.tagId === work.tagId) {
+        work.approvals ??= [];
+        work.approvals.push({
+          approvalId: item.approval.approvalId,
+          summary: item.approval.summary,
+        });
+      }
+    }
+  }
+  return sessions;
 }
 
 export async function getWorkSession(client: GatewayClient, workSessionId: string) {

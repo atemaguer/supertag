@@ -6,7 +6,8 @@
  * them (a client device, for the inbox) shows none of it.
  */
 import { useCallback, useEffect, useState } from "react";
-import type { InboxItem, Project, Team } from "../model/coordination";
+import type { InboxItem, Project, Team, WorkSession } from "../model/coordination";
+import { describe } from "../model/errors";
 import type { Gateway, WatchUpdate } from "../model/gateway";
 import { useWatchRefresh, type WatchFeed } from "./watch";
 
@@ -69,4 +70,57 @@ export function useCoordination(
     return () => clearInterval(timer);
   }, [connected, request]);
   return { projects, inbox, teams, loaded, refresh: request };
+}
+
+/** Empty means no visible parents. Only "open" requests Tag-wide work. */
+export function useWorkSessions(
+  { gateway, watch, tagId }: { gateway: Gateway; watch?: WatchFeed | undefined; tagId: string },
+  ids: readonly string[] | "open",
+) {
+  const parents =
+    ids === "open" ? undefined : JSON.stringify([...new Set(ids.filter(Boolean))].sort());
+  // Only the operator's Tag panel omits the parent scope entirely.
+  // Never retry a denied conversation read at Tag scope.
+  const [snapshot, setSnapshot] = useState<{
+    gateway: Gateway;
+    tagId: string;
+    parents: string | undefined;
+    rows?: WorkSession[];
+    error?: string;
+  }>();
+  const read = useCallback(
+    async (signal: AbortSignal) => {
+      const scope = { gateway, tagId, parents };
+      try {
+        let rows: WorkSession[];
+        if (parents === undefined) {
+          if (!gateway.openWorkSessions) return;
+          rows = await gateway.openWorkSessions(tagId);
+        } else {
+          const list = gateway.workSessions?.bind(gateway);
+          if (!list) return;
+          const ids = JSON.parse(parents) as string[];
+          rows = (await Promise.all(ids.map((id) => list(tagId, id)))).flat();
+        }
+        if (!signal.aborted)
+          setSnapshot({
+            ...scope,
+            rows: [...new Map(rows.map((w) => [w.workSessionId, w])).values()],
+          });
+      } catch (error) {
+        if (!signal.aborted) setSnapshot({ ...scope, error: describe(error) });
+        return false;
+      }
+    },
+    [gateway, tagId, parents],
+  );
+  const affected = useCallback(
+    (update: WatchUpdate) =>
+      (update.kind === "conversation" || update.kind === "work") && update.tagId === tagId,
+    [tagId],
+  );
+  useWatchRefresh(read, 5000, watch, affected);
+  return snapshot?.gateway === gateway && snapshot.tagId === tagId && snapshot.parents === parents
+    ? snapshot
+    : undefined;
 }

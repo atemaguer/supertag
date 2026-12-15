@@ -638,6 +638,9 @@ export class TuiGateway implements Gateway {
   async workSessions(tagId: string, sessionId: string): Promise<WorkSession[]> {
     return this.state.workSessions(await this.ready(), tagId, sessionId);
   }
+  async openWorkSessions(tagId: string): Promise<WorkSession[]> {
+    return this.state.workSessions(await this.ready(), tagId, "");
+  }
   async workBranch(work: WorkSession): Promise<WorkBranch | undefined> {
     return this.state.workBranch(await this.ready(), work);
   }

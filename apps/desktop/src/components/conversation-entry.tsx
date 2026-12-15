@@ -70,9 +70,11 @@ export function ConversationEntry({
   activeRun,
   delivery,
   divider,
+  work,
   onActivity,
   resolveAttempt,
 }: {
+  work?: React.ReactNode;
   message: TagMessage;
   /**
    * The turn this message joined, when it is the last message that joined it: its reply shows
@@ -192,6 +194,7 @@ export function ConversationEntry({
                 {wait && <p className="run-wait">{wait}</p>}
               </div>
             )}
+            {work}
             {report && (
               <div className="turn-meta">
                 <span className="report-label">

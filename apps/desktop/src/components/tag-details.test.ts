@@ -337,3 +337,70 @@ it("closes on Esc, unless a dialog or menu is open and takes it first", async ()
   });
   expect(onClose).toHaveBeenCalledTimes(1);
 });
+
+it("reads open work across parents, refreshes without duplicates, and loads reports only on expand", async () => {
+  const watch = watchFeed();
+  const work = {
+    workSessionId: "s",
+    title: "Research Acme",
+    tagId: "lead",
+    parentTagId: "lead",
+    parentSessionId: "c",
+    projectId: "sales",
+    starterRunId: "start",
+    latestRunId: "next",
+    runningRunId: "active",
+    latestRunState: "queued",
+  };
+  const openWorkSessions = vi
+    .fn()
+    .mockResolvedValueOnce([work, work])
+    .mockResolvedValue([
+      {
+        ...work,
+        latestRunState: "succeeded",
+        runningRunId: undefined,
+        reportRunId: "report",
+        reportRunState: "succeeded",
+        approvals: [{ approvalId: "discount", summary: "New terms" }],
+      },
+    ]);
+  const runActivity = vi.fn(async () => ["Investigating"]);
+  const runResult = vi.fn(async () => ({ state: "succeeded", result: "Found customer" }));
+  const onActivity = vi.fn();
+  const gateway = { openWorkSessions, runActivity, runResult } as unknown as Gateway;
+  await act(async () =>
+    root.render(createElement(TagDetails, { gateway, tag, watch, onActivity, onClose() {} })),
+  );
+  expect(openWorkSessions).toHaveBeenCalledWith("lead");
+  expect(host.querySelectorAll(".work-toggle")).toHaveLength(1);
+  expect(host.textContent).toContain("follow-up queued");
+  expect(runActivity).not.toHaveBeenCalled();
+  await act(async () => host.querySelector<HTMLButtonElement>(".work-toggle")?.click());
+  expect(runActivity).toHaveBeenCalledWith("active");
+  expect(host.textContent).toContain("Project sales");
+  expect(host.textContent).toContain("Investigating");
+  expect(runResult).not.toHaveBeenCalled();
+  await act(async () => watch.publish({ kind: "work", tagId: "lead", sessionId: "s" }));
+  expect(runResult).toHaveBeenCalledWith("report");
+  expect(host.textContent).toContain("Found customer");
+  expect(host.textContent).toContain("New terms");
+  act(() => host.querySelector<HTMLButtonElement>(".work-links button:last-child")?.click());
+  expect(onActivity).toHaveBeenCalledWith("start", expect.anything());
+});
+
+it("discards a previous Gateway's delayed list and shows empty work on reconnect", async () => {
+  let resolve!: (rows: unknown[]) => void;
+  const promise = new Promise<unknown[]>((done) => {
+    resolve = done;
+  });
+  const gateway = { scope: "a", openWorkSessions: () => promise } as unknown as Gateway;
+  const current = { scope: "b", openWorkSessions: async () => [] } as unknown as Gateway;
+  await act(async () => root.render(createElement(TagDetails, { gateway, tag, onClose() {} })));
+  await act(async () =>
+    root.render(createElement(TagDetails, { gateway: current, tag, onClose() {} })),
+  );
+  await act(async () => resolve([{ title: "Other gateway", workSessionId: "old" }]));
+  expect(host.textContent).toContain("No open work Sessions.");
+  expect(host.textContent).not.toContain("Other gateway");
+});

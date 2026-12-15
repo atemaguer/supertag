@@ -8,14 +8,14 @@
  */
 import {
   describe,
-  type WatchUpdate,
   type WorkBranch,
   type WorkDiff,
   type WorkSession,
+  workOrigin,
   workState,
 } from "@supertag/client/model";
-import { useWatchRefresh, type WatchFeed } from "@supertag/client/react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useWorkSessions, type WatchFeed } from "@supertag/client/react";
+import { useEffect, useRef, useState } from "react";
 import type { TuiGateway } from "./connection";
 import { clip, safe } from "./text";
 import { color, type KeyEvent, pasteOnOneLine, type ScrollBoxRenderable, useKeyboard } from "./ui";
@@ -26,15 +26,7 @@ interface Detail {
   branch?: WorkBranch | null;
 }
 
-export function WorkSessions({
-  gateway,
-  watch,
-  tagId,
-  sessionIds,
-  width,
-  height,
-  onClose,
-}: {
+interface WorkProps {
   gateway: TuiGateway;
   watch: WatchFeed | undefined;
   tagId: string;
@@ -43,59 +35,59 @@ export function WorkSessions({
   width: number;
   height: number;
   onClose(): void;
-}) {
-  const [sessions, setSessions] = useState<WorkSession[] | undefined>();
+  operator: boolean;
+  onProject(id: string): void;
+}
+
+export function WorkSessions(props: WorkProps) {
+  const [all, setAll] = useState(false);
+  return (
+    <WorkList key={all ? "tag" : "conversation"} {...props} all={all} toggle={() => setAll(!all)} />
+  );
+}
+
+function WorkList({
+  operator,
+  onProject,
+  all,
+  toggle,
+  gateway,
+  watch,
+  tagId,
+  sessionIds,
+  width,
+  height,
+  onClose,
+}: WorkProps & { all: boolean; toggle(): void }) {
+  const snapshot = useWorkSessions({ gateway, tagId, watch }, all ? "open" : sessionIds);
+  const sessions = snapshot?.rows;
   const [problem, setProblem] = useState("");
-  const [index, setIndex] = useState<number | undefined>();
+  const [selection, setSelection] = useState<string | undefined>();
   const [expanded, setExpanded] = useState<string | undefined>();
   const [details, setDetails] = useState<Record<string, Detail>>({});
   const [diff, setDiff] = useState<{ work: WorkSession; branch: WorkBranch; result?: WorkDiff }>();
   const [steering, setSteering] = useState<WorkSession | undefined>();
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
-  const key = sessionIds.join("\n");
-  const read = useCallback(
-    async (signal: AbortSignal) => {
-      try {
-        const lists = await Promise.all(
-          key
-            .split("\n")
-            .filter(Boolean)
-            .map((sessionId) => gateway.workSessions(tagId, sessionId)),
-        );
-        if (signal.aborted) return;
-        setSessions(lists.flat());
-        setProblem("");
-      } catch (error) {
-        if (!signal.aborted) setProblem(describe(error));
-        return false;
-      }
-    },
-    [gateway, tagId, key],
-  );
-  const affected = useCallback(
-    (update: WatchUpdate) =>
-      (update.kind === "work" || update.kind === "conversation") && update.tagId === tagId,
-    [tagId],
-  );
-  useWatchRefresh(read, 5_000, watch, affected);
   const list = sessions ?? [];
-  const at = Math.min(index ?? list.length - 1, list.length - 1);
+  const position = list.findIndex((work) => work.workSessionId === selection);
+  const at = position >= 0 ? position : all ? 0 : list.length - 1;
   const selected = list[at];
 
   // An expanded Work Session reads its activity, report and branch once per latest Run.
   const open = list.find((work) => work.workSessionId === expanded);
   const openKey = open
-    ? `${open.workSessionId}:${open.latestRunId}:${open.reportRunState ?? ""}`
+    ? `${open.runningRunId ?? ""}:${open.latestRunState}:${open.reportRunId ?? ""}:${open.workSessionId}:${open.latestRunId}:${open.reportRunState ?? ""}`
     : "";
   // biome-ignore lint/correctness/useExhaustiveDependencies: read again only when its Run moves.
   useEffect(() => {
     if (!open) return;
     let stopped = false;
     const id = open.workSessionId;
+    setDetails((prior) => ({ ...prior, [id]: {} }));
     const merge = (part: Detail) =>
       !stopped && setDetails((prior) => ({ ...prior, [id]: { ...prior[id], ...part } }));
-    void gateway.runActivity(open.latestRunId).then(
+    void gateway.runActivity(open.runningRunId ?? open.latestRunId).then(
       (activity) => merge({ activity }),
       () => {},
     );
@@ -160,14 +152,18 @@ export function WorkSessions({
       return;
     }
     if (event.name === "escape") onClose();
-    else if (event.name === "down" || event.name === "j")
-      setIndex(Math.min(at + 1, list.length - 1));
-    else if (event.name === "up" || event.name === "k") setIndex(Math.max(at - 1, 0));
-    else if ((event.name === "return" || event.name === "enter") && selected)
+    else if (event.name === "a" && operator) toggle();
+    else if (event.name === "p" && selected?.projectId) onProject(selected.projectId);
+    else if (selected && ["up", "down", "j", "k"].includes(event.name)) {
+      setExpanded(undefined);
+      const step = event.name === "down" || event.name === "j" ? 1 : -1;
+      setSelection(list[Math.max(0, Math.min(at + step, list.length - 1))]?.workSessionId);
+    } else if ((event.name === "return" || event.name === "enter") && selected) {
+      setSelection(selected.workSessionId);
       setExpanded((prior) =>
         prior === selected.workSessionId ? undefined : selected.workSessionId,
       );
-    else if (event.name === "d" && selected) void showDiff(selected);
+    } else if (event.name === "d" && selected) void showDiff(selected);
     else if (event.name === "o" && selected) openPullRequest(selected);
     else if (event.name === "s" && selected && selected.runningRunId) {
       setSteering(selected);
@@ -257,6 +253,8 @@ export function WorkSessions({
       </box>
     );
   }
+  const rows = Math.max(1, height - (expanded ? 20 : 6));
+  const start = Math.max(0, Math.min(list.length - rows, at - Math.floor(rows / 2)));
   return (
     <box
       width={width}
@@ -265,15 +263,25 @@ export function WorkSessions({
       border
       borderColor={color.focus}
       backgroundColor="#151515"
-      title="Work Sessions"
+      title={all ? `Work Sessions · ${tagId} · open` : "Work Sessions · conversation"}
     >
-      {sessions === undefined && !problem ? (
+      {sessions === undefined && !snapshot?.error && !problem ? (
         <text fg={color.muted}>Loading Work Sessions…</text>
       ) : null}
       {sessions?.length === 0 ? (
-        <text fg={color.muted}>No turn of this conversation started a Work Session.</text>
+        <text fg={color.muted}>
+          {all
+            ? "No open work Sessions for this Tag."
+            : "No turn of this conversation started a Work Session."}
+        </text>
       ) : null}
-      {list.map((work, position) => {
+      {list.length > rows ? (
+        <text fg={color.muted}>
+          {at + 1} of {list.length}
+        </text>
+      ) : null}
+      {list.slice(start, start + rows).map((work, offset) => {
+        const position = offset + start;
         const state = workState(work);
         const isOpen = work.workSessionId === expanded;
         const detail = details[work.workSessionId];
@@ -285,19 +293,25 @@ export function WorkSessions({
             >
               {isOpen ? "▾ " : "▸ "}
               {clip(work.title || work.workSessionId, Math.max(10, inner - state.length - 4))}
-              <span fg={state === "waiting on you" ? color.warning : color.muted}> {state}</span>
+              <span fg={state.startsWith("waiting") ? color.warning : color.muted}> {state}</span>
             </text>
             {isOpen ? (
               <box flexDirection="column" paddingLeft={2}>
                 <text fg={color.muted}>
-                  {clip(
-                    `Session ${work.workSessionId} · ${work.tagId}${work.projectId ? ` · Project ${work.projectId}` : ""}`,
-                    inner - 2,
-                  )}
+                  {clip(`Session ${work.workSessionId} · ${work.tagId}`, inner - 2)}
                 </text>
+                <text fg={color.muted}>{clip(workOrigin(work), inner - 2)}</text>
+                {work.runningRunId && work.runningRunId !== work.latestRunId ? (
+                  <text fg={color.muted}>Running {safe(work.runningRunId)}</text>
+                ) : null}
                 <text fg={color.muted}>
                   Latest Run {safe(work.latestRunId)} · {work.latestRunState}
                 </text>
+                {work.approvals?.map((approval) => (
+                  <text key={approval.approvalId} fg={color.warning}>
+                    {clip(`Approval ${approval.approvalId} · ${approval.summary}`, inner - 2)}
+                  </text>
+                ))}
                 {work.question ? <text fg={color.warning}>Asks: {safe(work.question)}</text> : null}
                 {(detail?.activity ?? []).slice(-8).map((line, index) => (
                   // biome-ignore lint/suspicious/noArrayIndexKey: activity is append-only.
@@ -329,6 +343,7 @@ export function WorkSessions({
           </box>
         );
       })}
+      {snapshot?.error ? <text fg={color.warning}>{safe(snapshot.error)}</text> : null}
       {problem ? <text fg={color.warning}>{safe(problem)}</text> : null}
       {steering ? (
         <box
@@ -348,7 +363,9 @@ export function WorkSessions({
         </box>
       ) : null}
       <text fg={color.faint}>
-        ↑ ↓ move · Enter expand · s steer running · d diff · o open the pull request · Esc back
+        ↑ ↓ move · Enter expand{operator ? (all ? " · a conversation" : " · a all open") : ""}
+        {selected?.projectId ? " · p Project" : ""}
+        {selected?.runningRunId ? " · s steer" : ""} · Esc back
       </text>
     </box>
   );

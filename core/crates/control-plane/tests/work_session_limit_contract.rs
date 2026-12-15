@@ -446,6 +446,45 @@ async fn reopen_and_idle(url: String) {
     finish(&store, &host, &a).await;
     drain(&store, &host).await; // the Work Session's turn and its report
 
+    // The operator list spans parents but respects private operator conversations.
+    let all = ListWorkSessionsRequest {
+        parent_tag_id: "solo".into(),
+        ..Default::default()
+    };
+    let own = store.list_work_sessions(OP, &all).await.unwrap();
+    assert_eq!(own.work_sessions.len(), 1);
+    let visible = &own.work_sessions[0];
+    assert_eq!(visible.work_session_id, x.work_session_id);
+    assert_eq!(visible.parent_session_id, first.session_id);
+    assert!(visible.report_run_id.is_some());
+    assert!(visible.running_run_id.is_none());
+    assert!(matches!(
+        store.list_work_sessions("client:bob", &all).await,
+        Err(StoreError::PermissionDenied)
+    ));
+    for request in [
+        all.clone(),
+        ListWorkSessionsRequest {
+            parent_session_id: first.session_id.clone(),
+            ..all.clone()
+        },
+    ] {
+        assert!(
+            store
+                .list_work_sessions("operator:bob", &request)
+                .await
+                .unwrap()
+                .work_sessions
+                .is_empty()
+        );
+    }
+    assert!(matches!(
+        store
+            .get_work_session("operator:bob", &x.work_session_id)
+            .await,
+        Err(StoreError::NotFound(_))
+    ));
+
     // Thirteen days later it is still open; fifteen days later the sweep closes it as idle.
     clock.store(NOW + 13 * DAY, Ordering::SeqCst);
     store.sweep_work_sessions().await.unwrap();

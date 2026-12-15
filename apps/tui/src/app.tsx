@@ -762,6 +762,12 @@ function Workspace({
       {overlay === "work" && tag ? (
         <Centered>
           <WorkSessions
+            key={JSON.stringify([tag.tagId, principal])}
+            operator={principal?.startsWith("operator:") ?? false}
+            onProject={(id) => {
+              closeOverlay();
+              setView(railKey.project(id));
+            }}
             gateway={gateway}
             watch={watch}
             tagId={tag.tagId}

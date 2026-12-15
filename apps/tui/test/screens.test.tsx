@@ -975,3 +975,76 @@ test("an overlay sits in the middle of the screen, not at the top", async () => 
   expect(Math.abs(above - below)).toBeLessThanOrEqual(1);
   await screen.close();
 });
+
+test("operators switch from a conversation to open work across a Tag and inspect the running turn", async () => {
+  const fake = new FakeGateway(TAGS);
+  fake.addTurn("lead", "Hello", "Good morning");
+  fake.workSessions = [
+    {
+      workSessionId: "work/2",
+      title: "Analyze pipeline",
+      tagId: "lead",
+      parentSessionId: "inbox:lead",
+      runningRunId: "active",
+      latestRunId: "follow",
+      latestRunState: RunState.QUEUED,
+    },
+    {
+      workSessionId: "work/3",
+      title: "Draft proposal",
+      tagId: "lead",
+      parentSessionId: "project/session",
+      projectId: "renewal",
+      latestRunId: "proposal",
+      latestRunState: RunState.SUCCEEDED,
+      reportRunId: "reported",
+    },
+  ];
+  fake.inbox = [
+    {
+      key: "approval/send",
+      kind: InboxItemKind.APPROVAL,
+      runId: "proposal",
+      approval: {
+        approvalId: "send",
+        tagId: "lead",
+        action: "send",
+        resource: "proposal",
+        summary: "Send draft",
+      },
+    },
+  ];
+  fake.activity.set("active", ["Read sales data"]);
+  current = setup(fake);
+  const screen = await render(current, { width: 120, height: 40 });
+  await screen.waitFor("Good morning");
+  await screen.press("ARROW_UP");
+  await screen.waitFor("No turn of this conversation");
+  await screen.press("a");
+  const list = await screen.waitFor("Analyze pipeline");
+  expect(list).toContain("working · follow-up queued");
+  expect(list).toContain("waiting for approval");
+  await screen.press("RETURN");
+  const detail = await screen.waitFor("Read sales data");
+  expect(detail).toContain("Tag inbox");
+  expect(detail).not.toContain("Approval send");
+  await screen.press("ARROW_DOWN");
+  await screen.press("RETURN");
+  expect(await screen.waitFor("Approval send")).toContain("Project renewal");
+  await screen.press("a");
+  expect(await screen.waitFor("No turn of this conversation")).not.toContain("Analyze pipeline");
+  await screen.close();
+});
+
+test("conversation readers cannot switch to the operator work list", async () => {
+  const fake = new FakeGateway(TAGS, "client:visitor");
+  fake.addTurn("lead", "Hello", "Good morning");
+  current = setup(fake);
+  const screen = await render(current);
+  await screen.waitFor("Good morning");
+  await screen.press("ARROW_UP");
+  expect(await screen.waitFor("No turn of this conversation")).not.toContain("a all open");
+  await screen.press("a");
+  await screen.waitFor("Work Sessions · conversation");
+  await screen.close();
+});

@@ -189,6 +189,8 @@ export interface Gateway {
   workstreamPosts?(teamId: string): Promise<WorkstreamPost[]>;
   /** The Work Sessions the turns of a Tag's Session started. */
   workSessions?(tagId: string, sessionId: string): Promise<WorkSession[]>;
+  /** Operator view across the Tag's visible conversations, Projects and inbox. */
+  openWorkSessions?(tagId: string): Promise<WorkSession[]>;
   /** Where a Work Session's delivery is; nothing before it delivered a commit. */
   workBranch?(work: WorkSession): Promise<WorkBranch | undefined>;
   /** The commands and tools a Run ran, oldest first. */

@@ -364,19 +364,35 @@ export interface WorkSession {
   delivery?: WorkDelivery;
   /** The question it waits on. */
   question?: string;
+  /** Pending requests this operator can decide, matched by Run. */
+  approvals?: { approvalId: string; summary: string }[];
   closedAtMs?: number;
   closeReason?: string;
+}
+
+export function workOrigin(work: WorkSession): string {
+  if (work.projectId) return `Project ${work.projectId}`;
+  if (work.parentSessionId === `inbox:${work.parentTagId}`) return "Tag inbox";
+  return `Session ${work.parentSessionId}`;
 }
 
 /** A Work Session's state in a few words: `working`, `waiting on you`, `closed: idle`… */
 export function workState(work: WorkSession): string {
   if (work.closedAtMs !== undefined)
     return work.closeReason ? `closed: ${work.closeReason}` : "closed";
-  if (work.question) return "waiting on you";
+  if (work.approvals?.length) return "waiting for approval";
+  if (work.question) return "waiting for an answer";
+  if (work.runningRunId)
+    return work.runningRunId === work.latestRunId ? "working" : "working · follow-up queued";
+  if (work.latestRunState === "queued") return "queued";
+  if (work.latestRunState === "claimed") return "starting";
+  if (["failed", "cancelled", "uncertain"].includes(work.latestRunState))
+    return work.latestRunState;
   const report = work.reportRunState;
   if (report === "succeeded") return "reported";
   const state = work.latestRunState;
-  if (state === "queued" || state === "running") return "working";
+  if (state === "running") return "working";
+  if (state === "unspecified" || !state) return "unknown";
   return state;
 }
 

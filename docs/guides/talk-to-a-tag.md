@@ -120,6 +120,16 @@ tells you when it starts and reports back when the work finishes or needs a deci
 `supertag get session --parent-tag lead --parent-session SESSION_ID` lists the conversation's
 work Sessions, and `supertag run events RUN_ID` shows a Run's commands, tool calls, and result.
 
+In the terminal UI, press ↑ in an empty message field or type `/work`. Press Enter to inspect a
+work Session's activity and report. Operators can press `a` to switch between this conversation
+and the Tag's open work across conversations, Projects and its inbox. Press `p` on work with a
+Project to open that Project. An open work Session can be waiting or have already reported.
+
+In the desktop app, expand the work under the message that started it. Operators can also open
+the Tag's details and look under **Open work**. Expand a row to see its source, questions,
+pending approvals you can decide, and recent activity. **View parent Run** shows the turn that
+started the work.
+
 You don't need to wait while work runs: `supertag message --no-wait` returns once the message is
 accepted. The report appears in the conversation when you return.
 
