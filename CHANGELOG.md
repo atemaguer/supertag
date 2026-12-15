@@ -11,6 +11,7 @@ within the pre-1.0 compatibility policy described in
 
 ### Added
 
+- Find and steer work Sessions, turn a conversation into a Project with `/project`, and check unfinished work before completion. Tags can handle Role duties without a Project, delegate work and track measurable Outcomes. This adds migrations 0163–0170 and protocol 0.4.0. Review limits before resuming migrated duty schedules.
 - Release archives now include mascc 0.1.0, and the installer puts it beside `supertag`. A Workspace mapping's `mascc: true` uses it; an absolute path still names another mascc. For remote Workspaces, the Worklet now skips a mascc that lacks a feature SuperTag uses, and logs why, instead of working around it.
 
 ### Changed
