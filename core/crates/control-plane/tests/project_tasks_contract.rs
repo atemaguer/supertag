@@ -248,6 +248,21 @@ async fn contract(url: String) {
         "Only a Work Session",
     );
 
+    let set = |number, state: ProjectTaskState| UpdateProjectTaskRequest {
+        state: state as i32,
+        ..update(number)
+    };
+    refused(
+        store
+            .update_attempt_task(&lead, &set(2, ProjectTaskState::InProgress))
+            .await,
+        "Only a claimed Task",
+    );
+    store
+        .update_attempt_task(&lead, &set(2, ProjectTaskState::Blocked))
+        .await
+        .unwrap();
+
     // Two Work Sessions of the Project.
     let mut sessions = vec![];
     for (operation, title) in [("parse", "Parser"), ("docs", "Docs")] {
@@ -280,7 +295,7 @@ async fn contract(url: String) {
     );
     assert!(
         first_run.instructions.contains(
-            "\n- 1. [open] Write the parser\n- 2. [open] Write the docs\n- 3. [open] Choose a theme"
+            "\n- 1. [open] Write the parser\n- 2. [blocked] Write the docs\n- 3. [open] Choose a theme"
         ),
         "{}",
         first_run.instructions
@@ -304,6 +319,15 @@ async fn contract(url: String) {
             .await,
         "claim it first",
     );
+
+    let second = ClaimProjectTaskRequest { number: 2 };
+    let third = ClaimProjectTaskRequest { number: 3 };
+    refused(store.claim_attempt_task(&one, &second).await, "is blocked");
+    let reopen = |number| UpdateProjectTaskRequest {
+        project_id: "site".into(),
+        ..set(number, ProjectTaskState::Open)
+    };
+    store.update_project_task(OP, &reopen(2)).await.unwrap();
 
     // Two claims of one Task at once: exactly one wins.
     let claim = ClaimProjectTaskRequest { number: 1 };
@@ -374,6 +398,10 @@ async fn contract(url: String) {
         blocked.wake,
         "The Project's conversation takes this as its next turn."
     );
+    refused(
+        store.claim_attempt_task(loser, &second).await,
+        "already holds Task 1",
+    );
     // Moving it to blocked again changes nothing and wakes nobody.
     let again = store
         .update_attempt_task(
@@ -414,8 +442,64 @@ async fn contract(url: String) {
     .await
     .unwrap();
     assert_eq!(notices, 2);
+    // Two claims by the same Session for different Tasks serialize too.
+    let (a, b) = tokio::join!(
+        store.claim_attempt_task(winner, &second),
+        store.claim_attempt_task(winner, &third)
+    );
+    let number = match (a, b) {
+        (Ok(_), other) => {
+            refused(other, "already holds Task 2");
+            2
+        }
+        (other, Ok(_)) => {
+            refused(other, "already holds Task 3");
+            3
+        }
+        other => panic!("expected one active claim: {other:?}"),
+    };
+    let done = set(number, ProjectTaskState::Done);
+    store.update_attempt_task(winner, &done).await.unwrap();
+    store.update_attempt_task(winner, &done).await.unwrap();
+    refused(
+        store
+            .update_attempt_task(winner, &set(number, ProjectTaskState::InProgress))
+            .await,
+        "is done",
+    );
+    store
+        .update_project_task(OP, &reopen(number))
+        .await
+        .unwrap();
+
+    // Closing does not release a claim until the running Attempt settles.
+    store.claim_attempt_task(winner, &second).await.unwrap();
+    store
+        .close_work_session(
+            OP,
+            &CloseWorkSessionRequest {
+                work_session_id: holder.clone(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    store.sweep_work_sessions().await.unwrap();
+    let list = ListProjectTasksRequest {
+        project_id: "site".into(),
+        ..Default::default()
+    };
+    assert_eq!(
+        store.list_project_tasks(OP, &list).await.unwrap().tasks[1].owner_session_id,
+        holder
+    );
+
     finish(&store, &one).await;
     finish(&store, &two).await;
+    store.sweep_work_sessions().await.unwrap();
+    let recovered = &store.list_project_tasks(OP, &list).await.unwrap().tasks[1];
+    assert_eq!(recovered.state(), ProjectTaskState::Open);
+    assert!(recovered.owner_session_id.is_empty());
 
     // The conversation's next turn is the notice, with the note, and reads the list in compact
     // form: who holds each Task, and a blocked Task's note.
@@ -460,6 +544,35 @@ async fn contract(url: String) {
         .unwrap();
     assert_eq!(own.wake, "");
     finish(&store, &notice_attempt).await;
+
+    let blocked = &store.list_project_tasks(OP, &list).await.unwrap().tasks[0];
+    store
+        .close_work_session(
+            OP,
+            &CloseWorkSessionRequest {
+                work_session_id: blocked.owner_session_id.clone(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let action = |id: &str| ProjectActionRequest {
+        project_id: "site".into(),
+        operation_id: id.into(),
+        ..Default::default()
+    };
+    store.pause_project(OP, &action("pause")).await.unwrap();
+    store.sweep_work_sessions().await.unwrap();
+    assert_eq!(
+        &store.list_project_tasks(OP, &list).await.unwrap().tasks[0],
+        blocked
+    );
+    store.resume_project(OP, &action("resume")).await.unwrap();
+    store.sweep_work_sessions().await.unwrap();
+    let released = &store.list_project_tasks(OP, &list).await.unwrap().tasks[0];
+    assert_eq!(released.state(), ProjectTaskState::Blocked);
+    assert_eq!(released.note, blocked.note);
+    assert!(released.owner_session_id.is_empty());
 
     // The overview and read_project show the list; people read it there.
     let overview = store
