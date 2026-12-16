@@ -16,6 +16,9 @@ package supertag.runtime.v2;
 //
 // Operators only, except Get and Deliver, which Gateways call for each event.
 service Triggers {
+  rpc ConfigureSource(EventSource) returns (EventSource);
+  rpc GetSource(GetTriggerRequest) returns (EventSource);
+  rpc Publish(PublishEventRequest) returns (EventReceipt);
   // Creates or replaces a Trigger by its ID, as a `kind: Trigger` manifest declares it.
   rpc Put(PutTriggerRequest) returns (Trigger);
   rpc Get(GetTriggerRequest) returns (Trigger);
@@ -146,4 +149,26 @@ message DeliverTriggerEventRequest {
   // Whether the Gateway found the body's HMAC-SHA256 under the Trigger's secret in the
   // request's `X-SuperTag-Signature` header.
   bool signature_valid = 3;
+}
+
+message EventSource {
+  string id = 1;
+  string secret = 2;
+  string event_type = 3;
+  string resource = 4;
+  repeated string allowed_tags = 5;
+  uint64 revision = 6;
+  repeated string subscribers = 7;
+  repeated EventReceipt recent = 8;
+}
+message PublishEventRequest {
+  string source = 1;
+  uint64 revision = 2;
+  bytes body = 3;
+}
+message EventReceipt {
+  string event_id = 1;
+  repeated string run_ids = 2;
+  repeated string throttled = 3;
+  bool duplicate = 4;
 }

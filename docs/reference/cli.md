@@ -66,7 +66,7 @@ Commands:
   workspace-volume  Register a Volume whose files Runs receive as Workspace copies
   session           Close a Work Session so it no longer counts toward its Tag's limit
   schedule          Wake a Tag later in your conversation with it, or pause and resume a Schedule
-  trigger           Test a Trigger with a signed event, or list its recent deliveries. Declare Triggers with apply
+  trigger           Manage signed event sources, test a Trigger, or inspect deliveries
   input             Resolve a message whose delivery to a running Run is uncertain
   test              Check operator settings by sending a sample
   spend             Report recorded spend by Project, Tag, day, or Team
@@ -3904,18 +3904,92 @@ Options:
 ## `supertag trigger`
 
 ```text
-Test a Trigger with a signed event, or list its recent deliveries. Declare Triggers with apply
+Manage signed event sources, test a Trigger, or inspect deliveries
 
 Usage: supertag trigger [OPTIONS] <COMMAND>
 
 Commands:
-  test        Post an event to a Trigger as another system would: sign the body with the Trigger's secret and send it to the Gateway's Trigger endpoint. An accepted event wakes the Tag. The secret is read on this machine: its secret file, or its credential in the credential store this machine's environment selects, as the Gateway's own
-  deliveries  List a Trigger's recent deliveries, newest first: accepted, filtered, duplicate, refused by its Project with the reason, or with a bad signature, from the last 7 days
-  help        Print this message or the help of the given subcommand(s)
+  configure-source  Enroll a signed event source or replace its full set of eligible Tags
+  source            Inspect event grants, active subscribers and the latest receipts
+  publish           Send a signed event to an enrolled source with the local secret reference
+  test              Post an event to a Trigger as another system would: sign the body with the Trigger's secret and send it to the Gateway's Trigger endpoint. An accepted event wakes the Tag. The secret is read on this machine: its secret file, or its credential in the credential store this machine's environment selects, as the Gateway's own
+  deliveries        List a Trigger's recent deliveries, newest first: accepted, filtered, duplicate, refused by its Project with the reason, or with a bad signature, from the last 7 days
+  help              Print this message or the help of the given subcommand(s)
 
 Options:
       --gateway <URL|NAME>
           Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --state-directory <STATE_DIRECTORY>
+          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+  -h, --help
+          Print help
+```
+
+## `supertag trigger configure-source`
+
+```text
+Enroll a signed event source or replace its full set of eligible Tags
+
+Usage: supertag trigger configure-source [OPTIONS] --event-type <EVENT_TYPE> --resource <RESOURCE> --secret-ref <SECRET_REF> <ID>
+
+Arguments:
+  <ID>  Event source ID
+
+Options:
+      --event-type <EVENT_TYPE>
+          Exact type accepted in signed events
+      --gateway <URL|NAME>
+          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --resource <RESOURCE>
+          Exact upstream resource accepted in signed events
+      --state-directory <STATE_DIRECTORY>
+          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+      --secret-ref <SECRET_REF>
+          Absolute Gateway file path or credential:NAME. Never pass a secret value
+      --tag <TAG>
+          Repeat for each Tag allowed to subscribe. Omit to revoke all
+      --revision <REVISION>
+          Current revision when replacing grants or rotating the credential reference [default: 0]
+  -h, --help
+          Print help
+```
+
+## `supertag trigger source`
+
+```text
+Inspect event grants, active subscribers and the latest receipts
+
+Usage: supertag trigger source [OPTIONS] <ID>
+
+Arguments:
+  <ID>  Event source ID
+
+Options:
+      --gateway <URL|NAME>
+          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --state-directory <STATE_DIRECTORY>
+          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+  -h, --help
+          Print help
+```
+
+## `supertag trigger publish`
+
+```text
+Send a signed event to an enrolled source with the local secret reference
+
+Usage: supertag trigger publish [OPTIONS] --body <BODY> <ID>
+
+Arguments:
+  <ID>  Event source ID
+
+Options:
+      --body <BODY>
+          File containing the signed event input as JSON, at most 64 KB
+      --gateway <URL|NAME>
+          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --config <FILE>
+          Use the private credential file of the deployment this supertag-deploy.yaml describes, which `supertag deploy secret push` uploads, instead of the configured vault
       --state-directory <STATE_DIRECTORY>
           Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
   -h, --help

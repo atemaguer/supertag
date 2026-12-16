@@ -19,6 +19,7 @@ const WHEN_MAX: usize = 100;
 
 #[derive(Debug, PartialEq)]
 pub(crate) enum Call {
+    Event(supertag_protocol::v2::SubscriptionRequest),
     Create(Create),
     Cancel(Cancel),
 }
@@ -48,6 +49,32 @@ fn bounded(value: &str, maximum: usize) -> bool {
 /// The tool a Codex call names, when it is one of these.
 pub(crate) fn arguments(params: &Value) -> Result<Option<Call>> {
     let tool = params["tool"].as_str();
+    if let Some(name @ ("list_event_sources" | "subscribe" | "unsubscribe")) = tool {
+        #[derive(Deserialize, Default)]
+        #[serde(default, deny_unknown_fields)]
+        struct Args {
+            source: String,
+            instructions: String,
+            filter: String,
+        }
+        let args: Args = serde_json::from_value(params["arguments"].clone())?;
+        ensure!(
+            name == "list_event_sources" || !args.source.is_empty(),
+            "source required"
+        );
+        return Ok(Some(Call::Event(
+            supertag_protocol::v2::SubscriptionRequest {
+                source: if name == "list_event_sources" {
+                    String::new()
+                } else {
+                    args.source
+                },
+                unsubscribe: name == "unsubscribe",
+                instructions: args.instructions,
+                filter: args.filter,
+            },
+        )));
+    }
     if !matches!(tool, Some("schedule" | "cancel_schedule")) {
         return Ok(None);
     }
@@ -79,6 +106,14 @@ pub(crate) fn arguments(params: &Value) -> Result<Option<Call>> {
         serde_json::from_value(input).context("invalid Codex cancel_schedule arguments")?;
     ensure!(bounded(&cancel.schedule_id, 256), "invalid Schedule ID");
     Ok(Some(Call::Cancel(cancel)))
+}
+
+pub(crate) fn subscription_specs() -> Vec<Value> {
+    vec![
+        json!({"type":"function","name":"list_event_sources","description":"List your authorized event sources and standing subscriptions.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}),
+        json!({"type":"function","name":"subscribe","description":"Set your standing subscription to one listed source. Replaces your rule after this turn succeeds. Each match wakes you in a fresh Session even after this Project closes.","inputSchema":{"type":"object","properties":{"source":{"type":"string"},"instructions":{"type":"string"},"filter":{"type":"string","description":"Optional Trigger predicate such as $.data.status == \"failed\"" }},"required":["source","instructions"],"additionalProperties":false}}),
+        json!({"type":"function","name":"unsubscribe","description":"Stop receiving an event source when this turn succeeds.","inputSchema":{"type":"object","properties":{"source":{"type":"string"}},"required":["source"],"additionalProperties":false}}),
+    ]
 }
 
 /// The two tool specifications. `zone` is the zone a time without an offset is read in.
@@ -202,6 +237,13 @@ impl Client {
                 .map_err(|_| Status::unauthenticated("invalid execution credential"))
         }
         let result = match call {
+            Call::Event(input) => confirm(async || {
+                self.client
+                    .subscription(request(input.clone(), token)?)
+                    .await
+            })
+            .await?
+            .map(|r| r.summary),
             Call::Create(create) => {
                 let input = CreateAttemptScheduleRequest {
                     operation_id,
@@ -227,6 +269,10 @@ impl Client {
             Ok(text) => response(crate::auth::redact(text, secrets), true),
             Err(failure) => {
                 let (tool, unknown) = match call {
+                    Call::Event(_) => (
+                        "subscription",
+                        "Retry the same subscription operation.".to_owned(),
+                    ),
                     Call::Create(_) => (
                         "schedule",
                         crate::coordination::retry_same(
@@ -257,6 +303,22 @@ mod tests {
 
     fn call(tool: &str, arguments: Value) -> Result<Option<Call>> {
         super::arguments(&json!({"namespace":"supertag","tool":tool,"arguments":arguments}))
+    }
+
+    #[test]
+    fn subscriptions_are_self_only() {
+        assert!(matches!(
+            call("list_event_sources", json!({})).unwrap(),
+            Some(Call::Event(_))
+        ));
+        assert!(
+            matches!(call("subscribe",json!({"source":"ci","instructions":"check"})).unwrap(),Some(Call::Event(req)) if req.source=="ci" && !req.unsubscribe)
+        );
+        assert!(
+            matches!(call("unsubscribe",json!({"source":"ci"})).unwrap(),Some(Call::Event(req)) if req.unsubscribe)
+        );
+        assert!(call("subscribe", json!({"source":"ci","tag":"other"})).is_err());
+        assert!(call("unsubscribe", json!({})).is_err());
     }
 
     #[test]

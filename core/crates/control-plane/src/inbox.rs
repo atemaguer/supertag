@@ -123,6 +123,8 @@ impl Store {
             };
         let memory_trusted = crate::memories::trusted_in(&mut tx, &run, kind).await?;
         let may_schedule = crate::schedules::may_schedule_in(&mut tx, &run).await?;
+        let may_subscribe =
+            may_schedule && crate::triggers::events::eligible(&mut tx, &run).await?;
         if may_schedule
             && let Some(portfolio) = tag_portfolio.as_mut()
             && let Some(schedules) =
@@ -188,6 +190,7 @@ impl Store {
             tag_portfolio: tag_portfolio.unwrap_or_default(),
             project_ongoing,
             may_schedule,
+            may_subscribe,
             time_zone: self.time_zone().name().to_owned(),
             open_work_sessions,
             max_work_sessions,

@@ -36,6 +36,7 @@ service Schedules {
 // only when that turn succeeds; a failed, cancelled, or expired turn creates none.
 service AttemptSchedules {
   rpc Create(CreateAttemptScheduleRequest) returns (AttemptScheduleResponse);
+  rpc Subscription(SubscriptionRequest) returns (SubscriptionResult);
   rpc Cancel(CancelAttemptScheduleRequest) returns (AttemptScheduleResponse);
 }
 
@@ -43,6 +44,7 @@ service AttemptSchedules {
 // Attempt it supervises; an adapter leaves it unset.
 service HarnessSchedules {
   rpc Create(CreateAttemptScheduleRequest) returns (AttemptScheduleResponse);
+  rpc Subscription(SubscriptionRequest) returns (SubscriptionResult);
   rpc Cancel(CancelAttemptScheduleRequest) returns (AttemptScheduleResponse);
 }
 
@@ -196,3 +198,12 @@ message AttemptScheduleResponse {
   // The Control Plane's time zone, in which the result reads times.
   string time_zone = 3;
 }
+
+// Self only. Empty source lists authorized streams. A mutation is staged until success.
+message SubscriptionRequest {
+  string source = 1;
+  bool unsubscribe = 2;
+  string instructions = 3;
+  string filter = 4;
+}
+message SubscriptionResult { string summary = 1; }

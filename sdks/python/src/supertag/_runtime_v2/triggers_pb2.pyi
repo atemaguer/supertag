@@ -143,3 +143,45 @@ class DeliverTriggerEventRequest(_message.Message):
     body: bytes
     signature_valid: bool
     def __init__(self, trigger_id: _Optional[str] = ..., body: _Optional[bytes] = ..., signature_valid: _Optional[bool] = ...) -> None: ...
+
+class EventSource(_message.Message):
+    __slots__ = ("id", "secret", "event_type", "resource", "allowed_tags", "revision", "subscribers", "recent")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    SECRET_FIELD_NUMBER: _ClassVar[int]
+    EVENT_TYPE_FIELD_NUMBER: _ClassVar[int]
+    RESOURCE_FIELD_NUMBER: _ClassVar[int]
+    ALLOWED_TAGS_FIELD_NUMBER: _ClassVar[int]
+    REVISION_FIELD_NUMBER: _ClassVar[int]
+    SUBSCRIBERS_FIELD_NUMBER: _ClassVar[int]
+    RECENT_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    secret: str
+    event_type: str
+    resource: str
+    allowed_tags: _containers.RepeatedScalarFieldContainer[str]
+    revision: int
+    subscribers: _containers.RepeatedScalarFieldContainer[str]
+    recent: _containers.RepeatedCompositeFieldContainer[EventReceipt]
+    def __init__(self, id: _Optional[str] = ..., secret: _Optional[str] = ..., event_type: _Optional[str] = ..., resource: _Optional[str] = ..., allowed_tags: _Optional[_Iterable[str]] = ..., revision: _Optional[int] = ..., subscribers: _Optional[_Iterable[str]] = ..., recent: _Optional[_Iterable[_Union[EventReceipt, _Mapping]]] = ...) -> None: ...
+
+class PublishEventRequest(_message.Message):
+    __slots__ = ("source", "revision", "body")
+    SOURCE_FIELD_NUMBER: _ClassVar[int]
+    REVISION_FIELD_NUMBER: _ClassVar[int]
+    BODY_FIELD_NUMBER: _ClassVar[int]
+    source: str
+    revision: int
+    body: bytes
+    def __init__(self, source: _Optional[str] = ..., revision: _Optional[int] = ..., body: _Optional[bytes] = ...) -> None: ...
+
+class EventReceipt(_message.Message):
+    __slots__ = ("event_id", "run_ids", "throttled", "duplicate")
+    EVENT_ID_FIELD_NUMBER: _ClassVar[int]
+    RUN_IDS_FIELD_NUMBER: _ClassVar[int]
+    THROTTLED_FIELD_NUMBER: _ClassVar[int]
+    DUPLICATE_FIELD_NUMBER: _ClassVar[int]
+    event_id: str
+    run_ids: _containers.RepeatedScalarFieldContainer[str]
+    throttled: _containers.RepeatedScalarFieldContainer[str]
+    duplicate: bool
+    def __init__(self, event_id: _Optional[str] = ..., run_ids: _Optional[_Iterable[str]] = ..., throttled: _Optional[_Iterable[str]] = ..., duplicate: _Optional[bool] = ...) -> None: ...

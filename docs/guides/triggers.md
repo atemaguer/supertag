@@ -21,6 +21,82 @@ For example, a CI system posts this event when a run on `main` ends:
 The `release-captain` Tag wakes, reads the run, and reports the cause in `#eng`. A run that
 passed wakes nobody, and a retried delivery of the same run wakes nobody a second time.
 
+## Let Tags choose their own events
+
+An event source is a signed stream for one event type on one resource. The operator chooses
+which Tags may follow it. Each eligible Tag can set its own standing rule. For example, a
+release captain can follow failed builds while a documentation Tag follows successful builds
+on the same feed. A subscription persists after the Project that set it finishes.
+
+### Try a local build feed
+
+Use a development deployment with a running Gateway, a Worker Host and operator access.
+Use a fresh Tag ID. The example assumes the Gateway shares your machine and can read the
+file below. Keep it outside any Tag's Workspace. Use a different signing key per source.
+
+```sh
+keydir=$(mktemp -d)
+openssl rand -hex 32 > "$keydir/builds.key"
+supertag tag put build-watcher --instructions "Report build failures" --allow schedule:create
+supertag trigger configure-source builds --event-type ci.finished --resource repo:42 \
+  --secret-ref "$keydir/builds.key" --tag build-watcher
+supertag project create follow-builds --owner build-watcher \
+  'List event sources. Subscribe to builds with filter $.data.status == "failed". On each wake, summarize the failure in your result. Complete this Project once the subscription is staged.'
+```
+
+Inspect the result before publishing. Wait for the Project to complete and for
+`build-watcher` to appear in `subscribers`. Earlier events are never replayed to a new subscriber.
+
+```sh
+supertag get project follow-builds
+supertag trigger source builds
+echo '{"source":"builds","type":"ci.finished","resource":"repo:42","id":"build-1","data":{"status":"failed","reason":"tests"}}' > "$keydir/build.json"
+supertag trigger publish builds --body "$keydir/build.json"
+supertag trigger source builds
+```
+
+The CLI signs the file locally. Find the Run ID in `recent[].runs` and inspect it with
+`supertag get run RUN_ID`. Publish the same file again to see `duplicate`. Change the ID and
+status to test a nonmatch. An accepted event with no matching rules has an empty Run list.
+
+For an external producer, POST the same JSON to `<gateway>/event-sources/builds` with
+the same signature format as [a Trigger](#4-send-events-from-the-other-system). The signed
+body must name the enrolled source, type and resource, contain a nonempty string ID unique
+within that source, and carry an object in `data`. The limit is 64 KB. Send only data every
+eligible Tag may see. A subscriber can remove its filter. Use minimal references for sensitive
+objects and grant read access separately.
+
+### Who can change a rule
+
+The operator grants standing access with `--tag`, repeated for up to 16 Tags. A Tag with
+`schedule:create` and a source grant can use these tools in an operator-submitted root Run
+or a shared Project's owner turn. An event wake cannot change its subscriptions directly.
+
+- `list_event_sources` returns authorized sources, instructions and filters.
+- `subscribe` takes `source`, self-contained `instructions` and an optional
+  [filter](#filters-and-deduplication) over the envelope. It replaces this Tag's rule for that source.
+- `unsubscribe` takes `source` and stops future deliveries to this Tag.
+
+One change per source takes effect on successful completion of the turn if the operator's
+source revision still matches. A failed turn leaves the previous rule in place. A match
+starts a fresh Session with untrusted event data and the Tag's existing action permissions.
+It uses the Tag's standing capacity outside the onboarding Project's budget. At most 60
+outstanding or recent wakes per Tag are allowed across sources. Completed wakes count for
+one hour. Inspect `throttled` for suppressed Tags. Suppressed deliveries do not retry.
+
+The Gateway returns 202 after recording the receipt and matching Runs together. Retry a
+transient failure with the same ID and body. IDs are deduplicated for seven days. Reuse with
+different content during that window returns 409. The CLI shows the 20 most recent receipts.
+
+To withdraw access, repeat the configuration with the current revision and all Tags to keep.
+Omitting every Tag revokes all grants and cancels outstanding source Runs. This example
+assumes the first revision is still current.
+
+```sh
+supertag trigger configure-source builds --event-type ci.finished --resource repo:42 \
+  --secret-ref "$keydir/builds.key" --revision 1
+```
+
 ## How an event becomes a turn
 
 ```text

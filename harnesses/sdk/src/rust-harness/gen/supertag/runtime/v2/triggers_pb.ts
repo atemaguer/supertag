@@ -10,7 +10,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file supertag/runtime/v2/triggers.proto.
  */
 export const file_supertag_runtime_v2_triggers: GenFile = /*@__PURE__*/
-  fileDesc("CiJzdXBlcnRhZy9ydW50aW1lL3YyL3RyaWdnZXJzLnByb3RvEhNzdXBlcnRhZy5ydW50aW1lLnYyIp4DCgdUcmlnZ2VyEhIKCnRyaWdnZXJfaWQYASABKAkSDgoGdGFnX2lkGAIgASgJEhcKCnNlc3Npb25faWQYAyABKAlIAIgBARIOCgZzZWNyZXQYBCABKAkSEwoGZGVkdXBlGAUgASgJSAGIAQESDgoGcHJvbXB0GAYgASgJEhMKBmZpbHRlchgHIAEoCUgCiAEBEg8KB2VuYWJsZWQYCCABKAgSEAoIcmV2aXNpb24YCSABKAQSFQoNY3JlYXRlZF9hdF9tcxgKIAEoAxIVCg11cGRhdGVkX2F0X21zGAsgASgDEhcKCnByb2plY3RfaWQYDCABKAlIA4gBARIWCg5wcm9qZWN0X2Nsb3NlZBgNIAEoCBIUCgdyb2xlX2lkGA4gASgJSASIAQESHgoRcmVzcG9uc2liaWxpdHlfaWQYDyABKAlIBYgBAUINCgtfc2Vzc2lvbl9pZEIJCgdfZGVkdXBlQgkKB19maWx0ZXJCDQoLX3Byb2plY3RfaWRCCgoIX3JvbGVfaWRCFAoSX3Jlc3BvbnNpYmlsaXR5X2lkItACChFQdXRUcmlnZ2VyUmVxdWVzdBISCgp0cmlnZ2VyX2lkGAEgASgJEg4KBnRhZ19pZBgCIAEoCRIXCgpzZXNzaW9uX2lkGAMgASgJSACIAQESDgoGc2VjcmV0GAQgASgJEhMKBmRlZHVwZRgFIAEoCUgBiAEBEg4KBnByb21wdBgGIAEoCRITCgZmaWx0ZXIYByABKAlIAogBARIPCgdlbmFibGVkGAggASgIEhcKCnByb2plY3RfaWQYCSABKAlIA4gBARIUCgdyb2xlX2lkGAogASgJSASIAQESHgoRcmVzcG9uc2liaWxpdHlfaWQYCyABKAlIBYgBAUINCgtfc2Vzc2lvbl9pZEIJCgdfZGVkdXBlQgkKB19maWx0ZXJCDQoLX3Byb2plY3RfaWRCCgoIX3JvbGVfaWRCFAoSX3Jlc3BvbnNpYmlsaXR5X2lkIicKEUdldFRyaWdnZXJSZXF1ZXN0EhIKCnRyaWdnZXJfaWQYASABKAkiXQoTTGlzdFRyaWdnZXJzUmVxdWVzdBITCgZ0YWdfaWQYASABKAlIAIgBARIXCgpwcm9qZWN0X2lkGAIgASgJSAGIAQFCCQoHX3RhZ19pZEINCgtfcHJvamVjdF9pZCJGChRMaXN0VHJpZ2dlcnNSZXNwb25zZRIuCgh0cmlnZ2VycxgBIAMoCzIcLnN1cGVydGFnLnJ1bnRpbWUudjIuVHJpZ2dlciIyChxMaXN0VHJpZ2dlckRlbGl2ZXJpZXNSZXF1ZXN0EhIKCnRyaWdnZXJfaWQYASABKAkiWQodTGlzdFRyaWdnZXJEZWxpdmVyaWVzUmVzcG9uc2USOAoKZGVsaXZlcmllcxgBIAMoCzIkLnN1cGVydGFnLnJ1bnRpbWUudjIuVHJpZ2dlckRlbGl2ZXJ5IvoBCg9UcmlnZ2VyRGVsaXZlcnkSEwoLZGVsaXZlcnlfaWQYASABKAkSEgoKdHJpZ2dlcl9pZBgCIAEoCRI8CgdvdXRjb21lGAMgASgOMisuc3VwZXJ0YWcucnVudGltZS52Mi5UcmlnZ2VyRGVsaXZlcnlPdXRjb21lEhYKDnJlY2VpdmVkX2F0X21zGAQgASgDEhYKCWRlZHVwZV9pZBgFIAEoCUgAiAEBEhMKBnJ1bl9pZBgGIAEoCUgBiAEBEhIKCmJvZHlfYnl0ZXMYByABKA0SDgoGcmVhc29uGAggASgJQgwKCl9kZWR1cGVfaWRCCQoHX3J1bl9pZCJXChpEZWxpdmVyVHJpZ2dlckV2ZW50UmVxdWVzdBISCgp0cmlnZ2VyX2lkGAEgASgJEgwKBGJvZHkYAiABKAwSFwoPc2lnbmF0dXJlX3ZhbGlkGAMgASgIKooCChZUcmlnZ2VyRGVsaXZlcnlPdXRjb21lEigKJFRSSUdHRVJfREVMSVZFUllfT1VUQ09NRV9VTlNQRUNJRklFRBAAEiUKIVRSSUdHRVJfREVMSVZFUllfT1VUQ09NRV9BQ0NFUFRFRBABEiUKIVRSSUdHRVJfREVMSVZFUllfT1VUQ09NRV9GSUxURVJFRBACEiYKIlRSSUdHRVJfREVMSVZFUllfT1VUQ09NRV9EVVBMSUNBVEUQAxIqCiZUUklHR0VSX0RFTElWRVJZX09VVENPTUVfQkFEX1NJR05BVFVSRRAEEiQKIFRSSUdHRVJfREVMSVZFUllfT1VUQ09NRV9SRUZVU0VEEAUyrAQKCFRyaWdnZXJzEksKA1B1dBImLnN1cGVydGFnLnJ1bnRpbWUudjIuUHV0VHJpZ2dlclJlcXVlc3QaHC5zdXBlcnRhZy5ydW50aW1lLnYyLlRyaWdnZXISSwoDR2V0EiYuc3VwZXJ0YWcucnVudGltZS52Mi5HZXRUcmlnZ2VyUmVxdWVzdBocLnN1cGVydGFnLnJ1bnRpbWUudjIuVHJpZ2dlchJbCgRMaXN0Eiguc3VwZXJ0YWcucnVudGltZS52Mi5MaXN0VHJpZ2dlcnNSZXF1ZXN0Gikuc3VwZXJ0YWcucnVudGltZS52Mi5MaXN0VHJpZ2dlcnNSZXNwb25zZRJOCgZEZWxldGUSJi5zdXBlcnRhZy5ydW50aW1lLnYyLkdldFRyaWdnZXJSZXF1ZXN0Ghwuc3VwZXJ0YWcucnVudGltZS52Mi5UcmlnZ2VyEncKDkxpc3REZWxpdmVyaWVzEjEuc3VwZXJ0YWcucnVudGltZS52Mi5MaXN0VHJpZ2dlckRlbGl2ZXJpZXNSZXF1ZXN0GjIuc3VwZXJ0YWcucnVudGltZS52Mi5MaXN0VHJpZ2dlckRlbGl2ZXJpZXNSZXNwb25zZRJgCgdEZWxpdmVyEi8uc3VwZXJ0YWcucnVudGltZS52Mi5EZWxpdmVyVHJpZ2dlckV2ZW50UmVxdWVzdBokLnN1cGVydGFnLnJ1bnRpbWUudjIuVHJpZ2dlckRlbGl2ZXJ5YgZwcm90bzM");
+  fileDesc("CiJzdXBlcnRhZy9ydW50aW1lL3YyL3RyaWdnZXJzLnByb3RvEhNzdXBlcnRhZy5ydW50aW1lLnYyIp4DCgdUcmlnZ2VyEhIKCnRyaWdnZXJfaWQYASABKAkSDgoGdGFnX2lkGAIgASgJEhcKCnNlc3Npb25faWQYAyABKAlIAIgBARIOCgZzZWNyZXQYBCABKAkSEwoGZGVkdXBlGAUgASgJSAGIAQESDgoGcHJvbXB0GAYgASgJEhMKBmZpbHRlchgHIAEoCUgCiAEBEg8KB2VuYWJsZWQYCCABKAgSEAoIcmV2aXNpb24YCSABKAQSFQoNY3JlYXRlZF9hdF9tcxgKIAEoAxIVCg11cGRhdGVkX2F0X21zGAsgASgDEhcKCnByb2plY3RfaWQYDCABKAlIA4gBARIWCg5wcm9qZWN0X2Nsb3NlZBgNIAEoCBIUCgdyb2xlX2lkGA4gASgJSASIAQESHgoRcmVzcG9uc2liaWxpdHlfaWQYDyABKAlIBYgBAUINCgtfc2Vzc2lvbl9pZEIJCgdfZGVkdXBlQgkKB19maWx0ZXJCDQoLX3Byb2plY3RfaWRCCgoIX3JvbGVfaWRCFAoSX3Jlc3BvbnNpYmlsaXR5X2lkItACChFQdXRUcmlnZ2VyUmVxdWVzdBISCgp0cmlnZ2VyX2lkGAEgASgJEg4KBnRhZ19pZBgCIAEoCRIXCgpzZXNzaW9uX2lkGAMgASgJSACIAQESDgoGc2VjcmV0GAQgASgJEhMKBmRlZHVwZRgFIAEoCUgBiAEBEg4KBnByb21wdBgGIAEoCRITCgZmaWx0ZXIYByABKAlIAogBARIPCgdlbmFibGVkGAggASgIEhcKCnByb2plY3RfaWQYCSABKAlIA4gBARIUCgdyb2xlX2lkGAogASgJSASIAQESHgoRcmVzcG9uc2liaWxpdHlfaWQYCyABKAlIBYgBAUINCgtfc2Vzc2lvbl9pZEIJCgdfZGVkdXBlQgkKB19maWx0ZXJCDQoLX3Byb2plY3RfaWRCCgoIX3JvbGVfaWRCFAoSX3Jlc3BvbnNpYmlsaXR5X2lkIicKEUdldFRyaWdnZXJSZXF1ZXN0EhIKCnRyaWdnZXJfaWQYASABKAkiXQoTTGlzdFRyaWdnZXJzUmVxdWVzdBITCgZ0YWdfaWQYASABKAlIAIgBARIXCgpwcm9qZWN0X2lkGAIgASgJSAGIAQFCCQoHX3RhZ19pZEINCgtfcHJvamVjdF9pZCJGChRMaXN0VHJpZ2dlcnNSZXNwb25zZRIuCgh0cmlnZ2VycxgBIAMoCzIcLnN1cGVydGFnLnJ1bnRpbWUudjIuVHJpZ2dlciIyChxMaXN0VHJpZ2dlckRlbGl2ZXJpZXNSZXF1ZXN0EhIKCnRyaWdnZXJfaWQYASABKAkiWQodTGlzdFRyaWdnZXJEZWxpdmVyaWVzUmVzcG9uc2USOAoKZGVsaXZlcmllcxgBIAMoCzIkLnN1cGVydGFnLnJ1bnRpbWUudjIuVHJpZ2dlckRlbGl2ZXJ5IvoBCg9UcmlnZ2VyRGVsaXZlcnkSEwoLZGVsaXZlcnlfaWQYASABKAkSEgoKdHJpZ2dlcl9pZBgCIAEoCRI8CgdvdXRjb21lGAMgASgOMisuc3VwZXJ0YWcucnVudGltZS52Mi5UcmlnZ2VyRGVsaXZlcnlPdXRjb21lEhYKDnJlY2VpdmVkX2F0X21zGAQgASgDEhYKCWRlZHVwZV9pZBgFIAEoCUgAiAEBEhMKBnJ1bl9pZBgGIAEoCUgBiAEBEhIKCmJvZHlfYnl0ZXMYByABKA0SDgoGcmVhc29uGAggASgJQgwKCl9kZWR1cGVfaWRCCQoHX3J1bl9pZCJXChpEZWxpdmVyVHJpZ2dlckV2ZW50UmVxdWVzdBISCgp0cmlnZ2VyX2lkGAEgASgJEgwKBGJvZHkYAiABKAwSFwoPc2lnbmF0dXJlX3ZhbGlkGAMgASgIIr8BCgtFdmVudFNvdXJjZRIKCgJpZBgBIAEoCRIOCgZzZWNyZXQYAiABKAkSEgoKZXZlbnRfdHlwZRgDIAEoCRIQCghyZXNvdXJjZRgEIAEoCRIUCgxhbGxvd2VkX3RhZ3MYBSADKAkSEAoIcmV2aXNpb24YBiABKAQSEwoLc3Vic2NyaWJlcnMYByADKAkSMQoGcmVjZW50GAggAygLMiEuc3VwZXJ0YWcucnVudGltZS52Mi5FdmVudFJlY2VpcHQiRQoTUHVibGlzaEV2ZW50UmVxdWVzdBIOCgZzb3VyY2UYASABKAkSEAoIcmV2aXNpb24YAiABKAQSDAoEYm9keRgDIAEoDCJXCgxFdmVudFJlY2VpcHQSEAoIZXZlbnRfaWQYASABKAkSDwoHcnVuX2lkcxgCIAMoCRIRCgl0aHJvdHRsZWQYAyADKAkSEQoJZHVwbGljYXRlGAQgASgIKooCChZUcmlnZ2VyRGVsaXZlcnlPdXRjb21lEigKJFRSSUdHRVJfREVMSVZFUllfT1VUQ09NRV9VTlNQRUNJRklFRBAAEiUKIVRSSUdHRVJfREVMSVZFUllfT1VUQ09NRV9BQ0NFUFRFRBABEiUKIVRSSUdHRVJfREVMSVZFUllfT1VUQ09NRV9GSUxURVJFRBACEiYKIlRSSUdHRVJfREVMSVZFUllfT1VUQ09NRV9EVVBMSUNBVEUQAxIqCiZUUklHR0VSX0RFTElWRVJZX09VVENPTUVfQkFEX1NJR05BVFVSRRAEEiQKIFRSSUdHRVJfREVMSVZFUllfT1VUQ09NRV9SRUZVU0VEEAUysgYKCFRyaWdnZXJzElUKD0NvbmZpZ3VyZVNvdXJjZRIgLnN1cGVydGFnLnJ1bnRpbWUudjIuRXZlbnRTb3VyY2UaIC5zdXBlcnRhZy5ydW50aW1lLnYyLkV2ZW50U291cmNlElUKCUdldFNvdXJjZRImLnN1cGVydGFnLnJ1bnRpbWUudjIuR2V0VHJpZ2dlclJlcXVlc3QaIC5zdXBlcnRhZy5ydW50aW1lLnYyLkV2ZW50U291cmNlElYKB1B1Ymxpc2gSKC5zdXBlcnRhZy5ydW50aW1lLnYyLlB1Ymxpc2hFdmVudFJlcXVlc3QaIS5zdXBlcnRhZy5ydW50aW1lLnYyLkV2ZW50UmVjZWlwdBJLCgNQdXQSJi5zdXBlcnRhZy5ydW50aW1lLnYyLlB1dFRyaWdnZXJSZXF1ZXN0Ghwuc3VwZXJ0YWcucnVudGltZS52Mi5UcmlnZ2VyEksKA0dldBImLnN1cGVydGFnLnJ1bnRpbWUudjIuR2V0VHJpZ2dlclJlcXVlc3QaHC5zdXBlcnRhZy5ydW50aW1lLnYyLlRyaWdnZXISWwoETGlzdBIoLnN1cGVydGFnLnJ1bnRpbWUudjIuTGlzdFRyaWdnZXJzUmVxdWVzdBopLnN1cGVydGFnLnJ1bnRpbWUudjIuTGlzdFRyaWdnZXJzUmVzcG9uc2USTgoGRGVsZXRlEiYuc3VwZXJ0YWcucnVudGltZS52Mi5HZXRUcmlnZ2VyUmVxdWVzdBocLnN1cGVydGFnLnJ1bnRpbWUudjIuVHJpZ2dlchJ3Cg5MaXN0RGVsaXZlcmllcxIxLnN1cGVydGFnLnJ1bnRpbWUudjIuTGlzdFRyaWdnZXJEZWxpdmVyaWVzUmVxdWVzdBoyLnN1cGVydGFnLnJ1bnRpbWUudjIuTGlzdFRyaWdnZXJEZWxpdmVyaWVzUmVzcG9uc2USYAoHRGVsaXZlchIvLnN1cGVydGFnLnJ1bnRpbWUudjIuRGVsaXZlclRyaWdnZXJFdmVudFJlcXVlc3QaJC5zdXBlcnRhZy5ydW50aW1lLnYyLlRyaWdnZXJEZWxpdmVyeWIGcHJvdG8z");
 
 /**
  * @generated from message supertag.runtime.v2.Trigger
@@ -390,6 +390,117 @@ export const DeliverTriggerEventRequestSchema: GenMessage<DeliverTriggerEventReq
   messageDesc(file_supertag_runtime_v2_triggers, 8);
 
 /**
+ * @generated from message supertag.runtime.v2.EventSource
+ */
+export type EventSource = Message<"supertag.runtime.v2.EventSource"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string secret = 2;
+   */
+  secret: string;
+
+  /**
+   * @generated from field: string event_type = 3;
+   */
+  eventType: string;
+
+  /**
+   * @generated from field: string resource = 4;
+   */
+  resource: string;
+
+  /**
+   * @generated from field: repeated string allowed_tags = 5;
+   */
+  allowedTags: string[];
+
+  /**
+   * @generated from field: uint64 revision = 6;
+   */
+  revision: bigint;
+
+  /**
+   * @generated from field: repeated string subscribers = 7;
+   */
+  subscribers: string[];
+
+  /**
+   * @generated from field: repeated supertag.runtime.v2.EventReceipt recent = 8;
+   */
+  recent: EventReceipt[];
+};
+
+/**
+ * Describes the message supertag.runtime.v2.EventSource.
+ * Use `create(EventSourceSchema)` to create a new message.
+ */
+export const EventSourceSchema: GenMessage<EventSource> = /*@__PURE__*/
+  messageDesc(file_supertag_runtime_v2_triggers, 9);
+
+/**
+ * @generated from message supertag.runtime.v2.PublishEventRequest
+ */
+export type PublishEventRequest = Message<"supertag.runtime.v2.PublishEventRequest"> & {
+  /**
+   * @generated from field: string source = 1;
+   */
+  source: string;
+
+  /**
+   * @generated from field: uint64 revision = 2;
+   */
+  revision: bigint;
+
+  /**
+   * @generated from field: bytes body = 3;
+   */
+  body: Uint8Array;
+};
+
+/**
+ * Describes the message supertag.runtime.v2.PublishEventRequest.
+ * Use `create(PublishEventRequestSchema)` to create a new message.
+ */
+export const PublishEventRequestSchema: GenMessage<PublishEventRequest> = /*@__PURE__*/
+  messageDesc(file_supertag_runtime_v2_triggers, 10);
+
+/**
+ * @generated from message supertag.runtime.v2.EventReceipt
+ */
+export type EventReceipt = Message<"supertag.runtime.v2.EventReceipt"> & {
+  /**
+   * @generated from field: string event_id = 1;
+   */
+  eventId: string;
+
+  /**
+   * @generated from field: repeated string run_ids = 2;
+   */
+  runIds: string[];
+
+  /**
+   * @generated from field: repeated string throttled = 3;
+   */
+  throttled: string[];
+
+  /**
+   * @generated from field: bool duplicate = 4;
+   */
+  duplicate: boolean;
+};
+
+/**
+ * Describes the message supertag.runtime.v2.EventReceipt.
+ * Use `create(EventReceiptSchema)` to create a new message.
+ */
+export const EventReceiptSchema: GenMessage<EventReceipt> = /*@__PURE__*/
+  messageDesc(file_supertag_runtime_v2_triggers, 11);
+
+/**
  * @generated from enum supertag.runtime.v2.TriggerDeliveryOutcome
  */
 export enum TriggerDeliveryOutcome {
@@ -457,6 +568,30 @@ export const TriggerDeliveryOutcomeSchema: GenEnum<TriggerDeliveryOutcome> = /*@
  * @generated from service supertag.runtime.v2.Triggers
  */
 export const Triggers: GenService<{
+  /**
+   * @generated from rpc supertag.runtime.v2.Triggers.ConfigureSource
+   */
+  configureSource: {
+    methodKind: "unary";
+    input: typeof EventSourceSchema;
+    output: typeof EventSourceSchema;
+  },
+  /**
+   * @generated from rpc supertag.runtime.v2.Triggers.GetSource
+   */
+  getSource: {
+    methodKind: "unary";
+    input: typeof GetTriggerRequestSchema;
+    output: typeof EventSourceSchema;
+  },
+  /**
+   * @generated from rpc supertag.runtime.v2.Triggers.Publish
+   */
+  publish: {
+    methodKind: "unary";
+    input: typeof PublishEventRequestSchema;
+    output: typeof EventReceiptSchema;
+  },
   /**
    * Creates or replaces a Trigger by its ID, as a `kind: Trigger` manifest declares it.
    *

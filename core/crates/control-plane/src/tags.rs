@@ -586,6 +586,10 @@ async fn retire_unused_in(
     .await?;
     crate::resources::bind_in(tx, "Tag", tag_id, &[]).await?;
     crate::apply_sets::forget(tx, "Tag", tag_id).await?;
+    sqlx::query("DELETE FROM supertag_v2_event_grants WHERE tag_id=$1")
+        .bind(tag_id)
+        .execute(&mut **tx)
+        .await?;
     crate::schedules::retire_tag_in(tx, tag_id, now_ms).await?;
     crate::memories::retire_reviews_in(tx, tag_id).await?;
     Ok(row)

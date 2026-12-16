@@ -95,6 +95,17 @@ impl schedules_server::Schedules for Api {
 
 #[tonic::async_trait]
 impl attempt_schedules_server::AttemptSchedules for Api {
+    async fn subscription(
+        &self,
+        request: Request<supertag_protocol::v2::SubscriptionRequest>,
+    ) -> Result<Response<supertag_protocol::v2::SubscriptionResult>, Status> {
+        self.forward_attempt(request, |channel, request| async {
+            attempt_schedules_client::AttemptSchedulesClient::new(channel)
+                .subscription(request)
+                .await
+        })
+        .await
+    }
     async fn create(
         &self,
         request: Request<CreateAttemptScheduleRequest>,

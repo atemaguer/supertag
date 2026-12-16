@@ -111,6 +111,8 @@ pub const TABLE: &[(&str, &str, u16)] = &[
     ("Schedules", "Backfill", OC),
     // Gateways read a Trigger to check an event's signature, then deliver it.
     ("Triggers", "*", O),
+    ("Triggers", "GetSource", O | GATEWAY),
+    ("Triggers", "Publish", GATEWAY),
     ("Triggers", "Get", O | GATEWAY),
     ("Triggers", "Deliver", GATEWAY),
     // A client lists and deletes the shared notes and its own conversations' notes.

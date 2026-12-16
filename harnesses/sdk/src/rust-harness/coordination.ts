@@ -366,6 +366,13 @@ const schemas = {
     .refine((input) => (input.at === undefined) !== (input.every === undefined), {
       message: "Give exactly one of at and every.",
     }),
+  list_event_sources: z.strictObject({}),
+  subscribe: z.strictObject({
+    source: z.string().min(1),
+    instructions: z.string().min(1).max(4000),
+    filter: z.string().optional().describe('Trigger predicate like $.data.status == "failed"'),
+  }),
+  unsubscribe: z.strictObject({ source: z.string().min(1) }),
   cancel_schedule: z.strictObject({ scheduleId: tagId }),
   stay_quiet: z.strictObject({ note: nonblankText(500) }),
 };
@@ -2548,6 +2555,54 @@ export function registerCoordinationTools(
           );
         }
       },
+    );
+  }
+  if (harnessAttempt.coordination?.maySubscribe) {
+    const eventTool = (
+      name: string,
+      input: { source?: string; instructions?: string; filter?: string },
+      signal: AbortSignal,
+    ) =>
+      write(async () => {
+        if (asked) return response("This turn is waiting for an answer.", true);
+        try {
+          const result = await call(signal, (config) =>
+            schedules.subscription({ ...input, unsubscribe: name === "unsubscribe" }, config),
+          );
+          return response(safeText(result.summary));
+        } catch (error) {
+          return failed(name, error, "Retry the same event subscription operation.");
+        }
+      });
+    tools.push("list_event_sources", "subscribe", "unsubscribe");
+    server.registerTool(
+      "list_event_sources",
+      {
+        description: "List your authorized event sources and current standing subscriptions.",
+        inputSchema: schemas.list_event_sources,
+        _meta: meta,
+      },
+      (_, tool) => eventTool("list_event_sources", {}, tool.signal),
+    );
+    server.registerTool(
+      "subscribe",
+      {
+        description:
+          "Set your standing subscription to a listed source. Replaces your previous rule on success. Each match wakes you in a fresh Session even after this Project closes.",
+        inputSchema: schemas.subscribe,
+        _meta: meta,
+      },
+      (input, tool) =>
+        eventTool("subscribe", { ...input, filter: input.filter ?? "" }, tool.signal),
+    );
+    server.registerTool(
+      "unsubscribe",
+      {
+        description: "Stop receiving a source when this turn succeeds.",
+        inputSchema: schemas.unsubscribe,
+        _meta: meta,
+      },
+      (input, tool) => eventTool("unsubscribe", input, tool.signal),
     );
   }
   if (harnessAttempt.coordination?.maySchedule) {

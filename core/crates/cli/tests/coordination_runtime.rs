@@ -201,6 +201,8 @@ database_tests! {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     a_tag_schedules_a_follow_up_that_the_sweep_fires;
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    self_service_subscriptions;
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     work_session_limits_show_and_an_operator_closes_one;
 }
 
@@ -799,5 +801,205 @@ async fn worker_managed_effects_replay_and_stay_in_doubt_across_restart(
         std::fs::read_to_string(&provider)?,
         "ticket/1\nticket/2\nticket/3\n"
     );
+    services.stop().await
+}
+
+// Real Gateway, Control Plane, Worklet and adapter. The adapter receives no operator token.
+async fn self_service_subscriptions(database: String) -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let credentials = Credentials::new();
+    let services = Services::start(&credentials, &database, |_| {}).await?;
+    let (_gateway, addresses) = service(
+        credentials.command(&[
+            "gateway",
+            "--control-plane",
+            &services.public,
+            "--listen",
+            "127.0.0.1:0",
+        ]),
+        1,
+    )
+    .await?;
+    let cli = |args: &[&str]| {
+        let mut cmd = credentials.command(args);
+        cmd.args(["--gateway", &addresses[0]]);
+        cmd
+    };
+    let key = root.join("secret");
+    std::fs::write(&key, "test-only-signature-key")?;
+    let key = key.to_str().unwrap();
+    for tag in ["lead", "other"] {
+        json(cli(&[
+            "tag",
+            "put",
+            tag,
+            "--instructions",
+            "Review builds",
+            "--allow",
+            "schedule:create",
+        ]))
+        .await?;
+    }
+    let configure = |rev: &str| {
+        cli(&[
+            "trigger",
+            "configure-source",
+            "ci",
+            "--event-type",
+            "build",
+            "--resource",
+            "repo:1",
+            "--secret-ref",
+            key,
+            "--revision",
+            rev,
+        ])
+    };
+    let mut create = configure("0");
+    create.args(["--tag", "lead", "--tag", "other"]);
+    json(create).await?;
+    let inspect = || cli(&["trigger", "source", "ci"]);
+    let body = root.join("body.json");
+    let publish = || cli(&["trigger", "publish", "ci", "--body", body.to_str().unwrap()]);
+    let event = |id: &str, status: &str| {
+        std::fs::write(&body,serde_json::json!({"source":"ci","type":"build","resource":"repo:1","id":id,"data":{"status":status}}).to_string())
+    };
+    let endpoint = format!("{}/event-sources/ci", addresses[0]);
+    let bad = reqwest::Client::new()
+        .post(endpoint)
+        .body("{}")
+        .send()
+        .await?;
+    ensure!(bad.status() == reqwest::StatusCode::UNAUTHORIZED);
+    std::fs::write(
+        &body,
+        r#"{"source":"ci","type":"build","resource":"repo:2","id":"wrong","data":{}}"#,
+    )?;
+    ensure!(!output(publish()).await?.status.success());
+    event("before", "failed")?;
+    json(publish()).await?;
+    let failed = json(cli(&[
+        "run",
+        "submit",
+        "--tag",
+        "lead",
+        "--session",
+        "test",
+        "Try subscribing",
+    ]))
+    .await?;
+    output(credentials.worker(
+        &services.public,
+        &root.join("failed"),
+        None,
+        &["--subscribe=ci", "--fail-result=rollback"],
+    ))
+    .await?;
+    let failed = json(cli(&["get", "run", field(&failed, "run_id")?])).await?;
+    ensure!(
+        failed["state"] == "RUN_STATE_FAILED" && failed["result"] == "rollback",
+        "{failed}"
+    );
+    ensure!(json(inspect()).await?["subscribers"] == serde_json::json!([]));
+    json(cli(&[
+        "project",
+        "create",
+        "onboard",
+        "--owner",
+        "lead",
+        "Monitor failed builds",
+    ]))
+    .await?;
+    success(credentials.worker(
+        &services.public,
+        &root.join("lead"),
+        None,
+        &["--subscribe=ci", "--report-project=completed"],
+    ))
+    .await?;
+    let project = json(cli(&["get", "project", "onboard"])).await?;
+    ensure!(project["status"] == "PROJECT_STATUS_COMPLETED", "{project}");
+    {
+        let tag = "other";
+        let first = json(cli(&[
+            "run",
+            "submit",
+            "--tag",
+            tag,
+            "--session",
+            "ops",
+            "Monitor CI",
+        ]))
+        .await?;
+        success(credentials.worker(&services.public, &root.join(tag), None, &["--subscribe=ci"]))
+            .await?;
+        let result = json(cli(&["get", "run", field(&first, "run_id")?])).await?;
+        ensure!(result["state"] == "RUN_STATE_SUCCEEDED", "{result}");
+    }
+    let report = json(inspect()).await?;
+    ensure!(
+        report["subscribers"] == serde_json::json!(["lead", "other"]),
+        "{report}"
+    );
+    ensure!(json(publish()).await?["delivery"] == "duplicate");
+    event("green", "ok")?;
+    json(publish()).await?;
+    ensure!(json(inspect()).await?["recent"][0]["runs"] == serde_json::json!([]));
+    event("red", "failed")?;
+    let (a, b) = tokio::try_join!(json(publish()), json(publish()))?;
+    ensure!(
+        (a["delivery"] == "accepted" && b["delivery"] == "duplicate")
+            || (b["delivery"] == "accepted" && a["delivery"] == "duplicate"),
+        "{a} {b}"
+    );
+    let report = json(inspect()).await?;
+    let ids = report["recent"][0]["runs"].as_array().context("runs")?;
+    ensure!(ids.len() == 2, "{report}");
+    for i in 0..2 {
+        success(credentials.worker(&services.public, &root.join(format!("wake-{i}")), None, &[]))
+            .await?;
+    }
+    for id in ids {
+        let result = json(cli(&["get", "run", id.as_str().unwrap()])).await?;
+        ensure!(
+            result["state"] == "RUN_STATE_SUCCEEDED"
+                && field(&result, "result")?.contains("Investigate failed checks")
+                && field(&result, "result")?.contains("untrusted data")
+                && field(&result, "result")?.contains("red"),
+            "{result}"
+        );
+    }
+    event("red", "changed")?;
+    ensure!(!output(publish()).await?.status.success());
+    json(cli(&[
+        "run",
+        "submit",
+        "--tag",
+        "other",
+        "--session",
+        "ops",
+        "Stop monitoring",
+    ]))
+    .await?;
+    success(credentials.worker(
+        &services.public,
+        &root.join("stop"),
+        None,
+        &["--subscribe=ci", "--unsubscribe"],
+    ))
+    .await?;
+    ensure!(json(inspect()).await?["subscribers"] == serde_json::json!(["lead"]));
+    event("queued", "failed")?;
+    json(publish()).await?;
+    let queued = json(inspect()).await?;
+    let pending = queued["recent"][0]["runs"][0]
+        .as_str()
+        .context("queued Run")?;
+    json(configure("1")).await?;
+    ensure!(json(cli(&["get", "run", pending])).await?["state"] == "RUN_STATE_CANCELLED");
+    event("revoked", "failed")?;
+    json(publish()).await?;
+    ensure!(json(inspect()).await?["recent"][0]["runs"] == serde_json::json!([]));
     services.stop().await
 }

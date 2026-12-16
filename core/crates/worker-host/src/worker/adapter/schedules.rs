@@ -31,6 +31,21 @@ impl Bridge {
 // so both are repeated across a Control Plane partition within authority.
 #[tonic::async_trait]
 impl HarnessSchedules for Bridge {
+    async fn subscription(
+        &self,
+        req: Request<supertag_protocol::v2::SubscriptionRequest>,
+    ) -> Result<Response<supertag_protocol::v2::SubscriptionResult>, Status> {
+        self.authenticate(&req)?;
+        self.schedulable().await?;
+        let mut input = req.into_inner();
+        input.instructions = self.redact(&input.instructions);
+        input.filter = self.redact(&input.filter);
+        self.retry(input, |request| {
+            let mut client = self.coordination.schedules.clone();
+            async move { client.subscription(request).await }
+        })
+        .await
+    }
     async fn create(
         &self,
         request: Request<CreateAttemptScheduleRequest>,

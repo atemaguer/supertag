@@ -46,6 +46,21 @@ class TriggersStub:
         Args:
             channel: A grpc.Channel.
         """
+        self.ConfigureSource = channel.unary_unary(
+                '/supertag.runtime.v2.Triggers/ConfigureSource',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_triggers__pb2.EventSource.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_triggers__pb2.EventSource.FromString,
+                _registered_method=True)
+        self.GetSource = channel.unary_unary(
+                '/supertag.runtime.v2.Triggers/GetSource',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_triggers__pb2.GetTriggerRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_triggers__pb2.EventSource.FromString,
+                _registered_method=True)
+        self.Publish = channel.unary_unary(
+                '/supertag.runtime.v2.Triggers/Publish',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_triggers__pb2.PublishEventRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_triggers__pb2.EventReceipt.FromString,
+                _registered_method=True)
         self.Put = channel.unary_unary(
                 '/supertag.runtime.v2.Triggers/Put',
                 request_serializer=supertag_dot_runtime_dot_v2_dot_triggers__pb2.PutTriggerRequest.SerializeToString,
@@ -93,6 +108,24 @@ class TriggersServicer:
     Operators only, except Get and Deliver, which Gateways call for each event.
     """
 
+    def ConfigureSource(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetSource(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def Publish(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def Put(self, request, context):
         """Creates or replaces a Trigger by its ID, as a `kind: Trigger` manifest declares it.
         """
@@ -139,6 +172,21 @@ class TriggersServicer:
 
 def add_TriggersServicer_to_server(servicer, server):
     rpc_method_handlers = {
+            'ConfigureSource': grpc.unary_unary_rpc_method_handler(
+                    servicer.ConfigureSource,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_triggers__pb2.EventSource.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_triggers__pb2.EventSource.SerializeToString,
+            ),
+            'GetSource': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetSource,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_triggers__pb2.GetTriggerRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_triggers__pb2.EventSource.SerializeToString,
+            ),
+            'Publish': grpc.unary_unary_rpc_method_handler(
+                    servicer.Publish,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_triggers__pb2.PublishEventRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_triggers__pb2.EventReceipt.SerializeToString,
+            ),
             'Put': grpc.unary_unary_rpc_method_handler(
                     servicer.Put,
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_triggers__pb2.PutTriggerRequest.FromString,
@@ -191,6 +239,87 @@ class Triggers:
 
     Operators only, except Get and Deliver, which Gateways call for each event.
     """
+
+    @staticmethod
+    def ConfigureSource(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.Triggers/ConfigureSource',
+            supertag_dot_runtime_dot_v2_dot_triggers__pb2.EventSource.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_triggers__pb2.EventSource.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetSource(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.Triggers/GetSource',
+            supertag_dot_runtime_dot_v2_dot_triggers__pb2.GetTriggerRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_triggers__pb2.EventSource.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def Publish(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.Triggers/Publish',
+            supertag_dot_runtime_dot_v2_dot_triggers__pb2.PublishEventRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_triggers__pb2.EventReceipt.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
 
     @staticmethod
     def Put(request,

@@ -86,6 +86,9 @@ pub(crate) async fn tag_keeps_memory_in(
 /// A started outside event, such as a GitHub or Linear webhook, never gets memory: its text is
 /// whatever someone outside put in an issue or pull request.
 pub(crate) fn external_origin(run: &Run) -> bool {
+    if run.session_id.starts_with("trigger/events/") {
+        return true;
+    }
     use surface_location_scope::Provider;
     matches!(
         run.policy_snapshot

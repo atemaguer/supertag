@@ -64,6 +64,7 @@ pub(crate) struct Tools {
     pub(crate) session_summary: bool,
     /// `schedule` and `cancel_schedule`, for a root turn.
     pub(crate) schedule: bool,
+    pub(crate) subscriptions: bool,
     /// `close_session`, with `start_session`.
     pub(crate) close_sessions: bool,
     /// `stay_quiet`, for a turn no person is waiting on.
@@ -179,6 +180,9 @@ impl Tools {
         }
         if self.schedule {
             manifest.push_str(SCHEDULE_SUFFIX);
+            if self.subscriptions {
+                manifest.push_str("+subscriptions-v1");
+            }
         }
         if self.close_sessions {
             manifest.push_str(CLOSE_SESSION_SUFFIX);
@@ -420,6 +424,12 @@ impl Bridge {
                     ));
                 }
             }
+        }
+        if self.tools.subscriptions && self.capabilities.may_subscribe {
+            specs[0]["tools"]
+                .as_array_mut()
+                .expect("tool specifications")
+                .extend(crate::schedules::subscription_specs());
         }
         if self.tools.schedule {
             specs[0]["tools"]
@@ -1101,6 +1111,7 @@ mod tests {
             tag_sessions: crate::tag_sessions::Reads::None,
             session_summary: false,
             schedule: false,
+            subscriptions: false,
             close_sessions: false,
             quiet: false,
             delegate_project: false,
@@ -1144,6 +1155,7 @@ mod tests {
             tag_sessions: crate::tag_sessions::Reads::None,
             session_summary: false,
             schedule: false,
+            subscriptions: false,
             close_sessions: false,
             quiet: false,
             delegate_project: false,

@@ -667,8 +667,7 @@ enum Command {
         #[command(subcommand)]
         command: schedules::ScheduleCommand,
     },
-    /// Test a Trigger with a signed event, or list its recent deliveries. Declare Triggers with
-    /// apply.
+    /// Manage signed event sources, test a Trigger, or inspect deliveries.
     Trigger {
         #[command(flatten)]
         connection: Connection,

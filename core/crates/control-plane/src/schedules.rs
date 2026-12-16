@@ -419,7 +419,7 @@ fn visible(principal: &str, schedule: &Schedule) -> bool {
 }
 
 /// The turn's Run, when it is a live running root turn that may schedule.
-async fn scheduling_turn_in(
+pub(crate) async fn scheduling_turn_in(
     tx: &mut Transaction<'_, Any>,
     host: &HostAuthority,
     attempt: Option<&InspectAttemptRequest>,
@@ -1087,12 +1087,17 @@ impl Store {
     pub async fn sweep_schedules(&self) -> Result<u64> {
         let now = self.execution_now_ms();
         // Most passes find nothing to do; only take the write lock when they might.
-        let work: Option<String> = sqlx::query_scalar("SELECT schedule_id FROM supertag_v2_schedules WHERE state=$1 OR (state=$2 AND next_due_at_ms<=$3) LIMIT 1")
+        let work: Option<String> = sqlx::query_scalar("SELECT schedule_id FROM supertag_v2_schedules WHERE state=$1 OR (state=$2 AND next_due_at_ms<=$3) UNION ALL SELECT attempt_id FROM supertag_v2_event_changes LIMIT 1")
             .bind(STAGED).bind(ACTIVE).bind(now).fetch_optional(&self.pool).await?;
         if work.is_none() {
             return Ok(0);
         }
         let (mut tx, _) = self.write().await?;
+        // A cancelled or expired Attempt may never send FinishRun.
+        sqlx::query("DELETE FROM supertag_v2_event_changes WHERE NOT EXISTS
+                    (SELECT 1 FROM supertag_v2_runs r WHERE r.attempt_id=supertag_v2_event_changes.attempt_id
+                     AND r.state=$1)")
+            .bind(RunState::Running as i64).execute(&mut *tx).await?;
         // A staged Schedule whose turn no longer runs never takes effect.
         let stale = sqlx::query("DELETE FROM supertag_v2_schedules WHERE state=$1 AND NOT EXISTS (SELECT 1 FROM supertag_v2_runs t WHERE t.run_id=supertag_v2_schedules.origin_run_id AND t.attempt_id=supertag_v2_schedules.origin_attempt_id AND t.state IN ($2,$3))")
             .bind(STAGED).bind(RunState::Claimed as i64).bind(RunState::Running as i64)
@@ -1422,6 +1427,7 @@ pub(crate) async fn finish_in(tx: &mut Transaction<'_, Any>, run: &Run, now: i64
     let Some(attempt) = &run.attempt_id else {
         return Ok(());
     };
+    crate::triggers::events::finish_in(tx, run, attempt).await?;
     if run.state() == RunState::Succeeded {
         sqlx::query("UPDATE supertag_v2_schedules SET state=$1,updated_at_ms=$2 WHERE origin_attempt_id=$3 AND state=$4")
             .bind(ACTIVE).bind(now).bind(attempt).bind(STAGED).execute(&mut **tx).await?;
@@ -1653,6 +1659,17 @@ impl ControlPlane {
 
 #[tonic::async_trait]
 impl attempt_schedules_server::AttemptSchedules for ControlPlane {
+    async fn subscription(
+        &self,
+        request: Request<SubscriptionRequest>,
+    ) -> std::result::Result<Response<SubscriptionResult>, Status> {
+        let authority = self.attempt(&request).await?;
+        Ok(Response::new(
+            self.store
+                .subscription(&authority, request.get_ref())
+                .await?,
+        ))
+    }
     async fn create(
         &self,
         request: Request<CreateAttemptScheduleRequest>,

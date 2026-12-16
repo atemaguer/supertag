@@ -19,6 +19,41 @@ use crate::{Connection, connect_operator, request};
 
 #[derive(Subcommand)]
 pub enum TriggerCommand {
+    /// Enroll a signed event source or replace its full set of eligible Tags.
+    ConfigureSource {
+        /// Event source ID.
+        id: String,
+        /// Exact type accepted in signed events.
+        #[arg(long)]
+        event_type: String,
+        /// Exact upstream resource accepted in signed events.
+        #[arg(long)]
+        resource: String,
+        /// Absolute Gateway file path or credential:NAME. Never pass a secret value.
+        #[arg(long)]
+        secret_ref: String,
+        /// Repeat for each Tag allowed to subscribe. Omit to revoke all.
+        #[arg(long)]
+        tag: Vec<String>,
+        /// Current revision when replacing grants or rotating the credential reference.
+        #[arg(long, default_value_t = 0)]
+        revision: u64,
+    },
+    /// Inspect event grants, active subscribers and the latest receipts.
+    Source {
+        /// Event source ID.
+        id: String,
+    },
+    /// Send a signed event to an enrolled source with the local secret reference.
+    Publish {
+        /// Event source ID.
+        id: String,
+        /// File containing the signed event input as JSON, at most 64 KB.
+        #[arg(long)]
+        body: PathBuf,
+        #[command(flatten)]
+        deployment: crate::gateway_credentials::Deployment,
+    },
     /// Post an event to a Trigger as another system would: sign the body with the Trigger's
     /// secret and send it to the Gateway's Trigger endpoint. An accepted event wakes the Tag. The
     /// secret is read on this machine: its secret file, or its credential in the credential
@@ -68,11 +103,51 @@ pub(crate) fn client(channel: ProtocolChannel) -> TriggersClient<ProtocolChannel
 
 pub async fn run(connection: Connection, command: TriggerCommand) -> Result<()> {
     match command {
+        TriggerCommand::ConfigureSource {
+            id,
+            event_type,
+            resource,
+            secret_ref,
+            tag,
+            revision,
+        } => {
+            let (channel, token) = connect_operator(connection).await?;
+            let source = client(channel)
+                .configure_source(request(
+                    supertag_protocol::v2::EventSource {
+                        id,
+                        event_type,
+                        resource,
+                        secret: secret_ref,
+                        allowed_tags: tag,
+                        revision,
+                        ..Default::default()
+                    },
+                    &token,
+                )?)
+                .await?
+                .into_inner();
+            show_source(source)
+        }
+        TriggerCommand::Source { id } => {
+            let (channel, token) = connect_operator(connection).await?;
+            show_source(
+                client(channel)
+                    .get_source(request(GetTriggerRequest { trigger_id: id }, &token)?)
+                    .await?
+                    .into_inner(),
+            )
+        }
+        TriggerCommand::Publish {
+            id,
+            body,
+            deployment,
+        } => test(connection, id, body, deployment, true).await,
         TriggerCommand::Test {
             trigger_id,
             body,
             deployment,
-        } => test(connection, trigger_id, body, deployment).await,
+        } => test(connection, trigger_id, body, deployment, false).await,
         TriggerCommand::Deliveries { trigger_id } => {
             let (channel, token) = connect_operator(connection).await?;
             let listed = client(channel)
@@ -90,30 +165,51 @@ pub async fn run(connection: Connection, command: TriggerCommand) -> Result<()> 
     }
 }
 
+fn show_source(source: supertag_protocol::v2::EventSource) -> Result<()> {
+    let recent = source
+        .recent
+        .iter()
+        .map(|r| json!({"id":r.event_id,"runs":r.run_ids,"throttled":r.throttled}))
+        .collect::<Vec<_>>();
+    crate::terminal::print_json(&json!({
+        "source": source.id,
+        "revision": source.revision,
+        "resource": source.resource,
+        "type": source.event_type,
+        "allowed": source.allowed_tags,
+        "subscribers": source.subscribers,
+        "recent": recent
+    }))?;
+    Ok(())
+}
+
 async fn test(
     connection: Connection,
     trigger_id: String,
     body: PathBuf,
     deployment: crate::gateway_credentials::Deployment,
+    source: bool,
 ) -> Result<()> {
     let target = crate::resolve_target(connection)?;
     let channel =
         crate::network::operator_channel(&target.endpoint(Duration::from_secs(15)).await?).await?;
-    let trigger = client(channel)
-        .get(request(
-            GetTriggerRequest {
-                trigger_id: trigger_id.clone(),
-            },
-            &target.token,
-        )?)
-        .await?
-        .into_inner();
+    let req = request(
+        GetTriggerRequest {
+            trigger_id: trigger_id.clone(),
+        },
+        &target.token,
+    )?;
+    let reference = if source {
+        client(channel).get_source(req).await?.into_inner().secret
+    } else {
+        client(channel).get(req).await?.into_inner().secret
+    };
     let body = std::fs::read(&body).with_context(|| format!("read {}", body.display()))?;
     anyhow::ensure!(
         body.len() <= MAX_TRIGGER_EVENT_BYTES,
         "a Trigger event holds at most 64 KB"
     );
-    let secret = match TriggerSecret::parse(&trigger.secret) {
+    let secret = match TriggerSecret::parse(&reference) {
         Some(TriggerSecret::File(path)) => supertag_gateway::triggers::read_secret_file(path)
             .await
             .with_context(|| {
@@ -134,10 +230,11 @@ async fn test(
         }
         None => anyhow::bail!(
             "the Trigger names neither a secret file nor a credential: {}",
-            crate::terminal::text(&trigger.secret)
+            crate::terminal::text(&reference)
         ),
     };
-    let url = format!("{}/triggers/{trigger_id}", target.url.trim_end_matches('/'));
+    let route = if source { "event-sources" } else { "triggers" };
+    let url = format!("{}/{route}/{trigger_id}", target.url.trim_end_matches('/'));
     let mut http = reqwest::Client::builder().timeout(Duration::from_secs(15));
     let server_ca = target
         .tls

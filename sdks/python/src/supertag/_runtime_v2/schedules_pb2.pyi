@@ -181,3 +181,21 @@ class AttemptScheduleResponse(_message.Message):
     pending: _containers.RepeatedCompositeFieldContainer[Schedule]
     time_zone: str
     def __init__(self, schedule: _Optional[_Union[Schedule, _Mapping]] = ..., pending: _Optional[_Iterable[_Union[Schedule, _Mapping]]] = ..., time_zone: _Optional[str] = ...) -> None: ...
+
+class SubscriptionRequest(_message.Message):
+    __slots__ = ("source", "unsubscribe", "instructions", "filter")
+    SOURCE_FIELD_NUMBER: _ClassVar[int]
+    UNSUBSCRIBE_FIELD_NUMBER: _ClassVar[int]
+    INSTRUCTIONS_FIELD_NUMBER: _ClassVar[int]
+    FILTER_FIELD_NUMBER: _ClassVar[int]
+    source: str
+    unsubscribe: bool
+    instructions: str
+    filter: str
+    def __init__(self, source: _Optional[str] = ..., unsubscribe: _Optional[bool] = ..., instructions: _Optional[str] = ..., filter: _Optional[str] = ...) -> None: ...
+
+class SubscriptionResult(_message.Message):
+    __slots__ = ("summary",)
+    SUMMARY_FIELD_NUMBER: _ClassVar[int]
+    summary: str
+    def __init__(self, summary: _Optional[str] = ...) -> None: ...

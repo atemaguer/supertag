@@ -53,7 +53,12 @@ pub fn trigger_id(path: &str) -> Option<&str> {
 
 /// Whether a request path is the Trigger endpoint, for listeners that decide before HTTP parses.
 pub fn is_trigger_path(path: &str) -> bool {
-    trigger_id(path).is_some()
+    trigger_id(path).is_some() || source_id(path).is_some()
+}
+
+fn source_id(path: &str) -> Option<&str> {
+    let (prefix, id) = path.rsplit_once('/')?;
+    (prefix.ends_with("/event-sources") && supertag_protocol::valid_resource_id(id)).then_some(id)
 }
 
 /// The signature header's value for `body` under `secret`.
@@ -186,7 +191,12 @@ impl TriggerIngress {
     }
 
     /// Answers one request for the Trigger `id`.
-    async fn handle(self, id: String, request: http::Request<Body>) -> http::Response<Body> {
+    async fn handle(
+        self,
+        id: String,
+        is_source: bool,
+        request: http::Request<Body>,
+    ) -> http::Response<Body> {
         if request.method() != Method::POST {
             return reply(StatusCode::METHOD_NOT_ALLOWED, "method_not_allowed");
         }
@@ -198,6 +208,50 @@ impl TriggerIngress {
             Ok(body) => body.to_bytes(),
             Err(_) => return reply(StatusCode::PAYLOAD_TOO_LARGE, "too_large"),
         };
+        if is_source {
+            let Ok(req) = self.request(GetTriggerRequest {
+                trigger_id: id.clone(),
+            }) else {
+                return reply(StatusCode::INTERNAL_SERVER_ERROR, "error");
+            };
+            let source = match self.client().get_source(req).await {
+                Ok(source) => source.into_inner(),
+                Err(e) if e.code() == Code::NotFound => {
+                    return reply(StatusCode::NOT_FOUND, "not_found");
+                }
+                Err(_) => return reply(StatusCode::BAD_GATEWAY, "unavailable"),
+            };
+            let Ok(secret) = read_secret(&source.secret).await else {
+                return reply(StatusCode::SERVICE_UNAVAILABLE, "secret_unavailable");
+            };
+            if !verify(&parts.headers, &body, &secret) {
+                return reply(StatusCode::UNAUTHORIZED, "bad_signature");
+            }
+            let Ok(req) = self.request(supertag_protocol::v2::PublishEventRequest {
+                source: id,
+                revision: source.revision,
+                body: body.to_vec(),
+            }) else {
+                return reply(StatusCode::INTERNAL_SERVER_ERROR, "error");
+            };
+            return match self.client().publish(req).await {
+                Ok(r) => reply(
+                    StatusCode::ACCEPTED,
+                    if r.into_inner().duplicate {
+                        "duplicate"
+                    } else {
+                        "accepted"
+                    },
+                ),
+                Err(e) if e.code() == Code::InvalidArgument => {
+                    reply(StatusCode::BAD_REQUEST, "invalid_event")
+                }
+                Err(e) if e.code() == Code::FailedPrecondition => {
+                    reply(StatusCode::CONFLICT, "conflict")
+                }
+                Err(_) => reply(StatusCode::BAD_GATEWAY, "unavailable"),
+            };
+        }
         let trigger = match self.trigger(&id).await {
             Ok(trigger) => trigger,
             Err(response) => return response,
@@ -320,10 +374,12 @@ where
     }
 
     fn call(&mut self, request: http::Request<Body>) -> Self::Future {
-        if let Some(id) = trigger_id(request.uri().path()) {
+        let source = source_id(request.uri().path());
+        if let Some(id) = source.or_else(|| trigger_id(request.uri().path())) {
+            let is_source = source.is_some();
             let id = id.to_owned();
             let ingress = self.ingress.clone();
-            return Box::pin(async move { Ok(ingress.handle(id, request).await) });
+            return Box::pin(async move { Ok(ingress.handle(id, is_source, request).await) });
         }
         // gRPC is HTTP/2 only; the listener accepts HTTP/1 for Triggers alone.
         if request.version() < Version::HTTP_2 {

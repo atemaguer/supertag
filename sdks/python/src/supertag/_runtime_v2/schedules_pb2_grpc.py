@@ -444,6 +444,11 @@ class AttemptSchedulesStub:
                 request_serializer=supertag_dot_runtime_dot_v2_dot_schedules__pb2.CreateAttemptScheduleRequest.SerializeToString,
                 response_deserializer=supertag_dot_runtime_dot_v2_dot_schedules__pb2.AttemptScheduleResponse.FromString,
                 _registered_method=True)
+        self.Subscription = channel.unary_unary(
+                '/supertag.runtime.v2.AttemptSchedules/Subscription',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_schedules__pb2.SubscriptionRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_schedules__pb2.SubscriptionResult.FromString,
+                _registered_method=True)
         self.Cancel = channel.unary_unary(
                 '/supertag.runtime.v2.AttemptSchedules/Cancel',
                 request_serializer=supertag_dot_runtime_dot_v2_dot_schedules__pb2.CancelAttemptScheduleRequest.SerializeToString,
@@ -462,6 +467,12 @@ class AttemptSchedulesServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def Subscription(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def Cancel(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
@@ -475,6 +486,11 @@ def add_AttemptSchedulesServicer_to_server(servicer, server):
                     servicer.Create,
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_schedules__pb2.CreateAttemptScheduleRequest.FromString,
                     response_serializer=supertag_dot_runtime_dot_v2_dot_schedules__pb2.AttemptScheduleResponse.SerializeToString,
+            ),
+            'Subscription': grpc.unary_unary_rpc_method_handler(
+                    servicer.Subscription,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_schedules__pb2.SubscriptionRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_schedules__pb2.SubscriptionResult.SerializeToString,
             ),
             'Cancel': grpc.unary_unary_rpc_method_handler(
                     servicer.Cancel,
@@ -511,6 +527,33 @@ class AttemptSchedules:
             '/supertag.runtime.v2.AttemptSchedules/Create',
             supertag_dot_runtime_dot_v2_dot_schedules__pb2.CreateAttemptScheduleRequest.SerializeToString,
             supertag_dot_runtime_dot_v2_dot_schedules__pb2.AttemptScheduleResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def Subscription(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.AttemptSchedules/Subscription',
+            supertag_dot_runtime_dot_v2_dot_schedules__pb2.SubscriptionRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_schedules__pb2.SubscriptionResult.FromString,
             options,
             channel_credentials,
             insecure,
@@ -565,6 +608,11 @@ class HarnessSchedulesStub:
                 request_serializer=supertag_dot_runtime_dot_v2_dot_schedules__pb2.CreateAttemptScheduleRequest.SerializeToString,
                 response_deserializer=supertag_dot_runtime_dot_v2_dot_schedules__pb2.AttemptScheduleResponse.FromString,
                 _registered_method=True)
+        self.Subscription = channel.unary_unary(
+                '/supertag.runtime.v2.HarnessSchedules/Subscription',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_schedules__pb2.SubscriptionRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_schedules__pb2.SubscriptionResult.FromString,
+                _registered_method=True)
         self.Cancel = channel.unary_unary(
                 '/supertag.runtime.v2.HarnessSchedules/Cancel',
                 request_serializer=supertag_dot_runtime_dot_v2_dot_schedules__pb2.CancelAttemptScheduleRequest.SerializeToString,
@@ -583,6 +631,12 @@ class HarnessSchedulesServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def Subscription(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def Cancel(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
@@ -596,6 +650,11 @@ def add_HarnessSchedulesServicer_to_server(servicer, server):
                     servicer.Create,
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_schedules__pb2.CreateAttemptScheduleRequest.FromString,
                     response_serializer=supertag_dot_runtime_dot_v2_dot_schedules__pb2.AttemptScheduleResponse.SerializeToString,
+            ),
+            'Subscription': grpc.unary_unary_rpc_method_handler(
+                    servicer.Subscription,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_schedules__pb2.SubscriptionRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_schedules__pb2.SubscriptionResult.SerializeToString,
             ),
             'Cancel': grpc.unary_unary_rpc_method_handler(
                     servicer.Cancel,
@@ -632,6 +691,33 @@ class HarnessSchedules:
             '/supertag.runtime.v2.HarnessSchedules/Create',
             supertag_dot_runtime_dot_v2_dot_schedules__pb2.CreateAttemptScheduleRequest.SerializeToString,
             supertag_dot_runtime_dot_v2_dot_schedules__pb2.AttemptScheduleResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def Subscription(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.HarnessSchedules/Subscription',
+            supertag_dot_runtime_dot_v2_dot_schedules__pb2.SubscriptionRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_schedules__pb2.SubscriptionResult.FromString,
             options,
             channel_credentials,
             insecure,

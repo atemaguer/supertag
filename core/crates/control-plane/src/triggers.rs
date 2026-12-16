@@ -10,6 +10,7 @@
 //! Project queues the turn until it resumes, as it does a Schedule's; a completed, cancelled, or
 //! limited one refuses the event, and the delivery records why. The Trigger stays when its
 //! Project closes, and says so.
+pub(crate) mod events;
 use serde_json::Value;
 use sqlx::{Any, Row, Transaction, any::AnyRow};
 use supertag_protocol::{MAX_MESSAGE_BYTES, v2::*};
@@ -704,6 +705,36 @@ impl ControlPlane {
 
 #[tonic::async_trait]
 impl triggers_server::Triggers for ControlPlane {
+    async fn configure_source(
+        &self,
+        req: Request<EventSource>,
+    ) -> std::result::Result<Response<EventSource>, Status> {
+        self.principal(&req, "operator:")?;
+        Ok(Response::new(
+            self.store.configure_source(req.into_inner()).await?,
+        ))
+    }
+    async fn get_source(
+        &self,
+        req: Request<GetTriggerRequest>,
+    ) -> std::result::Result<Response<EventSource>, Status> {
+        let principal = self.trigger_caller(&req)?;
+        Ok(Response::new(
+            self.store
+                .source(
+                    &req.get_ref().trigger_id,
+                    principal.starts_with("operator:"),
+                )
+                .await?,
+        ))
+    }
+    async fn publish(
+        &self,
+        req: Request<PublishEventRequest>,
+    ) -> std::result::Result<Response<EventReceipt>, Status> {
+        self.principal(&req, "gateway:")?;
+        Ok(Response::new(self.store.publish(req.into_inner()).await?))
+    }
     async fn put(
         &self,
         request: Request<PutTriggerRequest>,

@@ -159,6 +159,7 @@ pub async fn run(options: CodexOptions, bootstrap: AdapterBootstrap) -> Result<(
         tag_sessions: tag_sessions::Reads::new(&capabilities),
         session_summary: capabilities.may_set_session_summary,
         schedule: capabilities.may_schedule,
+        subscriptions: capabilities.may_subscribe,
         close_sessions: capabilities.may_start_work_session || capabilities.may_close_work_session,
         quiet: capabilities.may_stay_quiet,
         // A checkout attached to mascc: a conflict warning may name a Session at any point of the

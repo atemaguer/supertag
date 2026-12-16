@@ -921,6 +921,43 @@ async fn main() -> Result<()> {
         }
         sleep(Duration::from_millis(work)).await;
     }
+    if let Some(source) =
+        std::env::args().find_map(|v| v.strip_prefix("--subscribe=").map(str::to_owned))
+    {
+        anyhow::ensure!(
+            harness_attempt
+                .coordination
+                .as_ref()
+                .is_some_and(|scope| scope.may_subscribe),
+            "missing subscription capability"
+        );
+        let mut client = HarnessSchedulesClient::connect(bootstrap.endpoint.clone()).await?;
+        let mut request = supertag_protocol::v2::SubscriptionRequest::default();
+        let list = client
+            .subscription(authenticated_request(
+                request.clone(),
+                &bootstrap.token,
+                None,
+            )?)
+            .await?
+            .into_inner();
+        anyhow::ensure!(list.summary.contains(&source), "source discovery failed");
+        request.unsubscribe = std::env::args().any(|arg| arg == "--unsubscribe");
+        request.source = source;
+        request.instructions = "Investigate failed checks".into();
+        request.filter = r#"$.data.status == "failed""#.into();
+        for _ in 0..2 {
+            let staged = client
+                .subscription(authenticated_request(
+                    request.clone(),
+                    &bootstrap.token,
+                    None,
+                )?)
+                .await?
+                .into_inner();
+            result.push_str(&staged.summary);
+        }
+    }
     // `--schedule=<at>` asks to be woken that far ahead, as a built-in harness's `schedule`
     // tool does, on a turn that may schedule. The woken turn does not schedule again.
     if let Some(at) =

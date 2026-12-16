@@ -20,11 +20,13 @@ import {
   SearchTracesResponseSchema,
   SessionSummaryReason,
   SetTagSessionSummaryResponseSchema,
+  SubscriptionResultSchema,
   TagSessionAudience,
   TagSessionKind,
   TagSessionState,
   TagSessionWaitingOn,
   tagPortfolio,
+  validCoordinationArguments,
   WorkSessionCloseReason,
   WorkSessionQuestionSchema,
   WorkSessionSchema,
@@ -954,6 +956,58 @@ it("schedules a follow-up in the turn's Session, redacts the note, and reports r
       { scheduleId: "sch_new" },
       expect.objectContaining({ timeoutMs: 5000 }),
     );
+  } finally {
+    await client.close();
+    await service.close();
+  }
+});
+
+it("routes event discovery and self-service rules through the Attempt", async () => {
+  const bridge = harnessClient("http://127.0.0.1:1", grpcToken);
+  const subscription = vi
+    .spyOn(bridge.schedules, "subscription")
+    .mockImplementation(async () => create(SubscriptionResultSchema, { summary: "ok" }));
+  const service = await startCoordination(
+    bridge,
+    create(HarnessAttemptSchema, {
+      run: { runId, tagId, sessionId: "ops" },
+      attemptId,
+      coordination: { maySchedule: true, maySubscribe: true },
+    }),
+    {
+      runId,
+      tagId,
+      attemptId,
+      secrets: [grpcToken],
+      signal: new AbortController().signal,
+      active: () => true,
+    },
+  );
+  const client = new Client({ name: "event-test", version: "1" });
+  try {
+    const [tool] = service.tools;
+    if (!tool) throw new Error("missing tools");
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(tool.url), {
+        requestInit: { headers: tool.headers },
+      }),
+    );
+    for (const [name, args] of [
+      ["list_event_sources", {}],
+      ["subscribe", { source: "ci", instructions: "Investigate" }],
+      ["unsubscribe", { source: "ci" }],
+    ] as const) {
+      expect(validCoordinationArguments(name, args)).toBe(true);
+      const result = await client.callTool({ name, arguments: args });
+      expect(result.isError).toBeFalsy();
+      expect(subscription).toHaveBeenLastCalledWith(
+        expect.objectContaining({ ...args, unsubscribe: name === "unsubscribe" }),
+        expect.anything(),
+      );
+    }
+    expect(
+      validCoordinationArguments("subscribe", { source: "ci", instructions: "x", tag: "other" }),
+    ).toBe(false);
   } finally {
     await client.close();
     await service.close();
