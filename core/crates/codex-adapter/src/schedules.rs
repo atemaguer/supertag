@@ -19,6 +19,7 @@ const WHEN_MAX: usize = 100;
 
 #[derive(Debug, PartialEq)]
 pub(crate) enum Call {
+    Context(supertag_protocol::v2::TagContextFilesRequest),
     Event(supertag_protocol::v2::SubscriptionRequest),
     Create(Create),
     Cancel(Cancel),
@@ -49,6 +50,20 @@ fn bounded(value: &str, maximum: usize) -> bool {
 /// The tool a Codex call names, when it is one of these.
 pub(crate) fn arguments(params: &Value) -> Result<Option<Call>> {
     let tool = params["tool"].as_str();
+    if matches!(tool, Some("read_tag_context" | "propose_tag_context")) {
+        let mut input = supertag_protocol::v2::TagContextFilesRequest::default();
+        if tool == Some("propose_tag_context") {
+            input.patch_json = params["arguments"]["patchJson"]
+                .as_str()
+                .context("missing patchJson")?
+                .into();
+            input.rationale = params["arguments"]["rationale"]
+                .as_str()
+                .context("missing rationale")?
+                .into();
+        }
+        return Ok(Some(Call::Context(input)));
+    }
     if let Some(
         name @ ("list_event_sources"
         | "subscribe"
@@ -248,6 +263,13 @@ impl Client {
                 .map_err(|_| Status::unauthenticated("invalid execution credential"))
         }
         let result = match call {
+            Call::Context(input) => confirm(async || {
+                self.client
+                    .tag_context(request(input.clone(), token)?)
+                    .await
+            })
+            .await?
+            .map(|r| r.summary),
             Call::Event(input) => confirm(async || {
                 self.client
                     .subscription(request(input.clone(), token)?)
@@ -280,6 +302,10 @@ impl Client {
             Ok(text) => response(crate::auth::redact(text, secrets), true),
             Err(failure) => {
                 let (tool, unknown) = match call {
+                    Call::Context(_) => (
+                        "tag_context",
+                        "Retry the same Tag Context operation.".to_owned(),
+                    ),
                     Call::Event(_) => (
                         "subscription",
                         "Retry the same subscription operation.".to_owned(),

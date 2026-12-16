@@ -477,6 +477,8 @@ enum VolumeObjectPurpose {
   // id>/raw/<file>.<segment>.jsonl` or `.../trace.atif.json`. The grant records the
   // segment, as WorkerHost.PutTraceObject does for the other stores. Since protocol 8.7.
   VOLUME_OBJECT_PURPOSE_TRACE_OBJECT = 4;
+  // Uses the blob reference in native_memory_blob, with independent authority and keys.
+  VOLUME_OBJECT_PURPOSE_TAG_CONTEXT = 5;
 }
 
 message ListVolumeGarbageRequest {

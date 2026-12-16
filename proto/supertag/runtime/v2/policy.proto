@@ -340,7 +340,18 @@ message PolicyRoleSnapshot {
   RoleAssignment assignment = 1;
   Role role = 2;
 }
+// An accepted snapshot, immutable across Attempts. File bytes stay on the Volume.
+message TagContextBinding {
+  string volume = 1;
+  string source = 2;
+  uint64 revision = 3;
+  string digest = 4;
+  uint64 bytes = 5;
+  string project = 6;
+  uint64 source_revision = 7;
+}
 message RunPolicySnapshot {
+  TagContextBinding tag_context = 7801;
   uint32 version = 1;
   repeated PolicyRoleSnapshot roles = 2;
   repeated PermissionSet permission_sets = 3;

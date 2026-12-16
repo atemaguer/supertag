@@ -22,6 +22,14 @@ SCHEDULE_STATE_PAUSED: ScheduleState
 SCHEDULE_STATE_DONE: ScheduleState
 SCHEDULE_STATE_CANCELLED: ScheduleState
 
+class TagContextFilesRequest(_message.Message):
+    __slots__ = ("patch_json", "rationale")
+    PATCH_JSON_FIELD_NUMBER: _ClassVar[int]
+    RATIONALE_FIELD_NUMBER: _ClassVar[int]
+    patch_json: str
+    rationale: str
+    def __init__(self, patch_json: _Optional[str] = ..., rationale: _Optional[str] = ...) -> None: ...
+
 class ScheduleRecurrence(_message.Message):
     __slots__ = ("cron", "time_zone")
     CRON_FIELD_NUMBER: _ClassVar[int]

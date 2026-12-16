@@ -12,7 +12,107 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file supertag/runtime/v2/memories.proto.
  */
 export const file_supertag_runtime_v2_memories: GenFile = /*@__PURE__*/
-  fileDesc("CiJzdXBlcnRhZy9ydW50aW1lL3YyL21lbW9yaWVzLnByb3RvEhNzdXBlcnRhZy5ydW50aW1lLnYyIioKGFJlc2V0TmF0aXZlTWVtb3J5UmVxdWVzdBIOCgZ0YWdfaWQYASABKAkibQoZUmVzZXROYXRpdmVNZW1vcnlSZXNwb25zZRI2CgZzdG9yZXMYASADKAsyJi5zdXBlcnRhZy5ydW50aW1lLnYyLk5hdGl2ZU1lbW9yeVN0b3JlEhgKEHJlc2V0X2dlbmVyYXRpb24YAiABKAQihAEKGVJlcG9ydE5hdGl2ZU1lbW9yeVJlcXVlc3QSEAoIcmV2aXNpb24YAiABKAQSDQoFZmlsZXMYAyABKA0SDQoFYnl0ZXMYBCABKAQSDgoGZGlnZXN0GAUgASgJEhgKEHJlc2V0X2dlbmVyYXRpb24YBiABKARKBAgBEAJSB2F0dGVtcHQiHAoaUmVwb3J0TmF0aXZlTWVtb3J5UmVzcG9uc2Ui6QEKGkFkdmFuY2VOYXRpdmVNZW1vcnlSZXF1ZXN0EhkKEWV4cGVjdGVkX3JldmlzaW9uGAIgASgEEjQKCG1hbmlmZXN0GAMgASgLMiIuc3VwZXJ0YWcucnVudGltZS52Mi5CbG9iUmVmZXJlbmNlEg0KBWZpbGVzGAQgASgNEg0KBWJ5dGVzGAUgASgEEhgKEHJlc2V0X2dlbmVyYXRpb24YBiABKAQSMwoHb2JqZWN0cxgHIAMoCzIiLnN1cGVydGFnLnJ1bnRpbWUudjIuQmxvYlJlZmVyZW5jZUoECAEQAlIHYXR0ZW1wdCJqChtBZHZhbmNlTmF0aXZlTWVtb3J5UmVzcG9uc2USEAoIYWR2YW5jZWQYASABKAgSOQoEaGVhZBgCIAEoCzIrLnN1cGVydGFnLnJ1bnRpbWUudjIuTmF0aXZlTWVtb3J5Vm9sdW1lSGVhZCI3CiNBY2tub3dsZWRnZU5hdGl2ZU1lbW9yeVNlZWRzUmVxdWVzdBIQCghzZWVkX2lkcxgBIAMoCSImCiRBY2tub3dsZWRnZU5hdGl2ZU1lbW9yeVNlZWRzUmVzcG9uc2UyeAoITWVtb3JpZXMSbAoLUmVzZXROYXRpdmUSLS5zdXBlcnRhZy5ydW50aW1lLnYyLlJlc2V0TmF0aXZlTWVtb3J5UmVxdWVzdBouLnN1cGVydGFnLnJ1bnRpbWUudjIuUmVzZXROYXRpdmVNZW1vcnlSZXNwb25zZTL+AgoNQXR0ZW1wdE1lbW9yeRJvCgxSZXBvcnROYXRpdmUSLi5zdXBlcnRhZy5ydW50aW1lLnYyLlJlcG9ydE5hdGl2ZU1lbW9yeVJlcXVlc3QaLy5zdXBlcnRhZy5ydW50aW1lLnYyLlJlcG9ydE5hdGl2ZU1lbW9yeVJlc3BvbnNlEnIKDUFkdmFuY2VOYXRpdmUSLy5zdXBlcnRhZy5ydW50aW1lLnYyLkFkdmFuY2VOYXRpdmVNZW1vcnlSZXF1ZXN0GjAuc3VwZXJ0YWcucnVudGltZS52Mi5BZHZhbmNlTmF0aXZlTWVtb3J5UmVzcG9uc2UShwEKEEFja25vd2xlZGdlU2VlZHMSOC5zdXBlcnRhZy5ydW50aW1lLnYyLkFja25vd2xlZGdlTmF0aXZlTWVtb3J5U2VlZHNSZXF1ZXN0Gjkuc3VwZXJ0YWcucnVudGltZS52Mi5BY2tub3dsZWRnZU5hdGl2ZU1lbW9yeVNlZWRzUmVzcG9uc2ViBnByb3RvMw", [file_supertag_runtime_v2_runtime]);
+  fileDesc("CiJzdXBlcnRhZy9ydW50aW1lL3YyL21lbW9yaWVzLnByb3RvEhNzdXBlcnRhZy5ydW50aW1lLnYyIpUBChFUYWdDb250ZXh0UmVxdWVzdBIOCgZ0YWdfaWQYASABKAkSDgoGc291cmNlGAIgASgJEg4KBmFjdGlvbhgDIAEoCRIPCgdwcm9qZWN0GAQgASgJEhQKDGF1dG9fcHVibGlzaBgFIAEoCBIQCghyZXZpc2lvbhgGIAEoBBIRCgljYW5kaWRhdGUYCCABKAlKBAgHEAgiIAoQVGFnQ29udGV4dFJlc3VsdBIMCgRqc29uGAEgASgJImEKFlN0YWdlVGFnQ29udGV4dFJlcXVlc3QSDgoGZGlnZXN0GAEgASgJEg0KBWJ5dGVzGAIgASgEEhUKDW1hbmlmZXN0X2pzb24YAyABKAkSEQoJcmF0aW9uYWxlGAQgASgJIioKGFJlc2V0TmF0aXZlTWVtb3J5UmVxdWVzdBIOCgZ0YWdfaWQYASABKAkibQoZUmVzZXROYXRpdmVNZW1vcnlSZXNwb25zZRI2CgZzdG9yZXMYASADKAsyJi5zdXBlcnRhZy5ydW50aW1lLnYyLk5hdGl2ZU1lbW9yeVN0b3JlEhgKEHJlc2V0X2dlbmVyYXRpb24YAiABKAQihAEKGVJlcG9ydE5hdGl2ZU1lbW9yeVJlcXVlc3QSEAoIcmV2aXNpb24YAiABKAQSDQoFZmlsZXMYAyABKA0SDQoFYnl0ZXMYBCABKAQSDgoGZGlnZXN0GAUgASgJEhgKEHJlc2V0X2dlbmVyYXRpb24YBiABKARKBAgBEAJSB2F0dGVtcHQiHAoaUmVwb3J0TmF0aXZlTWVtb3J5UmVzcG9uc2Ui6QEKGkFkdmFuY2VOYXRpdmVNZW1vcnlSZXF1ZXN0EhkKEWV4cGVjdGVkX3JldmlzaW9uGAIgASgEEjQKCG1hbmlmZXN0GAMgASgLMiIuc3VwZXJ0YWcucnVudGltZS52Mi5CbG9iUmVmZXJlbmNlEg0KBWZpbGVzGAQgASgNEg0KBWJ5dGVzGAUgASgEEhgKEHJlc2V0X2dlbmVyYXRpb24YBiABKAQSMwoHb2JqZWN0cxgHIAMoCzIiLnN1cGVydGFnLnJ1bnRpbWUudjIuQmxvYlJlZmVyZW5jZUoECAEQAlIHYXR0ZW1wdCJqChtBZHZhbmNlTmF0aXZlTWVtb3J5UmVzcG9uc2USEAoIYWR2YW5jZWQYASABKAgSOQoEaGVhZBgCIAEoCzIrLnN1cGVydGFnLnJ1bnRpbWUudjIuTmF0aXZlTWVtb3J5Vm9sdW1lSGVhZCI3CiNBY2tub3dsZWRnZU5hdGl2ZU1lbW9yeVNlZWRzUmVxdWVzdBIQCghzZWVkX2lkcxgBIAMoCSImCiRBY2tub3dsZWRnZU5hdGl2ZU1lbW9yeVNlZWRzUmVzcG9uc2Uy1QEKCE1lbW9yaWVzElsKClRhZ0NvbnRleHQSJi5zdXBlcnRhZy5ydW50aW1lLnYyLlRhZ0NvbnRleHRSZXF1ZXN0GiUuc3VwZXJ0YWcucnVudGltZS52Mi5UYWdDb250ZXh0UmVzdWx0EmwKC1Jlc2V0TmF0aXZlEi0uc3VwZXJ0YWcucnVudGltZS52Mi5SZXNldE5hdGl2ZU1lbW9yeVJlcXVlc3QaLi5zdXBlcnRhZy5ydW50aW1lLnYyLlJlc2V0TmF0aXZlTWVtb3J5UmVzcG9uc2Uy5QMKDUF0dGVtcHRNZW1vcnkSZQoPU3RhZ2VUYWdDb250ZXh0Eisuc3VwZXJ0YWcucnVudGltZS52Mi5TdGFnZVRhZ0NvbnRleHRSZXF1ZXN0GiUuc3VwZXJ0YWcucnVudGltZS52Mi5UYWdDb250ZXh0UmVzdWx0Em8KDFJlcG9ydE5hdGl2ZRIuLnN1cGVydGFnLnJ1bnRpbWUudjIuUmVwb3J0TmF0aXZlTWVtb3J5UmVxdWVzdBovLnN1cGVydGFnLnJ1bnRpbWUudjIuUmVwb3J0TmF0aXZlTWVtb3J5UmVzcG9uc2UScgoNQWR2YW5jZU5hdGl2ZRIvLnN1cGVydGFnLnJ1bnRpbWUudjIuQWR2YW5jZU5hdGl2ZU1lbW9yeVJlcXVlc3QaMC5zdXBlcnRhZy5ydW50aW1lLnYyLkFkdmFuY2VOYXRpdmVNZW1vcnlSZXNwb25zZRKHAQoQQWNrbm93bGVkZ2VTZWVkcxI4LnN1cGVydGFnLnJ1bnRpbWUudjIuQWNrbm93bGVkZ2VOYXRpdmVNZW1vcnlTZWVkc1JlcXVlc3QaOS5zdXBlcnRhZy5ydW50aW1lLnYyLkFja25vd2xlZGdlTmF0aXZlTWVtb3J5U2VlZHNSZXNwb25zZWIGcHJvdG8z", [file_supertag_runtime_v2_runtime]);
+
+/**
+ * A Tag's memory is its harness's own memory, such as Claude Code's auto-memory or Codex's
+ * memories folder. Worker Hosts keep the files (NativeMemoryStore); the Control Plane never holds
+ * them, and people read and delete them on the Worker Host's machine.
+ *
+ * @generated from message supertag.runtime.v2.TagContextRequest
+ */
+export type TagContextRequest = Message<"supertag.runtime.v2.TagContextRequest"> & {
+  /**
+   * @generated from field: string tag_id = 1;
+   */
+  tagId: string;
+
+  /**
+   * @generated from field: string source = 2;
+   */
+  source: string;
+
+  /**
+   * @generated from field: string action = 3;
+   */
+  action: string;
+
+  /**
+   * @generated from field: string project = 4;
+   */
+  project: string;
+
+  /**
+   * @generated from field: bool auto_publish = 5;
+   */
+  autoPublish: boolean;
+
+  /**
+   * @generated from field: uint64 revision = 6;
+   */
+  revision: bigint;
+
+  /**
+   * @generated from field: string candidate = 8;
+   */
+  candidate: string;
+};
+
+/**
+ * Describes the message supertag.runtime.v2.TagContextRequest.
+ * Use `create(TagContextRequestSchema)` to create a new message.
+ */
+export const TagContextRequestSchema: GenMessage<TagContextRequest> = /*@__PURE__*/
+  messageDesc(file_supertag_runtime_v2_memories, 0);
+
+/**
+ * @generated from message supertag.runtime.v2.TagContextResult
+ */
+export type TagContextResult = Message<"supertag.runtime.v2.TagContextResult"> & {
+  /**
+   * @generated from field: string json = 1;
+   */
+  json: string;
+};
+
+/**
+ * Describes the message supertag.runtime.v2.TagContextResult.
+ * Use `create(TagContextResultSchema)` to create a new message.
+ */
+export const TagContextResultSchema: GenMessage<TagContextResult> = /*@__PURE__*/
+  messageDesc(file_supertag_runtime_v2_memories, 1);
+
+/**
+ * @generated from message supertag.runtime.v2.StageTagContextRequest
+ */
+export type StageTagContextRequest = Message<"supertag.runtime.v2.StageTagContextRequest"> & {
+  /**
+   * @generated from field: string digest = 1;
+   */
+  digest: string;
+
+  /**
+   * @generated from field: uint64 bytes = 2;
+   */
+  bytes: bigint;
+
+  /**
+   * @generated from field: string manifest_json = 3;
+   */
+  manifestJson: string;
+
+  /**
+   * @generated from field: string rationale = 4;
+   */
+  rationale: string;
+};
+
+/**
+ * Describes the message supertag.runtime.v2.StageTagContextRequest.
+ * Use `create(StageTagContextRequestSchema)` to create a new message.
+ */
+export const StageTagContextRequestSchema: GenMessage<StageTagContextRequest> = /*@__PURE__*/
+  messageDesc(file_supertag_runtime_v2_memories, 2);
 
 /**
  * @generated from message supertag.runtime.v2.ResetNativeMemoryRequest
@@ -29,7 +129,7 @@ export type ResetNativeMemoryRequest = Message<"supertag.runtime.v2.ResetNativeM
  * Use `create(ResetNativeMemoryRequestSchema)` to create a new message.
  */
 export const ResetNativeMemoryRequestSchema: GenMessage<ResetNativeMemoryRequest> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_memories, 0);
+  messageDesc(file_supertag_runtime_v2_memories, 3);
 
 /**
  * @generated from message supertag.runtime.v2.ResetNativeMemoryResponse
@@ -53,7 +153,7 @@ export type ResetNativeMemoryResponse = Message<"supertag.runtime.v2.ResetNative
  * Use `create(ResetNativeMemoryResponseSchema)` to create a new message.
  */
 export const ResetNativeMemoryResponseSchema: GenMessage<ResetNativeMemoryResponse> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_memories, 1);
+  messageDesc(file_supertag_runtime_v2_memories, 4);
 
 /**
  * @generated from message supertag.runtime.v2.ReportNativeMemoryRequest
@@ -94,7 +194,7 @@ export type ReportNativeMemoryRequest = Message<"supertag.runtime.v2.ReportNativ
  * Use `create(ReportNativeMemoryRequestSchema)` to create a new message.
  */
 export const ReportNativeMemoryRequestSchema: GenMessage<ReportNativeMemoryRequest> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_memories, 2);
+  messageDesc(file_supertag_runtime_v2_memories, 5);
 
 /**
  * @generated from message supertag.runtime.v2.ReportNativeMemoryResponse
@@ -107,7 +207,7 @@ export type ReportNativeMemoryResponse = Message<"supertag.runtime.v2.ReportNati
  * Use `create(ReportNativeMemoryResponseSchema)` to create a new message.
  */
 export const ReportNativeMemoryResponseSchema: GenMessage<ReportNativeMemoryResponse> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_memories, 3);
+  messageDesc(file_supertag_runtime_v2_memories, 6);
 
 /**
  * @generated from message supertag.runtime.v2.AdvanceNativeMemoryRequest
@@ -158,7 +258,7 @@ export type AdvanceNativeMemoryRequest = Message<"supertag.runtime.v2.AdvanceNat
  * Use `create(AdvanceNativeMemoryRequestSchema)` to create a new message.
  */
 export const AdvanceNativeMemoryRequestSchema: GenMessage<AdvanceNativeMemoryRequest> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_memories, 4);
+  messageDesc(file_supertag_runtime_v2_memories, 7);
 
 /**
  * @generated from message supertag.runtime.v2.AdvanceNativeMemoryResponse
@@ -184,7 +284,7 @@ export type AdvanceNativeMemoryResponse = Message<"supertag.runtime.v2.AdvanceNa
  * Use `create(AdvanceNativeMemoryResponseSchema)` to create a new message.
  */
 export const AdvanceNativeMemoryResponseSchema: GenMessage<AdvanceNativeMemoryResponse> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_memories, 5);
+  messageDesc(file_supertag_runtime_v2_memories, 8);
 
 /**
  * @generated from message supertag.runtime.v2.AcknowledgeNativeMemorySeedsRequest
@@ -203,7 +303,7 @@ export type AcknowledgeNativeMemorySeedsRequest = Message<"supertag.runtime.v2.A
  * Use `create(AcknowledgeNativeMemorySeedsRequestSchema)` to create a new message.
  */
 export const AcknowledgeNativeMemorySeedsRequestSchema: GenMessage<AcknowledgeNativeMemorySeedsRequest> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_memories, 6);
+  messageDesc(file_supertag_runtime_v2_memories, 9);
 
 /**
  * @generated from message supertag.runtime.v2.AcknowledgeNativeMemorySeedsResponse
@@ -216,16 +316,20 @@ export type AcknowledgeNativeMemorySeedsResponse = Message<"supertag.runtime.v2.
  * Use `create(AcknowledgeNativeMemorySeedsResponseSchema)` to create a new message.
  */
 export const AcknowledgeNativeMemorySeedsResponseSchema: GenMessage<AcknowledgeNativeMemorySeedsResponse> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_memories, 7);
+  messageDesc(file_supertag_runtime_v2_memories, 10);
 
 /**
- * A Tag's memory is its harness's own memory, such as Claude Code's auto-memory or Codex's
- * memories folder. Worker Hosts keep the files (NativeMemoryStore); the Control Plane never holds
- * them, and people read and delete them on the Worker Host's machine.
- *
  * @generated from service supertag.runtime.v2.Memories
  */
 export const Memories: GenService<{
+  /**
+   * @generated from rpc supertag.runtime.v2.Memories.TagContext
+   */
+  tagContext: {
+    methodKind: "unary";
+    input: typeof TagContextRequestSchema;
+    output: typeof TagContextResultSchema;
+  },
   /**
    * Operators only. Drops a Tag's harness-native memory (NativeMemoryStore): every Worker Host
    * deletes its copies before it next runs one of the Tag's Runs, and the records go now.
@@ -246,6 +350,14 @@ export const Memories: GenService<{
  * @generated from service supertag.runtime.v2.AttemptMemory
  */
 export const AttemptMemory: GenService<{
+  /**
+   * @generated from rpc supertag.runtime.v2.AttemptMemory.StageTagContext
+   */
+  stageTagContext: {
+    methodKind: "unary";
+    input: typeof StageTagContextRequestSchema;
+    output: typeof TagContextResultSchema;
+  },
   /**
    * After a turn's harness stops, its Worker Host records what it now holds of the store the
    * turn was granted (Assignment.native_memory). Never file contents.

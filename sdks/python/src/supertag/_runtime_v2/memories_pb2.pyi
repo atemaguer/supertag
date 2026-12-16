@@ -7,6 +7,42 @@ from typing import ClassVar as _ClassVar, Optional as _Optional, Union as _Union
 
 DESCRIPTOR: _descriptor.FileDescriptor
 
+class TagContextRequest(_message.Message):
+    __slots__ = ("tag_id", "source", "action", "project", "auto_publish", "revision", "candidate")
+    TAG_ID_FIELD_NUMBER: _ClassVar[int]
+    SOURCE_FIELD_NUMBER: _ClassVar[int]
+    ACTION_FIELD_NUMBER: _ClassVar[int]
+    PROJECT_FIELD_NUMBER: _ClassVar[int]
+    AUTO_PUBLISH_FIELD_NUMBER: _ClassVar[int]
+    REVISION_FIELD_NUMBER: _ClassVar[int]
+    CANDIDATE_FIELD_NUMBER: _ClassVar[int]
+    tag_id: str
+    source: str
+    action: str
+    project: str
+    auto_publish: bool
+    revision: int
+    candidate: str
+    def __init__(self, tag_id: _Optional[str] = ..., source: _Optional[str] = ..., action: _Optional[str] = ..., project: _Optional[str] = ..., auto_publish: _Optional[bool] = ..., revision: _Optional[int] = ..., candidate: _Optional[str] = ...) -> None: ...
+
+class TagContextResult(_message.Message):
+    __slots__ = ("json",)
+    JSON_FIELD_NUMBER: _ClassVar[int]
+    json: str
+    def __init__(self, json: _Optional[str] = ...) -> None: ...
+
+class StageTagContextRequest(_message.Message):
+    __slots__ = ("digest", "bytes", "manifest_json", "rationale")
+    DIGEST_FIELD_NUMBER: _ClassVar[int]
+    BYTES_FIELD_NUMBER: _ClassVar[int]
+    MANIFEST_JSON_FIELD_NUMBER: _ClassVar[int]
+    RATIONALE_FIELD_NUMBER: _ClassVar[int]
+    digest: str
+    bytes: int
+    manifest_json: str
+    rationale: str
+    def __init__(self, digest: _Optional[str] = ..., bytes: _Optional[int] = ..., manifest_json: _Optional[str] = ..., rationale: _Optional[str] = ...) -> None: ...
+
 class ResetNativeMemoryRequest(_message.Message):
     __slots__ = ("tag_id",)
     TAG_ID_FIELD_NUMBER: _ClassVar[int]

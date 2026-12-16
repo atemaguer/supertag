@@ -66,6 +66,76 @@ within that source, and carry an object in `data`. The limit is 64 KB. Send only
 eligible Tag may see. A subscriber can remove its filter. Use minimal references for sensitive
 objects and grant read access separately.
 
+### Carry an onboarding procedure to another Worker Host
+
+Tag Context lets one Tag keep knowledge and Skills for one event source. For example,
+Codex can learn the team's CI procedure during a Project. Claude Code can then use the
+published Skill in a fresh Session when a build fails. The receiving Worker needs access
+to the same Volume. It doesn't need the onboarding transcript or a Workspace.
+
+For a variation on the local feed above, start with fresh IDs. Keep the signing key setup
+and replace the Tag, source and Project commands with the ones below. Register a private
+directory as a Volume and map it on both Workers with `--volume handbook=/srv/handbook`.
+The paths can differ if they point to the same storage. Leave the Tag's harness unpinned.
+To test a handoff, offer only the Codex Worker for onboarding, then only the Claude Code
+Worker for delivery. Both adapters must support the required Skills.
+
+```sh
+supertag volume put handbook --source file:///srv/handbook --operation-id setup-handbook
+supertag tag put build-watcher --volume handbook --instructions 'Report CI failures' \
+  --allow schedule:create --allow files:read
+supertag trigger configure-source builds --event-type ci.finished --resource repo:42 \
+  --secret-ref "$keydir/builds.key" --tag build-watcher
+supertag tag context build-watcher --source builds --action configure --project learn-builds
+supertag project create learn-builds --owner build-watcher \
+  'Learn our CI process. Night Ferry owns this repo. For failed tests, report NF-7 and the build ID. Propose Tag Context with the owner and a reusable Skill for the procedure. Subscribe to failed builds only. Keep wake instructions generic. Complete the Project after staging both changes.'
+```
+
+Only the named shared Project's owner can propose changes during an internal turn.
+Use `read_tag_context` to inspect the current files and `propose_tag_context` to stage
+one patch with a reason. The patch maps paths to replacement text or `null` for removal.
+A successful turn leaves a proposal for review by default. Add `--auto-publish` to
+`configure` to allow that Project to publish on successful completion of the turn.
+
+- Keep a short `CONTEXT.md` and optional `knowledge/<name>.md` notes.
+- Put each procedure in `skills/<name>/SKILL.md`. Use a lowercase slug such as
+  `triage-build`. Between lines of `---`, give only `name: triage-build` and a plain
+  one-line `description` in that order. Follow with instructions. Scripts, extra files,
+  exclamation marks and shell interpolation are excluded.
+- Keep the encoded snapshot within 128 KiB, with up to 64 files, 32 KiB per file and
+  16 Skills. Include only material appropriate for future event Runs. Keep credentials
+  and private conversations out of it.
+
+Inspect the history, then substitute the candidate ID and current revision from the
+result. Use a local mapping of the Volume to verify and review the actual contents.
+Review Skill instructions as carefully as any instructions that can influence tool use.
+
+```sh
+supertag tag context build-watcher --source builds
+supertag tag context build-watcher --source builds --candidate CANDIDATE --read-from /srv/handbook
+supertag tag context build-watcher --source builds --action approve --candidate CANDIDATE --revision 1
+```
+
+Subscription activation is independent of review. Wait for approval before sending the
+test event above. If a live feed must wait too, stage the subscription in a second
+Project after approval. Look up the new Run in `supertag trigger source builds`. Check
+its host, the native Skill invocation in the trace and the expected NF-7 result.
+
+Matching events receive a read-only snapshot pinned at admission. The Worker verifies
+the contents and supplies Skills to the harness for native discovery. An ordinary
+publication leaves queued Runs on their original version. Use `--action reject` for
+a pending candidate or `--action restore` with a previously published candidate to
+make it current again. Supply the current revision for either action.
+
+```sh
+supertag tag context build-watcher --source builds --action disable --revision 2
+```
+
+Disabling fences further reads and leaves the subscription in place. It does not erase
+stored versions or recall material already loaded. After source grant changes, inspect
+`authorized` and renew with `configure` and the current revision. Reconfiguration
+retains the published contents, so review them before renewing access.
+
 ### Teach a Tag the shape of events
 
 A completed build can succeed, fail or be cancelled. To let a Tag discover the difference,

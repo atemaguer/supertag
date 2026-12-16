@@ -40,6 +40,8 @@ const USER_SOURCES: [(&str, &str); 2] = [
 /// Worker it starts.
 #[derive(Clone, Default, Deserialize, Serialize)]
 pub struct ContextCatalog {
+    #[serde(skip)]
+    pub(crate) learned: Option<PathBuf>,
     /// Whether this host's harness loads Skills; a host whose harness does not advertises no
     /// Skill contract.
     enabled: bool,
@@ -348,6 +350,7 @@ impl ContextCatalog {
             github,
             home: None,
             harness_unsupported: false,
+            learned: None,
         })
     }
     pub fn supported_contracts(&self) -> Vec<ContextContract> {
@@ -558,10 +561,39 @@ impl ContextCatalog {
                         continue;
                     }
                     validate_reference(&config.reference)?;
+                    // Keep Tag packages out of ambient and wildcard discovery.
+                    let mut private = Available::default();
+                    let selected = if set.set_id == "internal/tag-context" {
+                        let root = self.learned.as_ref().context("missing Tag Context")?;
+                        ensure!(
+                            !available.skills.contains_key(&config.reference),
+                            "learned Skill conflicts with an existing Skill"
+                        );
+                        ensure!(
+                            config
+                                .reference
+                                .bytes()
+                                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-'),
+                            "invalid Tag Skill"
+                        );
+                        private.add(
+                            config.reference.clone(),
+                            Candidate {
+                                source: "tag-context".into(),
+                                origin: Origin::Local {
+                                    path: root.join(&config.reference),
+                                    version: config.version.clone(),
+                                },
+                            },
+                        );
+                        &private
+                    } else {
+                        &available
+                    };
                     let (version, digest, source) = resolution.resolve(
                         &config.reference,
                         config.version.as_deref(),
-                        &available,
+                        selected,
                     )?;
                     if let Some(expected) = &config.digest {
                         ensure!(

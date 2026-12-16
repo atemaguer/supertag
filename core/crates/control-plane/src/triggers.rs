@@ -574,7 +574,14 @@ impl Store {
                 TriggerDeliveryOutcome::Duplicate
             } else {
                 match self
-                    .queue_trigger_turn_in(&mut tx, &trigger, event, &delivery.delivery_id, now)
+                    .queue_trigger_turn_in(
+                        &mut tx,
+                        &trigger,
+                        event,
+                        &delivery.delivery_id,
+                        now,
+                        false,
+                    )
                     .await?
                 {
                     Ok(run) => {
@@ -610,6 +617,7 @@ impl Store {
         event: &Value,
         delivery_id: &str,
         now: i64,
+        source_event: bool,
     ) -> Result<std::result::Result<Run, String>> {
         if let Some((role, id)) = trigger
             .role_id
@@ -667,7 +675,19 @@ impl Store {
         }
         let prompt = prompt(trigger, event)?;
         let order = next_order(tx).await?;
-        let run = Box::pin(insert_run(tx, order, &trigger.tag_id, &session, &prompt)).await?;
+        let run = if source_event {
+            Box::pin(crate::store::insert_event_run(
+                tx,
+                order,
+                &trigger.tag_id,
+                &session,
+                &prompt,
+                &trigger.trigger_id,
+            ))
+            .await?
+        } else {
+            Box::pin(insert_run(tx, order, &trigger.tag_id, &session, &prompt)).await?
+        };
         crate::projects::project_link_run_in(tx, &run).await?;
         let requester = format!("{REQUESTER_PREFIX}{}", trigger.trigger_id);
         crate::session_inputs::admit_in(

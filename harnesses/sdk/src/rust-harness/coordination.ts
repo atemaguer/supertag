@@ -366,6 +366,11 @@ const schemas = {
     .refine((input) => (input.at === undefined) !== (input.every === undefined), {
       message: "Give exactly one of at and every.",
     }),
+  read_tag_context: z.strictObject({}),
+  propose_tag_context: z.strictObject({
+    patchJson: nonblankText(131072),
+    rationale: nonblankText(1024),
+  }),
   list_event_sources: z.strictObject({}),
   list_event_examples: z.strictObject({ source: nonblankText(63) }),
   test_event_filter: z.strictObject({ source: nonblankText(63), filter: nonblankText(512) }),
@@ -2557,6 +2562,48 @@ export function registerCoordinationTools(
           );
         }
       },
+    );
+  }
+  if (harnessAttempt.coordination?.mayReadContext) {
+    tools.push("read_tag_context");
+    server.registerTool(
+      "read_tag_context",
+      {
+        description:
+          "Read this Tag's published knowledge files for this source. Consult these notes for local conventions and references.",
+        inputSchema: schemas.read_tag_context,
+        _meta: meta,
+      },
+      async (_, tool) => {
+        try {
+          const result = await call(tool.signal, (config) => schedules.tagContext({}, config));
+          return response(safeText(result.summary));
+        } catch (error) {
+          return failed("read_tag_context", error, "Retry reading the Tag Context.");
+        }
+      },
+    );
+  }
+  if (harnessAttempt.coordination?.mayProposeContext) {
+    tools.push("propose_tag_context");
+    server.registerTool(
+      "propose_tag_context",
+      {
+        description:
+          "Stage durable knowledge and native Skills for this Tag and source once per turn. patchJson maps CONTEXT.md, knowledge/name.md or skills/name/SKILL.md to full Markdown text or null for retirement. Include CONTEXT.md. Skill frontmatter must be --- then name: name then description: Plain description then --- on separate lines. Lowercase hyphen names. No scripts, extra metadata, secrets or exclamation marks. Cite evidence in rationale. Applies after success and required review.",
+        inputSchema: schemas.propose_tag_context,
+        _meta: meta,
+      },
+      (input, tool) =>
+        write(async () => {
+          if (asked) return response("This turn is waiting for an answer.", true);
+          try {
+            const result = await call(tool.signal, (config) => schedules.tagContext(input, config));
+            return response(safeText(result.summary));
+          } catch (error) {
+            return failed("propose_tag_context", error, "Retry the same Tag Context change.");
+          }
+        }),
     );
   }
   if (harnessAttempt.coordination?.maySubscribe) {

@@ -612,6 +612,8 @@ message AttemptCapabilities {
   bool may_schedule = 13;
   // An operator-granted source is available to this root turn.
   bool may_subscribe = 8701;
+  bool may_propose_context = 8702;
+  bool may_read_context = 8703;
   // The Control Plane's IANA time zone, in which `schedule` reads a time that names none.
   string time_zone = 14;
   // With `may_start_work_session`: how many Work Sessions the Tag has open, across all its

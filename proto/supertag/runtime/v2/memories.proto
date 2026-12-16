@@ -7,7 +7,25 @@ import "supertag/runtime/v2/runtime.proto";
 // A Tag's memory is its harness's own memory, such as Claude Code's auto-memory or Codex's
 // memories folder. Worker Hosts keep the files (NativeMemoryStore); the Control Plane never holds
 // them, and people read and delete them on the Worker Host's machine.
+message TagContextRequest {
+  string tag_id = 1;
+  string source = 2;
+  string action = 3;
+  string project = 4;
+  bool auto_publish = 5;
+  uint64 revision = 6;
+  reserved 7;
+  string candidate = 8;
+}
+message TagContextResult { string json = 1; }
+message StageTagContextRequest {
+  string digest = 1;
+  uint64 bytes = 2;
+  string manifest_json = 3;
+  string rationale = 4;
+}
 service Memories {
+  rpc TagContext(TagContextRequest) returns (TagContextResult);
   // Operators only. Drops a Tag's harness-native memory (NativeMemoryStore): every Worker Host
   // deletes its copies before it next runs one of the Tag's Runs, and the records go now.
   rpc ResetNative(ResetNativeMemoryRequest) returns (ResetNativeMemoryResponse);
@@ -15,6 +33,7 @@ service Memories {
 
 // Called by a Worker Host for the turn it runs.
 service AttemptMemory {
+  rpc StageTagContext(StageTagContextRequest) returns (TagContextResult);
   // After a turn's harness stops, its Worker Host records what it now holds of the store the
   // turn was granted (Assignment.native_memory). Never file contents.
   rpc ReportNative(ReportNativeMemoryRequest) returns (ReportNativeMemoryResponse);

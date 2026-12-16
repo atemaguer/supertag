@@ -3206,16 +3206,50 @@ Set up and retire Tags
 Usage: supertag tag [OPTIONS] <COMMAND>
 
 Commands:
-  put     Set the instructions and allowed actions for a Tag
-  retire  Retire a Tag by ID while preserving its work history
-  update  Change where a Tag works: add or remove its location on a connected surface. Its own --control-plane, --state-directory, and --file name the local configuration it edits
-  help    Print this message or the help of the given subcommand(s)
+  context  Inspect portable Tag knowledge and published Skills, or manage an onboarding mandate
+  put      Set the instructions and allowed actions for a Tag
+  retire   Retire a Tag by ID while preserving its work history
+  update   Change where a Tag works: add or remove its location on a connected surface. Its own --control-plane, --state-directory, and --file name the local configuration it edits
+  help     Print this message or the help of the given subcommand(s)
 
 Options:
       --gateway <URL|NAME>
           Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
       --state-directory <STATE_DIRECTORY>
           Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+  -h, --help
+          Print help
+```
+
+## `supertag tag context`
+
+```text
+Inspect portable Tag knowledge and published Skills, or manage an onboarding mandate
+
+Usage: supertag tag context [OPTIONS] --source <SOURCE> <TAG_ID>
+
+Arguments:
+  <TAG_ID>  Tag ID
+
+Options:
+      --gateway <URL|NAME>
+          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --source <SOURCE>
+          Enrolled event source whose fresh Runs may use this knowledge
+      --action <ACTION>
+          Operation to perform. Changes require the current revision [default: inspect] [possible values: inspect, configure, approve, reject, disable, restore]
+      --state-directory <STATE_DIRECTORY>
+          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+      --project <PROJECT>
+          Shared owner Project allowed to propose changes [default: ""]
+      --auto-publish
+          Publish successful owner proposals automatically for this scope
+      --revision <REVISION>
+          Expected revision, zero on first configuration [default: 0]
+      --candidate <CANDIDATE>
+          Proposal ID for review or rollback [default: ""]
+      --read-from <READ_FROM>
+          Read the selected proposal or current snapshot on this local file Volume
   -h, --help
           Print help
 ```

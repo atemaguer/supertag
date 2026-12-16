@@ -31,6 +31,71 @@ impl Bridge {
 // so both are repeated across a Control Plane partition within authority.
 #[tonic::async_trait]
 impl HarnessSchedules for Bridge {
+    async fn tag_context(
+        &self,
+        req: Request<supertag_protocol::v2::TagContextFilesRequest>,
+    ) -> Result<Response<supertag_protocol::v2::SubscriptionResult>, Status> {
+        use crate::worker::tag_context;
+        use supertag_protocol::v2::{BlobReference, InspectAttemptRequest, SubscriptionResult};
+        self.authenticate(&req)?;
+        self.schedulable().await?;
+        let input = req.into_inner();
+        let run = self
+            .assignment
+            .run
+            .as_ref()
+            .ok_or_else(|| Status::failed_precondition("missing Run"))?;
+        let b =
+            tag_context::binding(run).ok_or_else(|| Status::permission_denied("no Tag Context"))?;
+        let attempt = InspectAttemptRequest {
+            run_id: run.run_id.clone(),
+            attempt_id: self.assignment.attempt_id.clone(),
+            lease_token: self.assignment.lease_token.clone(),
+        };
+        let mut files = tag_context::load(&self.storage, attempt.clone(), b).await?;
+        if input.patch_json.is_empty() {
+            files.retain(|path, _| !path.starts_with("skills/"));
+            return Ok(Response::new(SubscriptionResult {
+                summary: serde_json::json!({"revision":b.revision,"knowledge":files}).to_string(),
+            }));
+        }
+        if b.project.is_empty() {
+            return Err(Status::permission_denied("event context is read-only"));
+        }
+        let patch = self.redact(&input.patch_json);
+        let reason = self.redact(&input.rationale);
+        if patch != input.patch_json || reason != input.rationale {
+            return Err(Status::invalid_argument("remove sensitive values"));
+        }
+        let (proposal, data) =
+            tokio::task::spawn_blocking(move || tag_context::candidate(files, &patch, reason))
+                .await
+                .map_err(|_| Status::internal("candidate preparation failed"))?
+                .map_err(|e| Status::invalid_argument(e.to_string()))?;
+        let sanitized: String = String::from_utf8_lossy(&data).into_owned();
+        if self.redact(&sanitized) != sanitized {
+            return Err(Status::invalid_argument("remove sensitive values"));
+        }
+        tag_context::transfer(
+            &self.storage,
+            attempt,
+            BlobReference {
+                sha256: proposal.digest.clone(),
+                byte_length: proposal.bytes,
+            },
+            Some(&data),
+        )
+        .await?;
+        let result = self
+            .retry(proposal, |request| {
+                let mut client = self.coordination.memory.clone();
+                async move { client.stage_tag_context(request).await }
+            })
+            .await?;
+        Ok(Response::new(SubscriptionResult {
+            summary: result.into_inner().json,
+        }))
+    }
     async fn subscription(
         &self,
         req: Request<supertag_protocol::v2::SubscriptionRequest>,

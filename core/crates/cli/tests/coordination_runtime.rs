@@ -203,6 +203,8 @@ database_tests! {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     self_service_subscriptions;
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    portable_tag_context;
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     work_session_limits_show_and_an_operator_closes_one;
 }
 
@@ -1129,5 +1131,167 @@ async fn self_service_subscriptions(database: String) -> Result<()> {
     event("revoked", "failed")?;
     json(publish()).await?;
     ensure!(json(inspect()).await?["recent"][0]["runs"] == serde_json::json!([]));
+    services.stop().await
+}
+
+async fn portable_tag_context(database: String) -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().canonicalize()?;
+    let vault = root.join("volume");
+    std::fs::create_dir(&vault)?;
+    std::fs::set_permissions(
+        &vault,
+        <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o700),
+    )?;
+    let credentials = Credentials::new();
+    let services = Services::start(&credentials, &database, |_| {}).await?;
+    let (_gateway, addresses) = service(
+        credentials.command(&[
+            "gateway",
+            "--control-plane",
+            &services.public,
+            "--listen",
+            "127.0.0.1:0",
+        ]),
+        1,
+    )
+    .await?;
+    let cli = |args: &[&str]| {
+        let mut c = credentials.command(args);
+        c.args(["--gateway", &addresses[0]]);
+        c
+    };
+    let worker = |name: &str, modes: &[&str]| {
+        let mut c = credentials.worker(&services.public, &root.join(name), None, modes);
+        c.arg("--volume").arg(format!("vault={}", vault.display()));
+        c
+    };
+    json(cli(&[
+        "volume",
+        "put",
+        "vault",
+        "--source",
+        &format!("file://{}", vault.display()),
+        "--operation-id",
+        "vault-test",
+    ]))
+    .await?;
+    json(cli(&[
+        "tag",
+        "put",
+        "other",
+        "--volume",
+        "vault",
+        "--instructions",
+        "Watch CI",
+        "--allow",
+        "schedule:create",
+        "--allow",
+        "files:read",
+    ]))
+    .await?;
+    let key = root.join("secret");
+    std::fs::write(&key, "test-only-signature-key")?;
+    json(cli(&[
+        "trigger",
+        "configure-source",
+        "ci",
+        "--event-type",
+        "build",
+        "--resource",
+        "repo",
+        "--secret-ref",
+        key.to_str().unwrap(),
+        "--tag",
+        "other",
+    ]))
+    .await?;
+    let manage = |args: &[&str]| {
+        let mut c = cli(&["tag", "context", "other", "--source", "ci"]);
+        c.args(args);
+        c
+    };
+    json(manage(&["--action", "configure", "--project", "onboard"])).await?;
+    json(cli(&[
+        "project",
+        "create",
+        "onboard",
+        "--owner",
+        "other",
+        "Learn the procedure",
+    ]))
+    .await?;
+    success(worker(
+        "author",
+        &[
+            "--publish-context",
+            "--subscribe=ci",
+            "--report-project=completed",
+        ],
+    ))
+    .await?;
+    let pending = json(manage(&[])).await?;
+    ensure!(
+        pending["history"][0]["status"] == "pending" && pending["digest"] == "",
+        "{pending}"
+    );
+    let candidate = field(&pending["history"][0], "candidate")?;
+    let review = json(manage(&[
+        "--candidate",
+        candidate,
+        "--read-from",
+        vault.to_str().unwrap(),
+    ]))
+    .await?;
+    ensure!(review["files"]["CONTEXT.md"] == "Night Ferry owns CI");
+    let approve = || {
+        manage(&[
+            "--action",
+            "approve",
+            "--revision",
+            "1",
+            "--candidate",
+            candidate,
+        ])
+    };
+    let active = json(approve()).await?;
+    ensure!(active["revision"] == 2 && active["digest"] == pending["history"][0]["digest"]);
+    ensure!(!output(approve()).await?.status.success());
+    let body = root.join("build.json");
+    std::fs::write(
+        &body,
+        r#"{"id":"fail-1","source":"ci","resource":"repo","type":"build","data":{"status":"failed"}}"#,
+    )?;
+    json(cli(&[
+        "trigger",
+        "publish",
+        "ci",
+        "--body",
+        body.to_str().unwrap(),
+    ]))
+    .await?;
+    let source = json(cli(&["trigger", "source", "ci"])).await?;
+    let id = source["recent"][0]["runs"][0]
+        .as_str()
+        .context("subscription did not wake")?;
+    let restored = json(manage(&[
+        "--action",
+        "restore",
+        "--revision",
+        "2",
+        "--candidate",
+        candidate,
+    ]))
+    .await?;
+    ensure!(restored["revision"] == 3 && restored["digest"] == active["digest"]);
+    success(worker("reader", &["--read-context"])).await?;
+    let run = json(cli(&["get", "run", id])).await?;
+    ensure!(
+        run["state"] == "RUN_STATE_SUCCEEDED"
+            && field(&run, "result")?.contains("verified portable Skill"),
+        "{run}"
+    );
+    let disabled = json(manage(&["--action", "disable", "--revision", "3"])).await?;
+    ensure!(disabled["project"] == "" && disabled["authorized"] == false);
     services.stop().await
 }

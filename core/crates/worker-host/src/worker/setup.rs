@@ -70,6 +70,7 @@ pub(crate) async fn prepare_context(
     (run, attempt): (&Run, &Attempt),
     workspace: Option<(&workspaces::Workspaces, &workspaces::PreparedWorkspace)>,
     mut host: AttemptClient,
+    storage: &crate::worklet::HostStorage,
     token: &str,
     cancel: &CancellationToken,
 ) -> Result<Vec<ResolvedSkill>, Status> {
@@ -111,8 +112,35 @@ pub(crate) async fn prepare_context(
         )
         .await?
         .into_inner();
-    let prepared = options
-        .context_catalog
+    let mut catalog = (*options.context_catalog).clone();
+    let mut learned = None;
+    if let Some(b) = super::tag_context::binding(run).filter(|b| !b.digest.is_empty()) {
+        let files = super::tag_context::load(
+            storage,
+            supertag_protocol::v2::InspectAttemptRequest {
+                run_id: run.run_id.clone(),
+                attempt_id: attempt.attempt_id.clone(),
+                lease_token: attempt.lease_token.clone(),
+            },
+            b,
+        )
+        .await?;
+        let temp = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+            let temp = tempfile::tempdir()?;
+            super::tag_context::materialize(&files, temp.path())?;
+            Ok(temp)
+        })
+        .await
+        .map_err(|_| Status::internal("Tag Context task failed"))?
+        .map_err(|_| Status::data_loss("invalid Tag Context"))?;
+        catalog.learned = Some(
+            temp.path()
+                .canonicalize()
+                .map_err(|_| Status::data_loss("missing temporary root"))?,
+        );
+        learned = Some(temp);
+    }
+    let prepared = catalog
         .prepare(
             run,
             options.state_directory,
@@ -128,6 +156,7 @@ pub(crate) async fn prepare_context(
                 &error,
             )
         })?;
+    drop(learned);
     drop(scratch);
     let manifest = prepared.manifest().map_err(|error| {
         crate::failures::noted(Status::data_loss("invalid prepared Context Items"), &error)

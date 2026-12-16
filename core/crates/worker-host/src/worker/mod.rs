@@ -26,6 +26,7 @@ pub(crate) mod run;
 pub(crate) mod run_artifact_inputs;
 pub(crate) mod run_outputs;
 pub(crate) mod setup;
+pub(crate) mod tag_context;
 
 use std::{ffi::OsString, path::PathBuf, time::Duration};
 

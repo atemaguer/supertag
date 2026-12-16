@@ -25,31 +25,37 @@ _sym_db = _symbol_database.Default()
 from . import runtime_pb2 as supertag_dot_runtime_dot_v2_dot_runtime__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\"supertag/runtime/v2/memories.proto\x12\x13supertag.runtime.v2\x1a!supertag/runtime/v2/runtime.proto\"*\n\x18ResetNativeMemoryRequest\x12\x0e\n\x06tag_id\x18\x01 \x01(\t\"m\n\x19ResetNativeMemoryResponse\x12\x36\n\x06stores\x18\x01 \x03(\x0b\x32&.supertag.runtime.v2.NativeMemoryStore\x12\x18\n\x10reset_generation\x18\x02 \x01(\x04\"\x84\x01\n\x19ReportNativeMemoryRequest\x12\x10\n\x08revision\x18\x02 \x01(\x04\x12\r\n\x05\x66iles\x18\x03 \x01(\r\x12\r\n\x05\x62ytes\x18\x04 \x01(\x04\x12\x0e\n\x06\x64igest\x18\x05 \x01(\t\x12\x18\n\x10reset_generation\x18\x06 \x01(\x04J\x04\x08\x01\x10\x02R\x07\x61ttempt\"\x1c\n\x1aReportNativeMemoryResponse\"\xe9\x01\n\x1a\x41\x64vanceNativeMemoryRequest\x12\x19\n\x11\x65xpected_revision\x18\x02 \x01(\x04\x12\x34\n\x08manifest\x18\x03 \x01(\x0b\x32\".supertag.runtime.v2.BlobReference\x12\r\n\x05\x66iles\x18\x04 \x01(\r\x12\r\n\x05\x62ytes\x18\x05 \x01(\x04\x12\x18\n\x10reset_generation\x18\x06 \x01(\x04\x12\x33\n\x07objects\x18\x07 \x03(\x0b\x32\".supertag.runtime.v2.BlobReferenceJ\x04\x08\x01\x10\x02R\x07\x61ttempt\"j\n\x1b\x41\x64vanceNativeMemoryResponse\x12\x10\n\x08\x61\x64vanced\x18\x01 \x01(\x08\x12\x39\n\x04head\x18\x02 \x01(\x0b\x32+.supertag.runtime.v2.NativeMemoryVolumeHead\"7\n#AcknowledgeNativeMemorySeedsRequest\x12\x10\n\x08seed_ids\x18\x01 \x03(\t\"&\n$AcknowledgeNativeMemorySeedsResponse2x\n\x08Memories\x12l\n\x0bResetNative\x12-.supertag.runtime.v2.ResetNativeMemoryRequest\x1a..supertag.runtime.v2.ResetNativeMemoryResponse2\xfe\x02\n\rAttemptMemory\x12o\n\x0cReportNative\x12..supertag.runtime.v2.ReportNativeMemoryRequest\x1a/.supertag.runtime.v2.ReportNativeMemoryResponse\x12r\n\rAdvanceNative\x12/.supertag.runtime.v2.AdvanceNativeMemoryRequest\x1a\x30.supertag.runtime.v2.AdvanceNativeMemoryResponse\x12\x87\x01\n\x10\x41\x63knowledgeSeeds\x12\x38.supertag.runtime.v2.AcknowledgeNativeMemorySeedsRequest\x1a\x39.supertag.runtime.v2.AcknowledgeNativeMemorySeedsResponseb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\"supertag/runtime/v2/memories.proto\x12\x13supertag.runtime.v2\x1a!supertag/runtime/v2/runtime.proto\"\x95\x01\n\x11TagContextRequest\x12\x0e\n\x06tag_id\x18\x01 \x01(\t\x12\x0e\n\x06source\x18\x02 \x01(\t\x12\x0e\n\x06\x61\x63tion\x18\x03 \x01(\t\x12\x0f\n\x07project\x18\x04 \x01(\t\x12\x14\n\x0c\x61uto_publish\x18\x05 \x01(\x08\x12\x10\n\x08revision\x18\x06 \x01(\x04\x12\x11\n\tcandidate\x18\x08 \x01(\tJ\x04\x08\x07\x10\x08\" \n\x10TagContextResult\x12\x0c\n\x04json\x18\x01 \x01(\t\"a\n\x16StageTagContextRequest\x12\x0e\n\x06\x64igest\x18\x01 \x01(\t\x12\r\n\x05\x62ytes\x18\x02 \x01(\x04\x12\x15\n\rmanifest_json\x18\x03 \x01(\t\x12\x11\n\trationale\x18\x04 \x01(\t\"*\n\x18ResetNativeMemoryRequest\x12\x0e\n\x06tag_id\x18\x01 \x01(\t\"m\n\x19ResetNativeMemoryResponse\x12\x36\n\x06stores\x18\x01 \x03(\x0b\x32&.supertag.runtime.v2.NativeMemoryStore\x12\x18\n\x10reset_generation\x18\x02 \x01(\x04\"\x84\x01\n\x19ReportNativeMemoryRequest\x12\x10\n\x08revision\x18\x02 \x01(\x04\x12\r\n\x05\x66iles\x18\x03 \x01(\r\x12\r\n\x05\x62ytes\x18\x04 \x01(\x04\x12\x0e\n\x06\x64igest\x18\x05 \x01(\t\x12\x18\n\x10reset_generation\x18\x06 \x01(\x04J\x04\x08\x01\x10\x02R\x07\x61ttempt\"\x1c\n\x1aReportNativeMemoryResponse\"\xe9\x01\n\x1a\x41\x64vanceNativeMemoryRequest\x12\x19\n\x11\x65xpected_revision\x18\x02 \x01(\x04\x12\x34\n\x08manifest\x18\x03 \x01(\x0b\x32\".supertag.runtime.v2.BlobReference\x12\r\n\x05\x66iles\x18\x04 \x01(\r\x12\r\n\x05\x62ytes\x18\x05 \x01(\x04\x12\x18\n\x10reset_generation\x18\x06 \x01(\x04\x12\x33\n\x07objects\x18\x07 \x03(\x0b\x32\".supertag.runtime.v2.BlobReferenceJ\x04\x08\x01\x10\x02R\x07\x61ttempt\"j\n\x1b\x41\x64vanceNativeMemoryResponse\x12\x10\n\x08\x61\x64vanced\x18\x01 \x01(\x08\x12\x39\n\x04head\x18\x02 \x01(\x0b\x32+.supertag.runtime.v2.NativeMemoryVolumeHead\"7\n#AcknowledgeNativeMemorySeedsRequest\x12\x10\n\x08seed_ids\x18\x01 \x03(\t\"&\n$AcknowledgeNativeMemorySeedsResponse2\xd5\x01\n\x08Memories\x12[\n\nTagContext\x12&.supertag.runtime.v2.TagContextRequest\x1a%.supertag.runtime.v2.TagContextResult\x12l\n\x0bResetNative\x12-.supertag.runtime.v2.ResetNativeMemoryRequest\x1a..supertag.runtime.v2.ResetNativeMemoryResponse2\xe5\x03\n\rAttemptMemory\x12\x65\n\x0fStageTagContext\x12+.supertag.runtime.v2.StageTagContextRequest\x1a%.supertag.runtime.v2.TagContextResult\x12o\n\x0cReportNative\x12..supertag.runtime.v2.ReportNativeMemoryRequest\x1a/.supertag.runtime.v2.ReportNativeMemoryResponse\x12r\n\rAdvanceNative\x12/.supertag.runtime.v2.AdvanceNativeMemoryRequest\x1a\x30.supertag.runtime.v2.AdvanceNativeMemoryResponse\x12\x87\x01\n\x10\x41\x63knowledgeSeeds\x12\x38.supertag.runtime.v2.AcknowledgeNativeMemorySeedsRequest\x1a\x39.supertag.runtime.v2.AcknowledgeNativeMemorySeedsResponseb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
 _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'supertag._runtime_v2.memories_pb2', _globals)
 if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
-  _globals['_RESETNATIVEMEMORYREQUEST']._serialized_start=94
-  _globals['_RESETNATIVEMEMORYREQUEST']._serialized_end=136
-  _globals['_RESETNATIVEMEMORYRESPONSE']._serialized_start=138
-  _globals['_RESETNATIVEMEMORYRESPONSE']._serialized_end=247
-  _globals['_REPORTNATIVEMEMORYREQUEST']._serialized_start=250
-  _globals['_REPORTNATIVEMEMORYREQUEST']._serialized_end=382
-  _globals['_REPORTNATIVEMEMORYRESPONSE']._serialized_start=384
-  _globals['_REPORTNATIVEMEMORYRESPONSE']._serialized_end=412
-  _globals['_ADVANCENATIVEMEMORYREQUEST']._serialized_start=415
-  _globals['_ADVANCENATIVEMEMORYREQUEST']._serialized_end=648
-  _globals['_ADVANCENATIVEMEMORYRESPONSE']._serialized_start=650
-  _globals['_ADVANCENATIVEMEMORYRESPONSE']._serialized_end=756
-  _globals['_ACKNOWLEDGENATIVEMEMORYSEEDSREQUEST']._serialized_start=758
-  _globals['_ACKNOWLEDGENATIVEMEMORYSEEDSREQUEST']._serialized_end=813
-  _globals['_ACKNOWLEDGENATIVEMEMORYSEEDSRESPONSE']._serialized_start=815
-  _globals['_ACKNOWLEDGENATIVEMEMORYSEEDSRESPONSE']._serialized_end=853
-  _globals['_MEMORIES']._serialized_start=855
-  _globals['_MEMORIES']._serialized_end=975
-  _globals['_ATTEMPTMEMORY']._serialized_start=978
-  _globals['_ATTEMPTMEMORY']._serialized_end=1360
+  _globals['_TAGCONTEXTREQUEST']._serialized_start=95
+  _globals['_TAGCONTEXTREQUEST']._serialized_end=244
+  _globals['_TAGCONTEXTRESULT']._serialized_start=246
+  _globals['_TAGCONTEXTRESULT']._serialized_end=278
+  _globals['_STAGETAGCONTEXTREQUEST']._serialized_start=280
+  _globals['_STAGETAGCONTEXTREQUEST']._serialized_end=377
+  _globals['_RESETNATIVEMEMORYREQUEST']._serialized_start=379
+  _globals['_RESETNATIVEMEMORYREQUEST']._serialized_end=421
+  _globals['_RESETNATIVEMEMORYRESPONSE']._serialized_start=423
+  _globals['_RESETNATIVEMEMORYRESPONSE']._serialized_end=532
+  _globals['_REPORTNATIVEMEMORYREQUEST']._serialized_start=535
+  _globals['_REPORTNATIVEMEMORYREQUEST']._serialized_end=667
+  _globals['_REPORTNATIVEMEMORYRESPONSE']._serialized_start=669
+  _globals['_REPORTNATIVEMEMORYRESPONSE']._serialized_end=697
+  _globals['_ADVANCENATIVEMEMORYREQUEST']._serialized_start=700
+  _globals['_ADVANCENATIVEMEMORYREQUEST']._serialized_end=933
+  _globals['_ADVANCENATIVEMEMORYRESPONSE']._serialized_start=935
+  _globals['_ADVANCENATIVEMEMORYRESPONSE']._serialized_end=1041
+  _globals['_ACKNOWLEDGENATIVEMEMORYSEEDSREQUEST']._serialized_start=1043
+  _globals['_ACKNOWLEDGENATIVEMEMORYSEEDSREQUEST']._serialized_end=1098
+  _globals['_ACKNOWLEDGENATIVEMEMORYSEEDSRESPONSE']._serialized_start=1100
+  _globals['_ACKNOWLEDGENATIVEMEMORYSEEDSRESPONSE']._serialized_end=1138
+  _globals['_MEMORIES']._serialized_start=1141
+  _globals['_MEMORIES']._serialized_end=1354
+  _globals['_ATTEMPTMEMORY']._serialized_start=1357
+  _globals['_ATTEMPTMEMORY']._serialized_end=1842
 # @@protoc_insertion_point(module_scope)

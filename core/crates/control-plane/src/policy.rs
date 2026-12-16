@@ -1321,6 +1321,7 @@ impl Store {
         }
         value.permission_set_ids = permissions.into_iter().collect();
         let mut contexts = BTreeSet::new();
+
         for id in &value.context_set_ids {
             contexts.insert(resource::<ContextSet>(&mut tx, id).await?.set_id);
         }
@@ -2302,6 +2303,9 @@ pub(crate) fn effective_digest(snapshot: &RunPolicySnapshot) -> Result<String> {
         }
     }
     let mut contexts = BTreeSet::new();
+    if let Some(b) = &snapshot.tag_context {
+        contexts.insert(serde_json::to_string(&("tag-context", b.encode_to_vec()))?);
+    }
     for set in &snapshot.context_sets {
         for i in &set.items {
             contexts.insert(serde_json::to_string(&(

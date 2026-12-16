@@ -49,6 +49,12 @@ macro_rules! attempt_memory {
 
 #[tonic::async_trait]
 impl memories_server::Memories for Api {
+    async fn tag_context(
+        &self,
+        request: Request<TagContextRequest>,
+    ) -> Result<Response<TagContextResult>, Status> {
+        memories!(self, request, tag_context)
+    }
     async fn reset_native(
         &self,
         request: Request<ResetNativeMemoryRequest>,
@@ -59,6 +65,12 @@ impl memories_server::Memories for Api {
 
 #[tonic::async_trait]
 impl attempt_memory_server::AttemptMemory for Api {
+    async fn stage_tag_context(
+        &self,
+        request: Request<StageTagContextRequest>,
+    ) -> Result<Response<TagContextResult>, Status> {
+        attempt_memory!(self, request, stage_tag_context)
+    }
     async fn report_native(
         &self,
         request: Request<ReportNativeMemoryRequest>,

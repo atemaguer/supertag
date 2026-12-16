@@ -123,6 +123,9 @@ impl Store {
             };
         let memory_trusted = crate::memories::trusted_in(&mut tx, &run, kind).await?;
         let may_schedule = crate::schedules::may_schedule_in(&mut tx, &run).await?;
+        let may_propose_context = crate::tag_context::writable(&mut tx, &run).await?;
+        let may_read_context =
+            crate::tag_context::binding(&run).is_some_and(|b| !b.digest.is_empty());
         let may_subscribe =
             may_schedule && crate::triggers::events::eligible(&mut tx, &run).await?;
         if may_schedule
@@ -191,6 +194,8 @@ impl Store {
             project_ongoing,
             may_schedule,
             may_subscribe,
+            may_propose_context,
+            may_read_context,
             time_zone: self.time_zone().name().to_owned(),
             open_work_sessions,
             max_work_sessions,

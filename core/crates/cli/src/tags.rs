@@ -19,6 +19,32 @@ use crate::{Connection, connect_operator, harness::Harness, request, tag_json};
 
 #[derive(Subcommand)]
 pub enum TagCommand {
+    /// Inspect portable Tag knowledge and published Skills, or manage an onboarding mandate.
+    Context {
+        /// Tag ID.
+        tag_id: String,
+        /// Enrolled event source whose fresh Runs may use this knowledge.
+        #[arg(long)]
+        source: String,
+        /// Operation to perform. Changes require the current revision.
+        #[arg(long,default_value="inspect",value_parser=["inspect","configure","approve","reject","disable","restore"])]
+        action: String,
+        /// Shared owner Project allowed to propose changes.
+        #[arg(long, default_value = "")]
+        project: String,
+        /// Publish successful owner proposals automatically for this scope.
+        #[arg(long)]
+        auto_publish: bool,
+        /// Expected revision, zero on first configuration.
+        #[arg(long, default_value_t = 0)]
+        revision: u64,
+        /// Proposal ID for review or rollback.
+        #[arg(long, default_value = "")]
+        candidate: String,
+        /// Read the selected proposal or current snapshot on this local file Volume.
+        #[arg(long)]
+        read_from: Option<PathBuf>,
+    },
     /// Set the instructions and allowed actions for a Tag.
     Put(Box<PutArgs>),
     /// Retire a Tag by ID while preserving its work history.
@@ -342,8 +368,66 @@ pub async fn run(connection: Connection, command: TagCommand) -> Result<()> {
     if matches!(&command, TagCommand::Put(args) if !args.resource_sets.is_empty()) {
         crate::policy::require_resource_sets(&channel, &token).await?;
     }
-    let mut operator = client(channel);
+    let mut operator = client(channel.clone());
     let output = match command {
+        TagCommand::Context {
+            tag_id,
+            source,
+            action,
+            project,
+            auto_publish,
+            revision,
+            candidate,
+            read_from,
+        } => {
+            use supertag_protocol::v2::{
+                BlobReference, TagContextRequest, memories_client::MemoriesClient,
+            };
+            let meta = MemoriesClient::new(channel)
+                .tag_context(request(
+                    TagContextRequest {
+                        tag_id,
+                        source,
+                        action,
+                        project,
+                        auto_publish,
+                        revision,
+                        candidate: candidate.clone(),
+                    },
+                    &token,
+                )?)
+                .await?
+                .into_inner();
+            let mut value: Value = serde_json::from_str(&meta.json)?;
+            if let Some(root) = read_from {
+                let row = if candidate.is_empty() {
+                    &value
+                } else {
+                    value["history"]
+                        .as_array()
+                        .and_then(|h| h.iter().find(|r| r["candidate"] == candidate))
+                        .ok_or_else(|| anyhow::anyhow!("candidate missing"))?
+                };
+                let blob = BlobReference {
+                    sha256: row["digest"].as_str().unwrap_or_default().into(),
+                    byte_length: row["bytes"].as_u64().unwrap_or_default(),
+                };
+                anyhow::ensure!(
+                    !blob.sha256.is_empty(),
+                    "no published Tag Context yet. Select a proposal with --candidate"
+                );
+                let key = format!(
+                    "{}/{}",
+                    value["prefix"].as_str().unwrap_or_default(),
+                    blob.sha256
+                );
+                let mut bytes = vec![];
+                supertag_workspaces::artifact_volumes::FileVolume::open(&root)?
+                    .read_verified(&key, &blob, &mut bytes)?;
+                value["files"] = serde_json::from_slice(&bytes)?;
+            }
+            value
+        }
         TagCommand::Update(_) => unreachable!("handled above"),
         TagCommand::Put(args) => {
             let PutArgs {

@@ -538,8 +538,27 @@ class PolicyRoleSnapshot(_message.Message):
     role: Role
     def __init__(self, assignment: _Optional[_Union[RoleAssignment, _Mapping]] = ..., role: _Optional[_Union[Role, _Mapping]] = ...) -> None: ...
 
+class TagContextBinding(_message.Message):
+    __slots__ = ("volume", "source", "revision", "digest", "bytes", "project", "source_revision")
+    VOLUME_FIELD_NUMBER: _ClassVar[int]
+    SOURCE_FIELD_NUMBER: _ClassVar[int]
+    REVISION_FIELD_NUMBER: _ClassVar[int]
+    DIGEST_FIELD_NUMBER: _ClassVar[int]
+    BYTES_FIELD_NUMBER: _ClassVar[int]
+    PROJECT_FIELD_NUMBER: _ClassVar[int]
+    SOURCE_REVISION_FIELD_NUMBER: _ClassVar[int]
+    volume: str
+    source: str
+    revision: int
+    digest: str
+    bytes: int
+    project: str
+    source_revision: int
+    def __init__(self, volume: _Optional[str] = ..., source: _Optional[str] = ..., revision: _Optional[int] = ..., digest: _Optional[str] = ..., bytes: _Optional[int] = ..., project: _Optional[str] = ..., source_revision: _Optional[int] = ...) -> None: ...
+
 class RunPolicySnapshot(_message.Message):
-    __slots__ = ("version", "roles", "permission_sets", "context_sets", "execution", "origin", "runtime_authority", "tag_permission_set_ids")
+    __slots__ = ("tag_context", "version", "roles", "permission_sets", "context_sets", "execution", "origin", "runtime_authority", "tag_permission_set_ids")
+    TAG_CONTEXT_FIELD_NUMBER: _ClassVar[int]
     VERSION_FIELD_NUMBER: _ClassVar[int]
     ROLES_FIELD_NUMBER: _ClassVar[int]
     PERMISSION_SETS_FIELD_NUMBER: _ClassVar[int]
@@ -548,6 +567,7 @@ class RunPolicySnapshot(_message.Message):
     ORIGIN_FIELD_NUMBER: _ClassVar[int]
     RUNTIME_AUTHORITY_FIELD_NUMBER: _ClassVar[int]
     TAG_PERMISSION_SET_IDS_FIELD_NUMBER: _ClassVar[int]
+    tag_context: TagContextBinding
     version: int
     roles: _containers.RepeatedCompositeFieldContainer[PolicyRoleSnapshot]
     permission_sets: _containers.RepeatedCompositeFieldContainer[PermissionSet]
@@ -556,7 +576,7 @@ class RunPolicySnapshot(_message.Message):
     origin: SurfacePolicyOrigin
     runtime_authority: RunRuntimeAuthority
     tag_permission_set_ids: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, version: _Optional[int] = ..., roles: _Optional[_Iterable[_Union[PolicyRoleSnapshot, _Mapping]]] = ..., permission_sets: _Optional[_Iterable[_Union[PermissionSet, _Mapping]]] = ..., context_sets: _Optional[_Iterable[_Union[ContextSet, _Mapping]]] = ..., execution: _Optional[_Union[PolicyExecutionSettings, _Mapping]] = ..., origin: _Optional[_Union[SurfacePolicyOrigin, _Mapping]] = ..., runtime_authority: _Optional[_Union[RunRuntimeAuthority, _Mapping]] = ..., tag_permission_set_ids: _Optional[_Iterable[str]] = ...) -> None: ...
+    def __init__(self, tag_context: _Optional[_Union[TagContextBinding, _Mapping]] = ..., version: _Optional[int] = ..., roles: _Optional[_Iterable[_Union[PolicyRoleSnapshot, _Mapping]]] = ..., permission_sets: _Optional[_Iterable[_Union[PermissionSet, _Mapping]]] = ..., context_sets: _Optional[_Iterable[_Union[ContextSet, _Mapping]]] = ..., execution: _Optional[_Union[PolicyExecutionSettings, _Mapping]] = ..., origin: _Optional[_Union[SurfacePolicyOrigin, _Mapping]] = ..., runtime_authority: _Optional[_Union[RunRuntimeAuthority, _Mapping]] = ..., tag_permission_set_ids: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class RuntimeApprovalRequirement(_message.Message):
     __slots__ = ("action", "permission_set_ids", "approvers")

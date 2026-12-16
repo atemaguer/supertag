@@ -921,6 +921,53 @@ async fn main() -> Result<()> {
         }
         sleep(Duration::from_millis(work)).await;
     }
+    if std::env::args().any(|a| a == "--publish-context" || a == "--read-context") {
+        let publish = std::env::args().any(|a| a == "--publish-context");
+        let scope = harness_attempt
+            .coordination
+            .as_ref()
+            .context("context capabilities")?;
+        anyhow::ensure!(scope.may_propose_context == publish);
+        let mut client = HarnessSchedulesClient::connect(bootstrap.endpoint.clone()).await?;
+        let patch = serde_json::json!({"CONTEXT.md":"Night Ferry owns CI","skills/triage/SKILL.md":"---\nname: triage\ndescription: Triage a failed workflow.\n---\nApply handbook edition eight."});
+        let proposal = supertag_protocol::v2::TagContextFilesRequest {
+            patch_json: patch.to_string(),
+            rationale: "payments handbook".into(),
+        };
+        let answer = client
+            .tag_context(authenticated_request(proposal, &bootstrap.token, None)?)
+            .await;
+        if publish {
+            result.push_str(&answer?.into_inner().summary);
+        } else {
+            anyhow::ensure!(
+                answer.unwrap_err().code() == tonic::Code::PermissionDenied
+                    && scope.may_read_context
+            );
+            let read = client
+                .tag_context(authenticated_request(
+                    supertag_protocol::v2::TagContextFilesRequest::default(),
+                    &bootstrap.token,
+                    None,
+                )?)
+                .await?
+                .into_inner()
+                .summary;
+            anyhow::ensure!(read.contains("Night Ferry") && !read.contains("edition eight"));
+            let skill = harness_attempt
+                .resolved_skills
+                .first()
+                .context("missing learned Skill")?;
+            anyhow::ensure!(
+                skill.pin.as_ref().unwrap().source == "tag-context"
+                    && std::fs::read_to_string(
+                        std::path::Path::new(&skill.local_path).join("SKILL.md")
+                    )?
+                    .contains("edition eight")
+            );
+            result.push_str("verified portable Skill");
+        }
+    }
     if let Some(source) =
         std::env::args().find_map(|v| v.strip_prefix("--subscribe=").map(str::to_owned))
     {

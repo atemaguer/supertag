@@ -1179,7 +1179,7 @@ class AskQuestionRequest(_message.Message):
     def __init__(self, operation_id: _Optional[str] = ..., text: _Optional[str] = ...) -> None: ...
 
 class AttemptCapabilities(_message.Message):
-    __slots__ = ("may_ask_project_question", "may_use_workstream", "may_read_mailbox", "may_send_tag_message", "may_start_work_session", "may_continue_work_session", "may_ask_work_session_question", "may_request_commit_review", "may_read_tag_sessions", "tag_portfolio", "project_ongoing", "may_schedule", "may_subscribe", "time_zone", "open_work_sessions", "max_work_sessions", "memory_trusted", "may_stay_quiet", "may_read_own_session", "may_ask_tag", "delivery_note", "may_close_work_session", "may_set_session_summary", "may_message_session", "project_tasks", "may_delegate_project")
+    __slots__ = ("may_ask_project_question", "may_use_workstream", "may_read_mailbox", "may_send_tag_message", "may_start_work_session", "may_continue_work_session", "may_ask_work_session_question", "may_request_commit_review", "may_read_tag_sessions", "tag_portfolio", "project_ongoing", "may_schedule", "may_subscribe", "may_propose_context", "may_read_context", "time_zone", "open_work_sessions", "max_work_sessions", "memory_trusted", "may_stay_quiet", "may_read_own_session", "may_ask_tag", "delivery_note", "may_close_work_session", "may_set_session_summary", "may_message_session", "project_tasks", "may_delegate_project")
     MAY_ASK_PROJECT_QUESTION_FIELD_NUMBER: _ClassVar[int]
     MAY_USE_WORKSTREAM_FIELD_NUMBER: _ClassVar[int]
     MAY_READ_MAILBOX_FIELD_NUMBER: _ClassVar[int]
@@ -1193,6 +1193,8 @@ class AttemptCapabilities(_message.Message):
     PROJECT_ONGOING_FIELD_NUMBER: _ClassVar[int]
     MAY_SCHEDULE_FIELD_NUMBER: _ClassVar[int]
     MAY_SUBSCRIBE_FIELD_NUMBER: _ClassVar[int]
+    MAY_PROPOSE_CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    MAY_READ_CONTEXT_FIELD_NUMBER: _ClassVar[int]
     TIME_ZONE_FIELD_NUMBER: _ClassVar[int]
     OPEN_WORK_SESSIONS_FIELD_NUMBER: _ClassVar[int]
     MAX_WORK_SESSIONS_FIELD_NUMBER: _ClassVar[int]
@@ -1219,6 +1221,8 @@ class AttemptCapabilities(_message.Message):
     project_ongoing: bool
     may_schedule: bool
     may_subscribe: bool
+    may_propose_context: bool
+    may_read_context: bool
     time_zone: str
     open_work_sessions: int
     max_work_sessions: int
@@ -1232,7 +1236,7 @@ class AttemptCapabilities(_message.Message):
     may_message_session: bool
     project_tasks: ProjectTaskAccess
     may_delegate_project: bool
-    def __init__(self, may_ask_project_question: _Optional[bool] = ..., may_use_workstream: _Optional[bool] = ..., may_read_mailbox: _Optional[bool] = ..., may_send_tag_message: _Optional[bool] = ..., may_start_work_session: _Optional[bool] = ..., may_continue_work_session: _Optional[bool] = ..., may_ask_work_session_question: _Optional[bool] = ..., may_request_commit_review: _Optional[bool] = ..., may_read_tag_sessions: _Optional[bool] = ..., tag_portfolio: _Optional[str] = ..., project_ongoing: _Optional[bool] = ..., may_schedule: _Optional[bool] = ..., may_subscribe: _Optional[bool] = ..., time_zone: _Optional[str] = ..., open_work_sessions: _Optional[int] = ..., max_work_sessions: _Optional[int] = ..., memory_trusted: _Optional[bool] = ..., may_stay_quiet: _Optional[bool] = ..., may_read_own_session: _Optional[bool] = ..., may_ask_tag: _Optional[bool] = ..., delivery_note: _Optional[str] = ..., may_close_work_session: _Optional[bool] = ..., may_set_session_summary: _Optional[bool] = ..., may_message_session: _Optional[bool] = ..., project_tasks: _Optional[_Union[ProjectTaskAccess, str]] = ..., may_delegate_project: _Optional[bool] = ...) -> None: ...
+    def __init__(self, may_ask_project_question: _Optional[bool] = ..., may_use_workstream: _Optional[bool] = ..., may_read_mailbox: _Optional[bool] = ..., may_send_tag_message: _Optional[bool] = ..., may_start_work_session: _Optional[bool] = ..., may_continue_work_session: _Optional[bool] = ..., may_ask_work_session_question: _Optional[bool] = ..., may_request_commit_review: _Optional[bool] = ..., may_read_tag_sessions: _Optional[bool] = ..., tag_portfolio: _Optional[str] = ..., project_ongoing: _Optional[bool] = ..., may_schedule: _Optional[bool] = ..., may_subscribe: _Optional[bool] = ..., may_propose_context: _Optional[bool] = ..., may_read_context: _Optional[bool] = ..., time_zone: _Optional[str] = ..., open_work_sessions: _Optional[int] = ..., max_work_sessions: _Optional[int] = ..., memory_trusted: _Optional[bool] = ..., may_stay_quiet: _Optional[bool] = ..., may_read_own_session: _Optional[bool] = ..., may_ask_tag: _Optional[bool] = ..., delivery_note: _Optional[str] = ..., may_close_work_session: _Optional[bool] = ..., may_set_session_summary: _Optional[bool] = ..., may_message_session: _Optional[bool] = ..., project_tasks: _Optional[_Union[ProjectTaskAccess, str]] = ..., may_delegate_project: _Optional[bool] = ...) -> None: ...
 
 class CloseWorkSessionRequest(_message.Message):
     __slots__ = ("work_session_id", "delivery_pulled", "discard")

@@ -498,6 +498,15 @@ impl ControlPlane {
 
 #[tonic::async_trait]
 impl memories_server::Memories for ControlPlane {
+    async fn tag_context(
+        &self,
+        req: Request<TagContextRequest>,
+    ) -> std::result::Result<Response<TagContextResult>, Status> {
+        self.principal(&req, "operator:")?;
+        Ok(Response::new(
+            self.store.tag_context(req.into_inner()).await?,
+        ))
+    }
     async fn reset_native(
         &self,
         request: Request<ResetNativeMemoryRequest>,
@@ -513,6 +522,15 @@ impl memories_server::Memories for ControlPlane {
 
 #[tonic::async_trait]
 impl attempt_memory_server::AttemptMemory for ControlPlane {
+    async fn stage_tag_context(
+        &self,
+        req: Request<StageTagContextRequest>,
+    ) -> std::result::Result<Response<TagContextResult>, Status> {
+        let access = self.attempt(&req).await?;
+        Ok(Response::new(
+            self.store.stage_context(&access, req.into_inner()).await?,
+        ))
+    }
     async fn report_native(
         &self,
         request: Request<ReportNativeMemoryRequest>,

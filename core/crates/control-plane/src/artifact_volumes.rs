@@ -553,7 +553,9 @@ impl Store {
             return Err(invalid("a Volume grant is for writing or reading"));
         }
         match input.purpose() {
-            VolumeObjectPurpose::SessionCheckpoint | VolumeObjectPurpose::NativeMemoryBlob => {}
+            VolumeObjectPurpose::SessionCheckpoint
+            | VolumeObjectPurpose::NativeMemoryBlob
+            | VolumeObjectPurpose::TagContext => {}
             VolumeObjectPurpose::AcquiredFile if access == VolumeAccess::Read => {
                 return self.grant_acquired_file(host, attempt, input).await;
             }
@@ -595,6 +597,20 @@ impl Store {
             .await?
             .ok_or_else(|| StoreError::FailedPrecondition("the Tag names no Volume".into()))?;
         let volume = volume_in(&mut tx, &id).await?;
+        if input.purpose() == VolumeObjectPurpose::TagContext {
+            let blob = input
+                .native_memory_blob
+                .as_ref()
+                .ok_or_else(|| invalid("missing context blob"))?;
+            let key = crate::tag_context::object(&mut tx, &run, &id, access, blob).await?;
+            tx.commit().await?;
+            return Ok(VolumeObjectGrant {
+                volume: Some(volume),
+                key,
+                blob: Some(blob.clone()),
+                presigned: None,
+            });
+        }
         if input.purpose() == VolumeObjectPurpose::NativeMemoryBlob {
             let (key, blob) = native_memory_object_in(&mut tx, &run, input).await?;
             if access == VolumeAccess::Write {

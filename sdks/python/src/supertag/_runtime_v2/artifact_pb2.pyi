@@ -35,6 +35,7 @@ class VolumeObjectPurpose(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     VOLUME_OBJECT_PURPOSE_NATIVE_MEMORY_BLOB: _ClassVar[VolumeObjectPurpose]
     VOLUME_OBJECT_PURPOSE_ACQUIRED_FILE: _ClassVar[VolumeObjectPurpose]
     VOLUME_OBJECT_PURPOSE_TRACE_OBJECT: _ClassVar[VolumeObjectPurpose]
+    VOLUME_OBJECT_PURPOSE_TAG_CONTEXT: _ClassVar[VolumeObjectPurpose]
 
 class VolumeAccess(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
@@ -57,6 +58,7 @@ VOLUME_OBJECT_PURPOSE_SESSION_CHECKPOINT: VolumeObjectPurpose
 VOLUME_OBJECT_PURPOSE_NATIVE_MEMORY_BLOB: VolumeObjectPurpose
 VOLUME_OBJECT_PURPOSE_ACQUIRED_FILE: VolumeObjectPurpose
 VOLUME_OBJECT_PURPOSE_TRACE_OBJECT: VolumeObjectPurpose
+VOLUME_OBJECT_PURPOSE_TAG_CONTEXT: VolumeObjectPurpose
 VOLUME_ACCESS_UNSPECIFIED: VolumeAccess
 VOLUME_ACCESS_WRITE: VolumeAccess
 VOLUME_ACCESS_READ: VolumeAccess

@@ -80,7 +80,12 @@ impl Worker<'_> {
             ..
         } = assign;
         let mut run = run.0;
-        let checkpoint = checkpoint.map(|checkpoint| checkpoint.0);
+        // A resumed native session may retain the previous Skill inventory even
+        // when the tool names match. Use the portable Session history instead.
+        let portable = super::tag_context::binding(&run).is_some();
+        let checkpoint = checkpoint
+            .filter(|_| !portable)
+            .map(|checkpoint| checkpoint.0);
         let mut valid_until = Instant::now() + Duration::from_millis(valid_for_ms);
         let credential = attempt.attempt_credential.clone();
         let token = credential.as_str();
@@ -188,6 +193,7 @@ impl Worker<'_> {
                         (&run, &attempt),
                         workspace.as_ref().map(|prepared| (workspaces, prepared)),
                         context_host,
+                        storage,
                         token,
                         &cancel,
                     ),
@@ -984,6 +990,9 @@ impl Worker<'_> {
         }
         let saved = async {
             let mut outcome = outcome?;
+            if portable {
+                outcome.checkpoint = None;
+            }
             let remote_tree =
                 if let Some(provider) = provider.as_ref().filter(|_| outcome.succeeded) {
                     let cancel = shutdown.child_token();

@@ -22,3 +22,4 @@ CREATE TABLE supertag_v2_subscription_deliveries (
 );
 CREATE INDEX supertag_v2_subscription_recent ON supertag_v2_subscription_deliveries(source,tag_id,received_ms);
 CREATE INDEX supertag_v2_subscription_expiry ON supertag_v2_subscription_deliveries(source,received_ms);
+UPDATE supertag_v2_schema SET version=174 WHERE version=173;

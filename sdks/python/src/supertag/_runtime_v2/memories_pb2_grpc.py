@@ -26,10 +26,7 @@ if _version_not_supported:
 
 
 class MemoriesStub:
-    """A Tag's memory is its harness's own memory, such as Claude Code's auto-memory or Codex's
-    memories folder. Worker Hosts keep the files (NativeMemoryStore); the Control Plane never holds
-    them, and people read and delete them on the Worker Host's machine.
-    """
+    """Missing associated documentation comment in .proto file."""
 
     def __init__(self, channel):
         """Constructor.
@@ -37,6 +34,11 @@ class MemoriesStub:
         Args:
             channel: A grpc.Channel.
         """
+        self.TagContext = channel.unary_unary(
+                '/supertag.runtime.v2.Memories/TagContext',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_memories__pb2.TagContextRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_memories__pb2.TagContextResult.FromString,
+                _registered_method=True)
         self.ResetNative = channel.unary_unary(
                 '/supertag.runtime.v2.Memories/ResetNative',
                 request_serializer=supertag_dot_runtime_dot_v2_dot_memories__pb2.ResetNativeMemoryRequest.SerializeToString,
@@ -45,10 +47,13 @@ class MemoriesStub:
 
 
 class MemoriesServicer:
-    """A Tag's memory is its harness's own memory, such as Claude Code's auto-memory or Codex's
-    memories folder. Worker Hosts keep the files (NativeMemoryStore); the Control Plane never holds
-    them, and people read and delete them on the Worker Host's machine.
-    """
+    """Missing associated documentation comment in .proto file."""
+
+    def TagContext(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
 
     def ResetNative(self, request, context):
         """Operators only. Drops a Tag's harness-native memory (NativeMemoryStore): every Worker Host
@@ -61,6 +66,11 @@ class MemoriesServicer:
 
 def add_MemoriesServicer_to_server(servicer, server):
     rpc_method_handlers = {
+            'TagContext': grpc.unary_unary_rpc_method_handler(
+                    servicer.TagContext,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_memories__pb2.TagContextRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_memories__pb2.TagContextResult.SerializeToString,
+            ),
             'ResetNative': grpc.unary_unary_rpc_method_handler(
                     servicer.ResetNative,
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_memories__pb2.ResetNativeMemoryRequest.FromString,
@@ -75,10 +85,34 @@ def add_MemoriesServicer_to_server(servicer, server):
 
  # This class is part of an EXPERIMENTAL API.
 class Memories:
-    """A Tag's memory is its harness's own memory, such as Claude Code's auto-memory or Codex's
-    memories folder. Worker Hosts keep the files (NativeMemoryStore); the Control Plane never holds
-    them, and people read and delete them on the Worker Host's machine.
-    """
+    """Missing associated documentation comment in .proto file."""
+
+    @staticmethod
+    def TagContext(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.Memories/TagContext',
+            supertag_dot_runtime_dot_v2_dot_memories__pb2.TagContextRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_memories__pb2.TagContextResult.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
 
     @staticmethod
     def ResetNative(request,
@@ -118,6 +152,11 @@ class AttemptMemoryStub:
         Args:
             channel: A grpc.Channel.
         """
+        self.StageTagContext = channel.unary_unary(
+                '/supertag.runtime.v2.AttemptMemory/StageTagContext',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_memories__pb2.StageTagContextRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_memories__pb2.TagContextResult.FromString,
+                _registered_method=True)
         self.ReportNative = channel.unary_unary(
                 '/supertag.runtime.v2.AttemptMemory/ReportNative',
                 request_serializer=supertag_dot_runtime_dot_v2_dot_memories__pb2.ReportNativeMemoryRequest.SerializeToString,
@@ -138,6 +177,12 @@ class AttemptMemoryStub:
 class AttemptMemoryServicer:
     """Called by a Worker Host for the turn it runs.
     """
+
+    def StageTagContext(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
 
     def ReportNative(self, request, context):
         """After a turn's harness stops, its Worker Host records what it now holds of the store the
@@ -167,6 +212,11 @@ class AttemptMemoryServicer:
 
 def add_AttemptMemoryServicer_to_server(servicer, server):
     rpc_method_handlers = {
+            'StageTagContext': grpc.unary_unary_rpc_method_handler(
+                    servicer.StageTagContext,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_memories__pb2.StageTagContextRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_memories__pb2.TagContextResult.SerializeToString,
+            ),
             'ReportNative': grpc.unary_unary_rpc_method_handler(
                     servicer.ReportNative,
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_memories__pb2.ReportNativeMemoryRequest.FromString,
@@ -193,6 +243,33 @@ def add_AttemptMemoryServicer_to_server(servicer, server):
 class AttemptMemory:
     """Called by a Worker Host for the turn it runs.
     """
+
+    @staticmethod
+    def StageTagContext(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.AttemptMemory/StageTagContext',
+            supertag_dot_runtime_dot_v2_dot_memories__pb2.StageTagContextRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_memories__pb2.TagContextResult.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
 
     @staticmethod
     def ReportNative(request,

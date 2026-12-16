@@ -65,6 +65,7 @@ mod store;
 mod success_criteria;
 mod surface_policy;
 mod surface_projects;
+mod tag_context;
 mod tag_sessions;
 mod tags;
 mod teams;

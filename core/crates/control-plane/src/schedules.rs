@@ -1431,6 +1431,13 @@ pub(crate) async fn finish_in(tx: &mut Transaction<'_, Any>, run: &Run, now: i64
     let Some(attempt) = &run.attempt_id else {
         return Ok(());
     };
+    if run
+        .policy_snapshot
+        .as_ref()
+        .is_some_and(|p| p.tag_context.is_some())
+    {
+        Box::pin(crate::tag_context::finish(tx, run, attempt)).await?;
+    }
     crate::triggers::events::finish_in(tx, run, attempt, now).await?;
     if run.state() == RunState::Succeeded {
         sqlx::query("UPDATE supertag_v2_schedules SET state=$1,updated_at_ms=$2 WHERE origin_attempt_id=$3 AND state=$4")

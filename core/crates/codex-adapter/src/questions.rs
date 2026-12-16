@@ -65,6 +65,7 @@ pub(crate) struct Tools {
     /// `schedule` and `cancel_schedule`, for a root turn.
     pub(crate) schedule: bool,
     pub(crate) subscriptions: bool,
+    pub(crate) tag_context: bool,
     /// `close_session`, with `start_session`.
     pub(crate) close_sessions: bool,
     /// `stay_quiet`, for a turn no person is waiting on.
@@ -128,6 +129,7 @@ impl Tools {
             || self.capture_artifact
             || self.acquire_artifacts
             || self.tag_sessions.offered()
+            || self.tag_context
             || self.schedule
             || self.close_sessions
             || self.quiet
@@ -177,6 +179,9 @@ impl Tools {
         }
         if self.session_summary {
             manifest.push_str(SESSION_SUMMARY_SUFFIX);
+        }
+        if self.tag_context {
+            manifest.push_str("+tag-context-v1");
         }
         if self.schedule {
             manifest.push_str(SCHEDULE_SUFFIX);
@@ -236,7 +241,7 @@ impl Tools {
         {
             return Ok(Arguments::CloseSession(close));
         }
-        if self.schedule
+        if (self.schedule || self.tag_context)
             && params["namespace"] == "supertag"
             && let Some(call) = crate::schedules::arguments(params)?
         {
@@ -423,6 +428,17 @@ impl Bridge {
                         self.capabilities.max_work_sessions
                     ));
                 }
+            }
+        }
+        if self.tools.tag_context {
+            let tools = specs[0]["tools"]
+                .as_array_mut()
+                .expect("tool specifications");
+            if self.capabilities.may_read_context {
+                tools.push(json!({"type":"function","name":"read_tag_context","description":"Read the published knowledge files for this Tag and source.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}));
+            }
+            if self.capabilities.may_propose_context {
+                tools.push(json!({"type":"function","name":"propose_tag_context","description":"Stage durable shared knowledge and reusable native Skills for future Runs on this source. Submit once per turn. patchJson is a JSON object mapping paths to full Markdown strings or null to retire. Include CONTEXT.md, optionally knowledge/name.md and skills/name/SKILL.md. Each Skill starts with --- then name: name then description: Plain description then --- on separate lines. Lowercase hyphen names. No other metadata, exclamation marks, scripts or secrets. Cite evidence in rationale. Applies after successful completion and required review.","inputSchema":{"type":"object","properties":{"patchJson":{"type":"string"},"rationale":{"type":"string"}},"required":["patchJson","rationale"],"additionalProperties":false}}));
             }
         }
         if self.tools.subscriptions && self.capabilities.may_subscribe {
@@ -696,7 +712,18 @@ impl Bridge {
                     .await?
             }
             Arguments::Schedule(call)
-                if self.current.schedule && self.capabilities.may_schedule && !self.asked =>
+                if !self.asked
+                    && match call {
+                        crate::schedules::Call::Context(x) => {
+                            self.current.tag_context
+                                && if x.patch_json.is_empty() {
+                                    self.capabilities.may_read_context
+                                } else {
+                                    self.capabilities.may_propose_context
+                                }
+                        }
+                        _ => self.current.schedule && self.capabilities.may_schedule,
+                    } =>
             {
                 self.schedules
                     .call(call, operation_id, &self.token, &self.secrets)
@@ -1112,6 +1139,7 @@ mod tests {
             session_summary: false,
             schedule: false,
             subscriptions: false,
+            tag_context: false,
             close_sessions: false,
             quiet: false,
             delegate_project: false,
@@ -1156,6 +1184,7 @@ mod tests {
             session_summary: false,
             schedule: false,
             subscriptions: false,
+            tag_context: false,
             close_sessions: false,
             quiet: false,
             delegate_project: false,

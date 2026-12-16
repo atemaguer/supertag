@@ -20,3 +20,4 @@ CREATE TABLE supertag_v2_event_wakes (
     source TEXT NOT NULL, tag_id TEXT NOT NULL, at_ms BIGINT NOT NULL, run_id TEXT PRIMARY KEY
 );
 CREATE INDEX supertag_v2_event_wake_time ON supertag_v2_event_wakes(at_ms, tag_id);
+UPDATE supertag_v2_schema SET version=172 WHERE version=171;

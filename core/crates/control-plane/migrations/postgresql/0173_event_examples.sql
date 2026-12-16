@@ -8,3 +8,4 @@ CREATE TABLE supertag_v2_event_examples (
     projection TEXT NOT NULL,
     PRIMARY KEY (source, position)
 );
+UPDATE supertag_v2_schema SET version=173 WHERE version=172;

@@ -546,7 +546,7 @@ impl Store {
                 ..Default::default()
             };
             let run = self
-                .queue_trigger_turn_in(&mut tx, &target, &event, &delivery, now)
+                .queue_trigger_turn_in(&mut tx, &target, &event, &delivery, now, true)
                 .await?
                 .map_err(StoreError::FailedPrecondition)?;
             inspection::delivery(&mut tx, &source.id, &tag, id, now, "queued", &run.run_id).await?;

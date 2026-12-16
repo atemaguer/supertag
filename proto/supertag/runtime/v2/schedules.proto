@@ -42,7 +42,13 @@ service AttemptSchedules {
 
 // Served by a Worker Host to its harness adapter. The Worker Host sets `attempt` from the
 // Attempt it supervises; an adapter leaves it unset.
+message TagContextFilesRequest {
+  // Empty patch reads the permitted bundle. Writes replace or retire named files.
+  string patch_json = 1;
+  string rationale = 2;
+}
 service HarnessSchedules {
+  rpc TagContext(TagContextFilesRequest) returns (SubscriptionResult);
   rpc Create(CreateAttemptScheduleRequest) returns (AttemptScheduleResponse);
   rpc Subscription(SubscriptionRequest) returns (SubscriptionResult);
   rpc Cancel(CancelAttemptScheduleRequest) returns (AttemptScheduleResponse);

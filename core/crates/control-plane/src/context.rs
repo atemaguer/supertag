@@ -173,6 +173,9 @@ fn validate(run: &Run, manifest: &ContextResolutionManifest) -> Result<()> {
                 "context pin differs from the admitted Skill contract",
             ));
         }
+        if (pin.set_id == "internal/tag-context") != (pin.source == "tag-context") {
+            return Err(invalid("context source mismatch"));
+        }
         let reference_matches = if wildcard {
             !pin.reference.is_empty() && pin.reference != WILDCARD && bounded(&pin.reference)
         } else {

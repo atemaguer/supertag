@@ -10,7 +10,34 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file supertag/runtime/v2/schedules.proto.
  */
 export const file_supertag_runtime_v2_schedules: GenFile = /*@__PURE__*/
-  fileDesc("CiNzdXBlcnRhZy9ydW50aW1lL3YyL3NjaGVkdWxlcy5wcm90bxITc3VwZXJ0YWcucnVudGltZS52MiI1ChJTY2hlZHVsZVJlY3VycmVuY2USDAoEY3JvbhgBIAEoCRIRCgl0aW1lX3pvbmUYAiABKAki8wQKCFNjaGVkdWxlEhMKC3NjaGVkdWxlX2lkGAEgASgJEg4KBnRhZ19pZBgCIAEoCRISCgpzZXNzaW9uX2lkGAMgASgJEgwKBG5vdGUYBCABKAkSEgoFYXRfbXMYBSABKANIAIgBARI2CgVldmVyeRgGIAEoCzInLnN1cGVydGFnLnJ1bnRpbWUudjIuU2NoZWR1bGVSZWN1cnJlbmNlEjEKBXN0YXRlGAcgASgOMiIuc3VwZXJ0YWcucnVudGltZS52Mi5TY2hlZHVsZVN0YXRlEhsKDm5leHRfZHVlX2F0X21zGAggASgDSAGIAQESEgoKY3JlYXRlZF9ieRgJIAEoCRIVCg1jcmVhdGVkX2F0X21zGAogASgDEhcKCnByb2plY3RfaWQYCyABKAlIAogBARISCgpmaXJlX2NvdW50GAwgASgEEhQKDG1pc3NlZF9jb3VudBgNIAEoBBIYCgtsYXN0X3J1bl9pZBgOIAEoCUgDiAEBEh0KEGxhc3RfZmlyZWRfYXRfbXMYDyABKANIBIgBARIVCghhdWRpZW5jZRgQIAEoCUgFiAEBEhAKCHJldmlzaW9uGBEgASgEEhQKB3JvbGVfaWQYEiABKAlIBogBARIeChFyZXNwb25zaWJpbGl0eV9pZBgTIAEoCUgHiAEBQggKBl9hdF9tc0IRCg9fbmV4dF9kdWVfYXRfbXNCDQoLX3Byb2plY3RfaWRCDgoMX2xhc3RfcnVuX2lkQhMKEV9sYXN0X2ZpcmVkX2F0X21zQgsKCV9hdWRpZW5jZUIKCghfcm9sZV9pZEIUChJfcmVzcG9uc2liaWxpdHlfaWQijAIKFUNyZWF0ZVNjaGVkdWxlUmVxdWVzdBIUCgxvcGVyYXRpb25faWQYASABKAkSDgoGdGFnX2lkGAIgASgJEgwKBG5vdGUYAyABKAkSCgoCYXQYBCABKAkSDQoFZXZlcnkYBSABKAkSFgoJdGltZV96b25lGAYgASgJSACIAQESFwoKcHJvamVjdF9pZBgHIAEoCUgBiAEBEhQKB3JvbGVfaWQYCCABKAlIAogBARIeChFyZXNwb25zaWJpbGl0eV9pZBgJIAEoCUgDiAEBQgwKCl90aW1lX3pvbmVCDQoLX3Byb2plY3RfaWRCCgoIX3JvbGVfaWRCFAoSX3Jlc3BvbnNpYmlsaXR5X2lkIikKEkdldFNjaGVkdWxlUmVxdWVzdBITCgtzY2hlZHVsZV9pZBgBIAEoCSL8AQoSUHV0U2NoZWR1bGVSZXF1ZXN0EhMKC3NjaGVkdWxlX2lkGAEgASgJEg4KBnRhZ19pZBgCIAEoCRIMCgRub3RlGAMgASgJEg0KBWV2ZXJ5GAQgASgJEhYKCXRpbWVfem9uZRgFIAEoCUgAiAEBEhcKCnByb2plY3RfaWQYBiABKAlIAYgBARIUCgdyb2xlX2lkGAcgASgJSAKIAQESHgoRcmVzcG9uc2liaWxpdHlfaWQYCCABKAlIA4gBAUIMCgpfdGltZV96b25lQg0KC19wcm9qZWN0X2lkQgoKCF9yb2xlX2lkQhQKEl9yZXNwb25zaWJpbGl0eV9pZCI/ChdCYWNrZmlsbFNjaGVkdWxlUmVxdWVzdBITCgtzY2hlZHVsZV9pZBgBIAEoCRIPCgdmcm9tX21zGAIgASgDIm0KGEJhY2tmaWxsU2NoZWR1bGVSZXNwb25zZRIvCghzY2hlZHVsZRgBIAEoCzIdLnN1cGVydGFnLnJ1bnRpbWUudjIuU2NoZWR1bGUSDwoHcnVuX2lkcxgCIAMoCRIPCgdza2lwcGVkGAMgASgNIlAKFExpc3RTY2hlZHVsZXNSZXF1ZXN0EhMKBnRhZ19pZBgBIAEoCUgAiAEBEhgKEGluY2x1ZGVfZmluaXNoZWQYAiABKAhCCQoHX3RhZ19pZCJJChVMaXN0U2NoZWR1bGVzUmVzcG9uc2USMAoJc2NoZWR1bGVzGAEgAygLMh0uc3VwZXJ0YWcucnVudGltZS52Mi5TY2hlZHVsZSKSAQocQ3JlYXRlQXR0ZW1wdFNjaGVkdWxlUmVxdWVzdBIUCgxvcGVyYXRpb25faWQYAiABKAkSDAoEbm90ZRgDIAEoCRIKCgJhdBgEIAEoCRINCgVldmVyeRgFIAEoCRIWCgl0aW1lX3pvbmUYBiABKAlIAIgBAUIMCgpfdGltZV96b25lSgQIARACUgdhdHRlbXB0IkIKHENhbmNlbEF0dGVtcHRTY2hlZHVsZVJlcXVlc3QSEwoLc2NoZWR1bGVfaWQYAiABKAlKBAgBEAJSB2F0dGVtcHQijQEKF0F0dGVtcHRTY2hlZHVsZVJlc3BvbnNlEi8KCHNjaGVkdWxlGAEgASgLMh0uc3VwZXJ0YWcucnVudGltZS52Mi5TY2hlZHVsZRIuCgdwZW5kaW5nGAIgAygLMh0uc3VwZXJ0YWcucnVudGltZS52Mi5TY2hlZHVsZRIRCgl0aW1lX3pvbmUYAyABKAkigwEKE1N1YnNjcmlwdGlvblJlcXVlc3QSDgoGc291cmNlGAEgASgJEhMKC3Vuc3Vic2NyaWJlGAIgASgIEhQKDGluc3RydWN0aW9ucxgDIAEoCRIOCgZmaWx0ZXIYBCABKAkSEAoIZXhhbXBsZXMYBSABKAgSDwoHcHJldmlldxgGIAEoCCIlChJTdWJzY3JpcHRpb25SZXN1bHQSDwoHc3VtbWFyeRgBIAEoCSq3AQoNU2NoZWR1bGVTdGF0ZRIeChpTQ0hFRFVMRV9TVEFURV9VTlNQRUNJRklFRBAAEhkKFVNDSEVEVUxFX1NUQVRFX1NUQUdFRBABEhkKFVNDSEVEVUxFX1NUQVRFX0FDVElWRRACEhkKFVNDSEVEVUxFX1NUQVRFX1BBVVNFRBADEhcKE1NDSEVEVUxFX1NUQVRFX0RPTkUQBBIcChhTQ0hFRFVMRV9TVEFURV9DQU5DRUxMRUQQBTK7BQoJU2NoZWR1bGVzElMKBkNyZWF0ZRIqLnN1cGVydGFnLnJ1bnRpbWUudjIuQ3JlYXRlU2NoZWR1bGVSZXF1ZXN0Gh0uc3VwZXJ0YWcucnVudGltZS52Mi5TY2hlZHVsZRJNCgNHZXQSJy5zdXBlcnRhZy5ydW50aW1lLnYyLkdldFNjaGVkdWxlUmVxdWVzdBodLnN1cGVydGFnLnJ1bnRpbWUudjIuU2NoZWR1bGUSXQoETGlzdBIpLnN1cGVydGFnLnJ1bnRpbWUudjIuTGlzdFNjaGVkdWxlc1JlcXVlc3QaKi5zdXBlcnRhZy5ydW50aW1lLnYyLkxpc3RTY2hlZHVsZXNSZXNwb25zZRJPCgVQYXVzZRInLnN1cGVydGFnLnJ1bnRpbWUudjIuR2V0U2NoZWR1bGVSZXF1ZXN0Gh0uc3VwZXJ0YWcucnVudGltZS52Mi5TY2hlZHVsZRJQCgZSZXN1bWUSJy5zdXBlcnRhZy5ydW50aW1lLnYyLkdldFNjaGVkdWxlUmVxdWVzdBodLnN1cGVydGFnLnJ1bnRpbWUudjIuU2NoZWR1bGUSUAoGRGVsZXRlEicuc3VwZXJ0YWcucnVudGltZS52Mi5HZXRTY2hlZHVsZVJlcXVlc3QaHS5zdXBlcnRhZy5ydW50aW1lLnYyLlNjaGVkdWxlEk0KA1B1dBInLnN1cGVydGFnLnJ1bnRpbWUudjIuUHV0U2NoZWR1bGVSZXF1ZXN0Gh0uc3VwZXJ0YWcucnVudGltZS52Mi5TY2hlZHVsZRJnCghCYWNrZmlsbBIsLnN1cGVydGFnLnJ1bnRpbWUudjIuQmFja2ZpbGxTY2hlZHVsZVJlcXVlc3QaLS5zdXBlcnRhZy5ydW50aW1lLnYyLkJhY2tmaWxsU2NoZWR1bGVSZXNwb25zZTLLAgoQQXR0ZW1wdFNjaGVkdWxlcxJpCgZDcmVhdGUSMS5zdXBlcnRhZy5ydW50aW1lLnYyLkNyZWF0ZUF0dGVtcHRTY2hlZHVsZVJlcXVlc3QaLC5zdXBlcnRhZy5ydW50aW1lLnYyLkF0dGVtcHRTY2hlZHVsZVJlc3BvbnNlEmEKDFN1YnNjcmlwdGlvbhIoLnN1cGVydGFnLnJ1bnRpbWUudjIuU3Vic2NyaXB0aW9uUmVxdWVzdBonLnN1cGVydGFnLnJ1bnRpbWUudjIuU3Vic2NyaXB0aW9uUmVzdWx0EmkKBkNhbmNlbBIxLnN1cGVydGFnLnJ1bnRpbWUudjIuQ2FuY2VsQXR0ZW1wdFNjaGVkdWxlUmVxdWVzdBosLnN1cGVydGFnLnJ1bnRpbWUudjIuQXR0ZW1wdFNjaGVkdWxlUmVzcG9uc2UyywIKEEhhcm5lc3NTY2hlZHVsZXMSaQoGQ3JlYXRlEjEuc3VwZXJ0YWcucnVudGltZS52Mi5DcmVhdGVBdHRlbXB0U2NoZWR1bGVSZXF1ZXN0Giwuc3VwZXJ0YWcucnVudGltZS52Mi5BdHRlbXB0U2NoZWR1bGVSZXNwb25zZRJhCgxTdWJzY3JpcHRpb24SKC5zdXBlcnRhZy5ydW50aW1lLnYyLlN1YnNjcmlwdGlvblJlcXVlc3QaJy5zdXBlcnRhZy5ydW50aW1lLnYyLlN1YnNjcmlwdGlvblJlc3VsdBJpCgZDYW5jZWwSMS5zdXBlcnRhZy5ydW50aW1lLnYyLkNhbmNlbEF0dGVtcHRTY2hlZHVsZVJlcXVlc3QaLC5zdXBlcnRhZy5ydW50aW1lLnYyLkF0dGVtcHRTY2hlZHVsZVJlc3BvbnNlYgZwcm90bzM");
+  fileDesc("CiNzdXBlcnRhZy9ydW50aW1lL3YyL3NjaGVkdWxlcy5wcm90bxITc3VwZXJ0YWcucnVudGltZS52MiI/ChZUYWdDb250ZXh0RmlsZXNSZXF1ZXN0EhIKCnBhdGNoX2pzb24YASABKAkSEQoJcmF0aW9uYWxlGAIgASgJIjUKElNjaGVkdWxlUmVjdXJyZW5jZRIMCgRjcm9uGAEgASgJEhEKCXRpbWVfem9uZRgCIAEoCSLzBAoIU2NoZWR1bGUSEwoLc2NoZWR1bGVfaWQYASABKAkSDgoGdGFnX2lkGAIgASgJEhIKCnNlc3Npb25faWQYAyABKAkSDAoEbm90ZRgEIAEoCRISCgVhdF9tcxgFIAEoA0gAiAEBEjYKBWV2ZXJ5GAYgASgLMicuc3VwZXJ0YWcucnVudGltZS52Mi5TY2hlZHVsZVJlY3VycmVuY2USMQoFc3RhdGUYByABKA4yIi5zdXBlcnRhZy5ydW50aW1lLnYyLlNjaGVkdWxlU3RhdGUSGwoObmV4dF9kdWVfYXRfbXMYCCABKANIAYgBARISCgpjcmVhdGVkX2J5GAkgASgJEhUKDWNyZWF0ZWRfYXRfbXMYCiABKAMSFwoKcHJvamVjdF9pZBgLIAEoCUgCiAEBEhIKCmZpcmVfY291bnQYDCABKAQSFAoMbWlzc2VkX2NvdW50GA0gASgEEhgKC2xhc3RfcnVuX2lkGA4gASgJSAOIAQESHQoQbGFzdF9maXJlZF9hdF9tcxgPIAEoA0gEiAEBEhUKCGF1ZGllbmNlGBAgASgJSAWIAQESEAoIcmV2aXNpb24YESABKAQSFAoHcm9sZV9pZBgSIAEoCUgGiAEBEh4KEXJlc3BvbnNpYmlsaXR5X2lkGBMgASgJSAeIAQFCCAoGX2F0X21zQhEKD19uZXh0X2R1ZV9hdF9tc0INCgtfcHJvamVjdF9pZEIOCgxfbGFzdF9ydW5faWRCEwoRX2xhc3RfZmlyZWRfYXRfbXNCCwoJX2F1ZGllbmNlQgoKCF9yb2xlX2lkQhQKEl9yZXNwb25zaWJpbGl0eV9pZCKMAgoVQ3JlYXRlU2NoZWR1bGVSZXF1ZXN0EhQKDG9wZXJhdGlvbl9pZBgBIAEoCRIOCgZ0YWdfaWQYAiABKAkSDAoEbm90ZRgDIAEoCRIKCgJhdBgEIAEoCRINCgVldmVyeRgFIAEoCRIWCgl0aW1lX3pvbmUYBiABKAlIAIgBARIXCgpwcm9qZWN0X2lkGAcgASgJSAGIAQESFAoHcm9sZV9pZBgIIAEoCUgCiAEBEh4KEXJlc3BvbnNpYmlsaXR5X2lkGAkgASgJSAOIAQFCDAoKX3RpbWVfem9uZUINCgtfcHJvamVjdF9pZEIKCghfcm9sZV9pZEIUChJfcmVzcG9uc2liaWxpdHlfaWQiKQoSR2V0U2NoZWR1bGVSZXF1ZXN0EhMKC3NjaGVkdWxlX2lkGAEgASgJIvwBChJQdXRTY2hlZHVsZVJlcXVlc3QSEwoLc2NoZWR1bGVfaWQYASABKAkSDgoGdGFnX2lkGAIgASgJEgwKBG5vdGUYAyABKAkSDQoFZXZlcnkYBCABKAkSFgoJdGltZV96b25lGAUgASgJSACIAQESFwoKcHJvamVjdF9pZBgGIAEoCUgBiAEBEhQKB3JvbGVfaWQYByABKAlIAogBARIeChFyZXNwb25zaWJpbGl0eV9pZBgIIAEoCUgDiAEBQgwKCl90aW1lX3pvbmVCDQoLX3Byb2plY3RfaWRCCgoIX3JvbGVfaWRCFAoSX3Jlc3BvbnNpYmlsaXR5X2lkIj8KF0JhY2tmaWxsU2NoZWR1bGVSZXF1ZXN0EhMKC3NjaGVkdWxlX2lkGAEgASgJEg8KB2Zyb21fbXMYAiABKAMibQoYQmFja2ZpbGxTY2hlZHVsZVJlc3BvbnNlEi8KCHNjaGVkdWxlGAEgASgLMh0uc3VwZXJ0YWcucnVudGltZS52Mi5TY2hlZHVsZRIPCgdydW5faWRzGAIgAygJEg8KB3NraXBwZWQYAyABKA0iUAoUTGlzdFNjaGVkdWxlc1JlcXVlc3QSEwoGdGFnX2lkGAEgASgJSACIAQESGAoQaW5jbHVkZV9maW5pc2hlZBgCIAEoCEIJCgdfdGFnX2lkIkkKFUxpc3RTY2hlZHVsZXNSZXNwb25zZRIwCglzY2hlZHVsZXMYASADKAsyHS5zdXBlcnRhZy5ydW50aW1lLnYyLlNjaGVkdWxlIpIBChxDcmVhdGVBdHRlbXB0U2NoZWR1bGVSZXF1ZXN0EhQKDG9wZXJhdGlvbl9pZBgCIAEoCRIMCgRub3RlGAMgASgJEgoKAmF0GAQgASgJEg0KBWV2ZXJ5GAUgASgJEhYKCXRpbWVfem9uZRgGIAEoCUgAiAEBQgwKCl90aW1lX3pvbmVKBAgBEAJSB2F0dGVtcHQiQgocQ2FuY2VsQXR0ZW1wdFNjaGVkdWxlUmVxdWVzdBITCgtzY2hlZHVsZV9pZBgCIAEoCUoECAEQAlIHYXR0ZW1wdCKNAQoXQXR0ZW1wdFNjaGVkdWxlUmVzcG9uc2USLwoIc2NoZWR1bGUYASABKAsyHS5zdXBlcnRhZy5ydW50aW1lLnYyLlNjaGVkdWxlEi4KB3BlbmRpbmcYAiADKAsyHS5zdXBlcnRhZy5ydW50aW1lLnYyLlNjaGVkdWxlEhEKCXRpbWVfem9uZRgDIAEoCSKDAQoTU3Vic2NyaXB0aW9uUmVxdWVzdBIOCgZzb3VyY2UYASABKAkSEwoLdW5zdWJzY3JpYmUYAiABKAgSFAoMaW5zdHJ1Y3Rpb25zGAMgASgJEg4KBmZpbHRlchgEIAEoCRIQCghleGFtcGxlcxgFIAEoCBIPCgdwcmV2aWV3GAYgASgIIiUKElN1YnNjcmlwdGlvblJlc3VsdBIPCgdzdW1tYXJ5GAEgASgJKrcBCg1TY2hlZHVsZVN0YXRlEh4KGlNDSEVEVUxFX1NUQVRFX1VOU1BFQ0lGSUVEEAASGQoVU0NIRURVTEVfU1RBVEVfU1RBR0VEEAESGQoVU0NIRURVTEVfU1RBVEVfQUNUSVZFEAISGQoVU0NIRURVTEVfU1RBVEVfUEFVU0VEEAMSFwoTU0NIRURVTEVfU1RBVEVfRE9ORRAEEhwKGFNDSEVEVUxFX1NUQVRFX0NBTkNFTExFRBAFMrsFCglTY2hlZHVsZXMSUwoGQ3JlYXRlEiouc3VwZXJ0YWcucnVudGltZS52Mi5DcmVhdGVTY2hlZHVsZVJlcXVlc3QaHS5zdXBlcnRhZy5ydW50aW1lLnYyLlNjaGVkdWxlEk0KA0dldBInLnN1cGVydGFnLnJ1bnRpbWUudjIuR2V0U2NoZWR1bGVSZXF1ZXN0Gh0uc3VwZXJ0YWcucnVudGltZS52Mi5TY2hlZHVsZRJdCgRMaXN0Eikuc3VwZXJ0YWcucnVudGltZS52Mi5MaXN0U2NoZWR1bGVzUmVxdWVzdBoqLnN1cGVydGFnLnJ1bnRpbWUudjIuTGlzdFNjaGVkdWxlc1Jlc3BvbnNlEk8KBVBhdXNlEicuc3VwZXJ0YWcucnVudGltZS52Mi5HZXRTY2hlZHVsZVJlcXVlc3QaHS5zdXBlcnRhZy5ydW50aW1lLnYyLlNjaGVkdWxlElAKBlJlc3VtZRInLnN1cGVydGFnLnJ1bnRpbWUudjIuR2V0U2NoZWR1bGVSZXF1ZXN0Gh0uc3VwZXJ0YWcucnVudGltZS52Mi5TY2hlZHVsZRJQCgZEZWxldGUSJy5zdXBlcnRhZy5ydW50aW1lLnYyLkdldFNjaGVkdWxlUmVxdWVzdBodLnN1cGVydGFnLnJ1bnRpbWUudjIuU2NoZWR1bGUSTQoDUHV0Eicuc3VwZXJ0YWcucnVudGltZS52Mi5QdXRTY2hlZHVsZVJlcXVlc3QaHS5zdXBlcnRhZy5ydW50aW1lLnYyLlNjaGVkdWxlEmcKCEJhY2tmaWxsEiwuc3VwZXJ0YWcucnVudGltZS52Mi5CYWNrZmlsbFNjaGVkdWxlUmVxdWVzdBotLnN1cGVydGFnLnJ1bnRpbWUudjIuQmFja2ZpbGxTY2hlZHVsZVJlc3BvbnNlMssCChBBdHRlbXB0U2NoZWR1bGVzEmkKBkNyZWF0ZRIxLnN1cGVydGFnLnJ1bnRpbWUudjIuQ3JlYXRlQXR0ZW1wdFNjaGVkdWxlUmVxdWVzdBosLnN1cGVydGFnLnJ1bnRpbWUudjIuQXR0ZW1wdFNjaGVkdWxlUmVzcG9uc2USYQoMU3Vic2NyaXB0aW9uEiguc3VwZXJ0YWcucnVudGltZS52Mi5TdWJzY3JpcHRpb25SZXF1ZXN0Gicuc3VwZXJ0YWcucnVudGltZS52Mi5TdWJzY3JpcHRpb25SZXN1bHQSaQoGQ2FuY2VsEjEuc3VwZXJ0YWcucnVudGltZS52Mi5DYW5jZWxBdHRlbXB0U2NoZWR1bGVSZXF1ZXN0Giwuc3VwZXJ0YWcucnVudGltZS52Mi5BdHRlbXB0U2NoZWR1bGVSZXNwb25zZTKvAwoQSGFybmVzc1NjaGVkdWxlcxJiCgpUYWdDb250ZXh0Eisuc3VwZXJ0YWcucnVudGltZS52Mi5UYWdDb250ZXh0RmlsZXNSZXF1ZXN0Gicuc3VwZXJ0YWcucnVudGltZS52Mi5TdWJzY3JpcHRpb25SZXN1bHQSaQoGQ3JlYXRlEjEuc3VwZXJ0YWcucnVudGltZS52Mi5DcmVhdGVBdHRlbXB0U2NoZWR1bGVSZXF1ZXN0Giwuc3VwZXJ0YWcucnVudGltZS52Mi5BdHRlbXB0U2NoZWR1bGVSZXNwb25zZRJhCgxTdWJzY3JpcHRpb24SKC5zdXBlcnRhZy5ydW50aW1lLnYyLlN1YnNjcmlwdGlvblJlcXVlc3QaJy5zdXBlcnRhZy5ydW50aW1lLnYyLlN1YnNjcmlwdGlvblJlc3VsdBJpCgZDYW5jZWwSMS5zdXBlcnRhZy5ydW50aW1lLnYyLkNhbmNlbEF0dGVtcHRTY2hlZHVsZVJlcXVlc3QaLC5zdXBlcnRhZy5ydW50aW1lLnYyLkF0dGVtcHRTY2hlZHVsZVJlc3BvbnNlYgZwcm90bzM");
+
+/**
+ * Served by a Worker Host to its harness adapter. The Worker Host sets `attempt` from the
+ * Attempt it supervises; an adapter leaves it unset.
+ *
+ * @generated from message supertag.runtime.v2.TagContextFilesRequest
+ */
+export type TagContextFilesRequest = Message<"supertag.runtime.v2.TagContextFilesRequest"> & {
+  /**
+   * Empty patch reads the permitted bundle. Writes replace or retire named files.
+   *
+   * @generated from field: string patch_json = 1;
+   */
+  patchJson: string;
+
+  /**
+   * @generated from field: string rationale = 2;
+   */
+  rationale: string;
+};
+
+/**
+ * Describes the message supertag.runtime.v2.TagContextFilesRequest.
+ * Use `create(TagContextFilesRequestSchema)` to create a new message.
+ */
+export const TagContextFilesRequestSchema: GenMessage<TagContextFilesRequest> = /*@__PURE__*/
+  messageDesc(file_supertag_runtime_v2_schedules, 0);
 
 /**
  * A five-field cron expression, or @hourly, @daily, or @weekly, evaluated in an IANA time zone.
@@ -34,7 +61,7 @@ export type ScheduleRecurrence = Message<"supertag.runtime.v2.ScheduleRecurrence
  * Use `create(ScheduleRecurrenceSchema)` to create a new message.
  */
 export const ScheduleRecurrenceSchema: GenMessage<ScheduleRecurrence> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_schedules, 0);
+  messageDesc(file_supertag_runtime_v2_schedules, 1);
 
 /**
  * @generated from message supertag.runtime.v2.Schedule
@@ -166,7 +193,7 @@ export type Schedule = Message<"supertag.runtime.v2.Schedule"> & {
  * Use `create(ScheduleSchema)` to create a new message.
  */
 export const ScheduleSchema: GenMessage<Schedule> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_schedules, 1);
+  messageDesc(file_supertag_runtime_v2_schedules, 2);
 
 /**
  * Exactly one of `at` and `every`.
@@ -238,7 +265,7 @@ export type CreateScheduleRequest = Message<"supertag.runtime.v2.CreateScheduleR
  * Use `create(CreateScheduleRequestSchema)` to create a new message.
  */
 export const CreateScheduleRequestSchema: GenMessage<CreateScheduleRequest> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_schedules, 2);
+  messageDesc(file_supertag_runtime_v2_schedules, 3);
 
 /**
  * @generated from message supertag.runtime.v2.GetScheduleRequest
@@ -255,7 +282,7 @@ export type GetScheduleRequest = Message<"supertag.runtime.v2.GetScheduleRequest
  * Use `create(GetScheduleRequestSchema)` to create a new message.
  */
 export const GetScheduleRequestSchema: GenMessage<GetScheduleRequest> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_schedules, 3);
+  messageDesc(file_supertag_runtime_v2_schedules, 4);
 
 /**
  * A recurring Schedule with a chosen ID: 1 to 63 lowercase letters, digits, and hyphens.
@@ -317,7 +344,7 @@ export type PutScheduleRequest = Message<"supertag.runtime.v2.PutScheduleRequest
  * Use `create(PutScheduleRequestSchema)` to create a new message.
  */
 export const PutScheduleRequestSchema: GenMessage<PutScheduleRequest> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_schedules, 4);
+  messageDesc(file_supertag_runtime_v2_schedules, 5);
 
 /**
  * A repeated backfill finds the occurrences it replayed already have turns, and queues none.
@@ -343,7 +370,7 @@ export type BackfillScheduleRequest = Message<"supertag.runtime.v2.BackfillSched
  * Use `create(BackfillScheduleRequestSchema)` to create a new message.
  */
 export const BackfillScheduleRequestSchema: GenMessage<BackfillScheduleRequest> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_schedules, 5);
+  messageDesc(file_supertag_runtime_v2_schedules, 6);
 
 /**
  * @generated from message supertag.runtime.v2.BackfillScheduleResponse
@@ -374,7 +401,7 @@ export type BackfillScheduleResponse = Message<"supertag.runtime.v2.BackfillSche
  * Use `create(BackfillScheduleResponseSchema)` to create a new message.
  */
 export const BackfillScheduleResponseSchema: GenMessage<BackfillScheduleResponse> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_schedules, 6);
+  messageDesc(file_supertag_runtime_v2_schedules, 7);
 
 /**
  * Without `include_finished`, only staged, active, and paused Schedules.
@@ -398,7 +425,7 @@ export type ListSchedulesRequest = Message<"supertag.runtime.v2.ListSchedulesReq
  * Use `create(ListSchedulesRequestSchema)` to create a new message.
  */
 export const ListSchedulesRequestSchema: GenMessage<ListSchedulesRequest> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_schedules, 7);
+  messageDesc(file_supertag_runtime_v2_schedules, 8);
 
 /**
  * Next due first.
@@ -417,7 +444,7 @@ export type ListSchedulesResponse = Message<"supertag.runtime.v2.ListSchedulesRe
  * Use `create(ListSchedulesResponseSchema)` to create a new message.
  */
 export const ListSchedulesResponseSchema: GenMessage<ListSchedulesResponse> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_schedules, 8);
+  messageDesc(file_supertag_runtime_v2_schedules, 9);
 
 /**
  * The `schedule` tool. It fires in the turn's own Session (for a conversation, the
@@ -457,7 +484,7 @@ export type CreateAttemptScheduleRequest = Message<"supertag.runtime.v2.CreateAt
  * Use `create(CreateAttemptScheduleRequestSchema)` to create a new message.
  */
 export const CreateAttemptScheduleRequestSchema: GenMessage<CreateAttemptScheduleRequest> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_schedules, 9);
+  messageDesc(file_supertag_runtime_v2_schedules, 10);
 
 /**
  * The `cancel_schedule` tool, for a Schedule of the turn's own Tag.
@@ -476,7 +503,7 @@ export type CancelAttemptScheduleRequest = Message<"supertag.runtime.v2.CancelAt
  * Use `create(CancelAttemptScheduleRequestSchema)` to create a new message.
  */
 export const CancelAttemptScheduleRequestSchema: GenMessage<CancelAttemptScheduleRequest> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_schedules, 10);
+  messageDesc(file_supertag_runtime_v2_schedules, 11);
 
 /**
  * @generated from message supertag.runtime.v2.AttemptScheduleResponse
@@ -507,7 +534,7 @@ export type AttemptScheduleResponse = Message<"supertag.runtime.v2.AttemptSchedu
  * Use `create(AttemptScheduleResponseSchema)` to create a new message.
  */
 export const AttemptScheduleResponseSchema: GenMessage<AttemptScheduleResponse> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_schedules, 11);
+  messageDesc(file_supertag_runtime_v2_schedules, 12);
 
 /**
  * Self only. Empty source lists authorized streams. A mutation is staged until success.
@@ -553,7 +580,7 @@ export type SubscriptionRequest = Message<"supertag.runtime.v2.SubscriptionReque
  * Use `create(SubscriptionRequestSchema)` to create a new message.
  */
 export const SubscriptionRequestSchema: GenMessage<SubscriptionRequest> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_schedules, 12);
+  messageDesc(file_supertag_runtime_v2_schedules, 13);
 
 /**
  * @generated from message supertag.runtime.v2.SubscriptionResult
@@ -570,7 +597,7 @@ export type SubscriptionResult = Message<"supertag.runtime.v2.SubscriptionResult
  * Use `create(SubscriptionResultSchema)` to create a new message.
  */
 export const SubscriptionResultSchema: GenMessage<SubscriptionResult> = /*@__PURE__*/
-  messageDesc(file_supertag_runtime_v2_schedules, 13);
+  messageDesc(file_supertag_runtime_v2_schedules, 14);
 
 /**
  * @generated from enum supertag.runtime.v2.ScheduleState
@@ -748,12 +775,17 @@ export const AttemptSchedules: GenService<{
   serviceDesc(file_supertag_runtime_v2_schedules, 1);
 
 /**
- * Served by a Worker Host to its harness adapter. The Worker Host sets `attempt` from the
- * Attempt it supervises; an adapter leaves it unset.
- *
  * @generated from service supertag.runtime.v2.HarnessSchedules
  */
 export const HarnessSchedules: GenService<{
+  /**
+   * @generated from rpc supertag.runtime.v2.HarnessSchedules.TagContext
+   */
+  tagContext: {
+    methodKind: "unary";
+    input: typeof TagContextFilesRequestSchema;
+    output: typeof SubscriptionResultSchema;
+  },
   /**
    * @generated from rpc supertag.runtime.v2.HarnessSchedules.Create
    */

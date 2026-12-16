@@ -146,7 +146,7 @@ pub const CAPABILITIES: &[&str] = &[
 /// The line the Control Plane writes to standard error as it starts migrating an existing database.
 pub const MIGRATING: &str = "Migrating the database schema from version";
 
-pub const SCHEMA_VERSION: i64 = 171;
+pub const SCHEMA_VERSION: i64 = 175;
 
 impl Store {
     pub async fn open(url: &str) -> anyhow::Result<Self> {
@@ -448,6 +448,7 @@ impl Store {
                 include_str!("../migrations/sqlite/0172_event_sources.sql"),
                 include_str!("../migrations/sqlite/0173_event_examples.sql"),
                 include_str!("../migrations/sqlite/0174_subscription_inspection.sql"),
+                include_str!("../migrations/sqlite/0175_tag_context.sql"),
             ]
         } else {
             [
@@ -627,6 +628,7 @@ impl Store {
                 include_str!("../migrations/postgresql/0172_event_sources.sql"),
                 include_str!("../migrations/postgresql/0173_event_examples.sql"),
                 include_str!("../migrations/postgresql/0174_subscription_inspection.sql"),
+                include_str!("../migrations/postgresql/0175_tag_context.sql"),
             ]
         };
         if version < SCHEMA_VERSION {
@@ -636,7 +638,29 @@ impl Store {
                 // terminal-safe: a fixed sentence and two schema version numbers.
                 eprintln!("{MIGRATING} {version} to {SCHEMA_VERSION}.");
             }
-            for migration in &migrations[version as usize..] {
+            // Development builds of event subscriptions left the schema marker at
+            // 171. Each migration ran transactionally, so its table identifies
+            // the last complete step. Never replay ALTER TABLE on existing data.
+            let mut applied = version;
+            if version == 171 {
+                for table in [
+                    "supertag_v2_event_sources",
+                    "supertag_v2_event_examples",
+                    "supertag_v2_subscription_history",
+                ] {
+                    if !tables.iter().any(|name| name == table) {
+                        break;
+                    }
+                    applied += 1;
+                }
+                if applied != version {
+                    sqlx::query("UPDATE supertag_v2_schema SET version=$1 WHERE version=171")
+                        .bind(applied)
+                        .execute(&mut *transaction)
+                        .await?;
+                }
+            }
+            for migration in &migrations[applied as usize..] {
                 sqlx::raw_sql(migration).execute(&mut *transaction).await?;
             }
             if version < 166 {
@@ -2472,6 +2496,7 @@ pub(crate) fn validate_workspace_binding(spec: &WorkspaceSpec) -> Result<()> {
 
 #[derive(Default)]
 struct RunAdmission<'a> {
+    event_source: Option<&'a str>,
     duty: Option<(&'a str, &'a str)>,
     surface: Option<&'a crate::surface_policy::AdmissionSurface>,
     execution_limits: Option<&'a ExecutionLimits>,
@@ -2503,6 +2528,27 @@ pub(crate) async fn insert_duty_run(
     .await
 }
 
+pub(crate) async fn insert_event_run(
+    tx: &mut Transaction<'_, Any>,
+    order: i64,
+    tag: &str,
+    session: &str,
+    prompt: &str,
+    source: &str,
+) -> Result<Run> {
+    Box::pin(insert_run_options(
+        tx,
+        order,
+        tag,
+        session,
+        prompt,
+        RunAdmission {
+            event_source: Some(source),
+            ..Default::default()
+        },
+    ))
+    .await
+}
 async fn insert_run_options(
     transaction: &mut Transaction<'_, Any>,
     order: i64,
@@ -2550,6 +2596,22 @@ async fn insert_run_options(
         project_workspace,
     )
     .await?;
+    if surface.is_none() {
+        let project_id = project
+            .as_ref()
+            .map(|r| r.try_get::<String, _>("project_id"))
+            .transpose()?;
+        if options.event_source.is_some() || project_id.is_some() {
+            Box::pin(crate::tag_context::bind(
+                transaction,
+                tag_id,
+                options.event_source,
+                project_id.as_deref(),
+                &mut accepted.policy,
+            ))
+            .await?;
+        }
+    }
     if let Some((role, id)) = options.duty {
         crate::policy::apply_duty_runtime(&mut accepted.policy, role, id)?;
     }
@@ -3534,17 +3596,36 @@ mod schema_upgrade_tests {
 
     /// An upgrade migrates the database a previous release left and says so once; an older
     /// release refuses a database a newer one migrated, naming why.
-    async fn contract(url: &str, dialect: &str) {
+    async fn contract(url: &str, dialect: &str, legacy_events: bool) {
         sqlx::any::install_default_drivers();
         let migrations = migrations(dialect);
         let latest = migrations.len() as i64;
         // The database as the release before the latest migration left it.
         let mut connection = AnyConnection::connect(url).await.unwrap();
-        for migration in &migrations[..migrations.len() - 1] {
+        let prior = if legacy_events {
+            174
+        } else {
+            migrations.len() - 1
+        };
+        for migration in &migrations[..prior] {
             sqlx::raw_sql(migration)
                 .execute(&mut connection)
                 .await
                 .unwrap();
+        }
+        if legacy_events {
+            connection.execute("INSERT INTO supertag_v2_event_grants(source,tag_id,instructions) VALUES('ci','watch','triage')").await.unwrap();
+            connection
+                .execute("UPDATE supertag_v2_schema SET version=171")
+                .await
+                .unwrap();
+            let recovered = Store::open(url).await.unwrap();
+            assert_eq!(recovered.migrated(), Some((171, latest)));
+            recovered.close().await;
+            drop(recovered);
+            let instructions: String = sqlx::query_scalar("SELECT instructions FROM supertag_v2_event_grants WHERE source='ci' AND tag_id='watch'").fetch_one(&mut connection).await.unwrap();
+            assert_eq!(instructions, "triage");
+            return;
         }
         let store = Store::open(url).await.unwrap();
         assert_eq!(store.migrated(), Some((latest - 1, latest)));
@@ -3586,7 +3667,8 @@ mod schema_upgrade_tests {
             "sqlite://{}?mode=rwc",
             directory.path().join("state.db").display()
         );
-        contract(&url, "sqlite").await;
+        contract(&url, "sqlite", false).await;
+        contract(&url.replace("state.db", "events.db"), "sqlite", true).await;
     }
 
     #[tokio::test]
@@ -3595,26 +3677,30 @@ mod schema_upgrade_tests {
         let path = std::env::var_os("SUPERTAG_RUST_TEST_POSTGRES_URL_FILE")
             .expect("PostgreSQL test URL file required");
         let admin_url = std::fs::read_to_string(path).unwrap();
-        let name = format!("supertag_rust_upgrade_{}", uuid::Uuid::new_v4().simple());
         let mut admin = sqlx::PgConnection::connect(admin_url.trim()).await.unwrap();
-        admin
-            .execute(format!("CREATE DATABASE {name}").as_str())
-            .await
-            .unwrap();
-        let mut url = url::Url::parse(admin_url.trim()).unwrap();
-        url.set_path(&name);
-        let local = tokio::task::LocalSet::new();
-        let result = local
-            .run_until(async move {
-                tokio::task::spawn_local(async move { contract(url.as_str(), "postgresql").await })
+        for legacy in [false, true] {
+            let name = format!("supertag_rust_upgrade_{}", uuid::Uuid::new_v4().simple());
+            admin
+                .execute(format!("CREATE DATABASE {name}").as_str())
+                .await
+                .unwrap();
+            let mut url = url::Url::parse(admin_url.trim()).unwrap();
+            url.set_path(&name);
+            let local = tokio::task::LocalSet::new();
+            let result = local
+                .run_until(async move {
+                    tokio::task::spawn_local(async move {
+                        contract(url.as_str(), "postgresql", legacy).await
+                    })
                     .await
-            })
-            .await;
-        admin
-            .execute(format!("DROP DATABASE {name} WITH (FORCE)").as_str())
-            .await
-            .unwrap();
+                })
+                .await;
+            admin
+                .execute(format!("DROP DATABASE {name} WITH (FORCE)").as_str())
+                .await
+                .unwrap();
+            result.expect("PostgreSQL upgrade contract failed");
+        }
         admin.close().await.unwrap();
-        result.expect("PostgreSQL upgrade contract failed");
     }
 }

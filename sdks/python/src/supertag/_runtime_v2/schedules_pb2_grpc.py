@@ -593,9 +593,7 @@ class AttemptSchedules:
 
 
 class HarnessSchedulesStub:
-    """Served by a Worker Host to its harness adapter. The Worker Host sets `attempt` from the
-    Attempt it supervises; an adapter leaves it unset.
-    """
+    """Missing associated documentation comment in .proto file."""
 
     def __init__(self, channel):
         """Constructor.
@@ -603,6 +601,11 @@ class HarnessSchedulesStub:
         Args:
             channel: A grpc.Channel.
         """
+        self.TagContext = channel.unary_unary(
+                '/supertag.runtime.v2.HarnessSchedules/TagContext',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_schedules__pb2.TagContextFilesRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_schedules__pb2.SubscriptionResult.FromString,
+                _registered_method=True)
         self.Create = channel.unary_unary(
                 '/supertag.runtime.v2.HarnessSchedules/Create',
                 request_serializer=supertag_dot_runtime_dot_v2_dot_schedules__pb2.CreateAttemptScheduleRequest.SerializeToString,
@@ -621,9 +624,13 @@ class HarnessSchedulesStub:
 
 
 class HarnessSchedulesServicer:
-    """Served by a Worker Host to its harness adapter. The Worker Host sets `attempt` from the
-    Attempt it supervises; an adapter leaves it unset.
-    """
+    """Missing associated documentation comment in .proto file."""
+
+    def TagContext(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
 
     def Create(self, request, context):
         """Missing associated documentation comment in .proto file."""
@@ -646,6 +653,11 @@ class HarnessSchedulesServicer:
 
 def add_HarnessSchedulesServicer_to_server(servicer, server):
     rpc_method_handlers = {
+            'TagContext': grpc.unary_unary_rpc_method_handler(
+                    servicer.TagContext,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_schedules__pb2.TagContextFilesRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_schedules__pb2.SubscriptionResult.SerializeToString,
+            ),
             'Create': grpc.unary_unary_rpc_method_handler(
                     servicer.Create,
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_schedules__pb2.CreateAttemptScheduleRequest.FromString,
@@ -670,9 +682,34 @@ def add_HarnessSchedulesServicer_to_server(servicer, server):
 
  # This class is part of an EXPERIMENTAL API.
 class HarnessSchedules:
-    """Served by a Worker Host to its harness adapter. The Worker Host sets `attempt` from the
-    Attempt it supervises; an adapter leaves it unset.
-    """
+    """Missing associated documentation comment in .proto file."""
+
+    @staticmethod
+    def TagContext(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.HarnessSchedules/TagContext',
+            supertag_dot_runtime_dot_v2_dot_schedules__pb2.TagContextFilesRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_schedules__pb2.SubscriptionResult.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
 
     @staticmethod
     def Create(request,
