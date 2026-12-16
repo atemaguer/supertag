@@ -113,6 +113,21 @@ pub async fn delivery_patch(
         .await
 }
 
+/// Exact bytes of one regular file at an imported delivery commit.
+pub async fn delivery_file(
+    directory: &Path,
+    artifact: &TransferArtifact,
+    commit: &str,
+    path: &str,
+    cancel: &CancellationToken,
+) -> Result<Vec<u8>> {
+    materialize(directory, artifact, commit, cancel).await?;
+    let (directory, _lock) = root(directory)?;
+    git::Repository::empty(&directory, commit.len())?
+        .file_at(commit, path, cancel)
+        .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

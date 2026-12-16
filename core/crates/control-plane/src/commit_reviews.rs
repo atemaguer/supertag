@@ -99,7 +99,31 @@ pub(crate) async fn validate_request_in(
     }
     crate::tags::require_active(tx, reviewer_id).await?;
     let commit = commit.to_ascii_lowercase();
-    for row in candidate_deliveries_in(tx, &source.tag_id).await? {
+    let candidates = candidate_deliveries_in(tx, &source.tag_id).await?;
+    let mut matches = 0;
+    for row in &candidates {
+        if obsolete_source_in(tx, &row.try_get::<String, _>("run_id")?).await? {
+            continue;
+        }
+        let published: Vec<u8> = row.try_get("workspace_delivery")?;
+        let stored: Vec<u8> = row.try_get("reference")?;
+        let delivery = WorkspaceDeliveryReference::decode(published.as_slice())
+            .map_err(|_| refused("stored workspace delivery is invalid"))?;
+        let accepted = WorkspaceDeliveryReference::decode(stored.as_slice())
+            .map_err(|_| refused("stored workspace delivery is invalid"))?;
+        if delivery == accepted && delivery.head_commit == commit {
+            matches += 1;
+            if matches > 1 {
+                return Err(refused(
+                    "review commit matches multiple current verified deliveries; identify a unique commit",
+                ));
+            }
+        }
+    }
+    for row in candidates {
+        if obsolete_source_in(tx, &row.try_get::<String, _>("run_id")?).await? {
+            continue;
+        }
         let published: Vec<u8> = row.try_get("workspace_delivery")?;
         let stored: Vec<u8> = row.try_get("reference")?;
         let delivery = WorkspaceDeliveryReference::decode(published.as_slice())
@@ -108,6 +132,21 @@ pub(crate) async fn validate_request_in(
             .map_err(|_| refused("stored workspace delivery is invalid"))?;
         if delivery != accepted || delivery.head_commit != commit {
             continue;
+        }
+        // A failed inbox turn cannot answer its request. A fresh request may
+        // supersede it, but must not steal a still answerable pending review.
+        let prior = sqlx::query("SELECT request_id,decision FROM supertag_v2_commit_reviews WHERE project_id=$1 AND source_run_id=$2 AND reviewer_tag_id=$3 AND commit_sha=$4 ORDER BY created_order DESC LIMIT 1")
+            .bind(row.try_get::<String, _>("project_id")?)
+            .bind(row.try_get::<String, _>("run_id")?)
+            .bind(reviewer_id).bind(&commit).fetch_optional(&mut **tx).await?;
+        if let Some(prior) = prior {
+            let prior_id: String = prior.try_get("request_id")?;
+            let decision: Option<i64> = prior.try_get("decision")?;
+            if decision.is_some() || !request_failed_in(tx, &prior_id).await? {
+                return Err(refused(
+                    "this delivery already has a pending commit review for that reviewer",
+                ));
+            }
         }
         return Ok(ValidatedRequest {
             project_id: row.try_get("project_id")?,
@@ -120,6 +159,16 @@ pub(crate) async fn validate_request_in(
     Err(refused(
         "review commit is not the current successful verified Work Session delivery of one of this Tag's open Projects",
     ))
+}
+
+/// The first bound inbox turn owns the request. Its terminal failure is the
+/// only condition that permits a retry of the same delivery and reviewer.
+async fn request_failed_in(tx: &mut Transaction<'_, Any>, request_id: &str) -> Result<bool> {
+    let state: Option<i64> = sqlx::query_scalar("SELECT t.state FROM supertag_v2_commit_reviews r JOIN supertag_v2_messages m ON m.message_id=r.request_id JOIN supertag_v2_session_inputs i ON i.tag_id=r.reviewer_tag_id AND i.conversation_id=m.conversation_id AND m.seq BETWEEN i.first_seq AND i.through_seq JOIN supertag_v2_runs t ON t.run_id=i.run_id WHERE r.request_id=$1 ORDER BY i.bound_at_ms,i.position LIMIT 1")
+        .bind(request_id).fetch_optional(&mut **tx).await?;
+    Ok(
+        matches!(state, Some(value) if value == RunState::Failed as i64 || value == RunState::Cancelled as i64),
+    )
 }
 
 pub(crate) async fn insert_request_in(
@@ -175,7 +224,7 @@ async fn authorized_review_in(
     // alone is insufficient: unrelated later Inbox batches cannot read or respond.
     // The request must have been delivered to this Run's lineage: a bound wake of the reviewer
     // holds its seq.
-    sqlx::query(
+    let row = sqlx::query(
         "WITH RECURSIVE lineage(run_id) AS (
             SELECT CAST($1 AS TEXT)
             UNION
@@ -194,7 +243,24 @@ async fn authorized_review_in(
     .bind(&source.tag_id)
     .fetch_optional(&mut **tx)
     .await?
-    .ok_or(StoreError::PermissionDenied)
+    .ok_or(StoreError::PermissionDenied)?;
+    let source_run_id: String = row.try_get("source_run_id")?;
+    if obsolete_source_in(tx, &source_run_id).await? {
+        return Err(StoreError::PermissionDenied);
+    }
+    Ok(row)
+}
+
+async fn obsolete_source_in(tx: &mut Transaction<'_, Any>, run_id: &str) -> Result<bool> {
+    let count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM supertag_v2_work_session_replacements r
+         JOIN supertag_v2_runs t ON t.session_id=r.original_session_id
+         WHERE t.run_id=$1",
+    )
+    .bind(run_id)
+    .fetch_one(&mut **tx)
+    .await?;
+    Ok(count != 0)
 }
 
 pub(crate) async fn validate_response_in(
@@ -216,6 +282,16 @@ pub(crate) async fn validate_response_in(
     let row = sqlx::query("SELECT * FROM supertag_v2_commit_reviews WHERE request_id=$1 AND reviewer_tag_id=$2 AND requester_tag_id=$3")
         .bind(request_id).bind(&source.tag_id).bind(owner_id).fetch_optional(&mut **tx).await?
         .ok_or(StoreError::PermissionDenied)?;
+    let decision: Option<i64> = row.try_get("decision")?;
+    if decision.is_none() && request_failed_in(tx, request_id).await? {
+        return Err(refused(
+            "commit review request failed; answer its fresh retry instead",
+        ));
+    }
+    let source_run_id: String = row.try_get("source_run_id")?;
+    if obsolete_source_in(tx, &source_run_id).await? {
+        return Err(StoreError::PermissionDenied);
+    }
     projection(&row)
 }
 
@@ -278,9 +354,87 @@ pub(crate) async fn pending_project_in(
     tx: &mut Transaction<'_, Any>,
     project_id: &str,
 ) -> Result<bool> {
-    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_commit_reviews WHERE project_id=$1 AND notice_run_id IS NULL")
-        .bind(project_id).fetch_one(&mut **tx).await?;
-    Ok(count > 0)
+    let pending: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM supertag_v2_commit_reviews c
+         WHERE c.project_id=$1 AND c.notice_run_id IS NULL
+           AND NOT EXISTS (
+             SELECT 1 FROM supertag_v2_commit_reviews newer
+             WHERE newer.project_id=c.project_id AND newer.source_run_id=c.source_run_id
+               AND newer.reviewer_tag_id=c.reviewer_tag_id AND newer.commit_sha=c.commit_sha
+               AND newer.created_order>c.created_order)
+           AND NOT EXISTS (
+             SELECT 1 FROM supertag_v2_work_session_replacements r
+             JOIN supertag_v2_runs t ON t.session_id=r.original_session_id
+             WHERE t.run_id=c.source_run_id)
+           AND NOT EXISTS (
+             SELECT 1 FROM supertag_v2_work_session_replacements r
+             JOIN supertag_v2_runs t ON t.session_id=r.replacement_session_id
+             JOIN supertag_v2_workspace_heads h ON h.session_id=t.session_id AND h.tag_id=t.tag_id
+             WHERE t.run_id=c.source_run_id AND h.attempt_id<>t.attempt_id)",
+    )
+    .bind(project_id)
+    .fetch_one(&mut **tx)
+    .await?;
+    if pending != 0 {
+        return Ok(true);
+    }
+    let terminal_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM supertag_v2_work_session_replacements r
+         WHERE r.project_id=$1 AND NOT EXISTS (
+           SELECT 1 FROM supertag_v2_work_session_replacements successor
+           WHERE successor.original_session_id=r.replacement_session_id)",
+    )
+    .bind(project_id)
+    .fetch_one(&mut **tx)
+    .await?;
+    // Only the terminal successor needs review. Read its current verified head:
+    // an approval of the commit recorded at replacement time cannot approve a
+    // later revision of that same Work Session.
+    let replacements = sqlx::query(
+        "SELECT r.replacement_session_id,r.project_id,t.run_id,t.state,t.workspace_delivery,d.reference
+         FROM supertag_v2_work_session_replacements r
+         JOIN supertag_v2_work_sessions w ON w.work_session_id=r.replacement_session_id
+         JOIN supertag_v2_workspace_heads h ON h.session_id=w.work_session_id AND h.tag_id=w.tag_id
+         JOIN supertag_v2_runs t ON t.attempt_id=h.attempt_id
+         JOIN supertag_v2_workspace_deliveries d ON d.attempt_id=h.attempt_id
+         WHERE r.project_id=$1 AND NOT EXISTS (
+           SELECT 1 FROM supertag_v2_work_session_replacements successor
+           WHERE successor.original_session_id=r.replacement_session_id)",
+    )
+    .bind(project_id)
+    .fetch_all(&mut **tx)
+    .await?;
+    if replacements.len() as i64 != terminal_count {
+        return Ok(true);
+    }
+    for row in replacements {
+        if row.try_get::<i64, _>("state")? != RunState::Succeeded as i64 {
+            return Ok(true);
+        }
+        let published: Vec<u8> = row.try_get("workspace_delivery")?;
+        let stored: Vec<u8> = row.try_get("reference")?;
+        let published = WorkspaceDeliveryReference::decode(published.as_slice())
+            .map_err(|_| refused("stored workspace delivery is invalid"))?;
+        let stored = WorkspaceDeliveryReference::decode(stored.as_slice())
+            .map_err(|_| refused("stored workspace delivery is invalid"))?;
+        if published != stored {
+            return Ok(true);
+        }
+        let approved: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM supertag_v2_commit_reviews
+             WHERE project_id=$1 AND source_run_id=$2 AND commit_sha=$3 AND decision=$4",
+        )
+        .bind(project_id)
+        .bind(row.try_get::<String, _>("run_id")?)
+        .bind(&published.head_commit)
+        .bind(CommitReviewDecision::Approved as i64)
+        .fetch_one(&mut **tx)
+        .await?;
+        if approved == 0 {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 async fn deliver_notice_in(
@@ -401,5 +555,164 @@ impl Store {
         sweep_in(&mut tx, self.execution_now_ms()).await?;
         tx.commit().await?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod replacement_tests {
+    use super::*;
+    use sqlx::{Connection, Executor};
+
+    async fn pending(pool: &sqlx::AnyPool) -> bool {
+        let mut tx = pool.begin().await.unwrap();
+        let value = pending_project_in(&mut tx, "project").await.unwrap();
+        tx.rollback().await.unwrap();
+        value
+    }
+
+    async fn review(
+        pool: &sqlx::AnyPool,
+        run: &str,
+        sha: &str,
+        order: i64,
+        decision: Option<i64>,
+        notice: Option<&str>,
+    ) {
+        sqlx::query("INSERT INTO supertag_v2_commit_reviews (project_id,source_run_id,reviewer_tag_id,commit_sha,created_order,decision,notice_run_id) VALUES ($1,$2,$3,$4,$5,$6,$7)")
+            .bind("project").bind(run).bind("reviewer").bind(sha).bind(order).bind(decision).bind(notice)
+            .execute(pool).await.unwrap();
+    }
+
+    async fn head(pool: &sqlx::AnyPool, session: &str, run: &str, sha: &str) {
+        let reference = WorkspaceDeliveryReference {
+            workspace_id: "repo".into(),
+            head_commit: sha.into(),
+            ..Default::default()
+        }
+        .encode_to_vec();
+        sqlx::query("INSERT INTO supertag_v2_runs (run_id,session_id,tag_id,attempt_id,state,workspace_delivery) VALUES ($1,$2,'owner',$3,$4,$5)")
+            .bind(run).bind(session).bind(run).bind(RunState::Succeeded as i64).bind(&reference)
+            .execute(pool).await.unwrap();
+        sqlx::query(
+            "INSERT INTO supertag_v2_workspace_deliveries (attempt_id,reference) VALUES ($1,$2)",
+        )
+        .bind(run)
+        .bind(&reference)
+        .execute(pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO supertag_v2_workspace_heads (session_id,tag_id,attempt_id) VALUES ($1,'owner',$2) ON CONFLICT (session_id,tag_id) DO UPDATE SET attempt_id=EXCLUDED.attempt_id")
+            .bind(session).bind(run).execute(pool).await.unwrap();
+    }
+
+    async fn contract(url: &str) {
+        sqlx::any::install_default_drivers();
+        let pool = sqlx::any::AnyPoolOptions::new()
+            .max_connections(1)
+            .connect(url)
+            .await
+            .unwrap();
+        for ddl in [
+            "CREATE TABLE supertag_v2_commit_reviews (project_id TEXT,source_run_id TEXT,reviewer_tag_id TEXT,commit_sha TEXT,created_order BIGINT,decision BIGINT,notice_run_id TEXT)",
+            "CREATE TABLE supertag_v2_work_session_replacements (original_session_id TEXT,replacement_session_id TEXT,project_id TEXT)",
+            "CREATE TABLE supertag_v2_work_sessions (work_session_id TEXT,tag_id TEXT)",
+            "CREATE TABLE supertag_v2_workspace_heads (session_id TEXT,tag_id TEXT,attempt_id TEXT,PRIMARY KEY(session_id,tag_id))",
+            "CREATE TABLE supertag_v2_workspace_deliveries (attempt_id TEXT,reference BYTEA)",
+            "CREATE TABLE supertag_v2_runs (run_id TEXT,session_id TEXT,tag_id TEXT,attempt_id TEXT,state BIGINT,workspace_delivery BYTEA)",
+        ] {
+            pool.execute(ddl).await.unwrap();
+        }
+        for session in ["A", "B", "C"] {
+            sqlx::query("INSERT INTO supertag_v2_work_sessions (work_session_id,tag_id) VALUES ($1,'owner')")
+                .bind(session).execute(&pool).await.unwrap();
+        }
+        head(&pool, "A", "run-a", "a").await;
+        head(&pool, "B", "run-b", "b").await;
+        head(&pool, "C", "run-c", "c").await;
+        for (original, replacement) in [("A", "B"), ("B", "C")] {
+            sqlx::query("INSERT INTO supertag_v2_work_session_replacements (original_session_id,replacement_session_id,project_id) VALUES ($1,$2,'project')")
+                .bind(original).bind(replacement).execute(&pool).await.unwrap();
+        }
+        review(&pool, "run-a", "a", 1, None, None).await;
+        review(&pool, "run-b", "b", 2, None, None).await;
+        assert!(
+            pending(&pool).await,
+            "C needs its own review despite obsolete A and B"
+        );
+        review(
+            &pool,
+            "run-c",
+            "c",
+            3,
+            Some(CommitReviewDecision::Approved as i64),
+            Some("notice"),
+        )
+        .await;
+        assert!(
+            !pending(&pool).await,
+            "approved terminal C clears obsolete A and B"
+        );
+        review(&pool, "unrelated", "u", 4, None, None).await;
+        assert!(pending(&pool).await, "unrelated pending work still blocks");
+        sqlx::query("DELETE FROM supertag_v2_commit_reviews WHERE source_run_id='unrelated'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        head(&pool, "C", "run-c-revised", "d").await;
+        assert!(
+            pending(&pool).await,
+            "C's earlier approval cannot approve its new head"
+        );
+        review(
+            &pool,
+            "run-c-revised",
+            "d",
+            5,
+            Some(CommitReviewDecision::Approved as i64),
+            Some("notice2"),
+        )
+        .await;
+        assert!(!pending(&pool).await);
+        review(&pool, "unrelated", "u", 6, None, None).await;
+        review(
+            &pool,
+            "unrelated",
+            "u",
+            7,
+            Some(CommitReviewDecision::Approved as i64),
+            Some("notice3"),
+        )
+        .await;
+        assert!(
+            !pending(&pool).await,
+            "a failed request's superseding settled retry clears its blocker"
+        );
+        pool.close().await;
+    }
+
+    #[tokio::test]
+    async fn sqlite_replacement_review_chain() {
+        contract("sqlite::memory:").await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires SUPERTAG_RUST_TEST_POSTGRES_URL_FILE"]
+    async fn postgres_replacement_review_chain() {
+        let path = std::env::var_os("SUPERTAG_RUST_TEST_POSTGRES_URL_FILE").unwrap();
+        let admin_url = std::fs::read_to_string(path).unwrap();
+        let mut admin = sqlx::PgConnection::connect(admin_url.trim()).await.unwrap();
+        let name = format!("supertag_review_chain_{}", uuid::Uuid::new_v4().simple());
+        admin
+            .execute(format!("CREATE DATABASE {name}").as_str())
+            .await
+            .unwrap();
+        let mut url = url::Url::parse(admin_url.trim()).unwrap();
+        url.set_path(&name);
+        contract(url.as_str()).await;
+        admin
+            .execute(format!("DROP DATABASE {name} WITH (FORCE)").as_str())
+            .await
+            .unwrap();
+        admin.close().await.unwrap();
     }
 }

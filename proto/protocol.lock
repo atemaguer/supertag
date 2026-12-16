@@ -1,6 +1,6 @@
 # The SuperTag wire protocol version, MAJOR.MINOR.PATCH, its legacy major, and a digest of proto/
 # (comments and layout aside). core/crates/protocol/tests/protocol_lock.rs fails when they drift.
 # See AGENTS.md, "Changing proto/".
-protocol 0.4.0
+protocol 0.4.1
 legacy 11
-sha256 0d52e19d5eee0f33795c01ef78167ca34f8c2d64785e1c5433870bfcdfdb7c14
+sha256 625dc8d0f54c1299e994a4ccd5b76c32e997a1b4836bff0f0761dbc9c9aaf642

@@ -6,6 +6,7 @@ use std::{
 };
 use supertag_workspaces::{
     Checkout, FinalizeRequest, Outcome, PrepareRequest, Workspace, WorkspaceConfig,
+    held_delivery_file,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -568,6 +569,27 @@ async fn an_approved_bundle_restores_continuation_on_another_host_and_cleanup_ke
     // Only a host that holds the continuation may skip its bundle.
     let cancel = CancellationToken::new();
     assert!(first.holds_commit(&delivery.head_commit, &cancel).await);
+    assert_eq!(
+        held_delivery_file(&fixture.state, &delivery.head_commit, "README.md", &cancel)
+            .await
+            .unwrap(),
+        b"approved continuation\n"
+    );
+    assert!(
+        held_delivery_file(&fixture.state, &"0".repeat(40), "README.md", &cancel)
+            .await
+            .is_err()
+    );
+    assert!(
+        held_delivery_file(
+            &fixture.state,
+            &delivery.head_commit,
+            "../README.md",
+            &cancel
+        )
+        .await
+        .is_err()
+    );
     assert!(second.holds_commit(&fixture.base, &cancel).await);
     assert!(!second.holds_commit(&delivery.head_commit, &cancel).await);
     assert!(!second.holds_commit(&"0".repeat(40), &cancel).await);
@@ -614,6 +636,53 @@ async fn an_approved_bundle_restores_continuation_on_another_host_and_cleanup_ke
         .await
         .unwrap();
     assert!(second.holds_commit(&delivery.head_commit, &cancel).await);
+    let patch_len = fs::metadata(&delivery.patch_path).unwrap().len();
+    second
+        .verify_continuation_patch(
+            &delivery.start_commit,
+            &delivery.head_commit,
+            &delivery.patch_sha256,
+            patch_len,
+            &cancel,
+        )
+        .await
+        .unwrap();
+    assert!(
+        second
+            .verify_continuation_patch(
+                &delivery.start_commit,
+                &delivery.head_commit,
+                &"0".repeat(64),
+                patch_len,
+                &cancel,
+            )
+            .await
+            .is_err()
+    );
+    assert!(
+        second
+            .verify_continuation_patch(
+                &delivery.start_commit,
+                &fixture.base,
+                &delivery.patch_sha256,
+                patch_len,
+                &cancel,
+            )
+            .await
+            .is_err()
+    );
+    assert!(
+        second
+            .verify_continuation_patch(
+                &delivery.start_commit,
+                &delivery.head_commit,
+                &delivery.patch_sha256,
+                patch_len + 1,
+                &cancel,
+            )
+            .await
+            .is_err()
+    );
     let continued = prepare(
         &second,
         "next",
@@ -624,6 +693,33 @@ async fn an_approved_bundle_restores_continuation_on_another_host_and_cleanup_ke
     assert_eq!(
         fs::read_to_string(continued.path.join("README.md")).unwrap(),
         "approved continuation\n"
+    );
+    // A revision starts at the approved head, while unrelated source work stays separate.
+    fs::write(
+        fixture.source.join("unrelated.txt"),
+        "another branch's work\n",
+    )
+    .unwrap();
+    git(&fixture.source, &["add", "unrelated.txt"]);
+    git(
+        &fixture.source,
+        &["commit", "--quiet", "-m", "Unrelated work"],
+    );
+    assert!(!continued.path.join("unrelated.txt").exists());
+    fs::write(continued.path.join("README.md"), "revised continuation\n").unwrap();
+    let revision = second
+        .finalize(&continued, complete(), &cancel)
+        .await
+        .unwrap();
+    assert_eq!(revision.start_commit, delivery.head_commit);
+    assert_ne!(revision.head_commit, delivery.head_commit);
+    assert_eq!(
+        fs::read_to_string(fixture.source.join("unrelated.txt")).unwrap(),
+        "another branch's work\n"
+    );
+    assert_eq!(
+        first.delivery("original", "original-attempt").unwrap(),
+        Some(delivery.clone())
     );
     first.remove_checkout(&checkout).unwrap();
     first.remove_checkout(&checkout).unwrap();

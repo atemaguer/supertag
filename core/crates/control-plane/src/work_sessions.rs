@@ -573,6 +573,127 @@ impl Store {
         if !visible {
             return Err(missing());
         }
+        let replacing = !input.replacement_work_session_id.is_empty()
+            || !input.expected_original_commit.is_empty()
+            || !input.expected_replacement_commit.is_empty();
+        if replacing {
+            if !input.discard
+                || input.replacement_work_session_id == input.work_session_id
+                || !supertag_protocol::valid_git_commit(&input.expected_original_commit)
+                || !supertag_protocol::valid_git_commit(&input.expected_replacement_commit)
+            {
+                return Err(invalid(
+                    "replacement requires discard, another Work Session, and both full commits",
+                ));
+            }
+            let rows = sqlx::query(
+                "SELECT w.work_session_id,w.project_id,t.workspace_delivery,t.workspace_remote,t.state
+                 FROM supertag_v2_work_sessions w
+                 JOIN supertag_v2_workspace_heads h ON h.session_id=w.work_session_id AND h.tag_id=w.tag_id
+                 JOIN supertag_v2_runs t ON t.attempt_id=h.attempt_id
+                 WHERE w.work_session_id IN ($1,$2) AND w.parent_tag_id=$3
+                   AND w.parent_session_id=$4 AND w.project_id IS NOT NULL",
+            )
+            .bind(&input.work_session_id)
+            .bind(&input.replacement_work_session_id)
+            .bind(&parent.tag_id)
+            .bind(&parent.session_id)
+            .fetch_all(&mut *tx)
+            .await?;
+            if rows.len() != 2 {
+                return Err(StoreError::PermissionDenied);
+            }
+            let mut original = None;
+            let mut replacement = None;
+            for row in &rows {
+                if row.try_get::<i64, _>("state")? != RunState::Succeeded as i64 {
+                    return Err(StoreError::FailedPrecondition(
+                        "replacement requires successful delivered Runs".into(),
+                    ));
+                }
+                if !row.try_get::<Vec<u8>, _>("workspace_remote")?.is_empty() {
+                    return Err(StoreError::FailedPrecondition(
+                        "explicit replacement currently requires local Workspaces".into(),
+                    ));
+                }
+                let delivery = crate::workspaces::delivery_from_row(row)?.ok_or_else(|| {
+                    StoreError::FailedPrecondition(
+                        "replacement requires verified deliveries".into(),
+                    )
+                })?;
+                let entry = (row.try_get::<String, _>("project_id")?, delivery);
+                if row.try_get::<String, _>("work_session_id")? == input.work_session_id {
+                    original = Some(entry);
+                } else {
+                    replacement = Some(entry);
+                }
+            }
+            let (original_project, original) = original.ok_or_else(missing)?;
+            let (replacement_project, replacement) = replacement.ok_or_else(missing)?;
+            if original_project != replacement_project
+                || original.workspace_id != replacement.workspace_id
+                || original.head_commit != input.expected_original_commit
+                || replacement.head_commit != input.expected_replacement_commit
+                || !original.committed
+                || !replacement.committed
+            {
+                return Err(StoreError::FailedPrecondition("replacement does not match both current verified deliveries in one Project and Workspace".into()));
+            }
+            let prior = sqlx::query("SELECT replacement_session_id,original_commit,replacement_commit FROM supertag_v2_work_session_replacements WHERE original_session_id=$1")
+                .bind(&input.work_session_id).fetch_optional(&mut *tx).await?;
+            if let Some(prior) = prior {
+                if prior.try_get::<String, _>("replacement_session_id")?
+                    != input.replacement_work_session_id
+                    || prior.try_get::<String, _>("original_commit")? != original.head_commit
+                    || prior.try_get::<String, _>("replacement_commit")? != replacement.head_commit
+                {
+                    return Err(StoreError::Conflict(
+                        "Work Session delivery was replaced differently".into(),
+                    ));
+                }
+            } else {
+                let cycle: i64 = sqlx::query_scalar(
+                    "WITH RECURSIVE successors(session_id) AS (
+                         SELECT CAST($1 AS TEXT)
+                         UNION
+                         SELECT r.replacement_session_id
+                           FROM supertag_v2_work_session_replacements r
+                           JOIN successors s ON s.session_id=r.original_session_id
+                     ) SELECT COUNT(*) FROM successors WHERE session_id=$2",
+                )
+                .bind(&input.replacement_work_session_id)
+                .bind(&input.work_session_id)
+                .fetch_one(&mut *tx)
+                .await?;
+                if cycle != 0 {
+                    return Err(StoreError::Conflict(
+                        "Work Session replacement would form a cycle".into(),
+                    ));
+                }
+                let confirmed: Option<String> = sqlx::query_scalar(
+                    "SELECT ll.landed_commit FROM supertag_v2_workspace_heads h
+                     JOIN supertag_v2_runs t ON t.attempt_id=h.attempt_id
+                     JOIN supertag_v2_local_landings ll ON ll.run_id=t.run_id
+                     WHERE h.session_id=$1 AND h.tag_id=$2",
+                )
+                .bind(&input.work_session_id)
+                .bind(&parent.tag_id)
+                .fetch_optional(&mut *tx)
+                .await?;
+                if confirmed
+                    .as_deref()
+                    .is_some_and(|commit| !commit.is_empty())
+                {
+                    return Err(StoreError::FailedPrecondition(
+                        "a confirmed local delivery cannot be replaced".into(),
+                    ));
+                }
+                sqlx::query("INSERT INTO supertag_v2_work_session_replacements (original_session_id,replacement_session_id,project_id,original_commit,replacement_commit,recorded_by_run_id,recorded_at_ms) VALUES ($1,$2,$3,$4,$5,$6,$7)")
+                    .bind(&input.work_session_id).bind(&input.replacement_work_session_id)
+                    .bind(&original_project).bind(&original.head_commit).bind(&replacement.head_commit)
+                    .bind(&parent.run_id).bind(now).execute(&mut *tx).await?;
+            }
+        }
         let reason = if input.discard {
             WorkSessionCloseReason::Discarded
         } else {

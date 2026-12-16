@@ -274,7 +274,7 @@ async function commitReview(mode) {
     )
       throw new Error("Empty review delivery notice missing");
   } else {
-    if (tools.some(({ name }) => name === "read_review_patch"))
+    if (tools.some(({ name }) => name === "read_review_patch" || name === "read_review_file"))
       throw new Error("Report acquired review reading access");
     const plain = await coordinationCall("send_message", { to: "lead", text });
     if (!plain.isError) throw new Error("Review-only report sent a plain message");
@@ -437,8 +437,8 @@ async function coordinationTools(workstream) {
   const metadata = { mcp_server: { name: "supertag", source: "sdk" } };
   const list = (await sdkMcp("tools/list", {})).result?.tools;
   const expected = workstream
-    ? ["post", "read_mailbox", "read_review_patch", "read_workstream"]
-    : ["read_mailbox", "read_review_patch"];
+    ? ["post", "read_mailbox", "read_review_file", "read_review_patch", "read_workstream"]
+    : ["read_mailbox", "read_review_file", "read_review_patch"];
   if (
     sdkServers.join() !== "supertag" ||
     list

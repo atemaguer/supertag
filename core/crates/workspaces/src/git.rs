@@ -1830,6 +1830,34 @@ impl Repository {
         .await
     }
 
+    pub(crate) async fn file_at(
+        &self,
+        commit: &str,
+        path: &str,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<u8>> {
+        validate_oid(commit)?;
+        paths::validate_repo_path(path)?;
+        let tree = self.tree(commit, cancel).await?;
+        let entry = tree
+            .files
+            .get(path)
+            .context("file is absent from the delivered commit")?;
+        ensure!(
+            entry.mode != "120000",
+            "symbolic links are not review files"
+        );
+        let size = self
+            .command(&["cat-file", "-s", &entry.oid], &[], &[], cancel)
+            .await?;
+        ensure!(
+            std::str::from_utf8(&size)?.trim().parse::<u64>()? <= 64 * 1024 * 1024,
+            "review file exceeds 64 MiB"
+        );
+        self.command(&["cat-file", "blob", &entry.oid], &[], &[], cancel)
+            .await
+    }
+
     /// A delivery's bundle: only what the Attempt added to `start`, the commit every reader of
     /// the delivery already holds or gets a complete bundle in place of. Its prerequisite is
     /// `start`; a delivery that changed nothing (`head == start`) carries the start commit itself

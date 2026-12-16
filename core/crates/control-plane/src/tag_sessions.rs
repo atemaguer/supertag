@@ -576,6 +576,8 @@ async fn delivered_state_in(
     tx: &mut Transaction<'_, Any>,
     tag: &str,
     session: &str,
+    run_id: &str,
+    workspace: &str,
     head: &str,
 ) -> Result<(String, Vec<String>)> {
     let owned = sqlx::query(
@@ -595,17 +597,17 @@ async fn delivered_state_in(
                 .await?
         }
     };
-    let label = match project {
+    let (label, project_id) = match project {
         Some(row) => {
             let status = ProjectStatus::try_from(row.try_get::<i64, _>("status")? as i32)
                 .unwrap_or_default();
-            format!(
-                "Project {} [{}]",
-                row.try_get::<String, _>("project_id")?,
-                status_name(status)
+            let id: String = row.try_get("project_id")?;
+            (
+                format!("Project {} [{}]", id, status_name(status)),
+                Some(id),
             )
         }
-        None => format!("Session {session}"),
+        None => (format!("Session {session}"), None),
     };
     let mut states = Vec::new();
     let landing = sqlx::query(
@@ -621,15 +623,13 @@ async fn delivered_state_in(
             crate::policy::decode(&row.try_get::<Vec<u8>, _>("payload")?)?;
         states.push(landing_words(row.try_get("state")?, &landing));
     }
-    let review = sqlx::query(
-        "SELECT reviewer_tag_id,decision FROM supertag_v2_commit_reviews WHERE commit_sha=$1 ORDER BY created_order DESC LIMIT 1",
-    )
-    .bind(head)
-    .fetch_optional(&mut **tx)
-    .await?;
-    if let Some(row) = review {
-        let reviewer: String = row.try_get("reviewer_tag_id")?;
-        states.push(match row.try_get::<Option<i64>, _>("decision")? {
+    let review = if let Some(project_id) = project_id {
+        crate::review_status::latest_in(tx, &project_id, run_id, workspace, head).await?
+    } else {
+        None
+    };
+    if let Some((reviewer, decision)) = review {
+        states.push(match decision {
             Some(decision) if decision == CommitReviewDecision::Approved as i64 => {
                 format!("approved by {reviewer}")
             }
@@ -649,7 +649,7 @@ async fn delivered_work_in(
     viewer: &Viewer,
 ) -> Result<Option<String>> {
     let rows = sqlx::query(
-        "SELECT h.session_id,d.reference,d.committed_at_ms FROM supertag_v2_workspace_heads h JOIN supertag_v2_workspace_deliveries d ON d.attempt_id=h.attempt_id WHERE h.tag_id=$1 AND d.committed_at_ms IS NOT NULL ORDER BY d.committed_at_ms DESC, h.session_id LIMIT $2",
+        "SELECT h.session_id,d.run_id,d.reference,d.committed_at_ms FROM supertag_v2_workspace_heads h JOIN supertag_v2_workspace_deliveries d ON d.attempt_id=h.attempt_id WHERE h.tag_id=$1 AND d.committed_at_ms IS NOT NULL ORDER BY d.committed_at_ms DESC, h.session_id LIMIT $2",
     )
     .bind(viewer.tag())
     .bind(DELIVERED_SCAN)
@@ -671,8 +671,15 @@ async fn delivered_work_in(
         {
             continue;
         }
-        let (label, states) =
-            delivered_state_in(tx, viewer.tag(), &session, &delivery.head_commit).await?;
+        let (label, states) = delivered_state_in(
+            tx,
+            viewer.tag(),
+            &session,
+            &row.try_get::<String, _>("run_id")?,
+            &delivery.workspace_id,
+            &delivery.head_commit,
+        )
+        .await?;
         let this = if session == viewer.session() {
             " (this Session)"
         } else {

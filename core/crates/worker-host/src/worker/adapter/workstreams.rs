@@ -106,6 +106,12 @@ impl HarnessWorkstreams for Bridge {
 
 #[tonic::async_trait]
 impl HarnessMailbox for Bridge {
+    async fn read_review_file(
+        &self,
+        request: Request<supertag_protocol::v2::HarnessReadReviewFileRequest>,
+    ) -> Result<Response<supertag_protocol::v2::HarnessReviewFile>, Status> {
+        self.review_file(request).await
+    }
     async fn read_review_patch(
         &self,
         request: Request<supertag_protocol::v2::HarnessReadReviewPatchRequest>,

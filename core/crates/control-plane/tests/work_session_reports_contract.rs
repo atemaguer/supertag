@@ -496,6 +496,7 @@ async fn question_report_contract(
                 &CloseAttemptWorkSessionRequest {
                     work_session_id: format!("work/{}", Uuid::new_v4()),
                     discard: false,
+                    ..Default::default()
                 },
             )
             .await,
@@ -507,6 +508,7 @@ async fn question_report_contract(
             &CloseAttemptWorkSessionRequest {
                 work_session_id: work.work_session_id.clone(),
                 discard: false,
+                ..Default::default()
             },
         )
         .await

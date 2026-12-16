@@ -1052,7 +1052,37 @@ it("shows the open Work Sessions, passes the limit's refusal to the model, and c
     const closed = await client.callTool({ name: "close_session", arguments: { sessionId } });
     expect(closed.isError).toBeFalsy();
     expect(close).toHaveBeenCalledExactlyOnceWith(
-      { workSessionId: sessionId, discard: false },
+      {
+        workSessionId: sessionId,
+        discard: false,
+        replacementWorkSessionId: "",
+        expectedOriginalCommit: "",
+        expectedReplacementCommit: "",
+      },
+      expect.objectContaining({ timeoutMs: 5000 }),
+    );
+    const replacementSessionId = "work/357defcb-9739-45cc-981b-19cce9be19d3";
+    const expectedOriginalCommit = "a".repeat(40);
+    const expectedReplacementCommit = "b".repeat(40);
+    const replaced = await client.callTool({
+      name: "close_session",
+      arguments: {
+        sessionId,
+        discard: true,
+        replacementSessionId,
+        expectedOriginalCommit,
+        expectedReplacementCommit,
+      },
+    });
+    expect(replaced.isError).toBeFalsy();
+    expect(close).toHaveBeenLastCalledWith(
+      {
+        workSessionId: sessionId,
+        discard: true,
+        replacementWorkSessionId: replacementSessionId,
+        expectedOriginalCommit,
+        expectedReplacementCommit,
+      },
       expect.objectContaining({ timeoutMs: 5000 }),
     );
     expect(

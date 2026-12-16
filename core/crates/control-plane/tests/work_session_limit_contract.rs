@@ -73,6 +73,7 @@ fn close(session: &str) -> CloseAttemptWorkSessionRequest {
     CloseAttemptWorkSessionRequest {
         work_session_id: session.into(),
         discard: false,
+        ..Default::default()
     }
 }
 

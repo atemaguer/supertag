@@ -504,6 +504,14 @@ impl HarnessWorkstreams for HarnessFixture {
 
 #[tonic::async_trait]
 impl HarnessMailbox for HarnessFixture {
+    async fn read_review_file(
+        &self,
+        request: Request<supertag_protocol::v2::HarnessReadReviewFileRequest>,
+    ) -> Result<Response<supertag_protocol::v2::HarnessReviewFile>, Status> {
+        self.authenticate(&request)?;
+        Err(Status::not_found("review file was not found"))
+    }
+
     async fn delegate_project(
         &self,
         _: tonic::Request<supertag_protocol::v2::DelegateProjectRequest>,
