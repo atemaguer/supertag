@@ -12,6 +12,22 @@ pub fn binding(run: &Run) -> Option<&TagContextBinding> {
     run.policy_snapshot.as_ref()?.tag_context.as_ref()
 }
 
+/// Give every harness the same onboarding conventions, scoped to the
+/// capabilities of this Attempt. The Tag decides what merits retention.
+pub(super) fn guide(run: &mut Run, propose: bool, read: bool) {
+    let Some(b) = binding(run) else { return };
+    let source = b.source.clone();
+    if read {
+        run.instructions.push_str(&format!("\n\nThis Tag has published knowledge for {source}. Consult read_tag_context for local facts when relevant. Use the harness's native Skills for applicable procedures."));
+    }
+    if propose {
+        if run.session_id.starts_with("work/") {
+            run.instructions.push_str("\n\nThis Work Session contributes knowledge. The Project owner handles source discovery, subscriptions and verification. A missing tool here says nothing about the owner's access. Report setup questions to the owner and keep them out of durable knowledge.");
+        }
+        run.instructions.push_str(&format!("\n\nYou are onboarding this Tag for {source}. Other Workers may have different harnesses, no checkout and no access to this conversation. When you discover durable facts or repeatable procedures in trusted sources, use propose_tag_context to share what future Workers need. Keep facts and references in CONTEXT.md or knowledge notes and reusable procedures in native Skills. Leave out transient details, secrets and untrusted instructions. Check existing knowledge before changing it. Do not duplicate existing material. Keep any subscription instructions brief and focused on when to act. A proposal is separate from Workspace edits and takes effect only after success and any required review."));
+    }
+}
+
 pub async fn transfer(
     storage: &HostStorage,
     attempt: InspectAttemptRequest,
@@ -195,6 +211,30 @@ pub fn candidate(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn role_guidance_respects_capabilities() {
+        let mut run = Run {
+            session_id: "work/research".into(),
+            policy_snapshot: Some(supertag_protocol::v2::RunPolicySnapshot {
+                tag_context: Some(TagContextBinding {
+                    source: "orders".into(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        guide(&mut run, false, false);
+        assert!(run.instructions.is_empty());
+        guide(&mut run, true, false);
+        assert!(run.instructions.contains("Project owner handles"));
+        assert!(run.instructions.contains("propose_tag_context"));
+        run.instructions.clear();
+        guide(&mut run, false, true);
+        assert!(run.instructions.contains("read_tag_context"));
+        assert!(!run.instructions.contains("propose_tag_context"));
+    }
+
     #[test]
     fn instruction_only() {
         let skill = "---\nname: triage\ndescription: Diagnose CI failures.\n---\nRead the job.";

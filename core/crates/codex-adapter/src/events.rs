@@ -182,7 +182,7 @@ impl Stream {
             }
             "command_execution" => {
                 ensure!(
-                    self.policy.commands,
+                    crate::config::shell_enabled(&self.policy),
                     "Codex attempted an unadmitted command"
                 );
                 let command = item
@@ -287,5 +287,23 @@ impl Stream {
             self.thread
                 .context("Codex completed without a thread identity")?,
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_only_skill_access_matches_the_sandbox_profile() -> Result<()> {
+        let event = serde_json::json!({"item":{"id":"read","type":"command_execution","command":"cat skills/desk/SKILL.md","aggregated_output":"","status":"in_progress"}});
+        let policy = Policy::from_actions(&["files:read".into()], true)?;
+        let mut reader = Stream::new(policy, None);
+        assert!(reader.item(&event, false)?.is_some());
+        let change = serde_json::json!({"item":{"id":"write","type":"file_change","changes":[],"status":"completed"}});
+        assert!(reader.item(&change, true).is_err());
+        let policy = Policy::from_actions(&["files:read".into(), "files:write".into()], true)?;
+        assert!(Stream::new(policy, None).item(&event, false).is_err());
+        Ok(())
     }
 }

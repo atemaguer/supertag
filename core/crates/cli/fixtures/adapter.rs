@@ -921,29 +921,40 @@ async fn main() -> Result<()> {
         }
         sleep(Duration::from_millis(work)).await;
     }
-    if std::env::args().any(|a| a == "--publish-context" || a == "--read-context") {
+    let owner_read = std::env::args().any(|a| a == "--owner-read-context");
+    let denied = std::env::args().any(|a| a == "--deny-worker-context");
+    if owner_read
+        || denied
+        || std::env::args().any(|a| a == "--publish-context" || a == "--read-context")
+    {
         let publish = std::env::args().any(|a| a == "--publish-context");
         let scope = harness_attempt
             .coordination
             .as_ref()
             .context("context capabilities")?;
-        anyhow::ensure!(scope.may_propose_context == publish);
+        anyhow::ensure!(scope.may_propose_context == (publish || owner_read));
+        if run.session_id.starts_with("work/") {
+            ensure!(!scope.may_subscribe);
+        }
         let mut client = HarnessSchedulesClient::connect(bootstrap.endpoint.clone()).await?;
         let patch = serde_json::json!({"CONTEXT.md":"Night Ferry owns CI","skills/triage/SKILL.md":"---\nname: triage\ndescription: Triage a failed workflow.\n---\nApply handbook edition eight."});
         let proposal = supertag_protocol::v2::TagContextFilesRequest {
             patch_json: patch.to_string(),
             rationale: "payments handbook".into(),
         };
-        let answer = client
-            .tag_context(authenticated_request(proposal, &bootstrap.token, None)?)
-            .await;
-        if publish {
-            result.push_str(&answer?.into_inner().summary);
-        } else {
-            anyhow::ensure!(
-                answer.unwrap_err().code() == tonic::Code::PermissionDenied
-                    && scope.may_read_context
-            );
+        if !owner_read {
+            let answer = client
+                .tag_context(authenticated_request(proposal, &bootstrap.token, None)?)
+                .await;
+            if publish {
+                result.push_str(&answer?.into_inner().summary);
+            } else {
+                ensure!(answer.unwrap_err().code() == tonic::Code::PermissionDenied);
+                result.push_str("proposal denied");
+            }
+        }
+        if !publish && !denied {
+            ensure!(scope.may_read_context);
             let read = client
                 .tag_context(authenticated_request(
                     supertag_protocol::v2::TagContextFilesRequest::default(),

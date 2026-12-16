@@ -358,6 +358,7 @@ pub(crate) async fn settle_in(tx: &mut Transaction<'_, Any>, run: &Run, now_ms: 
     }
     let order = next_order(tx).await?;
     let mut report = insert_run_from_snapshot(tx, order, &starter, &parent, &prompt).await?;
+    Box::pin(crate::tag_context::refresh_report(tx, &mut report)).await?;
     if let Some(id) = project.as_deref() {
         let allocation =
             crate::budget_pool::project_in(tx, id, starter.execution_limits.as_ref(), true).await?;

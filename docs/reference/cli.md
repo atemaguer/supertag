@@ -3237,13 +3237,13 @@ Options:
       --source <SOURCE>
           Enrolled event source whose fresh Runs may use this knowledge
       --action <ACTION>
-          Operation to perform. Changes require the current revision [default: inspect] [possible values: inspect, configure, approve, reject, disable, restore]
+          Use configure for the owner alone or configure-workers to include its Work Sessions. Changes require the current revision [default: inspect] [possible values: inspect, configure, configure-workers, approve, reject, disable, restore]
       --state-directory <STATE_DIRECTORY>
           Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
       --project <PROJECT>
           Shared owner Project allowed to propose changes [default: ""]
       --auto-publish
-          Publish successful owner proposals automatically for this scope
+          Publish successful proposals from authorized Sessions automatically for this scope
       --revision <REVISION>
           Expected revision, zero on first configuration [default: 0]
       --candidate <CANDIDATE>

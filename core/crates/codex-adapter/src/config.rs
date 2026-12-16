@@ -277,6 +277,12 @@ pub(crate) fn reads_with_commands(policy: &Policy) -> bool {
     !policy.commands && !policy.write
 }
 
+/// Keep the event validator in sync with the tools actually enabled by
+/// the sandbox profile. Read-only Codex uses the shell to read Skill files.
+pub(crate) fn shell_enabled(policy: &Policy) -> bool {
+    policy.commands || reads_with_commands(policy)
+}
+
 /// The Worker Host user's home from the password database. The adapter gives Codex a private
 /// `HOME`, so `$HOME` does not name the directory a path scope's `~/` means.
 pub(crate) fn user_home() -> Result<PathBuf> {
@@ -439,7 +445,7 @@ pub(crate) fn arguments(
         "features.code_mode_host={}",
         code_mode_host(policy)
     ));
-    let commands = policy.commands || reads_with_commands(policy);
+    let commands = shell_enabled(policy);
     configuration.push(format!("features.shell_tool={commands}"));
     configuration.push(format!("features.unified_exec={commands}"));
     configuration.push(format!(

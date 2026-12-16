@@ -267,8 +267,16 @@ impl Harness for Bridge {
                 supertag_protocol::v2::AttemptMilestone::AdapterAttached,
             );
         }
+        let mut run = self.assignment.run.clone();
+        if let Some(run) = run.as_mut() {
+            super::tag_context::guide(
+                run,
+                capabilities.may_propose_context,
+                capabilities.may_read_context,
+            );
+        }
         Ok(Response::new(HarnessAttempt {
-            run: self.assignment.run.clone(),
+            run,
             attempt_id: self.assignment.attempt_id.clone(),
             checkpoint: self.checkpoint.clone(),
             may_ask_project_question: capabilities.may_ask_project_question,

@@ -205,6 +205,8 @@ database_tests! {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     portable_tag_context;
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    delegated_tag_context;
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     work_session_limits_show_and_an_operator_closes_one;
 }
 
@@ -1135,6 +1137,14 @@ async fn self_service_subscriptions(database: String) -> Result<()> {
 }
 
 async fn portable_tag_context(database: String) -> Result<()> {
+    context_flow(database, false).await
+}
+
+async fn delegated_tag_context(database: String) -> Result<()> {
+    context_flow(database, true).await
+}
+
+async fn context_flow(database: String, delegated: bool) -> Result<()> {
     let dir = tempfile::tempdir()?;
     let root = dir.path().canonicalize()?;
     let vault = root.join("volume");
@@ -1211,6 +1221,73 @@ async fn portable_tag_context(database: String) -> Result<()> {
         c.args(args);
         c
     };
+    if delegated {
+        for (project, action, child, report, revision) in [
+            (
+                "restricted",
+                "configure",
+                "--deny-worker-context",
+                "--report-project=completed",
+                "0",
+            ),
+            (
+                "shared",
+                "configure-workers",
+                "--publish-context",
+                "--owner-read-context",
+                "1",
+            ),
+        ] {
+            let config = json(manage(&[
+                "--action",
+                action,
+                "--project",
+                project,
+                "--auto-publish",
+                "--revision",
+                revision,
+            ]))
+            .await?;
+            ensure!(config["work_sessions"] == (project == "shared"));
+            json(cli(&[
+                "project",
+                "create",
+                project,
+                "--owner",
+                "other",
+                "Learn the procedure",
+            ]))
+            .await?;
+            success(worker(
+                &format!("{project}-parent"),
+                &["--start-work-session"],
+            ))
+            .await?;
+            success(worker(&format!("{project}-child"), &[child])).await?;
+            let head = json(manage(&[])).await?;
+            if project == "restricted" {
+                ensure!(head["history"] == serde_json::json!([]), "{head}");
+            } else {
+                ensure!(
+                    head["history"][0]["status"] == "published" && head["revision"] == 3,
+                    "{head}"
+                );
+                let author = json(cli(&["get", "run", field(&head["history"][0], "run")?])).await?;
+                ensure!(field(&author, "session_id")?.starts_with("work/"));
+            }
+            success(worker(
+                &format!("{project}-report"),
+                &[report, "--report-project=completed"],
+            ))
+            .await?;
+            let finished = json(cli(&["get", "project", project])).await?;
+            ensure!(
+                finished["status"] == "PROJECT_STATUS_COMPLETED",
+                "{finished}"
+            );
+        }
+        return services.stop().await;
+    }
     json(manage(&["--action", "configure", "--project", "onboard"])).await?;
     json(cli(&[
         "project",

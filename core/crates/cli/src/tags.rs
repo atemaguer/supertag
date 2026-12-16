@@ -26,13 +26,13 @@ pub enum TagCommand {
         /// Enrolled event source whose fresh Runs may use this knowledge.
         #[arg(long)]
         source: String,
-        /// Operation to perform. Changes require the current revision.
-        #[arg(long,default_value="inspect",value_parser=["inspect","configure","approve","reject","disable","restore"])]
+        /// Use configure for the owner alone or configure-workers to include its Work Sessions. Changes require the current revision.
+        #[arg(long,default_value="inspect",value_parser=["inspect","configure","configure-workers","approve","reject","disable","restore"])]
         action: String,
         /// Shared owner Project allowed to propose changes.
         #[arg(long, default_value = "")]
         project: String,
-        /// Publish successful owner proposals automatically for this scope.
+        /// Publish successful proposals from authorized Sessions automatically for this scope.
         #[arg(long)]
         auto_publish: bool,
         /// Expected revision, zero on first configuration.

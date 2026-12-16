@@ -91,11 +91,33 @@ supertag project create learn-builds --owner build-watcher \
   'Learn our CI process. Night Ferry owns this repo. For failed tests, report NF-7 and the build ID. Propose Tag Context with the owner and a reusable Skill for the procedure. Subscribe to failed builds only. Keep wake instructions generic. Complete the Project after staging both changes.'
 ```
 
-Only the named shared Project's owner can propose changes during an internal turn.
-Use `read_tag_context` to inspect the current files and `propose_tag_context` to stage
+By default, only the owner Session of the named shared Project can propose changes.
+Use `read_tag_context` to inspect the published notes and `propose_tag_context` to stage
 one patch with a reason. The patch maps paths to replacement text or `null` for removal.
 A successful turn leaves a proposal for review by default. Add `--auto-publish` to
-`configure` to allow that Project to publish on successful completion of the turn.
+allow publication when the turn succeeds.
+
+To let the same Tag's [Work Sessions](../reference/coordination.md#work-sessions)
+contribute, use the following in place of the configure command above, before creating
+the Project. For an existing configuration, include its current `--revision`.
+
+```sh
+supertag tag context build-watcher --source builds --action configure-workers --project learn-builds
+```
+
+For example, a Codex owner can ask a Claude Code Work Session to learn the team's
+process from its handbook. Authorized Workers get guidance to preserve durable facts
+as shared notes and reusable procedures as Skills. Each Worker decides what to propose.
+Workers can contribute even without permission to create subscriptions. Harness-native
+private memory remains separate. Use `configure` to return to owner-only proposals.
+
+With `configure-workers --auto-publish`, a successful child can change what future
+Workers read and which Skills their harnesses discover. Use this only for trusted
+onboarding work. The history identifies the authoring Run. The owner's report turn
+picks up the published version when that turn is queued. Approval later affects
+future admissions. Concurrent changes from an older revision cannot overwrite the
+current one. If a proposal is stale, have a fresh turn review the current files and
+resubmit the changes that still apply.
 
 - Keep a short `CONTEXT.md` and optional `knowledge/<name>.md` notes.
 - Put each procedure in `skills/<name>/SKILL.md`. Use a lowercase slug such as

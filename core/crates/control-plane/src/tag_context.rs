@@ -4,6 +4,7 @@ use crate::{
     AttemptAccess, Store, StoreError,
     store::{Result, invalid, lease_is_live, owned, resource_id, run_row},
 };
+use prost::Message;
 use serde_json::{Value, json};
 use sqlx::{Any, Row, Transaction, any::AnyRow};
 use supertag_protocol::v2::*;
@@ -31,6 +32,20 @@ pub async fn bind(
     source: Option<&str>,
     project: Option<&str>,
     policy: &mut crate::policy::AdmissionPolicy,
+) -> Result<()> {
+    bind_snapshot(tx, tag, source, project, &mut policy.snapshot).await?;
+    if policy.snapshot.tag_context.is_some() {
+        policy.effective_digest = crate::policy::effective_digest(&policy.snapshot)?;
+    }
+    Ok(())
+}
+
+async fn bind_snapshot(
+    tx: &mut Tx<'_>,
+    tag: &str,
+    source: Option<&str>,
+    project: Option<&str>,
+    snapshot: &mut RunPolicySnapshot,
 ) -> Result<()> {
     let Some(row) = sqlx::query(
         "SELECT c.* FROM supertag_v2_tag_context c
@@ -85,15 +100,48 @@ pub async fn bind(
         }
     }
     if !items.is_empty() {
-        policy.snapshot.context_sets.push(ContextSet {
+        snapshot.context_sets.push(ContextSet {
             set_id: "internal/tag-context".into(),
             name: "Tag Context".into(),
             revision: b.revision,
             items,
         });
     }
-    policy.snapshot.tag_context = Some(b);
-    policy.effective_digest = crate::policy::effective_digest(&policy.snapshot)?;
+    snapshot.tag_context = Some(b);
+    Ok(())
+}
+
+// A report is a new admission, but normally inherits the starter verbatim.
+// Refresh only the portable files, and only within the original grant.
+pub async fn refresh_report(tx: &mut Tx<'_>, report: &mut Run) -> Result<()> {
+    let Some(old) = binding(report) else {
+        return Ok(());
+    };
+    if old.project.is_empty() || !authorized(tx, report, true).await? {
+        return Ok(());
+    }
+    let mut snapshot = report.policy_snapshot.clone().unwrap_or_default();
+    snapshot
+        .context_sets
+        .retain(|s| s.set_id != "internal/tag-context");
+    snapshot.tag_context = None;
+    bind_snapshot(tx, &report.tag_id, None, Some(&old.project), &mut snapshot).await?;
+    let Some(new) = &snapshot.tag_context else {
+        return Ok(());
+    };
+    if new.source != old.source || new.revision == old.revision {
+        return Ok(());
+    }
+    let digest = crate::policy::effective_digest(&snapshot)?;
+    sqlx::query(
+        "UPDATE supertag_v2_runs SET policy_snapshot=$1,policy_effective_digest=$2 WHERE run_id=$3",
+    )
+    .bind(snapshot.encode_to_vec())
+    .bind(digest)
+    .bind(&report.run_id)
+    .execute(&mut **tx)
+    .await?;
+    *report = crate::store::bounded_run_in(tx, &report.run_id).await?;
     Ok(())
 }
 
@@ -101,17 +149,51 @@ pub async fn writable(tx: &mut Tx<'_>, run: &Run) -> Result<bool> {
     let Some(b) = binding(run) else {
         return Ok(false);
     };
-    Ok(!b.project.is_empty()
-        && !crate::memories::external_origin(run)
-        && !crate::triggers::started_in(tx, run).await?
-        && crate::projects::owner_session_project_in(tx, run)
-            .await?
-            .as_ref()
-            == Some(&b.project)
-        && matches!(
+    if b.project.is_empty()
+        || crate::memories::external_origin(run)
+        || crate::triggers::started_in(tx, run).await?
+        || !matches!(
             crate::memories::turn_audience_in(tx, run).await?,
             Some(None)
-        ))
+        )
+    {
+        return Ok(false);
+    }
+    if !crate::work_sessions::reserved_session(&run.session_id) {
+        return Ok(crate::projects::owner_session_project_in(tx, run)
+            .await?
+            .as_ref()
+            == Some(&b.project));
+    }
+    // Membership alone is insufficient. Require an open child of this Tag's
+    // actual owner Session, with its own recorded starter and current grant.
+    let starter: Option<String> = sqlx::query_scalar(
+        "SELECT r.starter_run_id FROM supertag_v2_work_session_runs r
+         JOIN supertag_v2_work_sessions w ON r.work_session_id=w.work_session_id
+         JOIN supertag_v2_tag_context c ON c.tag_id=w.tag_id AND c.project=w.project_id
+         WHERE r.run_id=$1 AND w.work_session_id=$2 AND w.tag_id=$3 AND w.parent_tag_id=$3
+           AND w.project_id=$4 AND c.source=$5 AND c.work_sessions=1 AND c.revision=$6
+           AND w.closed_at_ms IS NULL AND r.kind=$7",
+    )
+    .bind(&run.run_id)
+    .bind(&run.session_id)
+    .bind(&run.tag_id)
+    .bind(&b.project)
+    .bind(&b.source)
+    .bind(b.revision as i64)
+    .bind(crate::work_sessions::CHILD)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let Some(id) = starter else { return Ok(false) };
+    let parent = crate::store::run_in(tx, &id).await?;
+    Ok(parent.tag_id == run.tag_id
+        && binding(&parent) == Some(b)
+        && !crate::memories::external_origin(&parent)
+        && !crate::triggers::started_in(tx, &parent).await?
+        && crate::projects::owner_session_project_in(tx, &parent)
+            .await?
+            .as_ref()
+            == Some(&b.project))
 }
 
 // A normal publication preserves the immutable snapshot of an admitted Run.
@@ -279,7 +361,7 @@ pub async fn finish(tx: &mut Tx<'_>, run: &Run, attempt: &str) -> Result<()> {
     };
     let status = if run.state() != RunState::Succeeded {
         "discarded"
-    } else if !authorized(tx, run, false).await? {
+    } else if !authorized(tx, run, false).await? || !writable(tx, run).await? {
         "stale"
     } else {
         let auto: i64 = sqlx::query_scalar(
@@ -325,27 +407,27 @@ impl Store {
             return Err(StoreError::Conflict("stale Tag Context revision".into()));
         }
         match input.action.as_str() {
-            "configure" => {
+            "configure" | "configure-workers" => {
                 resource_id("Project", &input.project)?;
                 let v = crate::artifact_volumes::tag_volume_in(&mut tx, tag, None)
                     .await?
                     .ok_or_else(|| invalid("configure a Tag Volume first"))?;
                 let sr = source_revision(&mut tx, tag, source).await?;
                 let changed = sqlx::query(
-                    "INSERT INTO supertag_v2_tag_context(tag_id,source,project,volume,source_revision,revision,auto_publish,digest,bytes,manifest)
-              VALUES($1,$2,$3,$4,$5,1,$6,'',0,'{}')
-              ON CONFLICT(tag_id,source) DO UPDATE SET project=excluded.project,auto_publish=excluded.auto_publish,
+                    "INSERT INTO supertag_v2_tag_context(tag_id,source,project,volume,source_revision,revision,auto_publish,work_sessions,digest,bytes,manifest)
+              VALUES($1,$2,$3,$4,$5,1,$6,$7,'',0,'{}')
+              ON CONFLICT(tag_id,source) DO UPDATE SET project=excluded.project,work_sessions=excluded.work_sessions,auto_publish=excluded.auto_publish,
               allowed_from=supertag_v2_tag_context.revision+1,
               revision=supertag_v2_tag_context.revision+1,source_revision=excluded.source_revision
               WHERE supertag_v2_tag_context.volume=excluded.volume",
                 )
-              .bind(tag).bind(source).bind(&input.project).bind(&v).bind(sr).bind(i64::from(input.auto_publish)).execute(&mut *tx).await?;
+              .bind(tag).bind(source).bind(&input.project).bind(&v).bind(sr).bind(i64::from(input.auto_publish)).bind(i64::from(input.action=="configure-workers")).execute(&mut *tx).await?;
                 if changed.rows_affected() == 0 {
                     return Err(invalid("Tag Volume changed"));
                 }
             }
             "disable" if rev > 0 => {
-                sqlx::query("UPDATE supertag_v2_tag_context SET project='',auto_publish=0,revision=revision+1 WHERE tag_id=$1 AND source=$2")
+                sqlx::query("UPDATE supertag_v2_tag_context SET project='',work_sessions=0,auto_publish=0,revision=revision+1 WHERE tag_id=$1 AND source=$2")
                 .bind(tag).bind(source).execute(&mut *tx).await?;
             }
             "approve" | "restore" | "reject" => {
@@ -426,6 +508,7 @@ impl Store {
         }
         let digest: String = r.try_get("digest")?;
         let result = json!({"authorized":authorized,"tag":tag,"source":source,"project":r.try_get::<String,_>("project")?,
+        "work_sessions":r.try_get::<i64,_>("work_sessions")?==1,
         "auto_publish":r.try_get::<i64,_>("auto_publish")?==1,"volume":r.try_get::<String,_>("volume")?,
         "source_revision":r.try_get::<i64,_>("source_revision")?,"revision":r.try_get::<i64,_>("revision")?,
         "manifest":serde_json::from_str::<Value>(&r.try_get::<String,_>("manifest")?)?,"digest":digest,

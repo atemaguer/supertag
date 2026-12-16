@@ -146,7 +146,7 @@ pub const CAPABILITIES: &[&str] = &[
 /// The line the Control Plane writes to standard error as it starts migrating an existing database.
 pub const MIGRATING: &str = "Migrating the database schema from version";
 
-pub const SCHEMA_VERSION: i64 = 175;
+pub const SCHEMA_VERSION: i64 = 176;
 
 impl Store {
     pub async fn open(url: &str) -> anyhow::Result<Self> {
@@ -449,6 +449,7 @@ impl Store {
                 include_str!("../migrations/sqlite/0173_event_examples.sql"),
                 include_str!("../migrations/sqlite/0174_subscription_inspection.sql"),
                 include_str!("../migrations/sqlite/0175_tag_context.sql"),
+                include_str!("../migrations/sqlite/0176_tag_context_workers.sql"),
             ]
         } else {
             [
@@ -629,6 +630,7 @@ impl Store {
                 include_str!("../migrations/postgresql/0173_event_examples.sql"),
                 include_str!("../migrations/postgresql/0174_subscription_inspection.sql"),
                 include_str!("../migrations/postgresql/0175_tag_context.sql"),
+                include_str!("../migrations/postgresql/0176_tag_context_workers.sql"),
             ]
         };
         if version < SCHEMA_VERSION {
@@ -3035,7 +3037,10 @@ pub(crate) async fn increment_order(transaction: &mut Transaction<'_, Any>) -> R
         .fetch_one(&mut **transaction).await?)
 }
 
-async fn bounded_run_in(transaction: &mut Transaction<'_, Any>, id: &str) -> Result<Run> {
+pub(crate) async fn bounded_run_in(
+    transaction: &mut Transaction<'_, Any>,
+    id: &str,
+) -> Result<Run> {
     let run = run_in(transaction, id).await?;
     if run.encoded_len() > MAX_RUN_MESSAGE_BYTES {
         return Err(invalid(
