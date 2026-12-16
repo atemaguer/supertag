@@ -944,6 +944,38 @@ async fn main() -> Result<()> {
         anyhow::ensure!(list.summary.contains(&source), "source discovery failed");
         request.unsubscribe = std::env::args().any(|arg| arg == "--unsubscribe");
         request.source = source;
+        let granted = run.tag_id == "lead";
+        anyhow::ensure!(list.summary.contains("dataSchema"));
+        for preview in [false, true] {
+            let query = supertag_protocol::v2::SubscriptionRequest {
+                source: request.source.clone(),
+                examples: !preview,
+                preview,
+                filter: if preview {
+                    r#"$.data.status == "failed""#.into()
+                } else {
+                    String::new()
+                },
+                ..Default::default()
+            };
+            let answer = client
+                .subscription(authenticated_request(query, &bootstrap.token, None)?)
+                .await;
+            if granted {
+                let summary = answer?.into_inner().summary;
+                anyhow::ensure!(!summary.contains("excluded-marker"));
+                let sample: serde_json::Value = serde_json::from_str(&summary)?;
+                anyhow::ensure!(
+                    sample["count"] == 1
+                        && sample["untrustedExamples"][0]["data"]["status"] == "failed"
+                );
+                if preview {
+                    anyhow::ensure!(sample["matched"] == 1 && sample["missed"] == 0);
+                }
+            } else {
+                anyhow::ensure!(answer.unwrap_err().code() == tonic::Code::PermissionDenied);
+            }
+        }
         request.instructions = "Investigate failed checks".into();
         request.filter = r#"$.data.status == "failed""#.into();
         for _ in 0..2 {

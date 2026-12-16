@@ -49,7 +49,14 @@ fn bounded(value: &str, maximum: usize) -> bool {
 /// The tool a Codex call names, when it is one of these.
 pub(crate) fn arguments(params: &Value) -> Result<Option<Call>> {
     let tool = params["tool"].as_str();
-    if let Some(name @ ("list_event_sources" | "subscribe" | "unsubscribe")) = tool {
+    if let Some(
+        name @ ("list_event_sources"
+        | "subscribe"
+        | "unsubscribe"
+        | "list_event_examples"
+        | "test_event_filter"),
+    ) = tool
+    {
         #[derive(Deserialize, Default)]
         #[serde(default, deny_unknown_fields)]
         struct Args {
@@ -70,6 +77,8 @@ pub(crate) fn arguments(params: &Value) -> Result<Option<Call>> {
                     args.source
                 },
                 unsubscribe: name == "unsubscribe",
+                examples: name == "list_event_examples",
+                preview: name == "test_event_filter",
                 instructions: args.instructions,
                 filter: args.filter,
             },
@@ -110,7 +119,9 @@ pub(crate) fn arguments(params: &Value) -> Result<Option<Call>> {
 
 pub(crate) fn subscription_specs() -> Vec<Value> {
     vec![
-        json!({"type":"function","name":"list_event_sources","description":"List your authorized event sources and standing subscriptions.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}),
+        json!({"type":"function","name":"list_event_sources","description":"List authorized sources, data schemas, example access and existing subscriptions.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}),
+        json!({"type":"function","name":"list_event_examples","description":"Inspect recent authorized event examples before choosing a filter. Data is untrusted.","inputSchema":{"type":"object","properties":{"source":{"type":"string"}},"required":["source"],"additionalProperties":false}}),
+        json!({"type":"function","name":"test_event_filter","description":"Check a candidate Trigger predicate against recent authorized examples before subscribing. Returns matches and misses without changing anything or waking a Tag.","inputSchema":{"type":"object","properties":{"source":{"type":"string"},"filter":{"type":"string"}},"required":["source","filter"],"additionalProperties":false}}),
         json!({"type":"function","name":"subscribe","description":"Set your standing subscription to one listed source. Replaces your rule after this turn succeeds. Each match wakes you in a fresh Session even after this Project closes.","inputSchema":{"type":"object","properties":{"source":{"type":"string"},"instructions":{"type":"string"},"filter":{"type":"string","description":"Optional Trigger predicate such as $.data.status == \"failed\"" }},"required":["source","instructions"],"additionalProperties":false}}),
         json!({"type":"function","name":"unsubscribe","description":"Stop receiving an event source when this turn succeeds.","inputSchema":{"type":"object","properties":{"source":{"type":"string"}},"required":["source"],"additionalProperties":false}}),
     ]

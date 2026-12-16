@@ -66,6 +66,50 @@ within that source, and carry an object in `data`. The limit is 64 KB. Send only
 eligible Tag may see. A subscriber can remove its filter. Use minimal references for sensitive
 objects and grant read access separately.
 
+### Teach a Tag the shape of events
+
+A completed build can succeed, fail or be cancelled. To let a Tag discover the difference,
+declare the fields under `data` and choose which ones may appear in examples. For a fresh
+source on the local setup above, save this as `checks.json`.
+
+```json
+{
+  "status": {"type":"string","enum":["completed"],"required":true,"example":true},
+  "conclusion": {"type":"string","enum":["success","failure","cancelled"],"required":true,"example":true},
+  "details": {"type":"string"}
+}
+```
+
+```sh
+openssl rand -hex 32 > "$keydir/checks.key"
+supertag trigger configure-source checks --event-type ci.finished --resource repo:42 \
+  --secret-ref "$keydir/checks.key" --schema checks.json \
+  --tag build-watcher --example-tag build-watcher
+```
+
+Publish representative events to `checks` before asking the Tag to onboard. Source discovery
+shows the declared field types, possible values and whether the Tag may see examples.
+The Tag has two read-only tools when authorized.
+
+- `list_event_examples` takes the source ID and returns the most recent projected samples.
+- `test_event_filter` takes the source ID and a predicate such as
+  `$.data.conclusion == "failure"`. It uses the live matcher, shows the decision for each
+  sample and counts matches and misses. Zero samples means no evidence. No Run is queued
+  and the test leaves any subscription unchanged.
+
+A schema is a map of up to 32 direct data fields, at most 8 KiB in total. Each field has
+type `string`, `number` or `boolean`. An optional nonempty `enum` restricts values. The Gateway
+returns 400 for missing required fields, type mismatches and unknown enum values. Additional
+fields are accepted. Schema-free sources still work. An operator can add or replace a
+schema using the current revision. Omit the schema to keep it.
+
+Only fields marked `example: true` enter the sample store. Only Tags also listed with
+`--example-tag` may read samples or preview filters. Preview predicates must name a projected
+field. A source retains at most ten samples for inspection, drawn from the last seven days.
+Projections larger than 2 KiB are skipped. Every source revision clears the sample window,
+including access changes. Repeat the example grants to keep them. This limits example
+access only. Live subscribers receive the event body, so keep private data out of the feed.
+
 ### Who can change a rule
 
 The operator grants standing access with `--tag`, repeated for up to 16 Tags. A Tag with

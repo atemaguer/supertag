@@ -1,5 +1,6 @@
 //! One signed source per event type and resource. The source's operator grants
 //! are also its bounded routing table. A Tag only edits its own slot.
+mod schema;
 use super::*;
 use crate::AttemptAccess;
 use sha2::{Digest, Sha256};
@@ -24,6 +25,7 @@ async fn get(tx: &mut Transaction<'_, Any>, id: &str, details: bool) -> Result<E
         .ok_or_else(|| StoreError::NotFound("unknown event source".into()))?;
     let mut source = EventSource {
         id: id.into(),
+        data_schema: row.try_get("data_schema")?,
         secret: row.try_get("secret_ref")?,
         revision: row.try_get::<i64, _>("revision")? as u64,
         resource: row.try_get("resource")?,
@@ -40,6 +42,9 @@ async fn get(tx: &mut Transaction<'_, Any>, id: &str, details: bool) -> Result<E
             let tag: String = row.try_get("tag_id")?;
             if row.try_get::<Option<String>, _>("instructions")?.is_some() {
                 source.subscribers.push(tag.clone());
+            }
+            if row.try_get::<i64, _>("examples")? != 0 {
+                source.example_tags.push(tag.clone());
             }
             source.allowed_tags.push(tag);
         }
@@ -83,6 +88,28 @@ impl Store {
             }
         }
         let (mut tx, _) = self.write().await?;
+        let existing = if source.revision == 0 {
+            String::new()
+        } else {
+            get(&mut tx, &source.id, false).await?.data_schema
+        };
+        let definition = if source.data_schema.is_empty() {
+            &existing
+        } else {
+            &source.data_schema
+        };
+        let schema = schema::Schema::parse(definition)?;
+        if !source.example_tags.is_empty()
+            && (!schema.has_examples()
+                || source
+                    .example_tags
+                    .iter()
+                    .any(|t| !source.allowed_tags.contains(t)))
+        {
+            return Err(invalid(
+                "example access requires an eligible Tag and projected fields",
+            ));
+        }
         if source.revision == 0 {
             let inserted = sqlx::query(
                 "INSERT INTO supertag_v2_event_sources(id,secret_ref,event_type,resource,revision)
@@ -138,14 +165,37 @@ impl Store {
                 }
             }
         }
+        if definition != &existing {
+            let predicates = sqlx::query_scalar::<_, String>(
+                "SELECT predicate FROM supertag_v2_event_grants
+                 WHERE source=$1 AND predicate IS NOT NULL",
+            )
+            .bind(&source.id)
+            .fetch_all(&mut *tx)
+            .await?;
+            for predicate in predicates {
+                schema.predicate(&predicate, false)?;
+            }
+            sqlx::query("UPDATE supertag_v2_event_sources SET data_schema=$1 WHERE id=$2")
+                .bind(definition)
+                .bind(&source.id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        // Each revision starts a new history window. Newly granted Tags never see earlier events.
+        sqlx::query("DELETE FROM supertag_v2_event_examples WHERE source=$1")
+            .bind(&source.id)
+            .execute(&mut *tx)
+            .await?;
         for tag in &source.allowed_tags {
             crate::tags::require_active(&mut tx, tag).await?;
             sqlx::query(
-                "INSERT INTO supertag_v2_event_grants(source,tag_id) VALUES($1,$2) ON CONFLICT DO
-             NOTHING",
+                "INSERT INTO supertag_v2_event_grants(source,tag_id,examples) VALUES($1,$2,$3)
+             ON CONFLICT(source,tag_id) DO UPDATE SET examples=excluded.examples",
             )
             .bind(&source.id)
             .bind(tag)
+            .bind(i64::from(source.example_tags.contains(tag)))
             .execute(&mut *tx)
             .await?;
         }
@@ -171,12 +221,17 @@ impl Store {
             return Err(StoreError::PermissionDenied);
         }
         if input.source.is_empty() {
-            if input.unsubscribe || !input.instructions.is_empty() || !input.filter.is_empty() {
+            if input.examples
+                || input.preview
+                || input.unsubscribe
+                || !input.instructions.is_empty()
+                || !input.filter.is_empty()
+            {
                 return Err(invalid("source required for a subscription change"));
             }
             let mut summary = String::new();
             for row in sqlx::query(
-                "SELECT s.id,s.resource,s.event_type,g.instructions,g.predicate FROM
+                "SELECT s.id,s.resource,s.event_type,s.data_schema,g.examples,g.instructions,g.predicate FROM
              supertag_v2_event_sources s JOIN supertag_v2_event_grants g ON g.source=s.id WHERE
              g.tag_id=$1 ORDER BY s.id",
             )
@@ -184,7 +239,10 @@ impl Store {
             .fetch_all(&mut *tx)
             .await?
             {
+                let raw: String = row.try_get("data_schema")?;
                 let entry = serde_json::json!({
+                    "dataSchema":serde_json::from_str::<Value>(&raw).ok(),
+                    "canReadExamples":row.try_get::<i64,_>("examples")?!=0,
                     "source": row.try_get::<String,_>("id")?,
                     "resource": row.try_get::<String,_>("resource")?,
                     "type": row.try_get::<String,_>("event_type")?,
@@ -196,8 +254,8 @@ impl Store {
             return Ok(SubscriptionResult { summary });
         }
         resource_id("source", &input.source)?;
-        let rev: i64 = sqlx::query_scalar(
-            "SELECT revision FROM supertag_v2_event_sources s JOIN supertag_v2_event_grants g ON
+        let grant = sqlx::query(
+            "SELECT s.revision,s.data_schema,g.examples FROM supertag_v2_event_sources s JOIN supertag_v2_event_grants g ON
              g.source=s.id WHERE s.id=$1 AND g.tag_id=$2",
         )
         .bind(&input.source)
@@ -205,6 +263,14 @@ impl Store {
         .fetch_optional(&mut *tx)
         .await?
         .ok_or(StoreError::PermissionDenied)?;
+        let rev: i64 = grant.try_get("revision")?;
+        let schema = schema::Schema::parse(&grant.try_get::<String, _>("data_schema")?)?;
+        if input.preview || input.examples {
+            if grant.try_get::<i64, _>("examples")? == 0 {
+                return Err(StoreError::PermissionDenied);
+            }
+            return schema::inspect(&mut tx, input, &schema, self.execution_now_ms()).await;
+        }
         let instructions = (!input.unsubscribe).then_some(input.instructions.trim());
         let predicate =
             (!input.unsubscribe && !input.filter.is_empty()).then_some(input.filter.as_str());
@@ -221,7 +287,7 @@ impl Store {
             ));
         }
         if let Some(expr) = predicate {
-            filter(expr)?;
+            schema.predicate(expr, false)?;
         }
         let result = sqlx::query(
             "INSERT INTO
@@ -325,7 +391,7 @@ impl Store {
             .as_str()
             .filter(|v| !v.is_empty() && v.len() <= 256 && !v.contains('\0'))
             .ok_or_else(|| invalid("event id required"))?;
-        let (mut tx, _) = self.write().await?;
+        let (mut tx, position) = self.write().await?;
         let source = get(&mut tx, &input.source, false).await?;
         let now = self.execution_now_ms();
         if source.revision != input.revision
@@ -358,6 +424,11 @@ impl Store {
                 duplicate: true,
                 ..receipt(&row)?
             });
+        }
+        let schema = schema::Schema::parse(&source.data_schema)?;
+        let projection = schema.project(&event)?;
+        if schema.has_examples() {
+            schema::sample(&mut tx, &source.id, position, now, &projection).await?;
         }
         let mut result = EventReceipt {
             event_id: id.into(),

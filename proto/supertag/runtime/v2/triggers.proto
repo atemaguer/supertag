@@ -160,6 +160,9 @@ message EventSource {
   uint64 revision = 6;
   repeated string subscribers = 7;
   repeated EventReceipt recent = 8;
+  // Operator-defined data fields. Only explicitly selected fields enter examples.
+  string data_schema = 9;
+  repeated string example_tags = 10;
 }
 message PublishEventRequest {
   string source = 1;

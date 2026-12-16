@@ -183,16 +183,20 @@ class AttemptScheduleResponse(_message.Message):
     def __init__(self, schedule: _Optional[_Union[Schedule, _Mapping]] = ..., pending: _Optional[_Iterable[_Union[Schedule, _Mapping]]] = ..., time_zone: _Optional[str] = ...) -> None: ...
 
 class SubscriptionRequest(_message.Message):
-    __slots__ = ("source", "unsubscribe", "instructions", "filter")
+    __slots__ = ("source", "unsubscribe", "instructions", "filter", "examples", "preview")
     SOURCE_FIELD_NUMBER: _ClassVar[int]
     UNSUBSCRIBE_FIELD_NUMBER: _ClassVar[int]
     INSTRUCTIONS_FIELD_NUMBER: _ClassVar[int]
     FILTER_FIELD_NUMBER: _ClassVar[int]
+    EXAMPLES_FIELD_NUMBER: _ClassVar[int]
+    PREVIEW_FIELD_NUMBER: _ClassVar[int]
     source: str
     unsubscribe: bool
     instructions: str
     filter: str
-    def __init__(self, source: _Optional[str] = ..., unsubscribe: _Optional[bool] = ..., instructions: _Optional[str] = ..., filter: _Optional[str] = ...) -> None: ...
+    examples: bool
+    preview: bool
+    def __init__(self, source: _Optional[str] = ..., unsubscribe: _Optional[bool] = ..., instructions: _Optional[str] = ..., filter: _Optional[str] = ..., examples: _Optional[bool] = ..., preview: _Optional[bool] = ...) -> None: ...
 
 class SubscriptionResult(_message.Message):
     __slots__ = ("summary",)

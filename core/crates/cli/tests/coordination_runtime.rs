@@ -857,13 +857,28 @@ async fn self_service_subscriptions(database: String) -> Result<()> {
         ])
     };
     let mut create = configure("0");
-    create.args(["--tag", "lead", "--tag", "other"]);
+    let schema = root.join("schema.json");
+    std::fs::write(
+        &schema,
+        r#"{"status":{"type":"string","required":true,"enum":["ok","failed","changed"],"example":true},"private":{"type":"string"}}"#,
+    )?;
+    create
+        .args([
+            "--tag",
+            "lead",
+            "--tag",
+            "other",
+            "--example-tag",
+            "lead",
+            "--schema",
+        ])
+        .arg(schema);
     json(create).await?;
     let inspect = || cli(&["trigger", "source", "ci"]);
     let body = root.join("body.json");
     let publish = || cli(&["trigger", "publish", "ci", "--body", body.to_str().unwrap()]);
     let event = |id: &str, status: &str| {
-        std::fs::write(&body,serde_json::json!({"source":"ci","type":"build","resource":"repo:1","id":id,"data":{"status":status}}).to_string())
+        std::fs::write(&body,serde_json::json!({"source":"ci","type":"build","resource":"repo:1","id":id,"data":{"status":status,"private":"excluded-marker"}}).to_string())
     };
     let endpoint = format!("{}/event-sources/ci", addresses[0]);
     let bad = reqwest::Client::new()
@@ -876,6 +891,8 @@ async fn self_service_subscriptions(database: String) -> Result<()> {
         &body,
         r#"{"source":"ci","type":"build","resource":"repo:2","id":"wrong","data":{}}"#,
     )?;
+    ensure!(!output(publish()).await?.status.success());
+    event("invalid", "unknown")?;
     ensure!(!output(publish()).await?.status.success());
     event("before", "failed")?;
     json(publish()).await?;

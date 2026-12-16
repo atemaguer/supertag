@@ -205,5 +205,8 @@ message SubscriptionRequest {
   bool unsubscribe = 2;
   string instructions = 3;
   string filter = 4;
+  // Read-only operations. Never stage or change subscriptions.
+  bool examples = 5;
+  bool preview = 6;
 }
 message SubscriptionResult { string summary = 1; }

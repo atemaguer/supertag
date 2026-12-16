@@ -145,7 +145,7 @@ class DeliverTriggerEventRequest(_message.Message):
     def __init__(self, trigger_id: _Optional[str] = ..., body: _Optional[bytes] = ..., signature_valid: _Optional[bool] = ...) -> None: ...
 
 class EventSource(_message.Message):
-    __slots__ = ("id", "secret", "event_type", "resource", "allowed_tags", "revision", "subscribers", "recent")
+    __slots__ = ("id", "secret", "event_type", "resource", "allowed_tags", "revision", "subscribers", "recent", "data_schema", "example_tags")
     ID_FIELD_NUMBER: _ClassVar[int]
     SECRET_FIELD_NUMBER: _ClassVar[int]
     EVENT_TYPE_FIELD_NUMBER: _ClassVar[int]
@@ -154,6 +154,8 @@ class EventSource(_message.Message):
     REVISION_FIELD_NUMBER: _ClassVar[int]
     SUBSCRIBERS_FIELD_NUMBER: _ClassVar[int]
     RECENT_FIELD_NUMBER: _ClassVar[int]
+    DATA_SCHEMA_FIELD_NUMBER: _ClassVar[int]
+    EXAMPLE_TAGS_FIELD_NUMBER: _ClassVar[int]
     id: str
     secret: str
     event_type: str
@@ -162,7 +164,9 @@ class EventSource(_message.Message):
     revision: int
     subscribers: _containers.RepeatedScalarFieldContainer[str]
     recent: _containers.RepeatedCompositeFieldContainer[EventReceipt]
-    def __init__(self, id: _Optional[str] = ..., secret: _Optional[str] = ..., event_type: _Optional[str] = ..., resource: _Optional[str] = ..., allowed_tags: _Optional[_Iterable[str]] = ..., revision: _Optional[int] = ..., subscribers: _Optional[_Iterable[str]] = ..., recent: _Optional[_Iterable[_Union[EventReceipt, _Mapping]]] = ...) -> None: ...
+    data_schema: str
+    example_tags: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, id: _Optional[str] = ..., secret: _Optional[str] = ..., event_type: _Optional[str] = ..., resource: _Optional[str] = ..., allowed_tags: _Optional[_Iterable[str]] = ..., revision: _Optional[int] = ..., subscribers: _Optional[_Iterable[str]] = ..., recent: _Optional[_Iterable[_Union[EventReceipt, _Mapping]]] = ..., data_schema: _Optional[str] = ..., example_tags: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class PublishEventRequest(_message.Message):
     __slots__ = ("source", "revision", "body")

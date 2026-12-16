@@ -994,6 +994,8 @@ it("routes event discovery and self-service rules through the Attempt", async ()
     );
     for (const [name, args] of [
       ["list_event_sources", {}],
+      ["list_event_examples", { source: "ci" }],
+      ["test_event_filter", { source: "ci", filter: "$.data.status" }],
       ["subscribe", { source: "ci", instructions: "Investigate" }],
       ["unsubscribe", { source: "ci" }],
     ] as const) {

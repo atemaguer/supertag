@@ -35,6 +35,12 @@ pub enum TriggerCommand {
         /// Repeat for each Tag allowed to subscribe. Omit to revoke all.
         #[arg(long)]
         tag: Vec<String>,
+        /// JSON field definitions for event data. Omit to preserve the existing schema.
+        #[arg(long)]
+        schema: Option<PathBuf>,
+        /// Allow this eligible Tag to inspect projected examples and test filters. Repeat for each.
+        #[arg(long)]
+        example_tag: Vec<String>,
         /// Current revision when replacing grants or rotating the credential reference.
         #[arg(long, default_value_t = 0)]
         revision: u64,
@@ -109,6 +115,8 @@ pub async fn run(connection: Connection, command: TriggerCommand) -> Result<()> 
             resource,
             secret_ref,
             tag,
+            schema,
+            example_tag,
             revision,
         } => {
             let (channel, token) = connect_operator(connection).await?;
@@ -120,6 +128,11 @@ pub async fn run(connection: Connection, command: TriggerCommand) -> Result<()> 
                         resource,
                         secret: secret_ref,
                         allowed_tags: tag,
+                        data_schema: schema
+                            .map(std::fs::read_to_string)
+                            .transpose()?
+                            .unwrap_or_default(),
+                        example_tags: example_tag,
                         revision,
                         ..Default::default()
                     },
@@ -177,6 +190,8 @@ fn show_source(source: supertag_protocol::v2::EventSource) -> Result<()> {
         "resource": source.resource,
         "type": source.event_type,
         "allowed": source.allowed_tags,
+        "schema": serde_json::from_str::<Value>(&source.data_schema).ok(),
+        "example_tags":source.example_tags,
         "subscribers": source.subscribers,
         "recent": recent
     }))?;

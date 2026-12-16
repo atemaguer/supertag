@@ -3948,6 +3948,10 @@ Options:
           Absolute Gateway file path or credential:NAME. Never pass a secret value
       --tag <TAG>
           Repeat for each Tag allowed to subscribe. Omit to revoke all
+      --schema <SCHEMA>
+          JSON field definitions for event data. Omit to preserve the existing schema
+      --example-tag <EXAMPLE_TAG>
+          Allow this eligible Tag to inspect projected examples and test filters. Repeat for each
       --revision <REVISION>
           Current revision when replacing grants or rotating the credential reference [default: 0]
   -h, --help
