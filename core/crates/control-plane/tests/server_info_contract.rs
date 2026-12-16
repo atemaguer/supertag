@@ -18,6 +18,12 @@ async fn exercise(url: &str, database: &str) {
     assert!(info.schema_version >= 135, "{}", info.schema_version);
     assert_eq!(info.database, database);
     assert_eq!(info.capabilities, CAPABILITIES);
+    for feature in ["triggers", "event-subscriptions", "tag-context"] {
+        assert!(
+            info.capabilities.iter().any(|name| name == feature),
+            "{feature}"
+        );
+    }
     let mut sorted = info.capabilities.clone();
     sorted.sort();
     assert_eq!(sorted, info.capabilities, "capabilities are in name order");

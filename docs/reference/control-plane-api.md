@@ -143,7 +143,7 @@ name in `supertag audit`.
 | `WorkSessions` | Work Sessions started from a parent Session, how many their Tag has open, and closing one |
 | `Schedules` | [Schedules](coordination.md#schedules) for a conversation, Project or Role duty. Create, read, list, pause, resume and delete |
 | `Triggers` | [Triggers](resource-model.md#declared-triggers) that let another system wake a Tag: put, read, list, delete, and their recent deliveries. Gateways read them and deliver events. Operators also use `ConfigureSource` and `GetSource` for [self-service subscriptions](../guides/triggers.md#let-tags-choose-their-own-events). A Gateway uses `GetSource` and `Publish` for signed source events |
-| `Memories` | Operators only: drop all of a Tag's [memory](coordination.md#memory) on every Worker Host |
+| `Memories` | Operators can manage [Tag Context](../guides/triggers.md#carry-an-onboarding-procedure-to-another-worker-host) or reset a Tag's native [memory](coordination.md#memory) on every Worker Host |
 | `Teams` | Teams and their Workstream posts |
 | `Mailbox` | Messages between Tags and Mailbox grants |
 | `LiveInputs` | Messages to a running Run, and resolving an uncertain delivery |
@@ -170,16 +170,18 @@ rather than guessing from a deployment's address or release. `supertag get serve
 
 | Capability | The Control Plane serves |
 | --- | --- |
+| `event-subscriptions` | [Event sources](../guides/triggers.md#let-tags-choose-their-own-events), historical example import, subscription inspection and compound filters |
 | `harness-capabilities` | Each Worker Host lane's `capabilities`, and `Tag.harness_support` from `GetTag` and `PutTag`; see [Harness capabilities](harnesses.md) |
 | `host-tag-bindings` | `Operator.BindHostTags` and `UnbindHostTags`, and each Worker Host's bindings in `GetHost` and `ListHosts` |
 | `organization-directory` | `Operator.GetOrganization` |
 | `report-turn-close` | A report turn closing the Work Session it reports |
 | `resource-sets` | Operator-managed shared limits, Tag, Role and Team bindings, and `GetResourceUsage` |
 | `role-responsibilities` | A Role's `responsibilities` and `success`, including standing duties that can receive scheduled checks and events |
+| `tag-context` | Shared notes and Skills for event sources, including proposals from authorized Work Sessions |
 | `tag-policy-sets` | Permission Sets and Context Sets a Tag holds itself: `PutTagRequest.permission_sets` and `context_sets`, and `Tag.permission_set_ids` and `context_set_ids` |
 | `tag-sponsors` | A Sponsor on shared Tags |
 | `trace-search` | A full-text index of turn traces: `ArtifactVolumes.SearchTraces` and a Tag's `search_traces` tool |
-| `triggers` | The `Triggers` service and the Gateway's `POST /triggers/ID` and `POST /event-sources/ID` endpoints |
+| `triggers` | Direct Triggers and the Gateway’s `POST /triggers/ID` endpoint |
 | `user-all-tags` | A User who may talk to every shared Tag: `InviteUserRequest.all_tags`, `User.all_tags`, and `Users.SetUserTags`, which replaces a User's shared Tags |
 | `user-submit-run` | `Operator.SubmitRun` from a User's device, in a Session named `user/NAME/ID` |
 | `work-session-discard` | Closing a Work Session without landing it |

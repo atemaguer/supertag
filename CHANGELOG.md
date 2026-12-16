@@ -9,6 +9,13 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Added
+
+- Tags can test filters against recent or imported examples and subscribe to signed event
+  sources. Operators can inspect the rules and see which events woke a Tag.
+- Workers on the same Tag can share notes and native Skills through Tag Context, so a
+  fresh event Session can use procedures learned during onboarding.
+
 ### Fixed
 
 - Retry failed commit reviews, keep verdicts scoped to the right Project, and review verified

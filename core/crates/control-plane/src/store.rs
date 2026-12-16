@@ -125,12 +125,14 @@ pub struct Store {
 /// The named capabilities `GetServerInfo` reports, in name order: what clients may rely on
 /// beyond the protocol minor. See "Server information" in docs/reference/control-plane-api.md.
 pub const CAPABILITIES: &[&str] = &[
+    "event-subscriptions",
     "harness-capabilities",
     "host-tag-bindings",
     "organization-directory",
     "report-turn-close",
     "resource-sets",
     "role-responsibilities",
+    "tag-context",
     "tag-policy-sets",
     "tag-sponsors",
     "trace-search",

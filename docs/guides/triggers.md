@@ -250,7 +250,7 @@ supertag trigger subscription checks --tag build-watcher
 ```
 
 `Triggers.InspectSubscription` returns the current grants and source revision, active rule,
-20 latest changes and 20 latest delivery decisions within seven days. The active rule
+20 latest changes and up to 20 delivery decisions from the past seven days. The active rule
 includes instructions, filter, originating Run and owner Project when applicable. An
 absent active rule means no subscription. Rules predating inspection have position zero
 and no recorded origin. Changes include successful subscriptions, updates, removals by
