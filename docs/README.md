@@ -1,8 +1,8 @@
 # SuperTag documentation
 
-SuperTag is open infrastructure for autonomous organizations: you build and run persistent,
-proactive, multiplayer AI actors, and give them jobs, not tasks. A **Tag** is a persistent, proactive, multiplayer AI actor with its
-own identity, responsibilities, permissions, and work history. It exists independently of the
+SuperTag is open infrastructure for autonomous organizations. Build and run proactive,
+always-on, multiplayer AI actors and give them jobs, not tasks. Each actor is a **Tag**
+with its own identity, responsibilities, permissions, and work history. It exists independently of the
 model or harness executing its work. Talk to it in your terminal, in Slack, or on a GitHub issue.
 It runs work on your coding agents, asks when a decision is yours, and returns a git branch to
 review. For bigger work, give it a **Project** with a result to verify, a budget, and a
@@ -79,7 +79,7 @@ Follow this order on your first visit:
 
 Read these in order when you want the complete mental model:
 
-1. A [Tag](concepts/tags.md) is a persistent, proactive, multiplayer AI actor that holds Roles, owns Projects, and
+1. A [Tag](concepts/tags.md) is a proactive, always-on, multiplayer AI actor that holds Roles, owns Projects, and
    performs work under delegated authority.
 2. A [Role](concepts/roles.md) describes a job a Tag holds: its purpose, responsibilities, how it works, and what it may do.
 3. A [Project](guides/projects.md) is a desired outcome with a budget, a deadline, and a

@@ -4,7 +4,7 @@ An operator thread is one lasting conversation in your coding agent that runs Su
 describe a goal; it checks progress, handles routine questions, and brings decisions back. It works
 like the coordinating conversation of Projects in Claude Code or Cursor, but the team it directs
 is SuperTag's. A **Tag** is a
-persistent, proactive, multiplayer AI actor with its own identity, responsibilities, permissions, and work history. A **Project** records a
+proactive, always-on, multiplayer AI actor with its own identity, responsibilities, permissions, and work history. A **Project** records a
 desired outcome and how to verify it. The lead Tag owns that Project.
 
 For example, ask your coding agent to coordinate a documentation fix while you work elsewhere.

@@ -5,8 +5,8 @@ parallel yourself. SuperTag changes both: you give Tags jobs, not tasks. You tal
 which keeps what it owns from one piece of work to the next, and for bigger work you define the
 outcome once and the Tag delivers it with its Team.
 
-A **Project** records that outcome and how success will be checked. A **Tag** is a persistent,
-proactive, multiplayer AI actor with its own identity, responsibilities, permissions, and work history. A **Session** is one Tag's thread of
+A **Project** records that outcome and how success will be checked. A **Tag** is a proactive,
+always-on, multiplayer AI actor with its own identity, responsibilities, permissions, and work history. A **Session** is one Tag's thread of
 work and a **Run** is one turn of it; a **Team** is a flat list of member Tags.
 
 For example, ask a Tag to move the product to usage-based billing, with a passing

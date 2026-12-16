@@ -13,7 +13,7 @@ whole system rather than another first-class resource.
 
 ## Organization
 
-- <a id="tag"></a>**Tag** — a persistent, proactive, multiplayer AI actor that holds Roles, owns
+- <a id="tag"></a>**Tag** — a proactive, always-on, multiplayer AI actor that holds Roles, owns
   Projects, and performs work under delegated authority. Its identity, work history, and memory
   outlive the models and machines that run its work. See [Tags](../concepts/tags.md).
 - <a id="lead-tag"></a>**lead Tag** — the Control Plane's default Tag, the one `supertag init` creates,

@@ -1,6 +1,6 @@
 # MCP tools for GitHub, Slack, Linear, Teams, and Lark
 
-An MCP server gives a **Run**, one request accepted for a **Tag** (a persistent, proactive, multiplayer AI actor with
+An MCP server gives a **Run**, one request accepted for a **Tag** (a proactive, always-on, multiplayer AI actor with
 its own identity, responsibilities, permissions, and work history), tools to read or change an external service. The
 **Worker Host**, the machine that executes the Run, offers MCP servers from its catalog and holds
 their credentials. Each Attempt's **Worker**, the process that runs it, starts or connects

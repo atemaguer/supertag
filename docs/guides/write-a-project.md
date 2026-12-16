@@ -1,6 +1,6 @@
 # Write a Project
 
-A **Project** is a desired outcome with an accountable **Tag**: a persistent, proactive, multiplayer AI actor with its
+A **Project** is a desired outcome with an accountable **Tag**: a proactive, always-on, multiplayer AI actor with its
 own identity, responsibilities, permissions, and work history. For example, an engineering team could deliver a tested
 database upgrade rather than just edit a dependency file. Use a Project when several pieces of
 work need one definition of success. A **Session** is one Tag's thread of **Runs**, one Run per

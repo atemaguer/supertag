@@ -1,6 +1,6 @@
 # Respond to a Project
 
-A **Tag** is a persistent, proactive, multiplayer AI actor with its own identity, responsibilities, permissions, and work history. A
+A **Tag** is a proactive, always-on, multiplayer AI actor with its own identity, responsibilities, permissions, and work history. A
 **Project** is an outcome owned by a Tag, with a budget, a deadline, and a status. It works in
 **Sessions**: threads of **Runs**, one Run per turn. An **Attempt** is one execution of a
 Run. The **Control Plane** is the SuperTag service that stores and runs this work. See the

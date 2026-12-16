@@ -1,6 +1,6 @@
 # Runs and Sessions
 
-A **Tag** is a persistent, proactive, multiplayer AI actor with its own identity, responsibilities, permissions, and work history. A **Session**
+A **Tag** is a proactive, always-on, multiplayer AI actor with its own identity, responsibilities, permissions, and work history. A **Session**
 is one thread of that Tag's work: a conversation with a person, the conversation of a
 **Project** it owns, its inbox, or a piece of work started beneath one of those. A **Run** is
 one turn of a Session. SuperTag stores each Run so the work can be inspected, retried, or
