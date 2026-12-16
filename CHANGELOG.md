@@ -9,6 +9,12 @@ within the pre-1.0 compatibility policy described in
 
 ## [Unreleased]
 
+### Fixed
+
+- Retry failed commit reviews, keep verdicts scoped to the right Project, and review verified
+  files across delivery revisions and Work Session replacements. Upgrade all peers together
+  for protocol 0.4.1.
+
 ## [0.4.0] - 2026-12-15
 
 Upgrade the Control Plane, Gateways, Worker Hosts and clients together. Protocol 0.4.0

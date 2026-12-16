@@ -48,6 +48,20 @@ pub fn capture_artifact_file(root: &Path, path: &str, maximum: usize) -> Result<
     paths::read_artifact_file(root, path, maximum)
 }
 
+/// Read one regular file from a held Workspace's immutable commit, without reading its checkout.
+pub async fn held_delivery_file(
+    state_dir: &Path,
+    commit: &str,
+    path: &str,
+    cancel: &CancellationToken,
+) -> Result<Vec<u8>> {
+    let root = paths::planned_path(state_dir)?;
+    paths::verify_directory(&root)?;
+    git::Repository::existing(&root, commit.len())?
+        .file_at(commit, path, cancel)
+        .await
+}
+
 pub fn write_acquired_files(root: &Path, path: &str, files: &[(String, Vec<u8>)]) -> Result<()> {
     paths::write_acquired_files(root, path, files)
 }
@@ -1126,6 +1140,32 @@ impl Workspace {
             .assert_ancestor(&self.inner.config.base_commit, head, cancel)
             .await
             .is_ok()
+    }
+
+    /// Check a continuation against its immutable patch receipt before its commit becomes the
+    /// starting point of another turn. This also checks a commit already present on this host.
+    pub async fn verify_continuation_patch(
+        &self,
+        start: &str,
+        head: &str,
+        expected_sha256: &str,
+        expected_length: u64,
+        cancel: &CancellationToken,
+    ) -> Result<()> {
+        check_cancelled(cancel)?;
+        git::validate_oid(start)?;
+        git::validate_oid(head)?;
+        let _guard = self.inner.gate.lock().await;
+        let patch = self
+            .repository(cancel)
+            .await?
+            .patch(start, head, cancel)
+            .await?;
+        ensure!(
+            patch.len() as u64 == expected_length && sha256(&patch) == expected_sha256,
+            "continuation patch differs from its approved receipt"
+        );
+        Ok(())
     }
 
     /// Imports a delivery's bundle. `start` is the delivery's start commit from its approved

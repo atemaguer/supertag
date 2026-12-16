@@ -118,6 +118,9 @@ impl HarnessWorkSessions for Bridge {
         let upstream = CloseAttemptWorkSessionRequest {
             work_session_id: request.work_session_id,
             discard: request.discard,
+            replacement_work_session_id: request.replacement_work_session_id,
+            expected_original_commit: request.expected_original_commit,
+            expected_replacement_commit: request.expected_replacement_commit,
         };
         let response = self
             .retry(upstream, |request| {

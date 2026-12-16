@@ -444,6 +444,161 @@ async fn delivered_and_closed(store: &Store, host: &HostAuthority, goal: &Projec
     started
 }
 
+async fn explicit_cross_session_replacement(url: &str) {
+    let store = Store::open(url).await.unwrap();
+    let host = support::register_host(&store, "replacement-host").await;
+    store
+        .put_tag_with_workspace(
+            "lead",
+            "Integrate",
+            vec!["files:read".into()],
+            Some(WorkspaceSpec {
+                workspace_id: REPOSITORY.into(),
+                base_commit: FIRST.into(),
+                ..Default::default()
+            }),
+        )
+        .await
+        .unwrap();
+    let goal = project(&store, "replacement").await;
+    let first_owner = start(&store, &host, &goal.starting_run_id).await;
+    let original = store
+        .start_work_session(
+            &AttemptAccess::new(&host, &first_owner),
+            &work("original", "Original"),
+        )
+        .await
+        .unwrap();
+    finish(&store, &host, &first_owner, true, Some(FIRST)).await;
+    let first_child = start(&store, &host, &original.latest_run_id).await;
+    finish(&store, &host, &first_child, true, Some(HEAD)).await;
+    let first_report = store
+        .get_work_session(OPERATOR, &original.work_session_id)
+        .await
+        .unwrap()
+        .report_run_id
+        .unwrap();
+    let first_report = start(&store, &host, &first_report).await;
+    store
+        .close_attempt_work_session(
+            &AttemptAccess::new(&host, &first_report),
+            &CloseAttemptWorkSessionRequest {
+                work_session_id: original.work_session_id.clone(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let replacement = store
+        .start_work_session(
+            &AttemptAccess::new(&host, &first_report),
+            &work("corrected", "Corrected"),
+        )
+        .await
+        .unwrap();
+    finish(&store, &host, &first_report, true, Some(FIRST)).await;
+    let second_child = start(&store, &host, &replacement.latest_run_id).await;
+    finish(&store, &host, &second_child, true, Some(FIXED)).await;
+    let second_report = store
+        .get_work_session(OPERATOR, &replacement.work_session_id)
+        .await
+        .unwrap()
+        .report_run_id
+        .unwrap();
+    let owner = start(&store, &host, &second_report).await;
+    let valid = CloseAttemptWorkSessionRequest {
+        work_session_id: original.work_session_id.clone(),
+        discard: true,
+        replacement_work_session_id: replacement.work_session_id.clone(),
+        expected_original_commit: HEAD.into(),
+        expected_replacement_commit: FIXED.into(),
+    };
+    let stranger = support::register_host(&store, "replacement-stranger").await;
+    assert!(matches!(
+        store
+            .close_attempt_work_session(&AttemptAccess::new(&stranger, &owner), &valid)
+            .await,
+        Err(StoreError::PermissionDenied)
+    ));
+    let mut wrong = valid.clone();
+    wrong.expected_replacement_commit = MOVED.into();
+    assert!(matches!(
+        store
+            .close_attempt_work_session(&AttemptAccess::new(&host, &owner), &wrong)
+            .await,
+        Err(StoreError::FailedPrecondition(_))
+    ));
+    let mut wrong_original = valid.clone();
+    wrong_original.expected_original_commit = MOVED.into();
+    assert!(matches!(
+        store
+            .close_attempt_work_session(&AttemptAccess::new(&host, &owner), &wrong_original)
+            .await,
+        Err(StoreError::FailedPrecondition(_))
+    ));
+    assert!(
+        store
+            .close_attempt_work_session(&AttemptAccess::new(&host, &owner), &valid)
+            .await
+            .is_ok()
+    );
+    assert!(
+        store
+            .close_attempt_work_session(&AttemptAccess::new(&host, &owner), &valid)
+            .await
+            .is_ok()
+    );
+    assert_eq!(
+        store
+            .get_work_session(OPERATOR, &original.work_session_id)
+            .await
+            .unwrap()
+            .close_reason(),
+        WorkSessionCloseReason::Discarded
+    );
+    assert_eq!(
+        store
+            .get_run(&first_child.run_id)
+            .await
+            .unwrap()
+            .workspace_delivery
+            .unwrap()
+            .head_commit,
+        HEAD
+    );
+    let mut conflict = valid.clone();
+    conflict.expected_replacement_commit = HEAD.into();
+    assert!(
+        store
+            .close_attempt_work_session(&AttemptAccess::new(&host, &owner), &conflict)
+            .await
+            .is_err()
+    );
+    let reverse = CloseAttemptWorkSessionRequest {
+        work_session_id: replacement.work_session_id.clone(),
+        discard: true,
+        replacement_work_session_id: original.work_session_id.clone(),
+        expected_original_commit: FIXED.into(),
+        expected_replacement_commit: HEAD.into(),
+    };
+    assert!(matches!(
+        store
+            .close_attempt_work_session(&AttemptAccess::new(&host, &owner), &reverse)
+            .await,
+        Err(StoreError::Conflict(_))
+    ));
+    assert!(
+        store
+            .get_work_session(OPERATOR, &replacement.work_session_id)
+            .await
+            .unwrap()
+            .closed_at_ms
+            .is_none()
+    );
+    finish(&store, &host, &owner, true, Some(FIRST)).await;
+    store.close().await;
+}
+
 fn check_failure(operation: &str, session: &str) -> ReturnLandingCheckFailureRequest {
     ReturnLandingCheckFailureRequest {
         operation_id: operation.into(),
@@ -856,11 +1011,12 @@ async fn scenario(name: &str, url: String) {
         "outbox" => report_is_a_durable_outbox(&url).await,
         "landing" => close_means_land_when_green(&url).await,
         "orphans" => no_orphans(&url).await,
+        "replacement" => explicit_cross_session_replacement(&url).await,
         _ => unreachable!(),
     }
 }
 
-const SCENARIOS: [&str; 4] = ["continue", "outbox", "landing", "orphans"];
+const SCENARIOS: [&str; 5] = ["continue", "outbox", "landing", "orphans", "replacement"];
 
 /// Debug builds of these contracts nest the store's largest futures deeper than a test thread's
 /// default stack allows.

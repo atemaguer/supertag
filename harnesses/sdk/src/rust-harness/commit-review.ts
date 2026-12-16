@@ -144,6 +144,31 @@ export function verifiedReviewPage(page: HarnessReviewPatch, requestId: string, 
   return delivery;
 }
 
+export function verifiedReviewDelivery(
+  delivery: WorkspaceDeliveryReference | undefined,
+): delivery is WorkspaceDeliveryReference {
+  const patch = delivery?.patch;
+  const bundle = delivery?.bundle;
+  return (
+    !!delivery &&
+    workspaceId.test(delivery.workspaceId) &&
+    hash.test(delivery.deliveryId) &&
+    [delivery.baseCommit, delivery.startCommit, delivery.headCommit].every(
+      (commit) => gitCommit(commit) && commit.length === delivery.baseCommit.length,
+    ) &&
+    delivery.committed === (delivery.startCommit !== delivery.headCommit) &&
+    delivery.committed === delivery.changedFiles > 0n &&
+    !!patch &&
+    hash.test(patch.sha256) &&
+    delivery.committed === patch.byteLength > 0n &&
+    patch.byteLength <= BigInt(maximumBlobBytes) &&
+    !!bundle &&
+    hash.test(bundle.sha256) &&
+    bundle.byteLength > 0n &&
+    bundle.byteLength <= BigInt(maximumBlobBytes)
+  );
+}
+
 export function reviewDeliveryKey(delivery: WorkspaceDeliveryReference) {
   return JSON.stringify([
     delivery.workspaceId,

@@ -12,6 +12,142 @@ const REVIEW_PAGE_BYTES: usize = 16 * 1024;
 const REVIEW_READ_TIMEOUT: Duration = Duration::from_secs(120);
 
 impl Bridge {
+    pub(super) async fn review_file(
+        &self,
+        request: Request<HarnessReadReviewFileRequest>,
+    ) -> Result<Response<HarnessReviewFile>, Status> {
+        self.authenticate(&request)?;
+        self.require_attached()?;
+        let state = self.state.lock().await;
+        if state.outcome.is_some() {
+            return Err(Status::failed_precondition("execution is complete"));
+        }
+        let deadline = self
+            .inputs
+            .active_deadline()?
+            .min(tokio::time::Instant::now() + REVIEW_READ_TIMEOUT);
+        let input = request.into_inner();
+        let read = async {
+            let held = self
+                .storage
+                .transfers
+                .review_delivery(GetReviewArtifactRequest {
+                    attempt: Some(self.attempt()),
+                    review_id: input.review_id.clone(),
+                })
+                .await?;
+            let reference = held
+                .delivery
+                .clone()
+                .ok_or_else(|| Status::data_loss("review has no delivery receipt"))?;
+            validate_workspace_delivery(&reference)
+                .map_err(|_| Status::data_loss("invalid review delivery receipt"))?;
+            let cancel = tokio_util::sync::CancellationToken::new();
+            let bytes = if let (Some(storage), Some(holder)) =
+                (&self.storage.transfers.storage, &held.holder)
+            {
+                if let Ok(root) = storage.workspace_of(&holder.attempt_id) {
+                    supertag_workspaces::held_delivery_file(
+                        &root,
+                        &reference.head_commit,
+                        &input.path,
+                        &cancel,
+                    )
+                    .await
+                    .map_err(|_| Status::data_loss("held review file cannot be verified"))?
+                } else {
+                    self.remote_review_file(&input, &held, &reference, &cancel)
+                        .await?
+                }
+            } else {
+                self.remote_review_file(&input, &held, &reference, &cancel)
+                    .await?
+            };
+            if bytes.len() > 64 * 1024 * 1024 {
+                return Err(Status::resource_exhausted("review file exceeds 64 MiB"));
+            }
+            let length = bytes.len() as u64;
+            if input.offset > length {
+                return Err(Status::invalid_argument(
+                    "review file offset exceeds length",
+                ));
+            }
+            let end = input
+                .offset
+                .saturating_add(REVIEW_PAGE_BYTES as u64)
+                .min(length);
+            Ok(Response::new(HarnessReviewFile {
+                review_id: input.review_id,
+                path: input.path,
+                offset: input.offset,
+                data: bytes[input.offset as usize..end as usize].to_vec(),
+                next_offset: (end < length).then_some(end),
+                sha256: format!("{:x}", Sha256::digest(&bytes)),
+                byte_length: length,
+                delivery: Some(reference),
+            }))
+        };
+        self.inputs.forward(deadline, read).await
+    }
+
+    async fn remote_review_file(
+        &self,
+        input: &HarnessReadReviewFileRequest,
+        held: &HeldWorkspaceDelivery,
+        reference: &WorkspaceDeliveryReference,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<Vec<u8>, Status> {
+        if held.workspace.is_none() {
+            return Err(Status::failed_precondition(
+                "local review files require the holding Worker Host",
+            ));
+        }
+        let git = self
+            .storage
+            .review_git
+            .as_ref()
+            .ok_or_else(|| Status::unavailable("remote Workspace reader unavailable"))?;
+        let grant = self
+            .storage
+            .transfers
+            .mint_git_access(MintWorkspaceGitAccessRequest {
+                attempt: Some(self.attempt()),
+                permission: WorkspaceGitPermission::Read as i32,
+                review_id: input.review_id.clone(),
+                ..Default::default()
+            })
+            .await?;
+        if grant.commit != reference.head_commit
+            || grant.workspace != held.workspace
+            || grant.branch != held.session_branch
+        {
+            return Err(Status::data_loss("review grant names another delivery"));
+        }
+        let workspace = grant
+            .workspace
+            .clone()
+            .ok_or_else(|| Status::data_loss("review grant has no Workspace"))?;
+        let fetched = git
+            .fetch_session(
+                &workspace,
+                &grant.branch,
+                &reference.head_commit,
+                crate::worklet::workspaces::granted_credential(grant.credential),
+                cancel,
+            )
+            .await
+            .map_err(|_| Status::unavailable("review Session branch could not be read"))?
+            .ok_or_else(|| Status::unavailable("review Session branch does not hold delivery"))?;
+        supertag_workspaces::source::delivery_file(
+            &fetched.directory.path().join("review-file"),
+            &fetched.bundle,
+            &reference.head_commit,
+            &input.path,
+            cancel,
+        )
+        .await
+        .map_err(|_| Status::data_loss("review file cannot be verified"))
+    }
     pub(super) async fn review_patch(
         &self,
         request: Request<HarnessReadReviewPatchRequest>,
@@ -50,6 +186,7 @@ impl Bridge {
         let held = transfers.review_delivery(review).await?;
         let reference = held
             .delivery
+            .clone()
             .ok_or_else(|| Status::data_loss("review has no delivery receipt"))?;
         validate_workspace_delivery(&reference).map_err(|error| {
             crate::failures::noted(
@@ -275,6 +412,14 @@ mod tests {
     #[tokio::test]
     async fn private_read_requires_attached_active_execution_before_transfer() {
         let bridge = bridge();
+        assert_eq!(
+            bridge
+                .review_file(Request::new(HarnessReadReviewFileRequest::default()))
+                .await
+                .unwrap_err()
+                .code(),
+            tonic::Code::Unauthenticated
+        );
         let request = || {
             authenticated_request(
                 HarnessReadReviewPatchRequest {
@@ -296,6 +441,25 @@ mod tests {
         );
         assert_eq!(
             bridge.review_patch(request()).await.unwrap_err().code(),
+            tonic::Code::FailedPrecondition
+        );
+        assert_eq!(
+            bridge
+                .review_file(
+                    authenticated_request(
+                        HarnessReadReviewFileRequest {
+                            review_id: "review".into(),
+                            path: "README.md".into(),
+                            ..Default::default()
+                        },
+                        "execution-token",
+                        None,
+                    )
+                    .unwrap()
+                )
+                .await
+                .unwrap_err()
+                .code(),
             tonic::Code::FailedPrecondition
         );
         bridge

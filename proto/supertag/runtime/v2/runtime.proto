@@ -724,6 +724,10 @@ message CloseAttemptWorkSessionRequest {
   string work_session_id = 2;
   // Close without landing its changes, where its Workspace would merge them.
   bool discard = 3;
+  // An explicit, same-Project replacement of this Session's current delivery.
+  string replacement_work_session_id = 4;
+  string expected_original_commit = 5;
+  string expected_replacement_commit = 6;
 }
 
 message WorkSession {
@@ -1860,6 +1864,7 @@ service HarnessMailbox {
   rpc Read(HarnessReadMailboxRequest) returns (ListMailboxMessagesResponse);
   rpc SendMessage(HarnessSendTagMessageRequest) returns (SendTagMessageResponse);
   rpc ReadReviewPatch(HarnessReadReviewPatchRequest) returns (HarnessReviewPatch);
+  rpc ReadReviewFile(HarnessReadReviewFileRequest) returns (HarnessReviewFile);
   rpc AskTag(HarnessAskTagRequest) returns (AskTagResponse);
   // The adapter reports a conflict warning of the operator's mascc. Since protocol 0.2.1.
   rpc ReportSessionConflict(ReportSessionConflictRequest) returns (ReportSessionConflictResponse);
@@ -1879,6 +1884,9 @@ message HarnessCloseWorkSessionRequest {
   string work_session_id = 1;
   // Close without landing its changes, where its Workspace would merge them.
   bool discard = 2;
+  string replacement_work_session_id = 3;
+  string expected_original_commit = 4;
+  string expected_replacement_commit = 5;
 }
 
 message HarnessContinueWorkSessionRequest {
@@ -1937,6 +1945,23 @@ message HarnessReviewPatch {
   bytes data = 3;
   optional uint64 next_offset = 4;
   WorkspaceDeliveryReference delivery = 5;
+}
+
+message HarnessReadReviewFileRequest {
+  string review_id = 1;
+  string path = 2;
+  uint64 offset = 3;
+}
+
+message HarnessReviewFile {
+  string review_id = 1;
+  string path = 2;
+  uint64 offset = 3;
+  bytes data = 4;
+  optional uint64 next_offset = 5;
+  string sha256 = 6;
+  uint64 byte_length = 7;
+  WorkspaceDeliveryReference delivery = 8;
 }
 
 enum LiveInputState {

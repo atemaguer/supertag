@@ -1243,12 +1243,18 @@ class CloseWorkSessionRequest(_message.Message):
     def __init__(self, work_session_id: _Optional[str] = ..., delivery_pulled: _Optional[bool] = ..., discard: _Optional[bool] = ...) -> None: ...
 
 class CloseAttemptWorkSessionRequest(_message.Message):
-    __slots__ = ("work_session_id", "discard")
+    __slots__ = ("work_session_id", "discard", "replacement_work_session_id", "expected_original_commit", "expected_replacement_commit")
     WORK_SESSION_ID_FIELD_NUMBER: _ClassVar[int]
     DISCARD_FIELD_NUMBER: _ClassVar[int]
+    REPLACEMENT_WORK_SESSION_ID_FIELD_NUMBER: _ClassVar[int]
+    EXPECTED_ORIGINAL_COMMIT_FIELD_NUMBER: _ClassVar[int]
+    EXPECTED_REPLACEMENT_COMMIT_FIELD_NUMBER: _ClassVar[int]
     work_session_id: str
     discard: bool
-    def __init__(self, work_session_id: _Optional[str] = ..., discard: _Optional[bool] = ...) -> None: ...
+    replacement_work_session_id: str
+    expected_original_commit: str
+    expected_replacement_commit: str
+    def __init__(self, work_session_id: _Optional[str] = ..., discard: _Optional[bool] = ..., replacement_work_session_id: _Optional[str] = ..., expected_original_commit: _Optional[str] = ..., expected_replacement_commit: _Optional[str] = ...) -> None: ...
 
 class WorkSession(_message.Message):
     __slots__ = ("work_session_id", "title", "parent_tag_id", "parent_session_id", "starter_run_id", "tag_id", "latest_run_id", "latest_run_state", "report_run_id", "report_run_state", "project_id", "workspace_delivery", "created_order", "question", "closed_at_ms", "close_reason", "steering_offered", "running_run_id", "interventions")
@@ -2302,12 +2308,18 @@ class HarnessPostWorkstreamRequest(_message.Message):
     def __init__(self, operation_id: _Optional[str] = ..., body: _Optional[str] = ..., to_tag_ids: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class HarnessCloseWorkSessionRequest(_message.Message):
-    __slots__ = ("work_session_id", "discard")
+    __slots__ = ("work_session_id", "discard", "replacement_work_session_id", "expected_original_commit", "expected_replacement_commit")
     WORK_SESSION_ID_FIELD_NUMBER: _ClassVar[int]
     DISCARD_FIELD_NUMBER: _ClassVar[int]
+    REPLACEMENT_WORK_SESSION_ID_FIELD_NUMBER: _ClassVar[int]
+    EXPECTED_ORIGINAL_COMMIT_FIELD_NUMBER: _ClassVar[int]
+    EXPECTED_REPLACEMENT_COMMIT_FIELD_NUMBER: _ClassVar[int]
     work_session_id: str
     discard: bool
-    def __init__(self, work_session_id: _Optional[str] = ..., discard: _Optional[bool] = ...) -> None: ...
+    replacement_work_session_id: str
+    expected_original_commit: str
+    expected_replacement_commit: str
+    def __init__(self, work_session_id: _Optional[str] = ..., discard: _Optional[bool] = ..., replacement_work_session_id: _Optional[str] = ..., expected_original_commit: _Optional[str] = ..., expected_replacement_commit: _Optional[str] = ...) -> None: ...
 
 class HarnessContinueWorkSessionRequest(_message.Message):
     __slots__ = ("operation_id", "work_session_id", "message")
@@ -2394,6 +2406,36 @@ class HarnessReviewPatch(_message.Message):
     next_offset: int
     delivery: WorkspaceDeliveryReference
     def __init__(self, review_id: _Optional[str] = ..., offset: _Optional[int] = ..., data: _Optional[bytes] = ..., next_offset: _Optional[int] = ..., delivery: _Optional[_Union[WorkspaceDeliveryReference, _Mapping]] = ...) -> None: ...
+
+class HarnessReadReviewFileRequest(_message.Message):
+    __slots__ = ("review_id", "path", "offset")
+    REVIEW_ID_FIELD_NUMBER: _ClassVar[int]
+    PATH_FIELD_NUMBER: _ClassVar[int]
+    OFFSET_FIELD_NUMBER: _ClassVar[int]
+    review_id: str
+    path: str
+    offset: int
+    def __init__(self, review_id: _Optional[str] = ..., path: _Optional[str] = ..., offset: _Optional[int] = ...) -> None: ...
+
+class HarnessReviewFile(_message.Message):
+    __slots__ = ("review_id", "path", "offset", "data", "next_offset", "sha256", "byte_length", "delivery")
+    REVIEW_ID_FIELD_NUMBER: _ClassVar[int]
+    PATH_FIELD_NUMBER: _ClassVar[int]
+    OFFSET_FIELD_NUMBER: _ClassVar[int]
+    DATA_FIELD_NUMBER: _ClassVar[int]
+    NEXT_OFFSET_FIELD_NUMBER: _ClassVar[int]
+    SHA256_FIELD_NUMBER: _ClassVar[int]
+    BYTE_LENGTH_FIELD_NUMBER: _ClassVar[int]
+    DELIVERY_FIELD_NUMBER: _ClassVar[int]
+    review_id: str
+    path: str
+    offset: int
+    data: bytes
+    next_offset: int
+    sha256: str
+    byte_length: int
+    delivery: WorkspaceDeliveryReference
+    def __init__(self, review_id: _Optional[str] = ..., path: _Optional[str] = ..., offset: _Optional[int] = ..., data: _Optional[bytes] = ..., next_offset: _Optional[int] = ..., sha256: _Optional[str] = ..., byte_length: _Optional[int] = ..., delivery: _Optional[_Union[WorkspaceDeliveryReference, _Mapping]] = ...) -> None: ...
 
 class QueueInputRequest(_message.Message):
     __slots__ = ("run_id", "operation_id", "text")

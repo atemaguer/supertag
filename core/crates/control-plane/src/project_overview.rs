@@ -257,6 +257,7 @@ fn failure(
 /// failed, and its latest Workspace delivery.
 async fn session_status(
     tx: &mut Transaction<'_, Any>,
+    project_id: &str,
     tag_id: &str,
     session_id: &str,
     now_ms: i64,
@@ -378,13 +379,15 @@ async fn session_status(
     };
     // A commit review of what it delivered that no reviewer has decided.
     let review_open = match &delivery {
-        Some(delivery) => sqlx::query_scalar::<_, Option<i64>>(
-            "SELECT decision FROM supertag_v2_commit_reviews WHERE commit_sha=$1 ORDER BY created_order DESC LIMIT 1",
+        Some(delivery) => crate::review_status::latest_in(
+            tx,
+            project_id,
+            &delivery.run_id,
+            &delivery.workspace_id,
+            &delivery.head_commit,
         )
-        .bind(&delivery.head_commit)
-        .fetch_optional(&mut **tx)
         .await?
-            == Some(None),
+        .is_some_and(|(_, decision)| decision.is_none()),
         None => false,
     };
     Ok(SessionState {
@@ -633,7 +636,7 @@ pub(crate) async fn overview_in(
     let closed = matches!(status, ProjectStatus::Completed | ProjectStatus::Cancelled);
 
     // The owner's Session, then each Work Session under the Project.
-    let owner = session_status(tx, &project.owner_tag_id, &project.session_id, now_ms).await?;
+    let owner = session_status(tx, &id, &project.owner_tag_id, &project.session_id, now_ms).await?;
     // The question is acted on once the turn that carries it is the conversation's latest.
     let owner_question = if owner.status == ProjectSessionStatus::Waiting {
         owner.question.clone()
@@ -657,7 +660,7 @@ pub(crate) async fn overview_in(
     for row in work {
         let session_id: String = row.try_get("work_session_id")?;
         let tag_id: String = row.try_get("tag_id")?;
-        let state = session_status(tx, &tag_id, &session_id, now_ms).await?;
+        let state = session_status(tx, &id, &tag_id, &session_id, now_ms).await?;
         let mut view = session_view(session_id, tag_id, state);
         view.title = row.try_get("title")?;
         view.parent_session_id = row.try_get("parent_session_id")?;

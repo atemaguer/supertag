@@ -228,9 +228,9 @@ impl Tools {
             )?));
         }
         if self.close_sessions
-            && let Some((id, discard)) = coordination::close_arguments(params)?
+            && let Some(close) = coordination::close_arguments(params)?
         {
-            return Ok(Arguments::CloseSession(id, discard));
+            return Ok(Arguments::CloseSession(close));
         }
         if self.schedule
             && params["namespace"] == "supertag"
@@ -581,6 +581,11 @@ impl Bridge {
                     .read_review_patch(page, &self.token, &self.secrets)
                     .await?
             }
+            Arguments::ReadReviewFile(page) if self.capabilities.may_read_mailbox => {
+                self.coordination
+                    .read_review_file(page, &self.token, &self.secrets)
+                    .await?
+            }
             Arguments::Send(message)
                 if !self.asked
                     && (self.capabilities.may_send_tag_message
@@ -670,14 +675,14 @@ impl Bridge {
                     .call(call, &self.token, &self.secrets)
                     .await?
             }
-            Arguments::CloseSession(id, discard)
+            Arguments::CloseSession(close)
                 if self.current.close_sessions
                     && (self.capabilities.may_start_work_session
                         || self.capabilities.may_close_work_session)
                     && !self.asked =>
             {
                 self.coordination
-                    .close_session(id, *discard, &self.tag_id, &self.token, &self.secrets)
+                    .close_session(close, &self.tag_id, &self.token, &self.secrets)
                     .await?
             }
             Arguments::Schedule(call)
@@ -999,6 +1004,7 @@ mod tests {
             "post",
             "read_workstream",
             "read_review_patch",
+            "read_review_file",
         ] {
             assert!(!project.iter().any(|tool| tool == name), "{project:?}");
         }

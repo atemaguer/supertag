@@ -1425,6 +1425,259 @@ async fn record_separate_root_verdict(
     assert_eq!(verdict.review.unwrap().verdict.unwrap().run_id, root.run_id);
     finish(store, host, &root, None).await;
 }
+
+async fn failed_request_retry_contract(url: &str) {
+    let clock = Arc::new(AtomicI64::new(NOW));
+    let store = open(url, &clock).await;
+    let host = support::register_host(&store, "retry-host").await;
+    let delivered = deliver_children(&store, &host).await;
+    let child = store
+        .get_work_session(OPERATOR, &delivered.child.work_session_id)
+        .await
+        .unwrap();
+    let report = start(&store, &host, child.report_run_id.as_ref().unwrap()).await;
+    let inbox = inbox_turn(&store, &host, &clock, &report, "owner").await;
+    let access = supertag_control_plane::AttemptAccess::new(&host, &inbox);
+    let first = store
+        .send_attempt_tag_message(&access, &request("failed-first", "reviewer", HEAD))
+        .await
+        .unwrap()
+        .message
+        .unwrap();
+    assert!(matches!(
+        store
+            .send_attempt_tag_message(&access, &request("premature-retry", "reviewer", HEAD))
+            .await,
+        Err(StoreError::FailedPrecondition(_))
+    ));
+    wake_reviewers(&store, &clock).await;
+    let reviewer = next_attempt(&store, &host).await;
+    let mut invalid = response(&first.message_id);
+    invalid.reply_to = first.message_id.clone();
+    assert!(matches!(
+        store
+            .send_attempt_tag_message(
+                &supertag_control_plane::AttemptAccess::new(&host, &reviewer),
+                &invalid
+            )
+            .await,
+        Err(StoreError::InvalidArgument(_))
+    ));
+    store
+        .finish_run(
+            &host,
+            &FinishRunRequest {
+                run_id: reviewer.run_id.clone(),
+                attempt_id: reviewer.attempt_id.clone(),
+                lease_token: reviewer.lease_token.clone(),
+                result: "Invalid replyTo and review".into(),
+                succeeded: false,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let failed_reviewer_run_id = reviewer.run_id.clone();
+    let blocker = |operation: &str| CompleteProjectRequest {
+        project_id: "goal".into(),
+        operation_id: operation.into(),
+        summary: "Reviewed".into(),
+        ..Default::default()
+    };
+    assert!(matches!(
+        store.complete_project(OPERATOR, &blocker("failed-without-retry")).await,
+        Err(StoreError::FailedPrecondition(message)) if message.contains("pending commit review")
+    ));
+    let stale = store
+        .send_attempt_tag_message(
+            &supertag_control_plane::AttemptAccess::new(&host, &reviewer),
+            &response(&first.message_id),
+        )
+        .await;
+    assert!(
+        matches!(stale, Err(StoreError::FailedPrecondition(_))),
+        "{stale:?}"
+    );
+    let retry = store
+        .send_attempt_tag_message(&access, &request("fresh-retry", "reviewer", HEAD))
+        .await
+        .unwrap()
+        .message
+        .unwrap();
+    assert_ne!(first.message_id, retry.message_id);
+    let history = store
+        .list_project_commit_reviews(
+            OPERATOR,
+            &ListProjectCommitReviewsRequest {
+                project_id: "goal".into(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+        .reviews;
+    assert_eq!(history.len(), 2);
+    assert!(history.iter().all(|r| r.verdict.is_none()));
+    finish(&store, &host, &report, Some(BASE)).await;
+    let unchanged = store
+        .get_work_session(OPERATOR, &delivered.no_op_child.work_session_id)
+        .await
+        .unwrap();
+    let unchanged_report = start(&store, &host, unchanged.report_run_id.as_ref().unwrap()).await;
+    finish(&store, &host, &unchanged_report, Some(BASE)).await;
+    assert!(matches!(
+        store.complete_project(OPERATOR, &blocker("retry-pending")).await,
+        Err(StoreError::FailedPrecondition(message)) if message.contains("pending commit review")
+    ));
+    wake_reviewers(&store, &clock).await;
+    let reviewer = next_attempt(&store, &host).await;
+    assert_eq!(
+        store.get_run(&reviewer.run_id).await.unwrap().tag_id,
+        "reviewer"
+    );
+    assert_eq!(
+        store.get_run(&reviewer.run_id).await.unwrap().state(),
+        RunState::Running
+    );
+    // The Mailbox may have multiple bound inputs spanning the same message.
+    // A later failed Run must not replace the first bound turn as its owner.
+    let pool = sqlx::AnyPool::connect(url).await.unwrap();
+    let inserted = sqlx::query("INSERT INTO supertag_v2_session_inputs (input_id,tag_id,session_id,position,kind,source_key,requester,audience,admitted_run_id,run_id,bound_at_ms,created_at_ms,conversation_id,reasons,priority,first_seq,last_seq,through_seq,hops) SELECT $1,i.tag_id,i.session_id,(SELECT MAX(position)+1000000 FROM supertag_v2_session_inputs),i.kind,$2,i.requester,i.audience,i.admitted_run_id,$3,i.bound_at_ms+1,i.created_at_ms,i.conversation_id,i.reasons,i.priority,i.first_seq,i.last_seq,i.through_seq,i.hops FROM supertag_v2_session_inputs i JOIN supertag_v2_messages m ON m.conversation_id=i.conversation_id AND m.seq BETWEEN i.first_seq AND i.through_seq WHERE m.message_id=$4 AND i.run_id=$5 ORDER BY i.bound_at_ms,i.position LIMIT 1")
+        .bind(Uuid::new_v4().to_string()).bind(Uuid::new_v4().to_string())
+        .bind(&failed_reviewer_run_id).bind(&retry.message_id).bind(&reviewer.run_id)
+        .execute(&pool).await.unwrap();
+    assert_eq!(inserted.rows_affected(), 1);
+    assert!(matches!(
+        store
+            .send_attempt_tag_message(
+                &access,
+                &request("later-failed-duplicate", "reviewer", HEAD)
+            )
+            .await,
+        Err(StoreError::FailedPrecondition(_))
+    ));
+    let stale = store
+        .send_attempt_tag_message(
+            &supertag_control_plane::AttemptAccess::new(&host, &reviewer),
+            &response(&first.message_id),
+        )
+        .await;
+    assert!(
+        matches!(stale, Err(StoreError::FailedPrecondition(_))),
+        "{stale:?}"
+    );
+    store
+        .send_attempt_tag_message(
+            &supertag_control_plane::AttemptAccess::new(&host, &reviewer),
+            &response(&retry.message_id),
+        )
+        .await
+        .unwrap();
+    let notice: Option<String> = sqlx::query_scalar(
+        "SELECT notice_run_id FROM supertag_v2_commit_reviews WHERE request_id=$1",
+    )
+    .bind(&retry.message_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(notice.is_none());
+    assert!(matches!(
+        store
+            .send_attempt_tag_message(&access, &request("verdict-recorded", "reviewer", HEAD))
+            .await,
+        Err(StoreError::FailedPrecondition(_))
+    ));
+    finish(&store, &host, &reviewer, None).await;
+    store.sweep_commit_reviews().await.unwrap();
+    let notice: Option<String> = sqlx::query_scalar(
+        "SELECT notice_run_id FROM supertag_v2_commit_reviews WHERE request_id=$1",
+    )
+    .bind(&retry.message_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(notice.is_some());
+    assert!(matches!(
+        store
+            .send_attempt_tag_message(&access, &request("verdict-noticed", "reviewer", HEAD))
+            .await,
+        Err(StoreError::FailedPrecondition(_))
+    ));
+    finish(&store, &host, &inbox, Some(BASE)).await;
+    pool.close().await;
+    let history = store
+        .list_project_commit_reviews(
+            OPERATOR,
+            &ListProjectCommitReviewsRequest {
+                project_id: "goal".into(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+        .reviews;
+    assert_eq!(history.len(), 2);
+    assert!(
+        history
+            .iter()
+            .find(|r| r.request_id == first.message_id)
+            .unwrap()
+            .verdict
+            .is_none()
+    );
+    assert!(
+        history
+            .iter()
+            .find(|r| r.request_id == retry.message_id)
+            .unwrap()
+            .verdict
+            .is_some()
+    );
+    assert!(
+        matches!(
+            store.complete_project(OPERATOR, &blocker("retry-settled")).await,
+            Err(StoreError::FailedPrecondition(message)) if !message.contains("pending commit review")
+        ) || store.get_project(OPERATOR, "goal").await.unwrap().status()
+            == ProjectStatus::Completed
+    );
+    store.close().await;
+}
+
+async fn next_attempt(store: &Store, host: &HostAuthority) -> InspectAttemptRequest {
+    let assignment = store
+        .claim_run_with_workspaces(host, &Uuid::new_v4().to_string(), &["repo".into()])
+        .await
+        .unwrap()
+        .unwrap();
+    let run = assignment.run.unwrap();
+    let attempt = InspectAttemptRequest {
+        run_id: run.run_id,
+        attempt_id: assignment.attempt_id,
+        lease_token: assignment.lease_token,
+    };
+    store
+        .start_run(
+            host,
+            &StartRunRequest {
+                run_id: attempt.run_id.clone(),
+                attempt_id: attempt.attempt_id.clone(),
+                lease_token: attempt.lease_token.clone(),
+            },
+        )
+        .await
+        .unwrap();
+    attempt
+}
+
+#[tokio::test]
+async fn sqlite_failed_commit_review_retry() {
+    let dir = tempfile::tempdir().unwrap();
+    failed_request_retry_contract(&format!(
+        "sqlite://{}?mode=rwc",
+        dir.path().join("retry.db").display()
+    ))
+    .await;
+}
 #[tokio::test]
 async fn sqlite_commit_reviews() {
     let dir = tempfile::tempdir().unwrap();
@@ -1433,6 +1686,37 @@ async fn sqlite_commit_reviews() {
         dir.path().join("reviews.db").display()
     ))
     .await;
+}
+
+#[tokio::test]
+#[ignore = "requires dedicated PostgreSQL"]
+async fn postgres_failed_commit_review_retry() {
+    let admin_url = std::fs::read_to_string(
+        std::env::var_os("SUPERTAG_RUST_TEST_POSTGRES_URL_FILE").expect("URL file"),
+    )
+    .unwrap();
+    let mut url = url::Url::parse(admin_url.trim()).unwrap();
+    let db = format!("supertag_review_retry_{}", Uuid::new_v4().simple());
+    let mut admin = sqlx::PgConnection::connect(admin_url.trim()).await.unwrap();
+    admin
+        .execute(format!("CREATE DATABASE {db}").as_str())
+        .await
+        .unwrap();
+    url.set_path(&db);
+    let result = tokio::task::LocalSet::new()
+        .run_until(async move {
+            tokio::task::spawn_local(
+                async move { failed_request_retry_contract(url.as_str()).await },
+            )
+            .await
+        })
+        .await;
+    admin
+        .execute(format!("DROP DATABASE {db} WITH (FORCE)").as_str())
+        .await
+        .unwrap();
+    admin.close().await.unwrap();
+    result.unwrap();
 }
 
 #[tokio::test]

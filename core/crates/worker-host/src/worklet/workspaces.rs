@@ -821,6 +821,18 @@ impl Workspaces {
                         None => return Err(waits_for(&holder.host_id).into()),
                     }
                 }
+                let patch = reference.patch.as_ref().ok_or_else(|| {
+                    Status::data_loss("workspace continuation has no patch receipt")
+                })?;
+                workspace
+                    .verify_continuation_patch(
+                        &reference.start_commit,
+                        &reference.head_commit,
+                        &patch.sha256,
+                        patch.byte_length,
+                        cancel,
+                    )
+                    .await?;
                 Some(reference.head_commit)
             }
         };

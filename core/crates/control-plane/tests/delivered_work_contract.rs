@@ -8,7 +8,11 @@ mod support;
 
 use sha2::{Digest, Sha256};
 use sqlx::{Connection, Executor};
-use supertag_control_plane::{AttemptAccess, HostAuthority, Store};
+use std::sync::{
+    Arc,
+    atomic::{AtomicI64, Ordering},
+};
+use supertag_control_plane::{AttemptAccess, HostAuthority, Store, StoreError};
 use supertag_protocol::{session_branch, v2::*};
 use uuid::Uuid;
 
@@ -363,12 +367,319 @@ async fn contract(url: &str) {
     store.close().await;
 }
 
+/// The same commit can be delivered by two Projects. Each view must use the review attached to
+/// its own Project and source Run, even when the other review is newer.
+async fn review_status_views(url: &str) {
+    let store = Store::open(url).await.unwrap();
+    store
+        .put_tag_with_workspace(
+            "owner",
+            "Deliver",
+            vec!["files:read".into()],
+            Some(WorkspaceSpec {
+                workspace_id: "repo".into(),
+                base_commit: BASE.into(),
+                ..Default::default()
+            }),
+        )
+        .await
+        .unwrap();
+    store.put_tag("reviewer", "Review", vec![]).await.unwrap();
+    store.put_tag("reviewer-b", "Review", vec![]).await.unwrap();
+    let host = support::register_host(&store, "status-host").await;
+    let mut projects = Vec::new();
+    for id in ["pending", "approved"] {
+        let project = store
+            .create_project(
+                OPERATOR,
+                &CreateProjectRequest {
+                    operation_id: id.into(),
+                    project_id: id.into(),
+                    owner_tag_id: "owner".into(),
+                    outcome: format!("Deliver {id}"),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let attempt = start(&store, &host, &project.starting_run_id).await;
+        deliver(
+            &store,
+            &host,
+            &attempt,
+            HEAD,
+            "Delivered",
+            ProjectSignal::ReadyForReview,
+        )
+        .await;
+        projects.push(project);
+    }
+    // These rows model two accepted reviews. Request routing is covered separately; the view
+    // contract starts at the durable review records and exercises both public projections.
+    let mut database = sqlx::AnyConnection::connect(url).await.unwrap();
+    let conversation = "review-status-conversation";
+    sqlx::query("INSERT INTO supertag_v2_conversations (conversation_id,kind,direct_key,next_seq,created_at_ms) VALUES ($1,1,$2,3,1)")
+        .bind(conversation).bind("t:owner\nt:reviewer").execute(&mut database).await.unwrap();
+    for (index, project) in projects.iter().enumerate() {
+        let message_id = format!("review-status-{index}");
+        sqlx::query("INSERT INTO supertag_v2_messages (conversation_id,seq,message_id,sender_kind,sender_id,kind,text,created_at_ms) VALUES ($1,$2,$3,1,'owner',6,'Review fixture',1)")
+            .bind(conversation).bind((index + 1) as i64).bind(&message_id).execute(&mut database).await.unwrap();
+        let decided = index == 1;
+        sqlx::query("INSERT INTO supertag_v2_commit_reviews (request_id,project_id,requester_tag_id,reviewer_tag_id,source_run_id,workspace_id,commit_sha,delivery,requested_at_ms,created_order,decision,summary,verdict_run_id,recorded_at_ms) VALUES ($1,$2,'owner','reviewer',$3,'repo',$4,$5,1,$6,$7,$8,$9,$10)")
+            .bind(&message_id).bind(&project.project_id).bind(&project.starting_run_id)
+            .bind(HEAD).bind(Vec::<u8>::new()).bind((index + 1) as i64)
+            .bind(if decided { Some(CommitReviewDecision::Approved as i64) } else { None })
+            .bind(if decided { Some("Approved") } else { None })
+            .bind(if decided { Some(project.starting_run_id.as_str()) } else { None })
+            .bind(if decided { Some(2_i64) } else { None })
+            .execute(&mut database).await.unwrap();
+    }
+    // A newer approval from another reviewer cannot hide the unresolved request on this
+    // Project's exact delivery.
+    sqlx::query("INSERT INTO supertag_v2_conversations (conversation_id,kind,direct_key,next_seq,created_at_ms) VALUES ('review-status-second',1,'t:owner\nt:reviewer-b',2,1)")
+        .execute(&mut database).await.unwrap();
+    sqlx::query("INSERT INTO supertag_v2_messages (conversation_id,seq,message_id,sender_kind,sender_id,kind,text,created_at_ms) VALUES ('review-status-second',1,'review-status-second-request',1,'owner',6,'Review fixture',1)")
+        .execute(&mut database).await.unwrap();
+    sqlx::query("INSERT INTO supertag_v2_commit_reviews (request_id,project_id,requester_tag_id,reviewer_tag_id,source_run_id,workspace_id,commit_sha,delivery,requested_at_ms,created_order,decision,summary,verdict_run_id,recorded_at_ms) VALUES ('review-status-second-request',$1,'owner','reviewer-b',$2,'repo',$3,$4,1,3,$5,'Approved',$2,2)")
+        .bind(&projects[0].project_id).bind(&projects[0].starting_run_id)
+        .bind(HEAD).bind(Vec::<u8>::new()).bind(CommitReviewDecision::Approved as i64)
+        .execute(&mut database).await.unwrap();
+    database.close().await.unwrap();
+
+    let pending = store
+        .project_overview(
+            OPERATOR,
+            &GetProjectOverviewRequest {
+                project_id: "pending".into(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(pending.sessions[0].stage(), ProjectSessionStage::InReview);
+    let approved = store
+        .project_overview(
+            OPERATOR,
+            &GetProjectOverviewRequest {
+                project_id: "approved".into(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_ne!(approved.sessions[0].stage(), ProjectSessionStage::InReview);
+
+    let chat = store
+        .submit_run(
+            OPERATOR,
+            &SubmitRunRequest {
+                tag_id: "owner".into(),
+                session_id: "status-chat".into(),
+                operation_id: "status-chat".into(),
+                prompt: "Show deliveries".into(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let turn = start(&store, &host, &chat.run_id).await;
+    let shown = portfolio(&store, &host, &turn).await;
+    let pending_line = shown
+        .lines()
+        .find(|line| line.starts_with("- Project pending "))
+        .unwrap();
+    let approved_line = shown
+        .lines()
+        .find(|line| line.starts_with("- Project approved "))
+        .unwrap();
+    assert!(
+        pending_line.contains("review requested from reviewer")
+            && !pending_line.contains("approved by"),
+        "{shown}"
+    );
+    assert!(
+        approved_line.contains("approved by reviewer")
+            && !approved_line.contains("review requested"),
+        "{shown}"
+    );
+    store.close().await;
+}
+
+async fn review_request_routing(url: &str) {
+    let clock = Arc::new(AtomicI64::new(1_900_000_000_000));
+    let now = clock.clone();
+    let store = Store::open(url)
+        .await
+        .unwrap()
+        .with_execution_clock(move || now.load(Ordering::SeqCst));
+    store
+        .put_tag_with_workspace(
+            "owner",
+            "Coordinate",
+            vec!["files:read".into(), "mailbox:send".into()],
+            Some(WorkspaceSpec {
+                workspace_id: "repo".into(),
+                base_commit: BASE.into(),
+                ..Default::default()
+            }),
+        )
+        .await
+        .unwrap();
+    store.put_tag("reviewer", "Review", vec![]).await.unwrap();
+    store
+        .change_mailbox_grant(
+            OPERATOR,
+            &ChangeMailboxGrantRequest {
+                operation_id: "reviewer-grant".into(),
+                sender_tag_id: "owner".into(),
+                recipient_tag_id: "reviewer".into(),
+                granted: true,
+            },
+        )
+        .await
+        .unwrap();
+    let host = support::register_host(&store, "routing-host").await;
+    let mut report = None;
+    for id in ["route-a", "route-b"] {
+        let project = store
+            .create_project(
+                OPERATOR,
+                &CreateProjectRequest {
+                    operation_id: id.into(),
+                    project_id: id.into(),
+                    owner_tag_id: "owner".into(),
+                    outcome: format!("Review {id}"),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let owner = start(&store, &host, &project.starting_run_id).await;
+        let child = store
+            .start_work_session(
+                &AttemptAccess::new(&host, &owner),
+                &StartWorkSessionRequest {
+                    operation_id: format!("child-{id}"),
+                    title: "Build".into(),
+                    instruction: "Deliver the same commit".into(),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        deliver(
+            &store,
+            &host,
+            &owner,
+            BASE,
+            "Delegated",
+            ProjectSignal::Progress,
+        )
+        .await;
+        let work = start(&store, &host, &child.latest_run_id).await;
+        deliver(&store, &host, &work, HEAD, "Built", ProjectSignal::Progress).await;
+        let report_id = store
+            .get_work_session(OPERATOR, &child.work_session_id)
+            .await
+            .unwrap()
+            .report_run_id
+            .unwrap();
+        let turn = start(&store, &host, &report_id).await;
+        report.get_or_insert(turn);
+    }
+    let report = report.unwrap();
+    store
+        .ask_attempt_tag(
+            &AttemptAccess::new(&host, &report),
+            &AskAttemptTagRequest {
+                operation_id: "ask-routing".into(),
+                text: "Request a review".into(),
+            },
+        )
+        .await
+        .unwrap();
+    clock.fetch_add(5_000, Ordering::SeqCst);
+    store.sweep_mailbox().await.unwrap();
+    let assignment = store
+        .claim_run_with_workspaces(&host, "routing-inbox", &["repo".into()])
+        .await
+        .unwrap()
+        .unwrap();
+    let run = assignment.run.unwrap();
+    assert_eq!(run.session_id, "inbox:owner");
+    let inbox = InspectAttemptRequest {
+        run_id: run.run_id,
+        attempt_id: assignment.attempt_id,
+        lease_token: assignment.lease_token,
+    };
+    store
+        .start_run(
+            &host,
+            &StartRunRequest {
+                run_id: inbox.run_id.clone(),
+                attempt_id: inbox.attempt_id.clone(),
+                lease_token: inbox.lease_token.clone(),
+            },
+        )
+        .await
+        .unwrap();
+    for (operation, sha, expected) in [
+        ("ambiguous", HEAD, "multiple current verified deliveries"),
+        (
+            "unrelated",
+            "3333333333333333333333333333333333333333",
+            "not the current successful verified",
+        ),
+    ] {
+        let result = store
+            .send_attempt_tag_message(
+                &AttemptAccess::new(&host, &inbox),
+                &SendAttemptTagMessageRequest {
+                    kind: 0,
+                    operation_id: operation.into(),
+                    recipient_tag_id: "reviewer".into(),
+                    text: "Review".into(),
+                    recipient_project_id: String::new(),
+                    reply_to: String::new(),
+                    review: Some(CommitReviewSubmission {
+                        kind: Some(commit_review_submission::Kind::Commit(sha.into())),
+                    }),
+                },
+            )
+            .await;
+        assert!(
+            matches!(result, Err(StoreError::FailedPrecondition(ref reason)) if reason.contains(expected)),
+            "{result:?}"
+        );
+    }
+    let mut database = sqlx::AnyConnection::connect(url).await.unwrap();
+    let recorded: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM supertag_v2_commit_reviews")
+        .fetch_one(&mut database)
+        .await
+        .unwrap();
+    assert_eq!(recorded, 0, "rejected routes must not record a review");
+    database.close().await.unwrap();
+    store.close().await;
+}
+
 #[tokio::test]
 async fn sqlite_delivered_work_contract() {
     let dir = tempfile::tempdir().unwrap();
     contract(&format!(
         "sqlite://{}?mode=rwc",
         dir.path().join("delivered.db").display()
+    ))
+    .await;
+    let status_dir = tempfile::tempdir().unwrap();
+    review_status_views(&format!(
+        "sqlite://{}?mode=rwc",
+        status_dir.path().join("status.db").display()
+    ))
+    .await;
+    let routing_dir = tempfile::tempdir().unwrap();
+    review_request_routing(&format!(
+        "sqlite://{}?mode=rwc",
+        routing_dir.path().join("routing.db").display()
     ))
     .await;
 }
@@ -379,22 +690,32 @@ async fn postgres_delivered_work_contract() {
     let path = std::env::var_os("SUPERTAG_RUST_TEST_POSTGRES_URL_FILE").unwrap();
     let admin_url = std::fs::read_to_string(path).unwrap();
     let mut url = url::Url::parse(admin_url.trim()).unwrap();
-    let name = format!("supertag_rust_delivered_{}", Uuid::new_v4().simple());
     let mut admin = sqlx::PgConnection::connect(admin_url.trim()).await.unwrap();
-    admin
-        .execute(format!("CREATE DATABASE {name}").as_str())
-        .await
-        .unwrap();
-    url.set_path(&name);
-    let result = tokio::task::LocalSet::new()
-        .run_until(async move {
-            tokio::task::spawn_local(async move { contract(url.as_str()).await }).await
-        })
-        .await;
-    admin
-        .execute(format!("DROP DATABASE {name} WITH (FORCE)").as_str())
-        .await
-        .unwrap();
+    for scenario in 0..3 {
+        let name = format!("supertag_rust_delivered_{}", Uuid::new_v4().simple());
+        admin
+            .execute(format!("CREATE DATABASE {name}").as_str())
+            .await
+            .unwrap();
+        url.set_path(&name);
+        let test_url = url.to_string();
+        let result = tokio::task::LocalSet::new()
+            .run_until(async move {
+                tokio::task::spawn_local(async move {
+                    match scenario {
+                        0 => contract(&test_url).await,
+                        1 => review_status_views(&test_url).await,
+                        _ => review_request_routing(&test_url).await,
+                    }
+                })
+                .await
+            })
+            .await;
+        admin
+            .execute(format!("DROP DATABASE {name} WITH (FORCE)").as_str())
+            .await
+            .unwrap();
+        result.unwrap();
+    }
     admin.close().await.unwrap();
-    result.unwrap();
 }
