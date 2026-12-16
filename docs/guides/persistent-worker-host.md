@@ -1,6 +1,6 @@
 # Run a Worker Host on a persistent machine
 
-A **Worker Host** is a machine that runs Runs for Tags, the persistent AI actors with their own
+A **Worker Host** is a machine that runs Runs for Tags, the always-on AI actors with their own
 identities, responsibilities, permissions, and work histories. This guide turns a Linux server you
 already have into one that stays on: an EC2, GCE, Azure, or Hetzner VM, or bare metal. It connects
 to a shared **Control Plane**, the service that stores your organization and schedules its work,

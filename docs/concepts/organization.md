@@ -5,7 +5,7 @@ goals with accountable owners, teams, delegated authority, escalation paths, and
 This page describes SuperTag in those terms, for the people who design and run organizations.
 
 SuperTag's own terms are defined in [Core concepts](README.md). The four you need first: a **Tag**
-is a persistent AI actor, a **Role** is its job description, a **Project** is a goal it owns,
+is an always-on AI actor, a **Role** is its job description, a **Project** is a goal it owns,
 and a **Team** is a unit of the organization: Tags and people who work together.
 
 ## The org chart

@@ -7,7 +7,7 @@
 
 **Open infrastructure for autonomous organizations.**
 
-Build and run persistent, proactive, multiplayer AI actors for engineering, marketing, sales, or
+Build and run proactive, always-on, multiplayer AI actors for engineering, marketing, sales, or
 any team. Self-hosted, on the harnesses (Codex, Claude Code, OpenCode, Cursor) and models you
 already use.
 
@@ -17,7 +17,7 @@ already use.
 
 **Give them jobs, not tasks.**
 
-[An autonomous engineering organization](#an-autonomous-engineering-organization) · [The primitives](#the-primitives) · [Jobs, not tasks](#give-them-jobs-not-tasks) · [Persistent](#persistent) · [Proactive](#proactive) · [Multiplayer](#multiplayer) · [You stay in charge](#you-stay-in-charge) · [Run your first Tag](#run-your-first-tag) · [Run it yourself](#run-it-yourself) · [Build your own](#build-your-own) · [Documentation](docs/README.md)
+[An autonomous engineering organization](#an-autonomous-engineering-organization) · [The primitives](#the-primitives) · [Jobs, not tasks](#give-them-jobs-not-tasks) · [Proactive](#proactive) · [Always-on](#always-on) · [Multiplayer](#multiplayer) · [You stay in charge](#you-stay-in-charge) · [Run your first Tag](#run-your-first-tag) · [Run it yourself](#run-it-yourself) · [Build your own](#build-your-own) · [Documentation](docs/README.md)
 
 </div>
 
@@ -27,7 +27,7 @@ that matter. SuperTag is the open infrastructure for building and running one. Y
 the organization in manifests, a Control Plane stores it and schedules its work, and the machines
 you connect run that work on the coding agents and models you choose.
 
-SuperTag calls each actor a **Tag**: a persistent, proactive, multiplayer AI actor with its own
+SuperTag calls each actor a **Tag**: a proactive, always-on, multiplayer AI actor with its own
 identity, responsibilities, permissions, and work history. It keeps the work going between
 sessions, acts without being asked, and works with your team and with other Tags. You give a Tag
 a job, and Claude Code, Codex, Cursor, or OpenCode does the work one piece at a time. The Tag is
@@ -129,7 +129,7 @@ supertag apply -f organization.yaml
 
 | An organization needs | SuperTag gives you |
 | --- | --- |
-| Workers with a lasting identity | **Tag**: a persistent, proactive, multiplayer AI actor |
+| Workers with a lasting identity | **Tag**: a proactive, always-on, multiplayer AI actor |
 | Job descriptions | **Role**: purpose, responsibilities, instructions, and what success looks like |
 | Limits on what each may do, and who must approve | **Permission Set**, with approvals on the actions you name |
 | Knowledge and skills for the job | **Context Set**: the knowledge and Skills that may enter its work |
@@ -188,19 +188,6 @@ Holding a job asks three things of whatever runs the Tag. A job outlasts any one
 includes work nobody asked for yet, and involves other people. These are what SuperTag's
 infrastructure provides, whatever the job is.
 
-### Persistent
-
-A job outlasts the session that started it. Your coding agents do a Tag's work one piece at a
-time, and the Tag is what persists between the pieces. The same Tag can investigate today's issue, review the results tomorrow, and answer
-questions about both next week, even when the next piece of work runs on another coding agent or
-machine. It can recall its earlier work and Projects on its own.
-
-<a name="next-add-your-teams-chat"></a>
-
-Reach the same Tag from the tools you use. Talk to it in the terminal, or add a Slack channel,
-GitHub repository, or Linear team to its locations. Each conversation has its own thread, and the
-same Tag keeps the responsibilities you assigned it. [Connect a work tool](docs/surfaces/README.md)
-
 ### Proactive
 
 Part of every job is noticing what needs doing. Give a Tag an ongoing responsibility, and it
@@ -218,9 +205,7 @@ Say `reliability` keeps your service healthy. It owns four ongoing Projects:
 When Sentry reports a new error, `reliability` takes it up under the first Project. It decides
 whether the error matters, starts work to reproduce and fix it, and brings you the branch, the
 test, and any decision that's yours. Because one Tag holds all four, it can recall what it learned
-under the others, such as the failing deploy it looked at an hour earlier. When nothing needs
-doing, it rests until the next report, message, or result. Run it on an always-on host, and it
-keeps its responsibilities while your laptop is off.
+under the others, such as the failing deploy it looked at an hour earlier.
 
 Give a different kind of responsibility to another Tag when it needs different permissions. A
 `support` Tag that triages bug reports can read the repository and talk to reporters without
@@ -229,6 +214,19 @@ being able to prepare reverts.
 You choose which events reach a Tag and what it may do in response. Forward alerts and reports
 to a Project through the Control Plane API, or mention the Tag in Slack, GitHub, or Linear.
 [Set up an ongoing responsibility](docs/guides/ongoing-responsibilities.md)
+
+### Always-on
+
+Run SuperTag on a [server that stays online](docs/guides/persistent-worker-host.md).
+If a test fails overnight, `reliability` can investigate while your laptop is off.
+Between alerts, it waits. If the test fails again next week, the same Tag can recall
+what it found, even if a different machine runs the investigation.
+
+<a name="next-add-your-teams-chat"></a>
+
+Reach the same Tag from the terminal, Slack, GitHub, or Linear. Each conversation has its
+own thread, and the Tag keeps its responsibilities across them.
+[Connect a work tool](docs/surfaces/README.md)
 
 ### Multiplayer
 

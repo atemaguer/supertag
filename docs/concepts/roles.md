@@ -2,7 +2,7 @@
 
 > **A Role describes a job: what it is for, what it keeps up, how it is done, and what it may do.**
 
-A **Tag** is a persistent, proactive, multiplayer AI actor with its own identity, responsibilities, permissions, and work
+A **Tag** is a proactive, always-on, multiplayer AI actor with its own identity, responsibilities, permissions, and work
 history. A **Role** is a reusable job description for that actor, like one a company writes for
 an employee: its purpose, its responsibilities, how it works, what success looks like, its
 knowledge, and its permissions. Other terms on this page (see the

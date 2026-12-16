@@ -41,7 +41,7 @@ and [execution environments](glossary.md#execution-environment).
 
 ## Configuration resources
 
-- **Tag** — a persistent, proactive, multiplayer AI actor with its own identity,
+- **Tag** — a proactive, always-on, multiplayer AI actor with its own identity,
   responsibilities, permissions, and work history. It holds [Roles](glossary.md#role), a [Mailbox](glossary.md#mailbox), and bindings
   to eligible Worker Hosts, and may hold Permission Sets, Context Sets and [Resource Sets](resource-sets.md) directly. You assign work to a Tag by name. Its configuration, open
   assignments, and results persist across model and harness sessions.

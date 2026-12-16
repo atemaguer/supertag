@@ -1,6 +1,6 @@
 # SuperTag and other agent systems
 
-SuperTag is open infrastructure for autonomous organizations, built from persistent, proactive,
+SuperTag is open infrastructure for autonomous organizations, built from proactive, always-on,
 multiplayer AI actors. Each actor, a
 Tag, owns outcomes and ongoing responsibilities. Your coding agents do the work; the Tag keeps the
 goal, acts on its responsibilities without being asked, and coordinates with your teammates' Tags.
@@ -12,7 +12,7 @@ systems in each of those roles.
 
 If these terms are new, start with [core concepts](README.md).
 
-Security and accountability are part of that design. Each **Tag** is a persistent, proactive,
+Security and accountability are part of that design. Each **Tag** is a proactive, always-on,
 multiplayer AI actor with its own identity, responsibilities, permissions, and work history.
 SuperTag gives each Tag a non-human identity in its access
 model. A **Context Set** selects reusable knowledge that may be included, a **Permission Set**
@@ -115,7 +115,7 @@ To build an organization for another function from configuration, follow
 - Use a coding agent when the main need is agentic software work while you work with it.
 - Use a parallel agent tool, or Projects in Cursor or Claude Code, when you want several coding agents at once and will
   decide what each works on, or when one company's agents are enough.
-- Use SuperTag when you want persistent, proactive, multiplayer AI actors that run on your own
+- Use SuperTag when you want proactive, always-on, multiplayer AI actors that run on your own
   machines and coding agents: Tags that keep the work going, act without being asked, work in
   Teams with Roles, and own outcomes within the permissions and approvals you set. Engineering
   works out of the box. For another function, or for a product of your own, build on the same

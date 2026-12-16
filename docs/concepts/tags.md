@@ -1,8 +1,8 @@
 # Tags
 
-> **Tags are the persistent, proactive, multiplayer AI actors that make up a SuperTag organization.**
+> **Tags are the proactive, always-on, multiplayer AI actors that make up a SuperTag organization.**
 
-A **Tag** is a persistent, proactive, multiplayer AI actor that holds Roles, owns Projects, and
+A **Tag** is a proactive, always-on, multiplayer AI actor that holds Roles, owns Projects, and
 performs work under delegated authority. Its identity, work history, and memory outlive the
 models and machines that run its work. For example, a reviewer Tag may read a repository and
 review changes. It keeps that responsibility and its review history when its next Run executes on a
@@ -18,13 +18,13 @@ keeps its assignments and results across Sessions. Tags work in Teams. Together,
 Tags make up an **autonomous organization**. Teams may pursue different goals and share one
 Control Plane, its rules, and its record of the work.
 
-A Tag is persistent, proactive, and multiplayer:
+A Tag is proactive, always-on, and multiplayer.
 
-- **Persistent.** It keeps its goal, responsibilities, and work history while different coding
-  agents and machines do the work.
-- **Proactive.** Give it a responsibility, as an ongoing
-  [Project](../guides/ongoing-responsibilities.md), and it acts on new reports and alerts without
-  being asked. Related responsibilities belong to the same Tag.
+- **Proactive.** Give it an [ongoing responsibility](../guides/ongoing-responsibilities.md)
+  and it acts on new reports and alerts without waiting for you to ask.
+- **Always-on.** Run SuperTag on a [server that stays online](../guides/persistent-worker-host.md)
+  and the Tag can respond while your laptop is off. It waits between events and remembers
+  earlier work when it wakes.
 - **Multiplayer.** Your teammates direct Tags on the same Control Plane, and Tags in a Team
   message each other and settle details without involving you. See [multiplayer](multiplayer.md).
 

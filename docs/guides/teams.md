@@ -1,6 +1,6 @@
 # Organize Tags into Teams
 
-A **Tag** is a persistent, proactive, multiplayer AI actor with its own identity, responsibilities, permissions, and work history. A **Team** is
+A **Tag** is a proactive, always-on, multiplayer AI actor with its own identity, responsibilities, permissions, and work history. A **Team** is
 a group of member Tags and people, which may have a lead and sit under another Team. A **Project**
 is an outcome owned by a Tag, worked on in **Sessions**: threads of **Runs**, one Run per turn.
 The **Control Plane** is the SuperTag service that stores and runs this work. See the
