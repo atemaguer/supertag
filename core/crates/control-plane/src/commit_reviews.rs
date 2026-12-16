@@ -17,165 +17,6 @@ pub(crate) struct ValidatedRequest {
     delivery: WorkspaceDeliveryReference,
 }
 
-#[cfg(test)]
-mod replacement_tests {
-    use super::*;
-    use sqlx::{Connection, Executor};
-
-    async fn pending(pool: &sqlx::AnyPool) -> bool {
-        let mut tx = pool.begin().await.unwrap();
-        let value = pending_project_in(&mut tx, "project").await.unwrap();
-        tx.rollback().await.unwrap();
-        value
-    }
-
-    async fn review(
-        pool: &sqlx::AnyPool,
-        run: &str,
-        sha: &str,
-        order: i64,
-        decision: Option<i64>,
-        notice: Option<&str>,
-    ) {
-        sqlx::query("INSERT INTO supertag_v2_commit_reviews (project_id,source_run_id,reviewer_tag_id,commit_sha,created_order,decision,notice_run_id) VALUES ($1,$2,$3,$4,$5,$6,$7)")
-            .bind("project").bind(run).bind("reviewer").bind(sha).bind(order).bind(decision).bind(notice)
-            .execute(pool).await.unwrap();
-    }
-
-    async fn head(pool: &sqlx::AnyPool, session: &str, run: &str, sha: &str) {
-        let reference = WorkspaceDeliveryReference {
-            workspace_id: "repo".into(),
-            head_commit: sha.into(),
-            ..Default::default()
-        }
-        .encode_to_vec();
-        sqlx::query("INSERT INTO supertag_v2_runs (run_id,session_id,tag_id,attempt_id,state,workspace_delivery) VALUES ($1,$2,'owner',$3,$4,$5)")
-            .bind(run).bind(session).bind(run).bind(RunState::Succeeded as i64).bind(&reference)
-            .execute(pool).await.unwrap();
-        sqlx::query(
-            "INSERT INTO supertag_v2_workspace_deliveries (attempt_id,reference) VALUES ($1,$2)",
-        )
-        .bind(run)
-        .bind(&reference)
-        .execute(pool)
-        .await
-        .unwrap();
-        sqlx::query("INSERT INTO supertag_v2_workspace_heads (session_id,tag_id,attempt_id) VALUES ($1,'owner',$2) ON CONFLICT (session_id,tag_id) DO UPDATE SET attempt_id=EXCLUDED.attempt_id")
-            .bind(session).bind(run).execute(pool).await.unwrap();
-    }
-
-    async fn contract(url: &str) {
-        sqlx::any::install_default_drivers();
-        let pool = sqlx::any::AnyPoolOptions::new()
-            .max_connections(1)
-            .connect(url)
-            .await
-            .unwrap();
-        for ddl in [
-            "CREATE TABLE supertag_v2_commit_reviews (project_id TEXT,source_run_id TEXT,reviewer_tag_id TEXT,commit_sha TEXT,created_order BIGINT,decision BIGINT,notice_run_id TEXT)",
-            "CREATE TABLE supertag_v2_work_session_replacements (original_session_id TEXT,replacement_session_id TEXT,project_id TEXT)",
-            "CREATE TABLE supertag_v2_work_sessions (work_session_id TEXT,tag_id TEXT)",
-            "CREATE TABLE supertag_v2_workspace_heads (session_id TEXT,tag_id TEXT,attempt_id TEXT,PRIMARY KEY(session_id,tag_id))",
-            "CREATE TABLE supertag_v2_workspace_deliveries (attempt_id TEXT,reference BYTEA)",
-            "CREATE TABLE supertag_v2_runs (run_id TEXT,session_id TEXT,tag_id TEXT,attempt_id TEXT,state BIGINT,workspace_delivery BYTEA)",
-        ] {
-            pool.execute(ddl).await.unwrap();
-        }
-        for session in ["A", "B", "C"] {
-            sqlx::query("INSERT INTO supertag_v2_work_sessions (work_session_id,tag_id) VALUES ($1,'owner')")
-                .bind(session).execute(&pool).await.unwrap();
-        }
-        head(&pool, "A", "run-a", "a").await;
-        head(&pool, "B", "run-b", "b").await;
-        head(&pool, "C", "run-c", "c").await;
-        for (original, replacement) in [("A", "B"), ("B", "C")] {
-            sqlx::query("INSERT INTO supertag_v2_work_session_replacements (original_session_id,replacement_session_id,project_id) VALUES ($1,$2,'project')")
-                .bind(original).bind(replacement).execute(&pool).await.unwrap();
-        }
-        review(&pool, "run-a", "a", 1, None, None).await;
-        review(&pool, "run-b", "b", 2, None, None).await;
-        assert!(
-            pending(&pool).await,
-            "C needs its own review despite obsolete A and B"
-        );
-        review(
-            &pool,
-            "run-c",
-            "c",
-            3,
-            Some(CommitReviewDecision::Approved as i64),
-            Some("notice"),
-        )
-        .await;
-        assert!(
-            !pending(&pool).await,
-            "approved terminal C clears obsolete A and B"
-        );
-        review(&pool, "unrelated", "u", 4, None, None).await;
-        assert!(pending(&pool).await, "unrelated pending work still blocks");
-        sqlx::query("DELETE FROM supertag_v2_commit_reviews WHERE source_run_id='unrelated'")
-            .execute(&pool)
-            .await
-            .unwrap();
-        head(&pool, "C", "run-c-revised", "d").await;
-        assert!(
-            pending(&pool).await,
-            "C's earlier approval cannot approve its new head"
-        );
-        review(
-            &pool,
-            "run-c-revised",
-            "d",
-            5,
-            Some(CommitReviewDecision::Approved as i64),
-            Some("notice2"),
-        )
-        .await;
-        assert!(!pending(&pool).await);
-        review(&pool, "unrelated", "u", 6, None, None).await;
-        review(
-            &pool,
-            "unrelated",
-            "u",
-            7,
-            Some(CommitReviewDecision::Approved as i64),
-            Some("notice3"),
-        )
-        .await;
-        assert!(
-            !pending(&pool).await,
-            "a failed request's superseding settled retry clears its blocker"
-        );
-        pool.close().await;
-    }
-
-    #[tokio::test]
-    async fn sqlite_replacement_review_chain() {
-        contract("sqlite::memory:").await;
-    }
-
-    #[tokio::test]
-    #[ignore = "requires SUPERTAG_RUST_TEST_POSTGRES_URL_FILE"]
-    async fn postgres_replacement_review_chain() {
-        let path = std::env::var_os("SUPERTAG_RUST_TEST_POSTGRES_URL_FILE").unwrap();
-        let admin_url = std::fs::read_to_string(path).unwrap();
-        let mut admin = sqlx::PgConnection::connect(admin_url.trim()).await.unwrap();
-        let name = format!("supertag_review_chain_{}", uuid::Uuid::new_v4().simple());
-        admin
-            .execute(format!("CREATE DATABASE {name}").as_str())
-            .await
-            .unwrap();
-        let mut url = url::Url::parse(admin_url.trim()).unwrap();
-        url.set_path(&name);
-        contract(url.as_str()).await;
-        admin
-            .execute(format!("DROP DATABASE {name} WITH (FORCE)").as_str())
-            .await
-            .unwrap();
-        admin.close().await.unwrap();
-    }
-}
-
 fn refused(message: &str) -> StoreError {
     StoreError::FailedPrecondition(message.into())
 }
@@ -714,5 +555,164 @@ impl Store {
         sweep_in(&mut tx, self.execution_now_ms()).await?;
         tx.commit().await?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod replacement_tests {
+    use super::*;
+    use sqlx::{Connection, Executor};
+
+    async fn pending(pool: &sqlx::AnyPool) -> bool {
+        let mut tx = pool.begin().await.unwrap();
+        let value = pending_project_in(&mut tx, "project").await.unwrap();
+        tx.rollback().await.unwrap();
+        value
+    }
+
+    async fn review(
+        pool: &sqlx::AnyPool,
+        run: &str,
+        sha: &str,
+        order: i64,
+        decision: Option<i64>,
+        notice: Option<&str>,
+    ) {
+        sqlx::query("INSERT INTO supertag_v2_commit_reviews (project_id,source_run_id,reviewer_tag_id,commit_sha,created_order,decision,notice_run_id) VALUES ($1,$2,$3,$4,$5,$6,$7)")
+            .bind("project").bind(run).bind("reviewer").bind(sha).bind(order).bind(decision).bind(notice)
+            .execute(pool).await.unwrap();
+    }
+
+    async fn head(pool: &sqlx::AnyPool, session: &str, run: &str, sha: &str) {
+        let reference = WorkspaceDeliveryReference {
+            workspace_id: "repo".into(),
+            head_commit: sha.into(),
+            ..Default::default()
+        }
+        .encode_to_vec();
+        sqlx::query("INSERT INTO supertag_v2_runs (run_id,session_id,tag_id,attempt_id,state,workspace_delivery) VALUES ($1,$2,'owner',$3,$4,$5)")
+            .bind(run).bind(session).bind(run).bind(RunState::Succeeded as i64).bind(&reference)
+            .execute(pool).await.unwrap();
+        sqlx::query(
+            "INSERT INTO supertag_v2_workspace_deliveries (attempt_id,reference) VALUES ($1,$2)",
+        )
+        .bind(run)
+        .bind(&reference)
+        .execute(pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO supertag_v2_workspace_heads (session_id,tag_id,attempt_id) VALUES ($1,'owner',$2) ON CONFLICT (session_id,tag_id) DO UPDATE SET attempt_id=EXCLUDED.attempt_id")
+            .bind(session).bind(run).execute(pool).await.unwrap();
+    }
+
+    async fn contract(url: &str) {
+        sqlx::any::install_default_drivers();
+        let pool = sqlx::any::AnyPoolOptions::new()
+            .max_connections(1)
+            .connect(url)
+            .await
+            .unwrap();
+        for ddl in [
+            "CREATE TABLE supertag_v2_commit_reviews (project_id TEXT,source_run_id TEXT,reviewer_tag_id TEXT,commit_sha TEXT,created_order BIGINT,decision BIGINT,notice_run_id TEXT)",
+            "CREATE TABLE supertag_v2_work_session_replacements (original_session_id TEXT,replacement_session_id TEXT,project_id TEXT)",
+            "CREATE TABLE supertag_v2_work_sessions (work_session_id TEXT,tag_id TEXT)",
+            "CREATE TABLE supertag_v2_workspace_heads (session_id TEXT,tag_id TEXT,attempt_id TEXT,PRIMARY KEY(session_id,tag_id))",
+            "CREATE TABLE supertag_v2_workspace_deliveries (attempt_id TEXT,reference BYTEA)",
+            "CREATE TABLE supertag_v2_runs (run_id TEXT,session_id TEXT,tag_id TEXT,attempt_id TEXT,state BIGINT,workspace_delivery BYTEA)",
+        ] {
+            pool.execute(ddl).await.unwrap();
+        }
+        for session in ["A", "B", "C"] {
+            sqlx::query("INSERT INTO supertag_v2_work_sessions (work_session_id,tag_id) VALUES ($1,'owner')")
+                .bind(session).execute(&pool).await.unwrap();
+        }
+        head(&pool, "A", "run-a", "a").await;
+        head(&pool, "B", "run-b", "b").await;
+        head(&pool, "C", "run-c", "c").await;
+        for (original, replacement) in [("A", "B"), ("B", "C")] {
+            sqlx::query("INSERT INTO supertag_v2_work_session_replacements (original_session_id,replacement_session_id,project_id) VALUES ($1,$2,'project')")
+                .bind(original).bind(replacement).execute(&pool).await.unwrap();
+        }
+        review(&pool, "run-a", "a", 1, None, None).await;
+        review(&pool, "run-b", "b", 2, None, None).await;
+        assert!(
+            pending(&pool).await,
+            "C needs its own review despite obsolete A and B"
+        );
+        review(
+            &pool,
+            "run-c",
+            "c",
+            3,
+            Some(CommitReviewDecision::Approved as i64),
+            Some("notice"),
+        )
+        .await;
+        assert!(
+            !pending(&pool).await,
+            "approved terminal C clears obsolete A and B"
+        );
+        review(&pool, "unrelated", "u", 4, None, None).await;
+        assert!(pending(&pool).await, "unrelated pending work still blocks");
+        sqlx::query("DELETE FROM supertag_v2_commit_reviews WHERE source_run_id='unrelated'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        head(&pool, "C", "run-c-revised", "d").await;
+        assert!(
+            pending(&pool).await,
+            "C's earlier approval cannot approve its new head"
+        );
+        review(
+            &pool,
+            "run-c-revised",
+            "d",
+            5,
+            Some(CommitReviewDecision::Approved as i64),
+            Some("notice2"),
+        )
+        .await;
+        assert!(!pending(&pool).await);
+        review(&pool, "unrelated", "u", 6, None, None).await;
+        review(
+            &pool,
+            "unrelated",
+            "u",
+            7,
+            Some(CommitReviewDecision::Approved as i64),
+            Some("notice3"),
+        )
+        .await;
+        assert!(
+            !pending(&pool).await,
+            "a failed request's superseding settled retry clears its blocker"
+        );
+        pool.close().await;
+    }
+
+    #[tokio::test]
+    async fn sqlite_replacement_review_chain() {
+        contract("sqlite::memory:").await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires SUPERTAG_RUST_TEST_POSTGRES_URL_FILE"]
+    async fn postgres_replacement_review_chain() {
+        let path = std::env::var_os("SUPERTAG_RUST_TEST_POSTGRES_URL_FILE").unwrap();
+        let admin_url = std::fs::read_to_string(path).unwrap();
+        let mut admin = sqlx::PgConnection::connect(admin_url.trim()).await.unwrap();
+        let name = format!("supertag_review_chain_{}", uuid::Uuid::new_v4().simple());
+        admin
+            .execute(format!("CREATE DATABASE {name}").as_str())
+            .await
+            .unwrap();
+        let mut url = url::Url::parse(admin_url.trim()).unwrap();
+        url.set_path(&name);
+        contract(url.as_str()).await;
+        admin
+            .execute(format!("DROP DATABASE {name} WITH (FORCE)").as_str())
+            .await
+            .unwrap();
+        admin.close().await.unwrap();
     }
 }
