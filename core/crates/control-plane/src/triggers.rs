@@ -705,6 +705,26 @@ impl ControlPlane {
 
 #[tonic::async_trait]
 impl triggers_server::Triggers for ControlPlane {
+    async fn import_examples(
+        &self,
+        req: Request<ImportExamplesRequest>,
+    ) -> std::result::Result<Response<ImportExamplesResponse>, Status> {
+        self.principal(&req, "operator:")?;
+        Ok(Response::new(
+            self.store.import_examples(req.into_inner()).await?,
+        ))
+    }
+
+    async fn inspect_subscription(
+        &self,
+        req: Request<InspectSubscriptionRequest>,
+    ) -> std::result::Result<Response<SubscriptionInspection>, Status> {
+        self.principal(&req, "operator:")?;
+        Ok(Response::new(
+            self.store.inspect_subscription(req.into_inner()).await?,
+        ))
+    }
+
     async fn configure_source(
         &self,
         req: Request<EventSource>,

@@ -945,13 +945,16 @@ async fn main() -> Result<()> {
         request.unsubscribe = std::env::args().any(|arg| arg == "--unsubscribe");
         request.source = source;
         let granted = run.tag_id == "lead";
+        let different = std::env::args().any(|arg| arg == "--preview-other");
         anyhow::ensure!(list.summary.contains("dataSchema"));
         for preview in [false, true] {
             let query = supertag_protocol::v2::SubscriptionRequest {
                 source: request.source.clone(),
                 examples: !preview,
                 preview,
-                filter: if preview {
+                filter: if preview && different {
+                    r#"$.data.status == "ok""#.into()
+                } else if preview {
                     r#"$.data.status == "failed""#.into()
                 } else {
                     String::new()
@@ -967,16 +970,25 @@ async fn main() -> Result<()> {
                 let sample: serde_json::Value = serde_json::from_str(&summary)?;
                 anyhow::ensure!(
                     sample["count"] == 1
+                        && sample["untrustedExamples"][0]["origin"] == "imported"
                         && sample["untrustedExamples"][0]["data"]["status"] == "failed"
                 );
                 if preview {
-                    anyhow::ensure!(sample["matched"] == 1 && sample["missed"] == 0);
+                    anyhow::ensure!(
+                        sample["matched"] == u32::from(!different)
+                            && sample["missed"] == u32::from(different)
+                    );
                 }
             } else {
                 anyhow::ensure!(answer.unwrap_err().code() == tonic::Code::PermissionDenied);
             }
         }
-        request.instructions = "Investigate failed checks".into();
+        request.instructions = if different {
+            "Investigate failed checks immediately"
+        } else {
+            "Investigate failed checks"
+        }
+        .into();
         request.filter = r#"$.data.status == "failed""#.into();
         for _ in 0..2 {
             let staged = client

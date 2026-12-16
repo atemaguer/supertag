@@ -46,6 +46,16 @@ class TriggersStub:
         Args:
             channel: A grpc.Channel.
         """
+        self.ImportExamples = channel.unary_unary(
+                '/supertag.runtime.v2.Triggers/ImportExamples',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_triggers__pb2.ImportExamplesRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_triggers__pb2.ImportExamplesResponse.FromString,
+                _registered_method=True)
+        self.InspectSubscription = channel.unary_unary(
+                '/supertag.runtime.v2.Triggers/InspectSubscription',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_triggers__pb2.InspectSubscriptionRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_triggers__pb2.SubscriptionInspection.FromString,
+                _registered_method=True)
         self.ConfigureSource = channel.unary_unary(
                 '/supertag.runtime.v2.Triggers/ConfigureSource',
                 request_serializer=supertag_dot_runtime_dot_v2_dot_triggers__pb2.EventSource.SerializeToString,
@@ -107,6 +117,19 @@ class TriggersServicer:
 
     Operators only, except Get and Deliver, which Gateways call for each event.
     """
+
+    def ImportExamples(self, request, context):
+        """Operator only. Import cannot publish events or queue Runs.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def InspectSubscription(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
 
     def ConfigureSource(self, request, context):
         """Missing associated documentation comment in .proto file."""
@@ -172,6 +195,16 @@ class TriggersServicer:
 
 def add_TriggersServicer_to_server(servicer, server):
     rpc_method_handlers = {
+            'ImportExamples': grpc.unary_unary_rpc_method_handler(
+                    servicer.ImportExamples,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_triggers__pb2.ImportExamplesRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_triggers__pb2.ImportExamplesResponse.SerializeToString,
+            ),
+            'InspectSubscription': grpc.unary_unary_rpc_method_handler(
+                    servicer.InspectSubscription,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_triggers__pb2.InspectSubscriptionRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_triggers__pb2.SubscriptionInspection.SerializeToString,
+            ),
             'ConfigureSource': grpc.unary_unary_rpc_method_handler(
                     servicer.ConfigureSource,
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_triggers__pb2.EventSource.FromString,
@@ -239,6 +272,60 @@ class Triggers:
 
     Operators only, except Get and Deliver, which Gateways call for each event.
     """
+
+    @staticmethod
+    def ImportExamples(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.Triggers/ImportExamples',
+            supertag_dot_runtime_dot_v2_dot_triggers__pb2.ImportExamplesRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_triggers__pb2.ImportExamplesResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def InspectSubscription(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.Triggers/InspectSubscription',
+            supertag_dot_runtime_dot_v2_dot_triggers__pb2.InspectSubscriptionRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_triggers__pb2.SubscriptionInspection.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
 
     @staticmethod
     def ConfigureSource(request,

@@ -189,3 +189,105 @@ class EventReceipt(_message.Message):
     throttled: _containers.RepeatedScalarFieldContainer[str]
     duplicate: bool
     def __init__(self, event_id: _Optional[str] = ..., run_ids: _Optional[_Iterable[str]] = ..., throttled: _Optional[_Iterable[str]] = ..., duplicate: _Optional[bool] = ...) -> None: ...
+
+class HistoricalExample(_message.Message):
+    __slots__ = ("event_id", "occurred_at_ms", "data_json")
+    EVENT_ID_FIELD_NUMBER: _ClassVar[int]
+    OCCURRED_AT_MS_FIELD_NUMBER: _ClassVar[int]
+    DATA_JSON_FIELD_NUMBER: _ClassVar[int]
+    event_id: str
+    occurred_at_ms: int
+    data_json: str
+    def __init__(self, event_id: _Optional[str] = ..., occurred_at_ms: _Optional[int] = ..., data_json: _Optional[str] = ...) -> None: ...
+
+class ImportExamplesRequest(_message.Message):
+    __slots__ = ("source", "revision", "examples")
+    SOURCE_FIELD_NUMBER: _ClassVar[int]
+    REVISION_FIELD_NUMBER: _ClassVar[int]
+    EXAMPLES_FIELD_NUMBER: _ClassVar[int]
+    source: str
+    revision: int
+    examples: _containers.RepeatedCompositeFieldContainer[HistoricalExample]
+    def __init__(self, source: _Optional[str] = ..., revision: _Optional[int] = ..., examples: _Optional[_Iterable[_Union[HistoricalExample, _Mapping]]] = ...) -> None: ...
+
+class ImportExamplesResponse(_message.Message):
+    __slots__ = ("available",)
+    AVAILABLE_FIELD_NUMBER: _ClassVar[int]
+    available: int
+    def __init__(self, available: _Optional[int] = ...) -> None: ...
+
+class InspectSubscriptionRequest(_message.Message):
+    __slots__ = ("source", "tag_id")
+    SOURCE_FIELD_NUMBER: _ClassVar[int]
+    TAG_ID_FIELD_NUMBER: _ClassVar[int]
+    source: str
+    tag_id: str
+    def __init__(self, source: _Optional[str] = ..., tag_id: _Optional[str] = ...) -> None: ...
+
+class FilterEvidence(_message.Message):
+    __slots__ = ("tested_at_ms", "samples", "matched", "imported")
+    TESTED_AT_MS_FIELD_NUMBER: _ClassVar[int]
+    SAMPLES_FIELD_NUMBER: _ClassVar[int]
+    MATCHED_FIELD_NUMBER: _ClassVar[int]
+    IMPORTED_FIELD_NUMBER: _ClassVar[int]
+    tested_at_ms: int
+    samples: int
+    matched: int
+    imported: int
+    def __init__(self, tested_at_ms: _Optional[int] = ..., samples: _Optional[int] = ..., matched: _Optional[int] = ..., imported: _Optional[int] = ...) -> None: ...
+
+class SubscriptionChange(_message.Message):
+    __slots__ = ("position", "action", "revision", "changed_at_ms", "instructions", "filter", "run_id", "project_id", "evidence")
+    POSITION_FIELD_NUMBER: _ClassVar[int]
+    ACTION_FIELD_NUMBER: _ClassVar[int]
+    REVISION_FIELD_NUMBER: _ClassVar[int]
+    CHANGED_AT_MS_FIELD_NUMBER: _ClassVar[int]
+    INSTRUCTIONS_FIELD_NUMBER: _ClassVar[int]
+    FILTER_FIELD_NUMBER: _ClassVar[int]
+    RUN_ID_FIELD_NUMBER: _ClassVar[int]
+    PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
+    EVIDENCE_FIELD_NUMBER: _ClassVar[int]
+    position: int
+    action: str
+    revision: int
+    changed_at_ms: int
+    instructions: str
+    filter: str
+    run_id: str
+    project_id: str
+    evidence: FilterEvidence
+    def __init__(self, position: _Optional[int] = ..., action: _Optional[str] = ..., revision: _Optional[int] = ..., changed_at_ms: _Optional[int] = ..., instructions: _Optional[str] = ..., filter: _Optional[str] = ..., run_id: _Optional[str] = ..., project_id: _Optional[str] = ..., evidence: _Optional[_Union[FilterEvidence, _Mapping]] = ...) -> None: ...
+
+class SubscriptionDelivery(_message.Message):
+    __slots__ = ("event_id", "received_at_ms", "outcome", "run_id", "change_position")
+    EVENT_ID_FIELD_NUMBER: _ClassVar[int]
+    RECEIVED_AT_MS_FIELD_NUMBER: _ClassVar[int]
+    OUTCOME_FIELD_NUMBER: _ClassVar[int]
+    RUN_ID_FIELD_NUMBER: _ClassVar[int]
+    CHANGE_POSITION_FIELD_NUMBER: _ClassVar[int]
+    event_id: str
+    received_at_ms: int
+    outcome: str
+    run_id: str
+    change_position: int
+    def __init__(self, event_id: _Optional[str] = ..., received_at_ms: _Optional[int] = ..., outcome: _Optional[str] = ..., run_id: _Optional[str] = ..., change_position: _Optional[int] = ...) -> None: ...
+
+class SubscriptionInspection(_message.Message):
+    __slots__ = ("source", "tag_id", "revision", "granted", "examples", "active", "history", "deliveries")
+    SOURCE_FIELD_NUMBER: _ClassVar[int]
+    TAG_ID_FIELD_NUMBER: _ClassVar[int]
+    REVISION_FIELD_NUMBER: _ClassVar[int]
+    GRANTED_FIELD_NUMBER: _ClassVar[int]
+    EXAMPLES_FIELD_NUMBER: _ClassVar[int]
+    ACTIVE_FIELD_NUMBER: _ClassVar[int]
+    HISTORY_FIELD_NUMBER: _ClassVar[int]
+    DELIVERIES_FIELD_NUMBER: _ClassVar[int]
+    source: str
+    tag_id: str
+    revision: int
+    granted: bool
+    examples: bool
+    active: SubscriptionChange
+    history: _containers.RepeatedCompositeFieldContainer[SubscriptionChange]
+    deliveries: _containers.RepeatedCompositeFieldContainer[SubscriptionDelivery]
+    def __init__(self, source: _Optional[str] = ..., tag_id: _Optional[str] = ..., revision: _Optional[int] = ..., granted: _Optional[bool] = ..., examples: _Optional[bool] = ..., active: _Optional[_Union[SubscriptionChange, _Mapping]] = ..., history: _Optional[_Iterable[_Union[SubscriptionChange, _Mapping]]] = ..., deliveries: _Optional[_Iterable[_Union[SubscriptionDelivery, _Mapping]]] = ...) -> None: ...

@@ -117,25 +117,39 @@ impl Schema {
     }
 }
 
+// Imports and live samples share the same window, independent of live delivery IDs.
 pub(super) async fn sample(
     tx: &mut Transaction<'_, Any>,
     source: &str,
     position: i64,
     now: i64,
+    id: &str,
     projection: &Value,
+    occurred: Option<i64>,
 ) -> Result<()> {
-    // Skip oversized samples whole. Truncation could change the filter's result.
     let json = projection.to_string();
     if json.len() > 2048 {
+        if occurred.is_some() {
+            return Err(invalid("example projection exceeds 2 KiB"));
+        }
         return Ok(());
     }
-    sqlx::query("INSERT INTO supertag_v2_event_examples(source,position,received_ms,projection)
-                 SELECT $1,$2,$3,$4 WHERE EXISTS (SELECT 1 FROM supertag_v2_event_grants WHERE source=$1 AND examples=1)")
-        .bind(source).bind(position).bind(now).bind(json).execute(&mut **tx).await?;
+    let hash = format!("{:x}", Sha256::digest(id.as_bytes()));
+    // A signed live event supersedes an imported example. Re-import never replaces live data.
+    sqlx::query(
+        "INSERT INTO supertag_v2_event_examples(source,position,received_ms,projection,event_hash,imported)
+        SELECT $1,$2,$3,$4,$5,$6 WHERE EXISTS
+        (SELECT 1 FROM supertag_v2_event_grants WHERE source=$1 AND examples=1)
+        ON CONFLICT(source,event_hash) DO UPDATE SET
+        position=excluded.position, received_ms=excluded.received_ms, projection=excluded.projection, imported=0
+        WHERE excluded.imported=0",
+    )
+        .bind(source).bind(position).bind(occurred.unwrap_or(now)).bind(json).bind(hash)
+        .bind(i64::from(occurred.is_some())).execute(&mut **tx).await?;
     sqlx::query(
         "DELETE FROM supertag_v2_event_examples WHERE source=$1 AND
-                 (received_ms<$2 OR position NOT IN (SELECT position FROM supertag_v2_event_examples
-                  WHERE source=$1 ORDER BY position DESC LIMIT 10))",
+        (received_ms<$2 OR position NOT IN (SELECT position FROM supertag_v2_event_examples
+         WHERE source=$1 ORDER BY received_ms DESC,position DESC LIMIT 10))",
     )
     .bind(source)
     .bind(now - DEDUPE_WINDOW_MS)
@@ -144,10 +158,83 @@ pub(super) async fn sample(
     Ok(())
 }
 
+impl Store {
+    pub(in crate::triggers) async fn import_examples(
+        &self,
+        input: ImportExamplesRequest,
+    ) -> Result<ImportExamplesResponse> {
+        if !(1..=10).contains(&input.examples.len()) {
+            return Err(invalid("import 1 to 10 examples"));
+        }
+        let (mut tx, _) = self.write().await?;
+        let source = get(&mut tx, &input.source, false).await?;
+        if input.revision != source.revision {
+            return Err(StoreError::FailedPrecondition(
+                "stale source revision".into(),
+            ));
+        }
+        let grants: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM supertag_v2_event_grants WHERE source=$1 AND examples=1",
+        )
+        .bind(&input.source)
+        .fetch_one(&mut *tx)
+        .await?;
+        if grants == 0 {
+            return Err(StoreError::FailedPrecondition(
+                "grant example access before importing".into(),
+            ));
+        }
+        let schema = Schema::parse(&source.data_schema)?;
+        let now = self.execution_now_ms();
+        for item in input.examples {
+            if item.event_id.is_empty()
+                || item.event_id.len() > 256
+                || item.event_id.contains('\0')
+                || !(now - DEDUPE_WINDOW_MS..=now).contains(&item.occurred_at_ms)
+                || item.data_json.len() > supertag_protocol::MAX_TRIGGER_EVENT_BYTES
+            {
+                return Err(invalid(
+                    "expected an event ID, timestamp within the last seven days and at most 64 KiB of data",
+                ));
+            }
+            let data: Value = serde_json::from_str(&item.data_json)
+                .map_err(|_| invalid("invalid example JSON"))?;
+            if !data.is_object() {
+                return Err(invalid("expected an example data object"));
+            }
+            let projection = schema.project(&serde_json::json!({"data":data}))?;
+            let position = crate::store::increment_order(&mut tx).await?;
+            sample(
+                &mut tx,
+                &input.source,
+                position,
+                now,
+                &item.event_id,
+                &projection,
+                Some(item.occurred_at_ms),
+            )
+            .await?;
+        }
+        let available: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM supertag_v2_event_examples WHERE source=$1 AND received_ms>=$2",
+        )
+        .bind(&input.source)
+        .bind(now - DEDUPE_WINDOW_MS)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(ImportExamplesResponse {
+            available: available as u32,
+        })
+    }
+}
+
 pub(super) async fn inspect(
     tx: &mut Transaction<'_, Any>,
     input: &SubscriptionRequest,
     schema: &Schema,
+    attempt: &str,
+    revision: i64,
     now: i64,
 ) -> Result<SubscriptionResult> {
     if input.examples == input.preview
@@ -163,9 +250,10 @@ pub(super) async fn inspect(
         .transpose()?;
     let mut samples = Vec::new();
     let mut hits = 0;
+    let mut imported = 0_i64;
     for row in sqlx::query(
-        "SELECT projection FROM supertag_v2_event_examples
-        WHERE source=$1 AND received_ms>=$2 ORDER BY position DESC LIMIT 10",
+        "SELECT projection,imported,received_ms FROM supertag_v2_event_examples
+        WHERE source=$1 AND received_ms>=$2 ORDER BY received_ms DESC,position DESC LIMIT 10",
     )
     .bind(&input.source)
     .bind(now - DEDUPE_WINDOW_MS)
@@ -173,6 +261,10 @@ pub(super) async fn inspect(
     .await?
     {
         let mut sample: Value = serde_json::from_str(&row.try_get::<String, _>("projection")?)?;
+        let historical = row.try_get::<i64, _>("imported")? != 0;
+        imported += i64::from(historical);
+        sample["origin"] = if historical { "imported" } else { "live" }.into();
+        sample["observedAtMs"] = row.try_get::<i64, _>("received_ms")?.into();
         if let Some(p) = &predicate {
             let hit = p.matches(&sample);
             hits += usize::from(hit);
@@ -182,6 +274,15 @@ pub(super) async fn inspect(
     }
     let mut report = serde_json::json!({"source":input.source,"count":samples.len(),"untrustedExamples":samples});
     if input.preview {
+        // Only aggregate evidence survives the turn, never the example bodies.
+        sqlx::query(
+        "INSERT INTO supertag_v2_filter_tests(attempt_id,source,revision,predicate,tested_ms,samples,matched,imported)
+           VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(attempt_id,source,predicate) DO UPDATE SET
+           revision=excluded.revision,tested_ms=excluded.tested_ms,samples=excluded.samples,
+           matched=excluded.matched,imported=excluded.imported",
+    )
+           .bind(attempt).bind(&input.source).bind(revision).bind(&input.filter).bind(now)
+           .bind(samples.len() as i64).bind(hits as i64).bind(imported).execute(&mut **tx).await?;
         report["matched"] = hits.into();
         report["missed"] = (samples.len() - hits).into();
     }

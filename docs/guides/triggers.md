@@ -87,7 +87,7 @@ supertag trigger configure-source checks --event-type ci.finished --resource rep
   --tag build-watcher --example-tag build-watcher
 ```
 
-Publish representative events to `checks` before asking the Tag to onboard. Source discovery
+Use live events or import recent examples before asking the Tag to onboard. Source discovery
 shows the declared field types, possible values and whether the Tag may see examples.
 The Tag has two read-only tools when authorized.
 
@@ -109,6 +109,62 @@ field. A source retains at most ten samples for inspection, drawn from the last 
 Projections larger than 2 KiB are skipped. Every source revision clears the sample window,
 including access changes. Repeat the example grants to keep them. This limits example
 access only. Live subscribers receive the event body, so keep private data out of the feed.
+
+### Import historical examples without waking Tags
+
+An operator can give a new source a few recent examples before the first live event.
+Use the current revision from `supertag trigger source checks`. For the new source above,
+put actual provider IDs, occurrence times in Unix milliseconds and event data in a JSON
+array. The following creates two illustrative examples with the current time.
+
+```sh
+now="$(date +%s)000"
+cat > "$keydir/examples.json" <<EOF
+[
+  {"id":"ci-71","occurred_at_ms":$now,"data":{"status":"completed","conclusion":"success"}},
+  {"id":"ci-72","occurred_at_ms":$now,"data":{"status":"completed","conclusion":"failure"}}
+]
+EOF
+supertag trigger import-examples checks --revision 1 --file "$keydir/examples.json"
+```
+
+This operator call (`Triggers.ImportExamples`) accepts 1 to 10 items. Each RPC item uses
+`event_id`, `occurred_at_ms` and `data_json` (the JSON data object encoded as a string).
+The batch must match the current revision and have at least one example grant. An invalid
+item rejects the batch, including future or older-than-seven-day timestamps, data over
+64 KiB, invalid fields or projections over 2 KiB. Send only data needed for validation
+and examples. The response's `available` counts the combined sample window after import.
+
+Imported examples share the ten newest slots with live samples. The Tag sees the origin
+and time of each. Reimporting a retained ID keeps the existing sample. Imports never
+create deliveries, consume live deduplication IDs or wake Tags. A later live event with
+the same ID can still trigger work and replace that sample. Do not publish historical
+examples to the live Gateway endpoint.
+
+### Inspect a subscription
+
+An operator can inspect a single Tag on a source, even after access is withdrawn.
+
+```sh
+supertag trigger subscription checks --tag build-watcher
+```
+
+`Triggers.InspectSubscription` returns the current grants and source revision, active rule,
+20 latest changes and 20 latest delivery decisions within seven days. The active rule
+includes instructions, filter, originating Run and owner Project when applicable. An
+absent active rule means no subscription. Rules predating inspection have position zero
+and no recorded origin. Changes include successful subscriptions, updates, removals by
+the Tag and revocations by the operator. Failed or stale turns never activate a rule.
+
+Evidence records the last preview of that exact filter on the same revision in the
+activating attempt. It includes the test time, sample count, imported count and matches.
+No preview means absent evidence. Zero samples means no evidence of behavior. Check the
+rule revision against the current source revision before treating a test as current.
+The counts describe the preview at that time, even if the window has since changed.
+
+Each decision links its event ID and change position to a queued Run, a filtered event
+or a throttled wake. A queued Run may later fail or be cancelled. Look up its Run ID
+for the final state. Duplicate deliveries do not create another decision.
 
 ### Who can change a rule
 

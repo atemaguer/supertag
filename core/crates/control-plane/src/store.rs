@@ -447,6 +447,7 @@ impl Store {
                 include_str!("../migrations/sqlite/0171_work_session_replacements.sql"),
                 include_str!("../migrations/sqlite/0172_event_sources.sql"),
                 include_str!("../migrations/sqlite/0173_event_examples.sql"),
+                include_str!("../migrations/sqlite/0174_subscription_inspection.sql"),
             ]
         } else {
             [
@@ -625,6 +626,7 @@ impl Store {
                 include_str!("../migrations/postgresql/0171_work_session_replacements.sql"),
                 include_str!("../migrations/postgresql/0172_event_sources.sql"),
                 include_str!("../migrations/postgresql/0173_event_examples.sql"),
+                include_str!("../migrations/postgresql/0174_subscription_inspection.sql"),
             ]
         };
         if version < SCHEMA_VERSION {

@@ -3910,6 +3910,8 @@ Usage: supertag trigger [OPTIONS] <COMMAND>
 
 Commands:
   configure-source  Enroll a signed event source or replace its full set of eligible Tags
+  import-examples   Import recent historical examples without delivering events or waking Tags
+  subscription      Inspect a Tag's active rule, recent changes, preview evidence and deliveries
   source            Inspect event grants, active subscribers and the latest receipts
   publish           Send a signed event to an enrolled source with the local secret reference
   test              Post an event to a Trigger as another system would: sign the body with the Trigger's secret and send it to the Gateway's Trigger endpoint. An accepted event wakes the Tag. The secret is read on this machine: its secret file, or its credential in the credential store this machine's environment selects, as the Gateway's own
@@ -3954,6 +3956,50 @@ Options:
           Allow this eligible Tag to inspect projected examples and test filters. Repeat for each
       --revision <REVISION>
           Current revision when replacing grants or rotating the credential reference [default: 0]
+  -h, --help
+          Print help
+```
+
+## `supertag trigger import-examples`
+
+```text
+Import recent historical examples without delivering events or waking Tags
+
+Usage: supertag trigger import-examples [OPTIONS] --revision <REVISION> --file <FILE> <ID>
+
+Arguments:
+  <ID>  Event source ID
+
+Options:
+      --gateway <URL|NAME>
+          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --revision <REVISION>
+          Expected source revision
+      --file <FILE>
+          JSON array of 1 to 10 objects with id, occurred_at_ms and data
+      --state-directory <STATE_DIRECTORY>
+          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+  -h, --help
+          Print help
+```
+
+## `supertag trigger subscription`
+
+```text
+Inspect a Tag's active rule, recent changes, preview evidence and deliveries
+
+Usage: supertag trigger subscription [OPTIONS] --tag <TAG> <ID>
+
+Arguments:
+  <ID>  Event source ID
+
+Options:
+      --gateway <URL|NAME>
+          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --tag <TAG>
+          Tag ID
+      --state-directory <STATE_DIRECTORY>
+          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
   -h, --help
           Print help
 ```

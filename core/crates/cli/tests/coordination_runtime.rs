@@ -894,8 +894,38 @@ async fn self_service_subscriptions(database: String) -> Result<()> {
     ensure!(!output(publish()).await?.status.success());
     event("invalid", "unknown")?;
     ensure!(!output(publish()).await?.status.success());
-    event("before", "failed")?;
-    json(publish()).await?;
+    let subscription = |tag: &str| cli(&["trigger", "subscription", "ci", "--tag", tag]);
+    let history = root.join("examples.json");
+    let import = |rev: &str| {
+        cli(&[
+            "trigger",
+            "import-examples",
+            "ci",
+            "--revision",
+            rev,
+            "--file",
+            history.to_str().unwrap(),
+        ])
+    };
+    let timestamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_millis() as i64
+        - 1000;
+    let sample = |id: &str, status: &str| json!({"id":id,"occurred_at_ms":timestamp,"data":{"status":status,"private":"excluded-marker"}});
+    let write = |items: Value| std::fs::write(&history, items.to_string());
+    write(json!([
+        sample("invalid-batch", "ok"),
+        sample("error", "unknown")
+    ]))?;
+    ensure!(!output(import("1")).await?.status.success());
+    write(json!([{"id":"expired","occurred_at_ms":1,"data":{"status":"failed"}}]))?;
+    ensure!(!output(import("1")).await?.status.success());
+    write(json!([sample("red", "failed")]))?;
+    ensure!(!output(import("0")).await?.status.success());
+    for _ in 0..2 {
+        ensure!(json(import("1")).await?["available"] == 1);
+    }
+    ensure!(json(inspect()).await?["recent"] == json!([]));
     let failed = json(cli(&[
         "run",
         "submit",
@@ -919,6 +949,7 @@ async fn self_service_subscriptions(database: String) -> Result<()> {
         "{failed}"
     );
     ensure!(json(inspect()).await?["subscribers"] == serde_json::json!([]));
+    ensure!(json(subscription("lead")).await?["history"] == json!([]));
     json(cli(&[
         "project",
         "create",
@@ -959,7 +990,58 @@ async fn self_service_subscriptions(database: String) -> Result<()> {
         report["subscribers"] == serde_json::json!(["lead", "other"]),
         "{report}"
     );
-    ensure!(json(publish()).await?["delivery"] == "duplicate");
+    let lead = json(subscription("lead")).await?;
+    let active = &lead["active"];
+    ensure!(
+        active["action"] == "subscribed"
+            && active["project_id"] == "onboard"
+            && active["run_id"] == project["starting_run_id"]
+            && active["revision"] == 1
+            && active["filter"] == r#"$.data.status == "failed""#
+            && active["instructions"] == "Investigate failed checks"
+            && active["evidence"]["samples"] == 1
+            && active["evidence"]["matched"] == 1
+            && active["evidence"]["imported"] == 1
+            && lead["history"] == json!([active]),
+        "{lead}"
+    );
+    let other = json(subscription("other")).await?;
+    ensure!(
+        other["active"]["evidence"].is_null() && other["examples"] == false,
+        "{other}"
+    );
+    // The new attempt tests a different predicate. Neither that preview nor the
+    // previous attempt's exact match is evidence for this replacement.
+    json(cli(&[
+        "run",
+        "submit",
+        "--tag",
+        "lead",
+        "--session",
+        "ops-update",
+        "Update monitoring",
+    ]))
+    .await?;
+    success(credentials.worker(
+        &services.public,
+        &root.join("update"),
+        None,
+        &["--subscribe=ci", "--preview-other"],
+    ))
+    .await?;
+    let updated = json(subscription("lead")).await?;
+    ensure!(
+        updated["active"]["action"] == "updated"
+            && updated["active"]["evidence"].is_null()
+            && updated["history"][1] == *active
+            && updated["active"]["project_id"] == "",
+        "{updated}"
+    );
+    let active = &updated["active"];
+    write(json!([sample("another", "failed")]))?;
+    ensure!(json(import("1")).await?["available"] == 2);
+    ensure!(json(inspect()).await?["recent"] == json!([]));
+    ensure!(json(subscription("lead")).await? == updated);
     event("green", "ok")?;
     json(publish()).await?;
     ensure!(json(inspect()).await?["recent"][0]["runs"] == serde_json::json!([]));
@@ -973,6 +1055,19 @@ async fn self_service_subscriptions(database: String) -> Result<()> {
     let report = json(inspect()).await?;
     let ids = report["recent"][0]["runs"].as_array().context("runs")?;
     ensure!(ids.len() == 2, "{report}");
+    let audit = json(subscription("lead")).await?;
+    let deliveries = &audit["deliveries"];
+    ensure!(
+        deliveries.as_array().unwrap().len() == 2
+            && deliveries[0]["event_id"] == "red"
+            && deliveries[0]["outcome"] == "queued"
+            && ids.contains(&deliveries[0]["run_id"])
+            && deliveries[0]["change_position"] == active["position"]
+            && deliveries[1]["outcome"] == "filtered"
+            && deliveries[1]["event_id"] == "green"
+            && audit["active"] == *active,
+        "{audit}"
+    );
     for i in 0..2 {
         success(credentials.worker(&services.public, &root.join(format!("wake-{i}")), None, &[]))
             .await?;
@@ -1007,6 +1102,13 @@ async fn self_service_subscriptions(database: String) -> Result<()> {
     ))
     .await?;
     ensure!(json(inspect()).await?["subscribers"] == serde_json::json!(["lead"]));
+    let stopped = json(subscription("other")).await?;
+    ensure!(
+        stopped["active"].is_null()
+            && stopped["history"][0]["action"] == "unsubscribed"
+            && stopped["granted"] == true,
+        "{stopped}"
+    );
     event("queued", "failed")?;
     json(publish()).await?;
     let queued = json(inspect()).await?;
@@ -1015,6 +1117,15 @@ async fn self_service_subscriptions(database: String) -> Result<()> {
         .context("queued Run")?;
     json(configure("1")).await?;
     ensure!(json(cli(&["get", "run", pending])).await?["state"] == "RUN_STATE_CANCELLED");
+    let revoked = json(subscription("lead")).await?;
+    ensure!(
+        revoked["active"].is_null()
+            && revoked["granted"] == false
+            && revoked["history"][0]["action"] == "revoked"
+            && revoked["history"][1] == *active,
+        "{revoked}"
+    );
+    ensure!(!output(import("2")).await?.status.success());
     event("revoked", "failed")?;
     json(publish()).await?;
     ensure!(json(inspect()).await?["recent"][0]["runs"] == serde_json::json!([]));

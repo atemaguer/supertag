@@ -16,6 +16,9 @@ package supertag.runtime.v2;
 //
 // Operators only, except Get and Deliver, which Gateways call for each event.
 service Triggers {
+  // Operator only. Import cannot publish events or queue Runs.
+  rpc ImportExamples(ImportExamplesRequest) returns (ImportExamplesResponse);
+  rpc InspectSubscription(InspectSubscriptionRequest) returns (SubscriptionInspection);
   rpc ConfigureSource(EventSource) returns (EventSource);
   rpc GetSource(GetTriggerRequest) returns (EventSource);
   rpc Publish(PublishEventRequest) returns (EventReceipt);
@@ -174,4 +177,58 @@ message EventReceipt {
   repeated string run_ids = 2;
   repeated string throttled = 3;
   bool duplicate = 4;
+}
+
+message HistoricalExample {
+  string event_id = 1;
+  int64 occurred_at_ms = 2;
+  // JSON object corresponding to the live envelope's data field.
+  string data_json = 3;
+}
+message ImportExamplesRequest {
+  string source = 1;
+  uint64 revision = 2;
+  repeated HistoricalExample examples = 3;
+}
+message ImportExamplesResponse {
+  uint32 available = 1;
+}
+message InspectSubscriptionRequest {
+  string source = 1;
+  string tag_id = 2;
+}
+message FilterEvidence {
+  int64 tested_at_ms = 1;
+  uint32 samples = 2;
+  uint32 matched = 3;
+  uint32 imported = 4;
+}
+message SubscriptionChange {
+  int64 position = 1;
+  string action = 2; // subscribed, updated, unsubscribed, revoked
+  uint64 revision = 3;
+  int64 changed_at_ms = 4;
+  string instructions = 5;
+  string filter = 6;
+  string run_id = 7;
+  string project_id = 8;
+  FilterEvidence evidence = 9;
+}
+message SubscriptionDelivery {
+  string event_id = 1;
+  int64 received_at_ms = 2;
+  string outcome = 3; // queued, filtered, throttled
+  string run_id = 4;
+  int64 change_position = 5;
+}
+message SubscriptionInspection {
+  string source = 1;
+  string tag_id = 2;
+  uint64 revision = 3;
+  bool granted = 4;
+  bool examples = 5;
+  SubscriptionChange active = 6;
+  // Newest first, at most 20 of each.
+  repeated SubscriptionChange history = 7;
+  repeated SubscriptionDelivery deliveries = 8;
 }

@@ -1,5 +1,6 @@
 //! One signed source per event type and resource. The source's operator grants
 //! are also its bounded routing table. A Tag only edits its own slot.
+mod inspection;
 mod schema;
 use super::*;
 use crate::AttemptAccess;
@@ -139,8 +140,21 @@ impl Store {
             if updated.rows_affected() != 1 {
                 return Err(invalid("stale revision or changed source identity"));
             }
-            for tag in get(&mut tx, &source.id, true).await?.allowed_tags {
+            let previous = get(&mut tx, &source.id, true).await?;
+            for tag in previous.allowed_tags {
                 if !source.allowed_tags.contains(&tag) {
+                    if previous.subscribers.contains(&tag) {
+                        inspection::record_change(
+                            &mut tx,
+                            &source.id,
+                            &tag,
+                            previous.revision as i64,
+                            self.execution_now_ms(),
+                            "revoked",
+                            None,
+                        )
+                        .await?;
+                    }
                     // Withdraw work not yet delivered, including Runs waiting on a halt.
                     sqlx::query(
                         "UPDATE supertag_v2_runs SET state=$1,halt_requeue=0 WHERE run_id IN (SELECT run_id
@@ -269,7 +283,17 @@ impl Store {
             if grant.try_get::<i64, _>("examples")? == 0 {
                 return Err(StoreError::PermissionDenied);
             }
-            return schema::inspect(&mut tx, input, &schema, self.execution_now_ms()).await;
+            let result = schema::inspect(
+                &mut tx,
+                input,
+                &schema,
+                &attempt.attempt_id,
+                rev,
+                self.execution_now_ms(),
+            )
+            .await?;
+            tx.commit().await?;
+            return Ok(result);
         }
         let instructions = (!input.unsubscribe).then_some(input.instructions.trim());
         let predicate =
@@ -353,6 +377,7 @@ pub(crate) async fn finish_in(
     tx: &mut Transaction<'_, Any>,
     run: &Run,
     attempt: &str,
+    now: i64,
 ) -> Result<()> {
     let changes =
         sqlx::query("DELETE FROM supertag_v2_event_changes WHERE attempt_id=$1 RETURNING *")
@@ -361,20 +386,55 @@ pub(crate) async fn finish_in(
             .await?;
     if run.state() == RunState::Succeeded {
         for row in changes {
-            sqlx::query(
+            let source: String = row.try_get("source")?;
+            let revision: i64 = row.try_get("revision")?;
+            let active: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM supertag_v2_event_grants
+                WHERE source=$1 AND tag_id=$2 AND instructions IS NOT NULL",
+            )
+            .bind(&source)
+            .bind(&run.tag_id)
+            .fetch_one(&mut **tx)
+            .await?;
+            let action = match (
+                active != 0,
+                row.try_get::<Option<String>, _>("instructions")?.is_some(),
+            ) {
+                (false, false) => continue,
+                (true, false) => "unsubscribed",
+                (false, true) => "subscribed",
+                (true, true) => "updated",
+            };
+            let changed=sqlx::query(
                 "UPDATE supertag_v2_event_grants SET instructions=$1,predicate=$2 WHERE source=$3 AND
                  tag_id=$4 AND EXISTS (SELECT 1 FROM supertag_v2_event_sources WHERE id=$3 AND
                  revision=$5)",
             )
             .bind(row.try_get::<Option<String>,_>("instructions")?)
             .bind(row.try_get::<Option<String>,_>("predicate")?)
-            .bind(row.try_get::<String,_>("source")?)
+            .bind(&source)
             .bind(&run.tag_id)
-            .bind(row.try_get::<i64,_>("revision")?)
+            .bind(revision)
             .execute(&mut **tx)
             .await?;
+            if changed.rows_affected() == 1 {
+                inspection::record_change(
+                    tx,
+                    &source,
+                    &run.tag_id,
+                    revision,
+                    now,
+                    action,
+                    Some(run),
+                )
+                .await?;
+            }
         }
     }
+    sqlx::query("DELETE FROM supertag_v2_filter_tests WHERE attempt_id=$1")
+        .bind(attempt)
+        .execute(&mut **tx)
+        .await?;
     Ok(())
 }
 
@@ -428,8 +488,15 @@ impl Store {
         let schema = schema::Schema::parse(&source.data_schema)?;
         let projection = schema.project(&event)?;
         if schema.has_examples() {
-            schema::sample(&mut tx, &source.id, position, now, &projection).await?;
+            schema::sample(&mut tx, &source.id, position, now, id, &projection, None).await?;
         }
+        sqlx::query(
+            "DELETE FROM supertag_v2_subscription_deliveries WHERE source=$1 AND received_ms<$2",
+        )
+        .bind(&source.id)
+        .bind(now - DEDUPE_WINDOW_MS)
+        .execute(&mut *tx)
+        .await?;
         let mut result = EventReceipt {
             event_id: id.into(),
             ..Default::default()
@@ -457,6 +524,7 @@ impl Store {
             if let Some(expr) = row.try_get::<Option<String>, _>("predicate")?
                 && !filter(&expr)?.matches(&event)
             {
+                inspection::delivery(&mut tx, &source.id, &tag, id, now, "filtered", "").await?;
                 continue;
             }
             let count: i64 =
@@ -465,6 +533,7 @@ impl Store {
                     .fetch_one(&mut *tx)
                     .await?;
             if count >= WAKE_LIMIT {
+                inspection::delivery(&mut tx, &source.id, &tag, id, now, "throttled", "").await?;
                 result.throttled.push(tag);
                 continue;
             }
@@ -480,6 +549,7 @@ impl Store {
                 .queue_trigger_turn_in(&mut tx, &target, &event, &delivery, now)
                 .await?
                 .map_err(StoreError::FailedPrecondition)?;
+            inspection::delivery(&mut tx, &source.id, &tag, id, now, "queued", &run.run_id).await?;
             sqlx::query(
                 "INSERT INTO supertag_v2_event_wakes(tag_id,at_ms,run_id,source) VALUES($1,$2,$3,$4)",
             )

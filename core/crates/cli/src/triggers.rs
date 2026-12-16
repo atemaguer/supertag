@@ -45,6 +45,25 @@ pub enum TriggerCommand {
         #[arg(long, default_value_t = 0)]
         revision: u64,
     },
+    /// Import recent historical examples without delivering events or waking Tags.
+    ImportExamples {
+        /// Event source ID.
+        id: String,
+        /// Expected source revision.
+        #[arg(long)]
+        revision: u64,
+        /// JSON array of 1 to 10 objects with id, occurred_at_ms and data.
+        #[arg(long)]
+        file: PathBuf,
+    },
+    /// Inspect a Tag's active rule, recent changes, preview evidence and deliveries.
+    Subscription {
+        /// Event source ID.
+        id: String,
+        /// Tag ID.
+        #[arg(long)]
+        tag: String,
+    },
     /// Inspect event grants, active subscribers and the latest receipts.
     Source {
         /// Event source ID.
@@ -142,6 +161,53 @@ pub async fn run(connection: Connection, command: TriggerCommand) -> Result<()> 
                 .into_inner();
             show_source(source)
         }
+        TriggerCommand::ImportExamples { id, revision, file } => {
+            use supertag_protocol::v2::{HistoricalExample, ImportExamplesRequest};
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Example {
+                id: String,
+                occurred_at_ms: i64,
+                data: Value,
+            }
+            let items: Vec<Example> = serde_json::from_slice(&std::fs::read(file)?)?;
+            let examples = items
+                .into_iter()
+                .map(|item| HistoricalExample {
+                    event_id: item.id,
+                    occurred_at_ms: item.occurred_at_ms,
+                    data_json: item.data.to_string(),
+                })
+                .collect();
+            let (channel, token) = connect_operator(connection).await?;
+            let result = client(channel)
+                .import_examples(request(
+                    ImportExamplesRequest {
+                        source: id,
+                        revision,
+                        examples,
+                    },
+                    &token,
+                )?)
+                .await?
+                .into_inner();
+            crate::terminal::print_json(&json!({"available":result.available}))?;
+            Ok(())
+        }
+        TriggerCommand::Subscription { id, tag } => {
+            let (channel, token) = connect_operator(connection).await?;
+            let result = client(channel)
+                .inspect_subscription(request(
+                    supertag_protocol::v2::InspectSubscriptionRequest {
+                        source: id,
+                        tag_id: tag,
+                    },
+                    &token,
+                )?)
+                .await?
+                .into_inner();
+            show_subscription(result)
+        }
         TriggerCommand::Source { id } => {
             let (channel, token) = connect_operator(connection).await?;
             show_source(
@@ -176,6 +242,34 @@ pub async fn run(connection: Connection, command: TriggerCommand) -> Result<()> 
             Ok(())
         }
     }
+}
+
+fn show_subscription(result: supertag_protocol::v2::SubscriptionInspection) -> Result<()> {
+    let change = |c: &supertag_protocol::v2::SubscriptionChange| {
+        json!({
+            "position":c.position,"action":c.action,"revision":c.revision,"changed_at_ms":c.changed_at_ms,
+            "instructions":c.instructions,"filter":c.filter,"run_id":c.run_id,"project_id":c.project_id,
+            "evidence":c.evidence.as_ref().map(|e|json!({
+                "tested_at_ms":e.tested_at_ms,"samples":e.samples,"matched":e.matched,"imported":e.imported
+            }))
+        })
+    };
+    let deliveries = result
+        .deliveries
+        .iter()
+        .map(|d| {
+            json!({
+                "event_id":d.event_id,"received_at_ms":d.received_at_ms,"outcome":d.outcome,
+                "run_id":d.run_id,"change_position":d.change_position
+            })
+        })
+        .collect::<Vec<_>>();
+    crate::terminal::print_json(&json!({
+        "source":result.source,"tag":result.tag_id,"revision":result.revision,
+        "granted":result.granted,"examples":result.examples,"active":result.active.as_ref().map(change),
+        "history":result.history.iter().map(change).collect::<Vec<_>>(),"deliveries":deliveries
+    }))?;
+    Ok(())
 }
 
 fn show_source(source: supertag_protocol::v2::EventSource) -> Result<()> {
