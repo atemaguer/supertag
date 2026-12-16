@@ -1004,6 +1004,11 @@ async fn main() -> Result<()> {
         request.source = source;
         let granted = run.tag_id == "lead";
         let different = std::env::args().any(|arg| arg == "--preview-other");
+        let rule = if std::env::args().any(|arg| arg == "--compound") {
+            r#"$.data.status == "failed" && $.data.branch == "main""#
+        } else {
+            r#"$.data.status == "failed""#
+        };
         anyhow::ensure!(list.summary.contains("dataSchema"));
         for preview in [false, true] {
             let query = supertag_protocol::v2::SubscriptionRequest {
@@ -1013,7 +1018,7 @@ async fn main() -> Result<()> {
                 filter: if preview && different {
                     r#"$.data.status == "ok""#.into()
                 } else if preview {
-                    r#"$.data.status == "failed""#.into()
+                    rule.into()
                 } else {
                     String::new()
                 },
@@ -1047,7 +1052,7 @@ async fn main() -> Result<()> {
             "Investigate failed checks"
         }
         .into();
-        request.filter = r#"$.data.status == "failed""#.into();
+        request.filter = rule.into();
         for _ in 0..2 {
             let staged = client
                 .subscription(authenticated_request(

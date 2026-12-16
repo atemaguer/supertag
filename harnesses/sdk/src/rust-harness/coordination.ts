@@ -377,7 +377,10 @@ const schemas = {
   subscribe: z.strictObject({
     source: z.string().min(1),
     instructions: z.string().min(1).max(4000),
-    filter: z.string().optional().describe('Trigger predicate like $.data.status == "failed"'),
+    filter: z
+      .string()
+      .optional()
+      .describe('Filter like $.data.status == "failed" && $.data.branch == "main"'),
   }),
   unsubscribe: z.strictObject({ source: z.string().min(1) }),
   cancel_schedule: z.strictObject({ scheduleId: tagId }),
@@ -2651,7 +2654,7 @@ export function registerCoordinationTools(
       "test_event_filter",
       {
         description:
-          "Preview matches and misses against authorized examples before subscribing. No wakes or changes.",
+          "Preview matches and misses against authorized examples before subscribing. Join required comparisons with &&. No wakes or changes.",
         inputSchema: schemas.test_event_filter,
         _meta: meta,
       },

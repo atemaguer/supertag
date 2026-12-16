@@ -581,6 +581,91 @@ fn summary(missing: &[String]) -> String {
     parts.join(". ")
 }
 
+fn add_workspace_labels(required: &mut Vec<String>, run: &Run) {
+    // Its Workspace and each Workspace it references: a host maps or reads every one.
+    for id in run.workspace.iter().flat_map(|workspace| {
+        std::iter::once(&workspace.workspace_id).chain(
+            workspace
+                .references
+                .iter()
+                .map(|reference| &reference.workspace_id),
+        )
+    }) {
+        if let Ok(label) = parse_label(&format!("workspace:{id}"))
+            && !required.contains(&label)
+        {
+            required.push(label);
+        }
+    }
+}
+
+async fn work_host_ids(
+    transaction: &mut Transaction<'_, Any>,
+    tag_id: &str,
+) -> Result<Vec<String>> {
+    let ids: Vec<String> = sqlx::query_scalar(
+        "SELECT host_id FROM supertag_v2_hosts h WHERE revoked_at_ms IS NULL AND ((all_tags=1 AND NOT EXISTS (SELECT 1 FROM supertag_v2_tags owned WHERE owned.tag_id=$1 AND owned.owner_user IS NOT NULL)) OR EXISTS (SELECT 1 FROM supertag_v2_host_tags scope WHERE scope.host_id=h.host_id AND scope.tag_id=$1)) ORDER BY host_id",
+    )
+    .bind(tag_id)
+    .fetch_all(&mut **transaction)
+    .await?;
+    Ok(ids)
+}
+
+// An availability hint for the owner's first turn. A real start still goes
+// through Work Session admission, placement and claim, with no reservation.
+pub(crate) async fn onboarding_harnesses(
+    tx: &mut Transaction<'_, Any>,
+    run: &Run,
+    now: i64,
+) -> Result<Vec<&'static str>> {
+    let mut required = required_labels_in(tx, &run.tag_id).await?;
+    add_workspace_labels(&mut required, run);
+    let mut choices = BTreeSet::new();
+    for id in work_host_ids(tx, &run.tag_id).await? {
+        let host = crate::store::host_status_in(tx, &id, now).await?;
+        if host.phase() != HostPhase::Ready
+            || host.available_slots == 0
+            || !required.iter().all(|label| host.labels.contains(label))
+        {
+            continue;
+        }
+        add_available(&mut choices, run, &host);
+    }
+    Ok(choices.into_iter().collect())
+}
+
+fn add_available(choices: &mut BTreeSet<&'static str>, run: &Run, host: &WorkerHostStatus) {
+    let default = HarnessExecutionProfile::default();
+    let mut consider = |harness: HarnessKind,
+                        slots: u32,
+                        profile: Option<&HarnessExecutionProfile>| {
+        if slots > 0
+            && let Some(name) = supertag_protocol::harness_name(harness)
+            && unsupported_by(run, harness).is_none()
+            && supertag_protocol::native_tools::file_access_refusal(harness, &run.allowed_actions)
+                .is_none()
+            && crate::store::lane_requirement(run, harness, profile.unwrap_or(&default)).is_none()
+        {
+            choices.insert(name);
+        }
+    };
+    if host.harnesses.is_empty() {
+        consider(
+            host.harness_kind(),
+            host.available_slots,
+            host.execution_profile.as_ref(),
+        );
+    }
+    for lane in &host.harnesses {
+        consider(
+            lane.harness_kind(),
+            lane.available_slots,
+            lane.execution_profile.as_ref(),
+        );
+    }
+}
+
 /// Whether a Worker Host bound to the Tag has reported a lane for `harness`, whatever its state
 /// now. A Work Session that names a harness no bound host runs would never be claimed.
 pub(crate) async fn bound_host_runs_in(
@@ -589,12 +674,7 @@ pub(crate) async fn bound_host_runs_in(
     harness: HarnessKind,
     now: i64,
 ) -> Result<bool> {
-    let ids: Vec<String> = sqlx::query_scalar(
-        "SELECT host_id FROM supertag_v2_hosts h WHERE revoked_at_ms IS NULL AND ((all_tags=1 AND NOT EXISTS (SELECT 1 FROM supertag_v2_tags owned WHERE owned.tag_id=$1 AND owned.owner_user IS NOT NULL)) OR EXISTS (SELECT 1 FROM supertag_v2_host_tags scope WHERE scope.host_id=h.host_id AND scope.tag_id=$1)) ORDER BY host_id",
-    )
-    .bind(tag_id)
-    .fetch_all(&mut **transaction)
-    .await?;
+    let ids = work_host_ids(transaction, tag_id).await?;
     for id in ids {
         let status = crate::store::host_status_in(transaction, &id, now).await?;
         if status
@@ -667,21 +747,7 @@ impl Store {
         let mut transaction = self.pool.begin().await?;
         let run = crate::store::run_in(&mut transaction, run_id).await?;
         let mut required = required_labels_in(&mut transaction, &run.tag_id).await?;
-        // Its Workspace and each Workspace it references: a host maps or reads every one.
-        for id in run.workspace.iter().flat_map(|workspace| {
-            std::iter::once(&workspace.workspace_id).chain(
-                workspace
-                    .references
-                    .iter()
-                    .map(|reference| &reference.workspace_id),
-            )
-        }) {
-            if let Ok(label) = parse_label(&format!("workspace:{id}"))
-                && !required.contains(&label)
-            {
-                required.push(label);
-            }
-        }
+        add_workspace_labels(&mut required, &run);
         let ids: Vec<String> = sqlx::query_scalar(
             "SELECT host_id FROM supertag_v2_hosts h WHERE revoked_at_ms IS NULL AND ((all_tags=1 AND NOT EXISTS (SELECT 1 FROM supertag_v2_tags owned WHERE owned.tag_id=$1 AND owned.owner_user IS NOT NULL)) OR EXISTS (SELECT 1 FROM supertag_v2_host_tags scope WHERE scope.host_id=h.host_id AND scope.tag_id=$1 AND (scope.work_sessions_only=0 OR $2 LIKE 'work/%'))) ORDER BY host_id",
         )
@@ -1028,6 +1094,38 @@ impl users_server::Users for ControlPlane {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn onboarding_offers_only_spare_compatible_lanes() {
+        let run = Run {
+            allowed_actions: vec!["files:read".into()],
+            harness_kind: HarnessKind::Codex as i32,
+            ..Default::default()
+        };
+        let lane = |kind: HarnessKind, available_slots| HostHarnessCapacity {
+            harness_kind: kind as i32,
+            capacity: 1,
+            available_slots,
+            ..Default::default()
+        };
+        let host = WorkerHostStatus {
+            harnesses: vec![
+                lane(HarnessKind::Codex, 0),
+                lane(HarnessKind::ClaudeCode, 1),
+            ],
+            ..Default::default()
+        };
+        let mut choices = BTreeSet::new();
+        add_available(&mut choices, &run, &host);
+        assert_eq!(choices, BTreeSet::from(["claude-code"]));
+        let blocked = Run {
+            allowed_actions: vec!["files:read".into(), "commands:execute".into()],
+            ..run
+        };
+        choices.clear();
+        add_available(&mut choices, &blocked, &host);
+        assert!(choices.is_empty());
+    }
 
     #[test]
     fn a_waiting_run_names_the_full_pool_or_its_harness_limit() {

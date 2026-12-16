@@ -864,7 +864,7 @@ async fn self_service_subscriptions(database: String) -> Result<()> {
     let schema = root.join("schema.json");
     std::fs::write(
         &schema,
-        r#"{"status":{"type":"string","required":true,"enum":["ok","failed","changed"],"example":true},"private":{"type":"string"}}"#,
+        r#"{"status":{"type":"string","required":true,"enum":["ok","failed","changed"],"example":true},"branch":{"type":"string","example":true},"private":{"type":"string"}}"#,
     )?;
     create
         .args([
@@ -881,8 +881,13 @@ async fn self_service_subscriptions(database: String) -> Result<()> {
     let inspect = || cli(&["trigger", "source", "ci"]);
     let body = root.join("body.json");
     let publish = || cli(&["trigger", "publish", "ci", "--body", body.to_str().unwrap()]);
+    let data = |id: &str, status: &str| {
+        let branch = if id == "feature" { "feature" } else { "main" };
+        json!({"status":status,"branch":branch,"private":"excluded-marker"})
+    };
     let event = |id: &str, status: &str| {
-        std::fs::write(&body,serde_json::json!({"source":"ci","type":"build","resource":"repo:1","id":id,"data":{"status":status,"private":"excluded-marker"}}).to_string())
+        let envelope = json!({"source":"ci","type":"build","resource":"repo:1","id":id,"data":data(id,status)});
+        std::fs::write(&body, envelope.to_string())
     };
     let endpoint = format!("{}/event-sources/ci", addresses[0]);
     let bad = reqwest::Client::new()
@@ -915,7 +920,8 @@ async fn self_service_subscriptions(database: String) -> Result<()> {
         .duration_since(std::time::UNIX_EPOCH)?
         .as_millis() as i64
         - 1000;
-    let sample = |id: &str, status: &str| json!({"id":id,"occurred_at_ms":timestamp,"data":{"status":status,"private":"excluded-marker"}});
+    let sample =
+        |id: &str, status: &str| json!({"id":id,"occurred_at_ms":timestamp,"data":data(id,status)});
     let write = |items: Value| std::fs::write(&history, items.to_string());
     write(json!([
         sample("invalid-batch", "ok"),
@@ -944,7 +950,7 @@ async fn self_service_subscriptions(database: String) -> Result<()> {
         &services.public,
         &root.join("failed"),
         None,
-        &["--subscribe=ci", "--fail-result=rollback"],
+        &["--subscribe=ci", "--compound", "--fail-result=rollback"],
     ))
     .await?;
     let failed = json(cli(&["get", "run", field(&failed, "run_id")?])).await?;
@@ -967,7 +973,7 @@ async fn self_service_subscriptions(database: String) -> Result<()> {
         &services.public,
         &root.join("lead"),
         None,
-        &["--subscribe=ci", "--report-project=completed"],
+        &["--subscribe=ci", "--compound", "--report-project=completed"],
     ))
     .await?;
     let project = json(cli(&["get", "project", "onboard"])).await?;
@@ -984,8 +990,13 @@ async fn self_service_subscriptions(database: String) -> Result<()> {
             "Monitor CI",
         ]))
         .await?;
-        success(credentials.worker(&services.public, &root.join(tag), None, &["--subscribe=ci"]))
-            .await?;
+        success(credentials.worker(
+            &services.public,
+            &root.join(tag),
+            None,
+            &["--subscribe=ci", "--compound"],
+        ))
+        .await?;
         let result = json(cli(&["get", "run", field(&first, "run_id")?])).await?;
         ensure!(result["state"] == "RUN_STATE_SUCCEEDED", "{result}");
     }
@@ -1001,7 +1012,7 @@ async fn self_service_subscriptions(database: String) -> Result<()> {
             && active["project_id"] == "onboard"
             && active["run_id"] == project["starting_run_id"]
             && active["revision"] == 1
-            && active["filter"] == r#"$.data.status == "failed""#
+            && active["filter"] == r#"$.data.status == "failed" && $.data.branch == "main""#
             && active["instructions"] == "Investigate failed checks"
             && active["evidence"]["samples"] == 1
             && active["evidence"]["matched"] == 1
@@ -1030,7 +1041,7 @@ async fn self_service_subscriptions(database: String) -> Result<()> {
         &services.public,
         &root.join("update"),
         None,
-        &["--subscribe=ci", "--preview-other"],
+        &["--subscribe=ci", "--compound", "--preview-other"],
     ))
     .await?;
     let updated = json(subscription("lead")).await?;
@@ -1046,6 +1057,9 @@ async fn self_service_subscriptions(database: String) -> Result<()> {
     ensure!(json(import("1")).await?["available"] == 2);
     ensure!(json(inspect()).await?["recent"] == json!([]));
     ensure!(json(subscription("lead")).await? == updated);
+    event("feature", "failed")?;
+    json(publish()).await?;
+    ensure!(json(inspect()).await?["recent"][0]["runs"] == json!([]));
     event("green", "ok")?;
     json(publish()).await?;
     ensure!(json(inspect()).await?["recent"][0]["runs"] == serde_json::json!([]));
@@ -1062,7 +1076,8 @@ async fn self_service_subscriptions(database: String) -> Result<()> {
     let audit = json(subscription("lead")).await?;
     let deliveries = &audit["deliveries"];
     ensure!(
-        deliveries.as_array().unwrap().len() == 2
+        deliveries.as_array().unwrap().len() == 3
+            && deliveries[2]["outcome"] == "filtered"
             && deliveries[0]["event_id"] == "red"
             && deliveries[0]["outcome"] == "queued"
             && ids.contains(&deliveries[0]["run_id"])
@@ -1102,7 +1117,7 @@ async fn self_service_subscriptions(database: String) -> Result<()> {
         &services.public,
         &root.join("stop"),
         None,
-        &["--subscribe=ci", "--unsubscribe"],
+        &["--subscribe=ci", "--compound", "--unsubscribe"],
     ))
     .await?;
     ensure!(json(inspect()).await?["subscribers"] == serde_json::json!(["lead"]));

@@ -105,9 +105,17 @@ the Project. For an existing configuration, include its current `--revision`.
 supertag tag context build-watcher --source builds --action configure-workers --project learn-builds
 ```
 
-For example, a Codex owner can ask a Claude Code Work Session to learn the team's
-process from its handbook. Authorized Workers get guidance to preserve durable facts
-as shared notes and reusable procedures as Skills. Each Worker decides what to propose.
+On the first turn of a Project with no published Tag Context, the owner can see
+which compatible harnesses have spare capacity for a Work Session. This is a
+snapshot of availability. Starting work still checks permissions and placement.
+The owner decides whether the job can be split. For example, given the job and a
+handbook, the owner can ask a Worker to learn the team's procedure while it checks
+event sources and tests a filter. The kickoff can be as short as `Take over the
+build desk.` SuperTag recommends this division of work when the two tasks are
+independent.
+
+Authorized Workers get guidance to preserve durable facts as shared notes and
+reusable procedures as Skills. Each Worker decides what to propose.
 Workers can contribute even without permission to create subscriptions. Harness-native
 private memory remains separate. Use `configure` to return to owner-only proposals.
 
@@ -196,7 +204,7 @@ fields are accepted. Schema-free sources still work. An operator can add or repl
 schema using the current revision. Omit the schema to keep it.
 
 Only fields marked `example: true` enter the sample store. Only Tags also listed with
-`--example-tag` may read samples or preview filters. Preview predicates must name a projected
+`--example-tag` may read samples or preview filters. Every comparison in a preview must name a projected
 field. A source retains at most ten samples for inspection, drawn from the last seven days.
 Projections larger than 2 KiB are skipped. Every source revision clears the sample window,
 including access changes. Repeat the example grants to keep them. This limits example
@@ -446,17 +454,22 @@ run to the local one. The Gateway answers:
 
 ## Filters and deduplication
 
-A filter is one comparison against a field of the event:
+A filter tests one or more conditions on an event. Join conditions with `&&` to
+require every one to match before the Tag wakes. The same rules apply to Triggers,
+subscription previews and live subscriptions.
 
 | Filter | Matches when |
 | --- | --- |
 | `$.conclusion == "failure"` | The field equals the value. |
 | `$.conclusion != "success"` | The field is missing or holds another value. |
 | `$.alert.severity` | The field exists. |
+| `$.data.status == "failed" && $.data.branch == "main"` | A build failed on the main branch. |
 
 A path starts with `$` and names fields with `.name` and array items with `[0]`, such as
-`$.runs[0].status`. A value is a JSON string, number, `true`, `false`, or `null`. There is no
-`&&` or `||`: send different events to different Triggers, or let the Tag decide.
+`$.runs[0].status`. A value is a JSON string, number, `true`, `false`, or `null`. Inside a
+quoted JSON string, `&&` is literal text. Filters do not accept parentheses or OR
+expressions. For a subscription preview, every condition must use a projected
+field. Include examples that satisfy only one condition to verify they stay quiet.
 
 `dedupe` names the field that holds the source's own event ID, such as `$.id` or
 `$.delivery.uuid`. An event whose ID an accepted event carried in the last 7 days is a duplicate.

@@ -145,6 +145,42 @@ pub async fn refresh_report(tx: &mut Tx<'_>, report: &mut Run) -> Result<()> {
     Ok(())
 }
 
+/// Offer a real choice only on the opening turn of a shared onboarding
+/// Project. Reports, retries of later turns and delegated children do not
+/// recursively restart onboarding.
+pub async fn delegation_note(tx: &mut Tx<'_>, run: &Run, now: i64) -> Result<Option<String>> {
+    let Some(b) = binding(run) else {
+        return Ok(None);
+    };
+    if !b.digest.is_empty() || b.project.is_empty() {
+        return Ok(None);
+    }
+    let enabled: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM supertag_v2_tag_context c
+         JOIN supertag_v2_projects p ON c.project=p.project_id AND c.tag_id=p.owner_tag_id
+         WHERE c.tag_id=$1 AND c.source=$2 AND c.revision=$3 AND c.work_sessions=1
+           AND p.starting_run_id=$4
+           AND NOT EXISTS (SELECT 1 FROM supertag_v2_work_sessions w WHERE w.starter_run_id=$4)",
+    )
+    .bind(&run.tag_id)
+    .bind(&b.source)
+    .bind(b.revision as i64)
+    .bind(&run.run_id)
+    .fetch_one(&mut **tx)
+    .await?;
+    if enabled == 0 || !authorized(tx, run, false).await? {
+        return Ok(None);
+    }
+    let choices = crate::placement::onboarding_harnesses(tx, run, now).await?;
+    if choices.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(format!(
+        "Available Work Session harnesses for onboarding: {}. For a new ongoing responsibility, prefer splitting onboarding before doing the research yourself. When local procedure research can proceed independently of event setup, start one Work Session now using start_session. Choose a listed harness. Give the Worker the job and ownership of learning the procedure and contributing durable knowledge and native Skills via propose_tag_context. Keep event discovery, filter testing and subscription setup with the owner. Do not duplicate delegated research. Wait for the report, verify the contribution and account for any pending review before completing the Project. Work directly if the task cannot be split or the Worker is unavailable.",
+        choices.join(", ")
+    )))
+}
+
 pub async fn writable(tx: &mut Tx<'_>, run: &Run) -> Result<bool> {
     let Some(b) = binding(run) else {
         return Ok(false);

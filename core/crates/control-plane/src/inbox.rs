@@ -124,6 +124,19 @@ impl Store {
         let memory_trusted = crate::memories::trusted_in(&mut tx, &run, kind).await?;
         let may_schedule = crate::schedules::may_schedule_in(&mut tx, &run).await?;
         let may_propose_context = crate::tag_context::writable(&mut tx, &run).await?;
+        let delegation_note = if may_propose_context
+            && may_start_work_session
+            && open_work_sessions < max_work_sessions
+        {
+            Box::pin(crate::tag_context::delegation_note(
+                &mut tx,
+                &run,
+                self.execution_now_ms(),
+            ))
+            .await?
+        } else {
+            None
+        };
         let may_read_context =
             crate::tag_context::binding(&run).is_some_and(|b| !b.digest.is_empty());
         let may_subscribe =
@@ -204,6 +217,7 @@ impl Store {
             may_ask_tag,
             delivery_note: [
                 crate::tag_sessions::delivery_note(&run),
+                delegation_note,
                 open_question.as_ref().map(open_question_note),
                 crate::work_sessions::withheld_tools_note(
                     kind,

@@ -105,18 +105,46 @@ fn find<'a>(value: &'a Value, steps: &[Step]) -> Option<&'a Value> {
 /// A filter: `$.path == VALUE`, `$.path != VALUE`, or `$.path` alone (the field exists). VALUE is
 /// a JSON literal: a quoted string, a number, `true`, `false`, or `null`.
 #[derive(Debug, PartialEq)]
-enum Filter {
+enum Comparison {
     Exists(Vec<Step>),
     Equals(Vec<Step>, Value),
     Differs(Vec<Step>, Value),
 }
 
+struct Filter(Vec<Comparison>);
+
+impl Filter {
+    fn matches(&self, event: &Value) -> bool {
+        self.0.iter().all(|part| part.matches(event))
+    }
+}
+
+// Split only between comparisons. JSON strings can contain && and escaped quotes.
+// Keep the same grammar for operator Triggers, subscription previews and live routing.
 fn filter(text: &str) -> Result<Filter> {
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut quoted = false;
+    let mut chars = text.char_indices().peekable();
+    while let Some((i, ch)) = chars.next() {
+        match ch {
+            '\\' if quoted => {
+                chars.next();
+            }
+            '"' => quoted = !quoted,
+            '&' if !quoted && chars.next_if(|(_, c)| *c == '&').is_some() => {
+                parts.push(comparison(&text[start..i])?);
+                start = i + 2;
+            }
+            _ => {}
+        }
+    }
+    parts.push(comparison(&text[start..])?);
+    Ok(Filter(parts))
+}
+
+fn comparison(text: &str) -> Result<Comparison> {
     let text = text.trim();
-    let split = |operator: &str| {
-        text.split_once(operator)
-            .map(|(left, right)| (left.trim(), right.trim()))
-    };
     let literal = |right: &str| {
         serde_json::from_str::<Value>(right)
             .ok()
@@ -127,16 +155,20 @@ fn filter(text: &str) -> Result<Filter> {
                 ))
             })
     };
-    if let Some((left, right)) = split("==") {
-        return Ok(Filter::Equals(path(left)?, literal(right)?));
+    let Some(i) = text.find(['=', '!']) else {
+        return Ok(Comparison::Exists(path(text)?));
+    };
+    let (left, op) = text.split_at(i);
+    if let Some(right) = op.strip_prefix("==") {
+        return Ok(Comparison::Equals(path(left)?, literal(right.trim())?));
     }
-    if let Some((left, right)) = split("!=") {
-        return Ok(Filter::Differs(path(left)?, literal(right)?));
+    if let Some(right) = op.strip_prefix("!=") {
+        return Ok(Comparison::Differs(path(left)?, literal(right.trim())?));
     }
-    Ok(Filter::Exists(path(text)?))
+    Err(invalid("expected == or != in a filter comparison"))
 }
 
-impl Filter {
+impl Comparison {
     /// A missing field differs from every value.
     fn matches(&self, event: &Value) -> bool {
         match self {
@@ -893,6 +925,35 @@ mod tests {
             "$.a ~ 1",
         ] {
             assert!(filter(refused).is_err(), "{refused}");
+        }
+    }
+
+    #[test]
+    fn all_comparisons_must_match_and_json_strings_are_opaque() {
+        let event = json!({"data":{"state":"held","id":"a\" && b","bay":null,"depot":"NQ"}});
+        for expr in [
+            r#"$.data.state == "held" && $.data.depot == "NQ""#,
+            r#"$.data.id == "a\" && b"&&$.data.bay&&$.data.missing != true"#,
+            r#"$.data.state != "a==b&&c" && $.data.bay == null"#,
+        ] {
+            assert!(filter(expr).unwrap().matches(&event), "{expr}");
+        }
+        for expr in [
+            r#"$.data.state == "held" && $.data.depot == "SW""#,
+            r#"$.data.state == "released" && $.data.depot == "NQ""#,
+            "$.data.bay && $.missing",
+        ] {
+            assert!(!filter(expr).unwrap().matches(&event), "{expr}");
+        }
+        for invalid in [
+            "&& $.a",
+            "$.a &&",
+            "$.a && && $.b",
+            "$.a || $.b",
+            "$.a && $.b == {}",
+            "$.a & $.b",
+        ] {
+            assert!(filter(invalid).is_err(), "{invalid}");
         }
     }
 

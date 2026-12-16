@@ -91,27 +91,29 @@ impl Schema {
         if self.0.is_empty() && !preview {
             return Ok(parsed);
         }
-        let (steps, value) = match &parsed {
-            Filter::Equals(p, v) | Filter::Differs(p, v) => (p, Some(v)),
-            Filter::Exists(p) => (p, None),
-        };
-        match steps.as_slice() {
-            [Step::Member(data), Step::Member(key)] if data == "data" => {
-                let field = self
-                    .0
-                    .get(key)
-                    .ok_or_else(|| invalid("unknown data field, check list_event_sources"))?;
-                if preview && !field.example {
-                    return Err(invalid("this field is excluded from examples"));
+        for part in &parsed.0 {
+            let (steps, value) = match part {
+                Comparison::Equals(p, v) | Comparison::Differs(p, v) => (p, Some(v)),
+                Comparison::Exists(p) => (p, None),
+            };
+            match steps.as_slice() {
+                [Step::Member(data), Step::Member(key)] if data == "data" => {
+                    let field = self
+                        .0
+                        .get(key)
+                        .ok_or_else(|| invalid("unknown data field, check list_event_sources"))?;
+                    if preview && !field.example {
+                        return Err(invalid("this field is excluded from examples"));
+                    }
+                    if value.is_some_and(|v| !field.accepts(v)) {
+                        return Err(invalid(
+                            "filter literal does not match the field type or enum",
+                        ));
+                    }
                 }
-                if value.is_some_and(|v| !field.accepts(v)) {
-                    return Err(invalid(
-                        "filter literal does not match the field type or enum",
-                    ));
-                }
+                _ if !preview => {}
+                _ => return Err(invalid("preview requires a projected $.data.field")),
             }
-            _ if !preview => {}
-            _ => return Err(invalid("preview requires a projected $.data.field")),
         }
         Ok(parsed)
     }
@@ -316,6 +318,31 @@ mod tests {
             schema
                 .predicate(r#"$.data.conclusion == "failure""#, true)?
                 .matches(&sample)
+        );
+        assert!(
+            schema
+                .predicate(
+                    r#"$.data.status == "completed" && $.data.conclusion == "failure""#,
+                    true
+                )?
+                .matches(&sample)
+        );
+        for hidden in [
+            "$.data.internal",
+            "$.data.extra",
+            "$.id",
+            "$.data.conclusion == false",
+        ] {
+            assert!(
+                schema
+                    .predicate(&format!("$.data.status && {hidden}"), true)
+                    .is_err()
+            );
+        }
+        assert!(
+            schema
+                .predicate("$.data.status && $.data.extra", false)
+                .is_err()
         );
         assert!(schema.predicate("$.data.internal == true", false).is_ok());
         assert!(schema.predicate("$.data.internal == true", true).is_err());
