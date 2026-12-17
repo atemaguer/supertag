@@ -177,6 +177,15 @@ Any HTTPS server can be a catalog entry with `"url"` in place of `"preset"`, and
 command a stdio entry with `"command"`. An optional `resources.tools` object maps a tool's
 arguments to resources. HTTP endpoints must use TLS, except on loopback.
 
+For a trusted stdio command in the Worker Host catalog, add
+`"includeRunIdentity": true` to its server entry to receive the assigned
+`tag`, `session`, `run` and `attempt` IDs under `params._meta.supertag` on
+authorized `tools/call` requests. The Worklet sets these fields. They are
+identifiers, not credentials. Only trust them on the private pipe from
+the Worklet. This setting defaults to off and is unavailable to HTTP
+servers, presets and Workspace servers. Changing it changes the provider
+binding.
+
 ## Secret handling
 
 Credentials stay on the Worker Host. They reach a server only through the headers or environment

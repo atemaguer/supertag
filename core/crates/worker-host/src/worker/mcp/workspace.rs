@@ -144,6 +144,7 @@ impl WorkspaceMcp {
             servers.insert(
                 name,
                 Server {
+                    include_run_identity: false,
                     transport,
                     resources: BTreeMap::new(),
                     capability,

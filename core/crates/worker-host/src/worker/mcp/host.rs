@@ -465,10 +465,14 @@ impl HostMcp {
             .unwrap_or_default();
         mcp::authorize(run, name, tool, mapping, &arguments).map_err(|_| Failure::Denied)?;
         let running = server.ready(Instant::now() + CALL_WAIT, false).await?;
-        let result = running
-            .session
-            .rpc("tools/call", json!({"name":tool, "arguments":arguments}))
-            .await?;
+        let mut params = json!({"name":tool, "arguments":arguments});
+        // Only the host catalog can opt in. Never accept identity from tool arguments.
+        if server.config.include_run_identity {
+            params["_meta"] = json!({"supertag": {
+                "tag":run.tag_id, "session":run.session_id, "run":run.run_id, "attempt":run.attempt_id
+            }});
+        }
+        let result = running.session.rpc("tools/call", params).await?;
         let secrets = self.read().secrets.clone();
         let result = sanitized(&result, &[&secrets])?;
         // A credential the connection learned since, such as a refreshed access token.
@@ -868,6 +872,43 @@ read -r _; read -r _; printf '%s\n' '{{"jsonrpc":"2.0","id":2,"result":{{"tools"
         assert_eq!(restart_delay(6), Duration::from_secs(32));
         assert_eq!(restart_delay(7), RESTART_DELAY_MAX);
         assert_eq!(restart_delay(u32::MAX), RESTART_DELAY_MAX);
+    }
+
+    #[tokio::test]
+    #[ignore = "requires SUPERTAG_RUST_TEST_NODE"]
+    async fn only_opted_in_host_commands_receive_the_assigned_identity() {
+        for enabled in [false, true] {
+            let directory = tempfile::tempdir().unwrap();
+            let journal = directory.path().join("calls.jsonl");
+            let fixture = Fixture::start(
+                directory,
+                json!([{"name":"shared","includeRunIdentity":enabled,"command":node_server(&journal,&[])}]),
+            );
+            let mut run = fixture.run("reader", &["shared/echo"]);
+            run.session_id = "session-1".into();
+            run.attempt_id = Some("attempt-1".into());
+            let attempt = fixture.attempt(&run).await.unwrap().unwrap();
+            let forged = json!({"_meta":{"supertag":{"tag":"other"}}});
+            attempt.call("shared", "echo", forged).await.unwrap();
+            let call = std::fs::read_to_string(&journal)
+                .unwrap()
+                .lines()
+                .map(|line| serde_json::from_str::<Value>(line).unwrap())
+                .find(|entry| entry["tool"] == "echo")
+                .unwrap();
+            if enabled {
+                assert_eq!(
+                    call["meta"]["supertag"],
+                    json!({
+                        "tag":"reader", "session":"session-1","run":"run-reader","attempt":"attempt-1"
+                    })
+                );
+            } else {
+                assert!(call.get("meta").is_none());
+            }
+            attempt.close().await;
+            fixture.host.stop().await;
+        }
     }
 
     #[tokio::test]

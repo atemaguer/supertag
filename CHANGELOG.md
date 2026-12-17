@@ -11,6 +11,7 @@ within the pre-1.0 compatibility policy described in
 
 ### Added
 
+- Worker Host operators can opt trusted stdio MCP servers into receiving the assigned Tag, Session, Run and Attempt IDs with each authorized tool call.
 - Tags can test filters against recent or imported examples and subscribe to signed event
   sources. Operators can inspect the rules and see which events woke a Tag.
 - Workers on the same Tag can share notes and native Skills through Tag Context, so a

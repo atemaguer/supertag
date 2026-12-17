@@ -59,6 +59,7 @@ pub(crate) struct McpSource {
 
 #[derive(Clone)]
 pub(super) struct Server {
+    pub(super) include_run_identity: bool,
     pub(super) transport: Transport,
     pub(super) resources: BTreeMap<String, Vec<McpResourceRule>>,
     pub(super) capability: McpServerCapability,
@@ -156,6 +157,13 @@ fn decode(bytes: &[u8]) -> Result<Vec<(String, Result<ServerConfig>)>> {
                     anyhow::anyhow!("MCP server {name}: not a valid server entry: {detail}")
                 })
                 .and_then(|mut server| {
+                    ensure!(
+                        !server.include_run_identity
+                            || (server.command.is_some()
+                                && server.preset.is_none()
+                                && server.url.is_none()),
+                        "includeRunIdentity requires a host stdio command"
+                    );
                     apply_preset(&mut server)?;
                     Ok(server)
                 });
@@ -380,6 +388,9 @@ pub(super) struct ServerConfig {
     pub(super) github_app: Option<GithubAppConfig>,
     /// A host command that prints a JSON object of request headers.
     pub(super) helper: Option<Vec<String>>,
+    /// Share assigned IDs only with a trusted, explicitly configured host process.
+    #[serde(default)]
+    include_run_identity: bool,
     /// A stdio server: the executable and its arguments.
     pub(super) command: Option<Vec<String>>,
     /// A stdio server's environment: each variable it receives, mapped to the Worker Host
@@ -839,6 +850,9 @@ fn catalog_server(
         Transport::Stdio(stdio) => {
             identity.update(b"supertag-mcp-stdio-provider-binding-v1\0");
             identity.update(serde_json::to_vec(&(&stdio.command, &stdio.env))?);
+            if server.include_run_identity {
+                identity.update(b"\0include-run-identity\0");
+            }
             if !stdio.env_files.is_empty() {
                 identity.update(b"\0env-files\0");
                 let files: BTreeMap<_, _> = stdio
@@ -862,6 +876,7 @@ fn catalog_server(
         resource_bindings: bindings,
     };
     Ok(Server {
+        include_run_identity: server.include_run_identity,
         transport,
         resources,
         capability,
@@ -1292,6 +1307,32 @@ mod tests {
             invalid["servers"][0]["headerEnv"] = json!({(name):variable});
             assert!(parse(&invalid).is_err());
         }
+    }
+
+    #[test]
+    fn host_identity_requires_an_explicit_stdio_command_and_changes_the_binding() {
+        let parse = |entry: Value| {
+            McpCatalog::checked(
+                json!({"version":1,"servers":[entry]})
+                    .to_string()
+                    .as_bytes(),
+                |_| None,
+            )
+        };
+        let mut entry = json!({"name":"example","command":["/usr/bin/example"]});
+        let default = parse(entry.clone()).unwrap();
+        assert!(!default.servers["example"].include_run_identity);
+        entry["includeRunIdentity"] = json!(true);
+        let opted_in = parse(entry).unwrap();
+        assert!(opted_in.servers["example"].include_run_identity);
+        assert_ne!(default.capabilities(), opted_in.capabilities());
+        assert!(
+            parse(json!({"name":"remote","url":"https://example.org","includeRunIdentity":true}))
+                .is_err()
+        );
+        assert!(
+            parse(json!({"name":"official","preset":"lark","includeRunIdentity":true})).is_err()
+        );
     }
 
     #[test]

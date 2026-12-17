@@ -45,7 +45,7 @@ lines.on("line", async (line) => {
   }
   if (request.method === "tools/call") {
     const { name, arguments: args } = request.params;
-    audit({ tool: name, arguments: args, pid: process.pid });
+    audit({ tool: name, arguments: args, meta: request.params._meta, pid: process.pid });
     if (name === "crash") process.exit(1);
     if (name === "hang") return;
     if (name === "garbage") return process.stdout.write("not json\n");
