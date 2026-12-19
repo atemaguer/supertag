@@ -806,7 +806,7 @@ class ReliableToolInvokerRegistry:
         key = (request.idempotency_key or "").strip()
         if not key:
             raise ValueError(f"Write operation {request.operation} requires an idempotency_key")
-        fingerprint = _tool_effect_fingerprint(call)
+        fingerprint = _tool_effect_fingerprint(call, request.arguments)
         acquired, record = await self._journal.begin(key, fingerprint, _utc_now())
         if record.fingerprint != fingerprint:
             raise ValueError(f"Idempotency key {key!r} was reused for another tool effect")
@@ -839,8 +839,12 @@ def _bounded_json_object(value: Mapping[str, Any] | None) -> Mapping[str, Any] |
     return loaded
 
 
-def _tool_effect_fingerprint(call: ToolCall) -> str:
+def _tool_effect_fingerprint(
+    call: ToolCall, arguments: Mapping[str, Any] | None
+) -> str:
     payload = asdict(call)
+    # Public descriptions may replace oversized arguments with an omission marker.
+    payload["arguments"] = arguments
     return hashlib.sha256(
         json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
     ).hexdigest()
