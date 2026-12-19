@@ -41,3 +41,16 @@ class TunnelAuthorityTests(unittest.TestCase):
     def test_ipv6(self):
         self.check_request("https://[::1]/", "[::1]")
         self.check_request("https://[2001:db8::1]:8443/", "[2001:db8::1]:8443")
+
+    def test_unicode_path(self):
+        self.check_request("https://gateway.example/café", "gateway.example", "/caf%C3%A9")
+
+    def test_multibyte_path(self):
+        self.check_request("http://[::1]:80/雪/🌍", "[::1]", "/%E9%9B%AA/%F0%9F%8C%8D")
+
+    def test_unicode_with_existing_escapes(self):
+        self.check_request(
+            "https://bücher.example:443/a%2fb/café%20!$&'()*+,;=:@-._~",
+            "xn--bcher-kva.example",
+            "/a%2fb/caf%C3%A9%20!$&'()*+,;=:@-._~",
+        )
