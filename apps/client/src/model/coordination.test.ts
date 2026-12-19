@@ -35,6 +35,14 @@ describe("money", () => {
     expect(parseBudget("300 USD")).toEqual({ minor: 30_000, currency: "USD" });
     expect(parseBudget("$12.50")).toEqual({ minor: 1250, currency: "USD" });
     expect(parseBudget("1,200.5 eur")).toEqual({ minor: 120_050, currency: "EUR" });
+    expect(parseBudget("1200.5 eur")).toEqual({ minor: 120_050, currency: "EUR" });
+    expect(parseBudget("$1,000,000")).toEqual({ minor: 100_000_000, currency: "USD" });
+    expect(parseBudget("1000 USD")).toEqual({ minor: 100_000, currency: "USD" });
+    for (const input of ["12,50 EUR", "1,2,3 USD", "$1,,000", "1, USD", ",100 USD"]) {
+      expect(() => parseBudget(input), input).toThrow(
+        "A budget is an amount and its currency, such as 300 USD or $12.50.",
+      );
+    }
     expect(parseBudget("300 JPY")).toEqual({ minor: 300, currency: "JPY" });
     expect(() => parseBudget("3.5 JPY")).toThrow("A JPY budget has no decimal places.");
     expect(() => parseBudget("1.2345 KWD")).toThrow("at most 3 decimal places");
