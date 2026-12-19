@@ -148,7 +148,7 @@ export function shortMoney(minor: number, currency: string): string {
 }
 
 const BUDGET =
-  /^(?:\$\s*([0-9][0-9,]*(?:\.[0-9]+)?)|([0-9][0-9,]*(?:\.[0-9]+)?)\s*([A-Za-z]{3}))$/u;
+  /^(?:\$\s*((?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]+)?)|((?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]+)?)\s*([A-Za-z]{3}))$/u;
 
 /**
  * A budget as a person types it: an amount and its currency code (`300 USD`, `12.5 eur`) or a
