@@ -211,7 +211,11 @@ def open_tunnel(endpoint: Endpoint) -> Tunnel | None:
                 _close(sock)
                 return None
         key = base64.b64encode(os.urandom(16)).decode("ascii")
-        authority = f"[{endpoint.host}]" if ":" in endpoint.host else endpoint.host
+        authority = endpoint.host
+        if ":" in authority:
+            authority = f"[{authority}]"
+        elif not authority.isascii():
+            authority = authority.encode("idna").decode("ascii")
         default = 443 if endpoint.secure else 80
         if endpoint.port != default:
             authority += f":{endpoint.port}"
