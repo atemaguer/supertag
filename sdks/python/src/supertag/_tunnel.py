@@ -22,6 +22,7 @@ import ssl
 import struct
 import threading
 from ipaddress import ip_address
+from urllib.parse import quote
 
 TLS = "supertag.tls"
 PLAIN = "supertag.plain"
@@ -219,9 +220,10 @@ def open_tunnel(endpoint: Endpoint) -> Tunnel | None:
         default = 443 if endpoint.secure else 80
         if endpoint.port != default:
             authority += f":{endpoint.port}"
+        path = quote(endpoint.path, safe="/%!$&'()*+,;=:@")
         sock.sendall(
             (
-                f"GET {endpoint.path} HTTP/1.1\r\nHost: {authority}\r\nUpgrade: websocket\r\n"
+                f"GET {path} HTTP/1.1\r\nHost: {authority}\r\nUpgrade: websocket\r\n"
                 f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\n"
                 f"Sec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: {TLS}, {PLAIN}\r\n\r\n"
             ).encode("ascii")
