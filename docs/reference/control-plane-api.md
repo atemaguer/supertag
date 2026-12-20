@@ -209,6 +209,23 @@ exposes messages and gRPC stubs.
   resource changed since you read that revision.
 - A refused call returns a gRPC status with a plain message. Messages never echo secrets.
 
+### When a Tag reaches its Work Session limit
+
+If a Project owner calls `start_session` while the Tag is full, the call still fails.
+The Control Plane remembers the Project's place in line across restarts. Once the
+owner's Run ends, the Project waits for capacity instead of receiving an automatic
+progress or failure retry.
+
+When space opens, the next Project sweep queues a turn in the same owner Session
+for each available slot, oldest eligible Project first. A queued or running recovery
+turn counts against this allowance. Pauses, reviews, and other pending decisions
+still apply. Only a Run that encountered the limit can report a block that this
+recovery clears.
+
+The owner can retry `start_session` on that turn. The call checks the current limit
+again, so another Session may have taken the slot. The Control Plane never closes
+work to make room.
+
 ### Submit measurements
 
 An operator can configure one success criterion for `project:ID` or

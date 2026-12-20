@@ -11,12 +11,15 @@ class FakeInvoker:
 
     def __init__(self):
         self.calls = 0
+        self.lose_response = False
 
     def supports(self, tool_input):
         return True
 
     async def invoke(self, tool_input, request, cancellation=None):
         self.calls += 1
+        if self.lose_response:
+            raise RuntimeError("lost response")
         return tools.ToolInvocationResult({"sequence": self.calls})
 
 
@@ -48,6 +51,37 @@ class ToolEffectFingerprintTests(unittest.IsolatedAsyncioTestCase):
             "call", "native", "notes", operation, arguments, "same-key"
         )
         return await self.registry.invoke([self.tool], request)
+
+    async def test_non_retryable_failure_preserves_original_record(self):
+        self.invoker.lose_response = True
+        arguments = {"body": "hello"}
+        with self.assertRaisesRegex(RuntimeError, "lost response"):
+            await self.invoke(arguments)
+        original = self.journal.records["same-key"]
+        self.assertEqual(original.state, "failed")
+        self.assertIs(original.retryable, False)
+        self.assertEqual(original.error, "lost response")
+
+        with self.assertRaises(RuntimeError):
+            await self.invoke(arguments)
+        self.assertEqual(self.invoker.calls, 1)
+        self.assertIs(self.journal.records["same-key"], original)
+
+    async def test_explicitly_retryable_failure_can_succeed(self):
+        self.invoker.lose_response = True
+        arguments = {"body": "hello"}
+        with self.assertRaisesRegex(RuntimeError, "lost response"):
+            await self.invoke(arguments)
+        original = self.journal.records["same-key"]
+        await self.journal.fail(
+            original.key, original.fingerprint, original.failed_at, original.error, True
+        )
+
+        self.invoker.lose_response = False
+        call, result, replayed = await self.invoke(arguments)
+        self.assertFalse(replayed)
+        self.assertEqual(await self.invoke(arguments), (call, result, True))
+        self.assertEqual(self.invoker.calls, 2)
 
     async def test_changed_oversized_write_is_rejected(self):
         await self.invoke({"body": "A" * 16001})

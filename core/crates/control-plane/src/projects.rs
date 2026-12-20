@@ -12,6 +12,7 @@ use uuid::Uuid;
 use crate::store::{Result, insert_run, name, text};
 use crate::{ControlPlane, Store, StoreError, project_limits as limits};
 
+pub(crate) mod capacity;
 pub(crate) mod delegation;
 
 struct Record {
@@ -350,6 +351,9 @@ async fn save_in(tx: &mut Transaction<'_, Any>, record: &Record) -> Result<()> {
         .bind(record.value.idle_since_ms)
         .bind(&record.value.instructions)
         .execute(&mut **tx).await?;
+    if record.closed() || record.value.status == ProjectStatus::ReadyForReview as i32 {
+        capacity::clear_in(tx, &record.value.project_id).await?;
+    }
     if record.closed() {
         Box::pin(delegation::closed_in(tx, record)).await?;
     }
@@ -1335,10 +1339,12 @@ pub(crate) async fn set_paused_in(
     let paused_at = record.value.paused_at_ms.take().unwrap_or(now_ms);
     record.limits.paused_at = None;
     record.changed(now_ms);
-    // Admission must observe the cleared pause. A valid approval wait owns the next
-    // continuation and must not be displaced by the generic resume turn.
+    // Admission must observe the cleared pause. An approval or capacity
+    // wait already owns the next turn, so avoid a second resume turn.
     save_in(tx, &record).await?;
-    if crate::approvals::resume_wait_in(tx, project_id, now_ms).await? {
+    if crate::approvals::resume_wait_in(tx, project_id, now_ms).await?
+        || capacity::pending_in(tx, project_id).await?
+    {
         return Ok(true);
     }
     let counts = sqlx::query("SELECT t.state, COUNT(*) AS total FROM supertag_v2_runs t JOIN supertag_v2_project_runs ot ON ot.run_id=t.run_id WHERE ot.project_id=$1 GROUP BY t.state").bind(project_id).fetch_all(&mut **tx).await?;
@@ -1589,6 +1595,7 @@ pub(crate) async fn project_admission_in(
                 "Project does not accept new work: {blocker:?}"
             )));
         }
+        capacity::supersede_in(tx, &id).await?;
         // A person's new accepted work is a fresh opportunity to make progress.
         record.idle_wake_count = 0;
         record.value.idle_since_ms = None;
@@ -1614,7 +1621,10 @@ pub(crate) async fn event_admission_in(
     let mut record = get_in(tx, id).await?;
     let refusal = match limits::admission_blocker(&record.limits, timestamp(now_ms)?) {
         None => None,
-        Some(limits::AdmissionBlocker::Paused) => return Ok(None),
+        Some(limits::AdmissionBlocker::Paused) => {
+            capacity::supersede_in(tx, id).await?;
+            return Ok(None);
+        }
         Some(limits::AdmissionBlocker::Completed) => Some("is completed"),
         Some(limits::AdmissionBlocker::Cancelled) => Some("is cancelled"),
         Some(limits::AdmissionBlocker::Limited) => Some("reached its budget or deadline limit"),
@@ -1624,6 +1634,7 @@ pub(crate) async fn event_admission_in(
     if let Some(why) = refusal {
         return Ok(Some(format!("Project {id} {why}")));
     }
+    capacity::supersede_in(tx, id).await?;
     record.idle_wake_count = 0;
     record.value.idle_since_ms = None;
     if record.value.status == ProjectStatus::Blocked as i32 {
@@ -2017,6 +2028,7 @@ pub(crate) async fn project_failed_in(
     if record.value.owner_tag_id != run.tag_id
         || record.value.session_id != run.session_id
         || record.value.status != ProjectStatus::Working as i32
+        || capacity::pending_in(tx, &id).await?
     {
         return Ok(());
     }
@@ -2047,6 +2059,20 @@ pub(crate) async fn project_failed_in(
         .await?;
     }
     save_in(tx, &record).await
+}
+
+async fn independent_wait_in(tx: &mut Transaction<'_, Any>, project: &Project) -> Result<bool> {
+    let tag = &project.owner_tag_id;
+    let session = &project.session_id;
+    let id = &project.project_id;
+    Ok(crate::inbox::open_question_in(tx, tag, session)
+        .await?
+        .is_some()
+        || crate::approvals::session_waits_in(tx, tag, session).await?
+        || crate::work_sessions::reports::parent_has_pending_in(tx, tag, session).await?
+        || crate::commit_reviews::pending_project_in(tx, id).await?
+        || crate::schedules::project_waits_in(tx, id).await?
+        || crate::mailbox::project_asks::waiting_in(tx, id).await?)
 }
 
 pub(crate) async fn project_finish_in(
@@ -2109,20 +2135,7 @@ pub(crate) async fn project_finish_in(
         save_in(tx, &record).await?;
     }
     if signal == ProjectSignal::Progress || refusal.is_some() {
-        if crate::inbox::open_question_in(tx, &run.tag_id, &run.session_id)
-            .await?
-            .is_some()
-            || crate::approvals::session_waits_in(tx, &run.tag_id, &run.session_id).await?
-            || crate::work_sessions::reports::parent_has_pending_in(
-                tx,
-                &run.tag_id,
-                &run.session_id,
-            )
-            .await?
-            || crate::commit_reviews::pending_project_in(tx, &id).await?
-            || crate::schedules::project_waits_in(tx, &id).await?
-            || crate::mailbox::project_asks::waiting_in(tx, &id).await?
-        {
+        if capacity::pending_in(tx, &id).await? || independent_wait_in(tx, &record.value).await? {
             // Waiting on a person, a child, a review, a Schedule, or the Tag's answer is not idle.
             if record.value.idle_since_ms.take().is_some() {
                 save_in(tx, &record).await?;
@@ -2201,6 +2214,9 @@ pub(crate) async fn project_finish_in(
     };
     if record.value.status == ProjectStatus::Limited as i32 {
         return Err(invalid("only an operator can resume a limited Project"));
+    }
+    if status == ProjectStatus::Blocked {
+        capacity::blocked_in(tx, &id, &run.run_id).await?;
     }
     let summary = reported_summary(run, result);
     record.set_summary(&summary);
@@ -2509,7 +2525,7 @@ pub(crate) async fn project_sweep_in(tx: &mut Transaction<'_, Any>, now_ms: i64)
     for id in ids {
         reconcile_in(tx, &id, now_ms).await?;
     }
-    Ok(())
+    Box::pin(capacity::sweep_in(tx, now_ms)).await
 }
 
 #[tonic::async_trait]

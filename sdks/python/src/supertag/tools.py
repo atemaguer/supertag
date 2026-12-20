@@ -815,6 +815,8 @@ class ReliableToolInvokerRegistry:
                 return call, record.result, True
             if record.state == "started":
                 raise ToolEffectInDoubtError(key)
+            if record.state == "failed" and record.retryable is not True:
+                raise RuntimeError(f"Tool effect {key!r} failed and cannot be retried")
         try:
             executed_call, result = await self._registry.invoke(inputs, request, cancellation)
         except Exception as error:
