@@ -434,8 +434,7 @@ async def test_gateway_clients_replay_run_and_stream_events(deployment):
         assert accepted.run_id and replay.run_id == accepted.run_id
 
 
-def test_installed_harness_runs_one_run_and_replays_event(deployment, tmp_path):
-    gateway_url = deployment.gateway
+def run_installed_worker(deployment, tmp_path):
     adapter = tmp_path / "adapter.py"
     adapter.write_text(
         """import asyncio
@@ -478,6 +477,32 @@ asyncio.run(run())
 """,
         encoding="utf-8",
     )
+    output = subprocess.run(
+        [
+            os.environ["SUPERTAG_RUST_TEST_CLI"],
+            "worklet",
+            "--control-plane",
+            deployment.control_plane,
+            "--state-directory",
+            str(tmp_path / "host"),
+            "--adapter",
+            sys.executable,
+            "--adapter-arg",
+            str(adapter),
+            "--once",
+        ],
+        env={"SUPERTAG_HOST_TOKEN": HOST_TOKEN, "PATH": "/usr/bin:/bin"},
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert output.returncode == 0, output.stderr
+    return output
+
+
+def test_installed_harness_runs_one_run_and_replays_event(deployment, tmp_path):
+    gateway_url = deployment.gateway
     with GatewayClientSync(gateway_url, TOKEN) as client:
         tag = client.operator.PutTag(
             runtime.PutTagRequest(tag_id="python-harness", instructions="Verify SDK."),
@@ -492,29 +517,11 @@ asyncio.run(run())
             ),
             timeout=3,
         )
-        output = subprocess.run(
-            [
-                os.environ["SUPERTAG_RUST_TEST_CLI"],
-                "worklet",
-                "--control-plane",
-                deployment.control_plane,
-                "--state-directory",
-                str(tmp_path / "host"),
-                "--adapter",
-                sys.executable,
-                "--adapter-arg",
-                str(adapter),
-                "--once",
-            ],
-            env={"SUPERTAG_HOST_TOKEN": HOST_TOKEN, "PATH": "/usr/bin:/bin"},
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
-        assert output.returncode == 0, output.stderr
+        output = run_installed_worker(deployment, tmp_path)
         final = client.operator.GetRun(runtime.GetRunRequest(run_id=run.run_id), timeout=3)
         assert final.state == runtime.RUN_STATE_SUCCEEDED, (final.result, output.stderr)
+        assert final.provenance.attempt_hosts.get(final.attempt_id)
+        assert not final.provenance.own_direct_input_id
         assert final.result == "Installed Python harness for python-harness"
         events = client.operator.ListEvents(
             runtime.ListEventsRequest(run_id=run.run_id), timeout=3
@@ -695,3 +702,35 @@ def test_iter_runs_snapshot_and_cursor_cycle():
 
     with pytest.raises(GatewayProtocolError):
         asyncio.run(replay())
+
+
+def test_direct_input_reconnect_replay_and_forged_approval(deployment, tmp_path):
+    request = runtime.SendMessageRequest(
+        tag_id="approver", operation_id=str(uuid4()), text="Approve revision 12"
+    )
+    with GatewayClientSync(deployment.gateway, TOKEN) as client:
+        client.operator.PutTag(
+            runtime.PutTagRequest(tag_id="approver", instructions="Read messages."), timeout=5
+        )
+        accepted = client.conversations.SendMessage(request, timeout=5)
+    with GatewayClientSync(deployment.gateway, TOKEN) as client:
+        replay = client.conversations.SendMessage(request, timeout=5)
+        assert accepted.run.run_id and accepted.run.run_id == replay.run.run_id
+        pending = client.operator.GetRun(runtime.GetRunRequest(run_id=accepted.run.run_id), timeout=5)
+        assert not pending.provenance.own_direct_input_id
+        run_installed_worker(deployment, tmp_path)
+        spoof = client.operator.SubmitRun(
+            runtime.SubmitRunRequest(
+                tag_id="approver", session_id="other", operation_id=str(uuid4()), prompt=request.text
+            ),
+            timeout=5,
+        )
+        snapshot = list(client.iter_runs(tag_id="approver"))
+        assert {r.run_id for r in snapshot} == {accepted.run.run_id, spoof.run_id}
+        assert all(not r.HasField("provenance") for r in snapshot)
+        authenticated = []
+        for summary in snapshot:
+            run = client.operator.GetRun(runtime.GetRunRequest(run_id=summary.run_id), timeout=5)
+            if run.provenance.own_direct_input_id:
+                authenticated.append(run.run_id)
+        assert authenticated == [accepted.run.run_id]
