@@ -366,6 +366,7 @@ impl Store {
         sqlx::query("INSERT INTO supertag_v2_work_session_runs (run_id,work_session_id,kind,starter_run_id) VALUES ($1,$2,$3,$4)")
             .bind(&next.run_id).bind(&input.work_session_id).bind(CHILD).bind(&parent.run_id).execute(&mut *tx).await?;
         if let Some(id) = project_id {
+            crate::projects::capacity::clear_in(&mut tx, &id).await?;
             sqlx::query("INSERT INTO supertag_v2_project_runs (run_id,project_id,kind) VALUES ($1,$2,'work')").bind(&next.run_id).bind(id).execute(&mut *tx).await?;
         }
         if !running_child {

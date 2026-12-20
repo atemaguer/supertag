@@ -797,7 +797,12 @@ impl Store {
         continuation::budget_in(&mut tx, &parent).await?;
         let (open, max) = open_count_in(&mut tx, &parent.tag_id).await?;
         if open >= max {
-            return Err(limit_refusal_in(&mut tx, &parent, open, max).await?);
+            let refusal = limit_refusal_in(&mut tx, &parent, open, max).await?;
+            if let Some(id) = &project_id {
+                crate::projects::capacity::wait_in(&mut tx, id, &parent, order).await?;
+                tx.commit().await?;
+            }
+            return Err(refusal);
         }
         if let Some(harness) = harness
             && harness != HarnessKind::Unspecified
@@ -841,6 +846,7 @@ impl Store {
         sqlx::query("INSERT INTO supertag_v2_work_session_starts (starter_run_id,operation_id,request_digest,work_session_id,child_run_id) VALUES ($1,$2,$3,$4,$5)")
             .bind(&parent.run_id).bind(&input.operation_id).bind(digest).bind(&id).bind(&child.run_id).execute(&mut *tx).await?;
         if let Some(project_id) = project_id {
+            crate::projects::capacity::clear_in(&mut tx, &project_id).await?;
             sqlx::query("INSERT INTO supertag_v2_project_runs (run_id,project_id,kind) VALUES ($1,$2,'work')")
                 .bind(&child.run_id).bind(project_id).execute(&mut *tx).await?;
         }
