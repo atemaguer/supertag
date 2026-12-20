@@ -1196,9 +1196,15 @@ impl Store {
                 .parse()
                 .map_err(|_| invalid("invalid Run list cursor"))?
         };
+        // Direct equalities let SQLite seek into supertag_v2_runs_session_order.
+        let filters = if !input.tag_id.is_empty() && !input.session_id.is_empty() {
+            "t.tag_id=$1 AND t.session_id=$2"
+        } else {
+            "($1='' OR t.tag_id=$1) AND ($2='' OR t.session_id=$2)"
+        };
         let rows = sqlx::query(&format!(
             "SELECT t.* FROM supertag_v2_runs t
-             WHERE ($1='' OR t.tag_id=$1) AND ($2='' OR t.session_id=$2) AND t.accepted_order<$3
+             WHERE {filters} AND t.accepted_order<$3
                AND EXISTS (SELECT 1 FROM supertag_v2_run_audience a WHERE a.run_id=t.run_id AND {})
              ORDER BY t.accepted_order DESC LIMIT $5",
             sees_owner_sql("a.owner", "$4")
