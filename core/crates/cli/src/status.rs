@@ -406,11 +406,10 @@ fn format_status(view: &StatusView, now_ms: i64) -> String {
         details.push(match project.deadline_ms {
             None => "no deadline".into(),
             Some(deadline) => {
-                let minutes = (deadline - now_ms) / 60_000;
-                if minutes >= 0 {
-                    format!("deadline in {}", span(minutes))
+                if deadline < now_ms {
+                    format!("deadline passed {} ago", span((now_ms - deadline) / 60_000))
                 } else {
-                    format!("deadline passed {} ago", span(-minutes))
+                    format!("deadline in {}", span((deadline - now_ms) / 60_000))
                 }
             }
         });
@@ -661,5 +660,47 @@ mod tests {
             },
         };
         assert!(!format_status(&view, 0).contains("Credentials expiring"));
+    }
+}
+
+#[cfg(test)]
+mod release_regression {
+    use super::*;
+
+    #[test]
+    fn deadline_direction_uses_milliseconds_before_rounding_to_minutes() {
+        let now_ms = 1_700_000_000_000;
+        for (deadline_ms, expected) in [
+            (1_699_999_970_000, "deadline passed 0m ago"),
+            (now_ms, "deadline in 0m"),
+            (now_ms + 30_000, "deadline in 0m"),
+            (now_ms - 90_000, "deadline passed 1m ago"),
+        ] {
+            let view = StatusView {
+                worker_hosts: vec![],
+                memory_endpoint_problems: vec![],
+                tags: vec![],
+                projects: vec![ProjectView {
+                    id: "ship".into(),
+                    status: "working".into(),
+                    owner: "lead".into(),
+                    spent_minor: None,
+                    budget_limit_minor: None,
+                    currency: None,
+                    deadline_ms: Some(deadline_ms),
+                    needs_operator: 0,
+                }],
+                expiring_credentials: vec![],
+                inbox: InboxView {
+                    items: 0,
+                    truncated: false,
+                },
+            };
+            let text = format_status(&view, now_ms);
+            assert!(text.contains(expected), "{deadline_ms}: {text}");
+            if deadline_ms < now_ms {
+                assert!(!text.contains("deadline in 0m"), "{text}");
+            }
+        }
     }
 }
