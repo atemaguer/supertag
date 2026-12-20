@@ -670,12 +670,7 @@ mod release_regression {
     #[test]
     fn deadline_direction_uses_milliseconds_before_rounding_to_minutes() {
         let now_ms = 1_700_000_000_000;
-        for (deadline_ms, expected) in [
-            (1_699_999_970_000, "deadline passed 0m ago"),
-            (now_ms, "deadline in 0m"),
-            (now_ms + 30_000, "deadline in 0m"),
-            (now_ms - 90_000, "deadline passed 1m ago"),
-        ] {
+        let status_at = |deadline_ms| {
             let view = StatusView {
                 worker_hosts: vec![],
                 memory_endpoint_problems: vec![],
@@ -696,11 +691,16 @@ mod release_regression {
                     truncated: false,
                 },
             };
-            let text = format_status(&view, now_ms);
-            assert!(text.contains(expected), "{deadline_ms}: {text}");
-            if deadline_ms < now_ms {
-                assert!(!text.contains("deadline in 0m"), "{text}");
-            }
-        }
+            format_status(&view, now_ms)
+        };
+
+        let output = status_at(1_699_999_970_000);
+        assert!(output.contains("deadline passed 0m ago"));
+        assert!(!output.contains("deadline in 0m"));
+        assert!(status_at(now_ms).contains("deadline in 0m"));
+        assert!(status_at(now_ms + 30_000).contains("deadline in 0m"));
+        let older = status_at(now_ms - 90_000);
+        assert!(older.contains("deadline passed 1m ago"));
+        assert!(!older.contains("deadline in 0m"));
     }
 }
