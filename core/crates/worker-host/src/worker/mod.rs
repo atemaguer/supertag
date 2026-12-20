@@ -16,6 +16,7 @@ pub(crate) mod mcp;
 pub(crate) mod milestones;
 pub(crate) mod native_memory;
 pub(crate) mod native_memory_volume;
+pub(crate) mod portable_memory;
 pub(crate) mod prepared;
 pub(crate) mod process;
 pub(crate) mod project_context;

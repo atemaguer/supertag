@@ -125,7 +125,7 @@ def _connection(url: str, token: str, *, ca: bytes | None, identity: tuple[bytes
 
 # This client's SuperTag protocol version, MAJOR.MINOR.PATCH. Before 1.0.0, 0.MINOR is the unit
 # of compatibility; from 1.0.0, MAJOR is.
-_PROTOCOL = "0.4.1"
+_PROTOCOL = "0.4.2"
 # The legacy major of this version's unit, which Gateways before protocol versions read. Every
 # call names it, and the Gateway refuses a call without it. It changes only when the unit does.
 _LEGACY_PROTOCOL_MAJOR = 11
@@ -569,6 +569,27 @@ class GatewayClient(_Services):
         agreed. Calls negotiate on their own."""
         return await self._negotiation.negotiated()
 
+    async def iter_runs(self, *, tag_id: str = "", session_id: str = "", timeout: float = 30):
+        """Newest first. Reiterate after watch reconnects and deduplicate by run_id.
+
+        Use operator.GetRun for provenance. A listing alone cannot authenticate an input.
+        """
+        cursor = ""
+        seen: set[str] = set()
+        while True:
+            page = await self.operator.ListRuns(
+                runtime.ListRunsRequest(tag_id=tag_id, session_id=session_id, limit=100, cursor=cursor),
+                timeout=timeout,
+            )
+            for run in page.runs:
+                yield run
+            cursor = page.next_cursor
+            if not cursor:
+                return
+            if cursor in seen:
+                raise GatewayProtocolError("Repeated Run cursor")
+            seen.add(cursor)
+
     async def close(self) -> None:
         await self._channel.close()
         if self._bridge is not None:
@@ -607,6 +628,27 @@ class GatewayClientSync(_Services):
         """Negotiates now, without credentials, and returns what this client and the Gateway
         agreed. Calls negotiate on their own."""
         return self._negotiation.negotiated()
+
+    def iter_runs(self, *, tag_id: str = "", session_id: str = "", timeout: float = 30):
+        """Newest first. Reiterate after watch reconnects and deduplicate by run_id.
+
+        Use operator.GetRun for provenance. A listing alone cannot authenticate an input.
+        """
+        cursor = ""
+        seen: set[str] = set()
+        while True:
+            page = self.operator.ListRuns(
+                runtime.ListRunsRequest(tag_id=tag_id, session_id=session_id, limit=100, cursor=cursor),
+                timeout=timeout,
+            )
+            for run in page.runs:
+                yield run
+            cursor = page.next_cursor
+            if not cursor:
+                return
+            if cursor in seen:
+                raise GatewayProtocolError("Repeated Run cursor")
+            seen.add(cursor)
 
     def close(self) -> None:
         self._channel.close()

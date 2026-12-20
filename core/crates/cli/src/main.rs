@@ -2931,6 +2931,11 @@ fn run_json(run: &Run) -> serde_json::Value {
         "finished_at_ms": run.finished_at_ms,
         // Each Attempt, oldest first, with the cost its harness reported (`get run ID` only).
         "attempts": run.attempts.iter().map(attempt_json).collect::<Vec<_>>(),
+        "provenance": run.provenance.as_ref().map(|p| json!({
+            "attempt_hosts": p.attempt_hosts,
+            "own_direct_input_id": p.own_direct_input_id,
+            "own_prompt": p.own_direct_input_id.as_ref().map(|_| &run.prompt),
+        })),
         "file_scope": supertag_protocol::file_scope::of_run(run).map(|scope| json!({
             "summary": supertag_protocol::file_scope::summary(scope),
             "write": scope.write,

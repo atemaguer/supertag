@@ -671,3 +671,27 @@ async def test_a_tls_gateway_serves_calls_through_a_tls_tunnel(deployment, tmp_p
             assert (await client.negotiation()).version == _PROTOCOL
             tags = await client.operator.ListTags(runtime.ListTagsRequest(), timeout=10)
             assert [tag.tag_id for tag in tags.tags] == ["tunnel"]
+
+
+def test_iter_runs_snapshot_and_cursor_cycle():
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, Mock
+
+    from supertag.gateway_client import runtime
+
+    def page(key, cursor):
+        return runtime.ListRunsResponse(runs=[runtime.Run(run_id=key)], next_cursor=cursor)
+
+    client = SimpleNamespace(operator=Mock())
+    client.operator.ListRuns.side_effect = [page("two", "older"), page("one", "")]
+    assert [r.run_id for r in GatewayClientSync.iter_runs(client, tag_id="t")] == ["two", "one"]
+    assert client.operator.ListRuns.call_args.args[0].cursor == "older"
+    client.operator.ListRuns = AsyncMock(side_effect=[page("x", "a"), page("y", "a")])
+
+    async def replay():
+        async for _ in GatewayClient.iter_runs(client):
+            pass
+
+    with pytest.raises(GatewayProtocolError):
+        asyncio.run(replay())

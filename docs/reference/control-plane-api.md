@@ -328,3 +328,30 @@ newer client asks for, is ignored rather than refused.
 
 The API is versioned by protocol negotiation and the package name. See
 [API stability](api-stability.md).
+
+### Run provenance and replay
+
+Operators can read a single Run with `supertag get run ID` or Operator.GetRun.
+Run.provenance.attempt_hosts maps each known Attempt ID to its executing Host.
+Use the final successful Attempt, never the trace holder, for execution attribution.
+An absent entry means unknown. Account identity still requires the operator's host
+configuration. The caller's own direct conversation input has an own_direct_input_id.
+The CLI includes own_prompt in that case. Never infer authorship from the Tag,
+response, session name or message contents. Shared operator credentials identify
+one principal. Give each approver a distinct credential. Authorize a specific
+action and revision separately, and persist the consumed ID before acting.
+
+Use `supertag watch run conversation-message` for wakeups. Take a fresh paginated
+snapshot on startup, after reconnect or resync and periodically. The Python
+clients expose iter_runs (async or sync). Recheck pending Runs and deduplicate
+by Run ID. List responses omit provenance. Treat older servers as lacking proof.
+
+For local Git delivery an operator may supply a private git-authors.json under
+the Control Plane state directory, mapping exact Workspace IDs to Tag IDs to
+verified author addresses, e.g. `{"example":{"writer":"writer@example.org"}}`.
+A missing mapping retains the usual no-reply identity. This controls Git metadata
+only. Check repository visibility and address ownership before enabling it.
+
+Workers can opt into shared Markdown by setting SUPERTAG_PORTABLE_MEMORY_ROOT
+to the same private directory on trusted hosts in one deployment. The filesystem
+must provide locking and atomic replacement. Native harness memory stays separate.

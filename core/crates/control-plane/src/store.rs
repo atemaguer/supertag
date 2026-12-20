@@ -1254,6 +1254,9 @@ impl Store {
         )?;
         run.finished_at_ms = row.try_get("completed_at_ms")?;
         crate::run_times::set_attempts(&mut run, attempts);
+        if principal.starts_with("operator:") {
+            run.provenance = Some(crate::run_times::provenance(&self.pool, &run, principal).await?);
+        }
         run.execution_report = Some(self.run_row_execution_report(&row, &run, principal).await?);
         Ok(run)
     }
@@ -3251,6 +3254,7 @@ pub(crate) fn run_row(row: &AnyRow) -> Result<Run> {
         None
     };
     Ok(Run {
+        provenance: None,
         execution_limits: crate::budget_pool::from_row(row)?,
         run_id: row.try_get("run_id")?,
         tag_id: row.try_get("tag_id")?,
