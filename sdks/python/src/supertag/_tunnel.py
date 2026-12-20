@@ -332,7 +332,13 @@ class Bridge:
                     target=self._carry, args=(local,), name="supertag-tunnel", daemon=True
                 )
                 self._threads.add(thread)
-            thread.start()
+                # close() must only see workers that can be joined.
+                try:
+                    thread.start()
+                except RuntimeError:
+                    self._threads.remove(thread)
+                    self._open.remove(local)
+                    _close(local)
 
     def _carry(self, local: socket.socket) -> None:
         tunnel = None
