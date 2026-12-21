@@ -1,7 +1,7 @@
 # Harness capabilities
 
 A **harness** is the agent system that does a Tag's work, such as Codex or Claude Code. A
-**Tag** is an always-on AI actor; each Tag runs on one harness. Harnesses differ in what they can
+**Tag** is a persistent AI actor; each Tag runs on one harness. Harnesses differ in what they can
 enforce and what they do well. SuperTag names each difference as a **capability**, such as
 `network-scope` or `live-input`, and keeps one table of which harness has which.
 

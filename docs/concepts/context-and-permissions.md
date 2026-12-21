@@ -1,7 +1,7 @@
 # Context Sets and Permission Sets
 
 SuperTag keeps knowledge and authority separate for every **Run**, one assignment accepted for a
-**Tag**, a proactive, always-on, multiplayer AI actor with its own identity, responsibilities, permissions, and work history.
+**Tag**, a persistent, proactive, multiplayer AI actor with its own identity, responsibilities, permissions, and work history.
 This is a basic security and governance rule:
 
 > **Context Sets control which reusable knowledge may be added to a Run. Permission Sets control
@@ -12,11 +12,10 @@ allowed. Other terms on this page (see the [glossary](../reference/glossary.md))
 groups Runs from the same thread of work; a **Project** is an outcome a Tag owns; a **Team**
 is a group of member Tags and people; a **Skill** is a reusable package of instructions and supporting files; a
 **Worker Host** is the machine where a Run executes, and a **harness** is the agent system the Run
-runs on; the **Control Plane** stores the **autonomous organization**, all your Teams of Tags with
-their shared rules and record of the work, and applies its policy; a **collaboration surface**
+runs on; the **Control Plane** stores Tags and applies their policies. A **collaboration surface**
 links SuperTag to an external work tool.
 
-A [Role](roles.md) describes a job a Tag holds: its purpose, responsibilities, how it works, and what it may do. It can combine both kinds of
+A [Role](roles.md) defines reusable instructions and permissions for a Tag. It can combine both kinds of
 set with a purpose and behavioral instructions. Each Role listed on a Tag contributes its sets to
 that Tag's work.
 

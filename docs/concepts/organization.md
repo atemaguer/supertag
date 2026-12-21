@@ -1,11 +1,11 @@
 # The organizational model
 
-If you have run a team, you already know most of SuperTag's model. It has job descriptions,
-goals with accountable owners, teams, delegated authority, escalation paths, and an audit trail.
-This page describes SuperTag in those terms, for the people who design and run organizations.
+You can run one personal assistant or coordinate many actors. This guide uses
+management terms to explain how to configure a larger deployment with shared policies,
+delegated permissions, and review.
 
 SuperTag's own terms are defined in [Core concepts](README.md). The four you need first: a **Tag**
-is an always-on AI actor, a **Role** is its job description, a **Project** is a goal it owns,
+is a persistent AI actor, a **Role** is its job description, a **Project** is a goal it owns,
 and a **Team** is a unit of the organization: Tags and people who work together.
 
 ## The org chart
@@ -233,4 +233,4 @@ keeping standards and procedures current.
 - [Tags](tags.md): what defines a member of the workforce.
 - [Roles](roles.md): standards and duties.
 - [Define and complete a Project](../guides/projects.md): direct the organization toward an outcome.
-- [Set up an autonomous engineering organization](../guides/engineering-organization.md): a worked example.
+- [Coordinate engineering teams with Tags](../guides/engineering-organization.md): a worked example.

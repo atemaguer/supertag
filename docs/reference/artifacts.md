@@ -4,7 +4,7 @@ An **artifact** is a saved piece of work, such as a research report, a code arch
 of related files. For example, one agent can save customer research and another can discover and
 read it after the first agent's sandbox has been removed.
 
-The artifact catalog records which **Tag** (a proactive, always-on, multiplayer AI actor with its own identity, responsibilities,
+The artifact catalog records which **Tag** (a persistent, proactive, multiplayer AI actor with its own identity, responsibilities,
 permissions, and work history), **Run** (an accepted assignment), and **Attempt** (one execution of that
 Run) captured each artifact. The **Control Plane** keeps that catalog and decides which Runs may
 use an artifact. A Run executes on a [**Worker Host**](glossary.md#worker-host) through a **harness**

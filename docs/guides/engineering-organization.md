@@ -1,7 +1,7 @@
-# Set up an autonomous engineering organization
+# Coordinate engineering teams with Tags
 
 Set up a small engineering organization of AI actors from two files. Each actor is a **Tag**: a
-proactive, always-on, multiplayer AI actor with its own identity, responsibilities, permissions, and work history.
+persistent, proactive, multiplayer AI actor with its own identity, responsibilities, permissions, and work history.
 Twelve Tags fill four functions. A lead takes outcomes from you and splits them across a platform
 team and a product team. Shared specialists review and verify their work. A reliability function
 watches production, and a release manager prepares a release every week. You approve what merges
@@ -82,7 +82,7 @@ branches. A Tag's `runsOn` names the label its host must carry; see
 
 ## 1. Give each function a Role and a Permission Set
 
-A **Role** describes a job a Tag holds: its purpose, responsibilities, how it works, and what it may do. The example has one Role per function:
+A **Role** defines reusable instructions and permissions for a Tag. The example has one Role per function:
 `engineering-lead`, `team-lead`, `builder`, `reviewer`, `security-reviewer`, `verifier`,
 `reliability-owner`, `support-triage`, and `release-manager`. Each holds the function's
 instructions and standards, its allowed models and efforts, and its Permission Sets. For example:

@@ -1,12 +1,9 @@
 # How SuperTag fits together
 
-With SuperTag, a **Tag** owns engineering work. It is a proactive, always-on, multiplayer AI actor with its own identity,
-responsibilities, permissions, and work history. Talk to it or give it an outcome, and it runs the
-work on your coding agents. Give it an ongoing Project, and it acts on new reports without being
-asked; Tags in a Team message each other to coordinate. Tags are grouped into Teams. Together, your Teams of Tags make up an
-**autonomous organization**: Teams may pursue different outcomes but share one Control Plane, its
-rules, and its record of the work. SuperTag's architecture separates the durable organization and
-its rules from the systems that execute individual pieces of work.
+A **Tag** is a persistent, proactive, multiplayer AI actor. Imagine an assistant
+that checks a reading list every Friday. SuperTag stores the Tag and its schedule,
+starts a turn when the check is due, and keeps the result for your next conversation.
+The process that performs the check can exit between turns.
 
 If these terms are new, start with [core concepts](README.md).
 

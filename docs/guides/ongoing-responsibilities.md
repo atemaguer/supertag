@@ -1,7 +1,7 @@
 # Maintain an ongoing responsibility
 
-A **Tag** is a proactive, always-on, multiplayer AI actor with its own identity, responsibilities, permissions, and work history. A **Role**
-describes a job a Tag holds: its purpose, responsibilities, how it works, and what it may do. A **Project** is an outcome owned by a Tag, with a
+A **Tag** is a persistent, proactive, multiplayer AI actor with its own identity, responsibilities, permissions, and work history. A **Role**
+defines reusable instructions and permissions for a Tag. A **Project** is an outcome owned by a Tag, with a
 budget, a deadline, and a status; it works in **Sessions**, threads of **Runs** with one Run per
 turn. A **Team** is a group of member Tags and people, and its **Workstream** is the Team's shared record
 of posts. A **Worker Host** is a machine or sandbox that runs work. See the

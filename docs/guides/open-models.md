@@ -1,6 +1,6 @@
 # Run SuperTag on open-weight models
 
-A **Tag** is an always-on AI actor with its own identity, responsibilities, permissions, and work
+A **Tag** is a persistent AI actor with its own identity, responsibilities, permissions, and work
 history. Each Tag runs on a coding agent, its *harness*, and a model. Open-weight models run
 through the [OpenCode](https://opencode.ai/docs/) harness. This guide sets up a Tag on one, from
 the first command or on an existing setup.

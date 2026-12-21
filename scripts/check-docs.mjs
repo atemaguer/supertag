@@ -55,12 +55,20 @@ const problems = [
   ...checkDocumentationVocabulary(root),
   ...checkOrphans(root, markdownFiles(join(root, "docs"))),
 ];
-// Explain the Project-driven way of working before the quickstart.
+// Introduce the actor first. Keep the optional Project walkthrough before the quickstart.
 const readme = readFileSync(join(root, "README.md"), "utf8");
-const positioningHeading = "## Give them jobs, not tasks";
+const positioningHeading = "## You stay in charge";
 const quickstartHeading = "## Run your first Tag";
 const positioningStart = readme.indexOf(positioningHeading);
 const quickstartStart = readme.indexOf(quickstartHeading);
+const intro = readme.slice(0, positioningStart);
+if (!/infrastructure for persistent, proactive, multiplayer AI actors/iu.test(intro))
+  problems.push("README.md: introduce SuperTag as infrastructure for AI actors");
+for (const property of ["Persistent", "Proactive", "Multiplayer"])
+  if (!intro.includes(`### ${property}\n`))
+    problems.push(`README.md: explain ${property} before the Project walkthrough`);
+if (!/\bTag\b/u.test(intro))
+  problems.push("README.md: define a Tag before the Project walkthrough");
 const positioning =
   positioningStart < 0
     ? ""

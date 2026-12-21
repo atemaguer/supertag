@@ -1,6 +1,6 @@
 # Define and complete a Project
 
-A **Tag** is a proactive, always-on, multiplayer AI actor with its own identity, responsibilities, permissions, and work history. A
+A **Tag** is a persistent, proactive, multiplayer AI actor with its own identity, responsibilities, permissions, and work history. A
 **Project** is an outcome owned by a Tag, with a budget, a deadline, and a status. A **Session**
 is one Tag's thread of **Runs**, and a Run is one turn of a Session; an **Attempt** is one
 execution of a Run. The **Control Plane** is the

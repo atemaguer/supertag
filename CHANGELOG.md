@@ -17,6 +17,10 @@ within the pre-1.0 compatibility policy described in
 - Workers on the same Tag can share notes and native Skills through Tag Context, so a
   fresh event Session can use procedures learned during onboarding.
 
+### Changed
+
+- The documentation now introduces Tags as persistent, proactive, multiplayer AI actors and shows how to schedule a personal follow-up.
+
 ### Fixed
 
 - Retry failed commit reviews, keep verdicts scoped to the right Project, and review verified

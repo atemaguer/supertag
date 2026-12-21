@@ -1,7 +1,7 @@
 # SuperTag Control Plane
 
 The **Control Plane** maintains the durable state of an AI
-[organization](glossary.md#autonomous-organization) and decides what work it accepts and where
+[organization](glossary.md#organization) and decides what work it accepts and where
 that work runs. [Worker Hosts](glossary.md#worker-host) form the execution side of the system,
 each connected by its [Worklet](glossary.md#worklet). A [Gateway](glossary.md#gateway) is the
 endpoint clients connect to, and it connects collaboration surfaces.

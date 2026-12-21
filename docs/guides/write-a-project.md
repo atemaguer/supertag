@@ -1,10 +1,10 @@
 # Write a Project
 
-A **Project** is a desired outcome with an accountable **Tag**: a proactive, always-on, multiplayer AI actor with its
+A **Project** is a desired outcome with an accountable **Tag**: a persistent, proactive, multiplayer AI actor with its
 own identity, responsibilities, permissions, and work history. For example, an engineering team could deliver a tested
 database upgrade rather than just edit a dependency file. Use a Project when several pieces of
 work need one definition of success. A **Session** is one Tag's thread of **Runs**, one Run per
-turn; a **Team** is a flat list of member Tags.
+turn; a **Team** is a group of people and Tags.
 
 With SuperTag, you define outcomes instead of tasks. Give the owner a result to achieve and evidence to collect,
 then let it split the work into Sessions of its own Tag and of its Team's Tags. Start with

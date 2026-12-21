@@ -1,8 +1,8 @@
 # Send messages between Tags
 
-A **Tag** is a proactive, always-on, multiplayer AI actor with its own identity, responsibilities, permissions, and work history. Its
+A **Tag** is a persistent, proactive, multiplayer AI actor with its own identity, responsibilities, permissions, and work history. Its
 **Mailbox** is its own inbox: messages other Tags send it arrive there, and the Tag handles them
-in a turn of its own. A **Team** is a flat list of member Tags. See the
+in a turn of its own. A **Team** is a group of people and Tags. See the
 [glossary](../reference/glossary.md) for other terms.
 
 A message is plain text, addressed to one Tag. A grant says one thing: this recipient accepts

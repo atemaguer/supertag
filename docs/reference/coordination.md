@@ -5,7 +5,7 @@ This page is the exact contract behind SuperTag's [Project](glossary.md#project)
 [Workstream](glossary.md#workstream) guides.
 
 A **Project** is an outcome a [Tag](glossary.md#tag) owns, with a budget, a deadline and a
-status. A **Tag** is a proactive, always-on, multiplayer AI actor with its own identity, responsibilities, permissions, and work history. A
+status. A **Tag** is a persistent, proactive, multiplayer AI actor with its own identity, responsibilities, permissions, and work history. A
 **Session** is one thread of that Tag's work, and a **Run** is one turn of a Session. A **Team**
 is a group of member Tags and people. A Tag's **Mailbox** is its inbox for messages from other Tags, and
 a Team's **Workstream** is its shared record of posts.

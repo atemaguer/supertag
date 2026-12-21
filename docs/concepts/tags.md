@@ -1,32 +1,21 @@
 # Tags
 
-> **Tags are the proactive, always-on, multiplayer AI actors that make up a SuperTag organization.**
+A **Tag** is a persistent, proactive, multiplayer AI actor. You can address it by name
+and decide which information and tools it can use. For example, a personal assistant
+might summarize new reading material, while a shared reviewer examines proposed changes.
 
-A **Tag** is a proactive, always-on, multiplayer AI actor that holds Roles, owns Projects, and
-performs work under delegated authority. Its identity, work history, and memory outlive the
-models and machines that run its work. For example, a reviewer Tag may read a repository and
-review changes. It keeps that responsibility and its review history when its next Run executes on a
-different model. A Tag keeps the harness it was created with; to use
-another harness, create a new Tag, or have the Tag start a work Session on that harness.
-Harnesses differ in what they enforce and do well, and `supertag describe tag` lists each of the
-Tag's settings its harness cannot honor; see [Harness capabilities](../reference/harnesses.md).
+- **Persistent.** Each conversation is a **Session** and each turn is a **Run**. The
+  Tag keeps its identity, permissions, and work history across Sessions. The context
+  available in a particular Run depends on what the Tag can access.
+- **Proactive.** A [Trigger for incoming events](../guides/triggers.md) can start a Run without a
+  new message from you. [Keep a host online](../guides/persistent-worker-host.md) if
+  the Tag needs to respond while your laptop is off.
+- **Multiplayer.** People can work with the same Tag in different conversations.
+  A Tag can also receive messages from other Tags in its **Mailbox**.
+  See [multiplayer](multiplayer.md).
 
-You assign work to a Tag by name. A Tag can talk to people in several conversations and start
-separate work Sessions. A **Session** groups turns of work, and a **Run** is one turn. The Tag's
-**Mailbox** receives messages from other Tags. The same Tag can work across several tools and
-keeps its assignments and results across Sessions. Tags work in Teams. Together, your Teams of
-Tags make up an **autonomous organization**. Teams may pursue different goals and share one
-Control Plane, its rules, and its record of the work.
-
-A Tag is proactive, always-on, and multiplayer.
-
-- **Proactive.** Give it an [ongoing responsibility](../guides/ongoing-responsibilities.md)
-  and it acts on new reports and alerts without waiting for you to ask.
-- **Always-on.** Run SuperTag on a [server that stays online](../guides/persistent-worker-host.md)
-  and the Tag can respond while your laptop is off. It waits between events and remembers
-  earlier work when it wakes.
-- **Multiplayer.** Your teammates direct Tags on the same Control Plane, and Tags in a Team
-  message each other and settle details without involving you. See [multiplayer](multiplayer.md).
+A Tag keeps the harness it was created with. To use another harness, create a new Tag
+or have the Tag start a work Session on that harness. See [Harness capabilities](../reference/harnesses.md).
 
 In security terms, the Tag is a non-human identity in SuperTag's identity and access
 management (IAM) model. Each Run still has its own requester, source, policy, and execution needs.
@@ -36,7 +25,7 @@ attach to the Tag across harness sessions and execution processes.
 
 Terms used on this page (see the [glossary](../reference/glossary.md)):
 
-- A **Role** describes a job a Tag holds: its purpose, responsibilities, how it works, and what it may do.
+- A **Role** defines reusable instructions and permissions for a Tag.
 - A **Team** is a group of member Tags and people.
 - A **Session** groups Runs from the same conversation.
 - A **Context Set** selects reusable knowledge that may be added to a Run; a **Permission Set**
@@ -46,9 +35,6 @@ Terms used on this page (see the [glossary](../reference/glossary.md)):
 - A **Skill** is a reusable instruction package.
 - The **Control Plane** is the service that stores and coordinates the organization; a
   **collaboration surface** links it to an external work tool such as Slack.
-
-One Tag can serve as a shared reviewer in an engineering channel. Several accountable Tags with
-distinct Roles can form Teams and work as an autonomous engineering team or organization.
 
 Several people can steer the same Tag, continue its work, and use approved results across Runs,
 channels, and platforms. Unrelated conversations still remain separate Sessions.

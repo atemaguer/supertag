@@ -1,13 +1,11 @@
 # How you direct your Tags
 
-With most coding agents, you direct work one task at a time and coordinate the agents running in
-parallel yourself. SuperTag changes both: you give Tags jobs, not tasks. You talk to one Tag,
-which keeps what it owns from one piece of work to the next, and for bigger work you define the
-outcome once and the Tag delivers it with its Team.
+A **Tag** is a persistent, proactive, multiplayer AI actor. You can ask it a question,
+schedule a follow-up, or give it a longer outcome to track. A **Session** is a thread
+of conversation or work. Each turn is a **Run**.
 
-A **Project** records that outcome and how success will be checked. A **Tag** is a proactive,
-always-on, multiplayer AI actor with its own identity, responsibilities, permissions, and work history. A **Session** is one Tag's thread of
-work and a **Run** is one turn of it; a **Team** is a flat list of member Tags.
+A **Project** records a desired outcome and how success will be checked. The Tag that
+owns it can work alone or coordinate with a **Team**, a group of people and Tags.
 
 For example, ask a Tag to move the product to usage-based billing, with a passing
 reconciliation suite and an independent review. A Project is useful when delivery needs several
@@ -44,8 +42,6 @@ approves the assessment when the owner submitted it for review. A Project that a
 waits for your answer: its turn ends, and the answer starts the next one. The question appears in
 the operator inbox and in the Project overview.
 
-Together, your Teams of Tags make up an **autonomous organization**: Teams may pursue different
-Projects but share one Control Plane, its rules, and its record of the work.
 The **Control Plane** stores the organization and schedules work. A **Worker Host** is a machine
 or sandbox supplying execution capacity. Each Attempt runs there in a **Worker**, which
 drives a **harness**, an agent system such as Codex or Claude Code. Work can span hosts and harness sessions while the Project

@@ -1,29 +1,16 @@
 # Core concepts
 
-Start here if you want to understand SuperTag before configuring it.
+SuperTag is open infrastructure for persistent, proactive, multiplayer AI actors.
+A [Tag](tags.md) is an actor with a stable identity, permissions, and work history.
+A personal assistant can work alone. A shared teammate can coordinate with other Tags.
 
-SuperTag is open infrastructure for autonomous organizations, built from proactive, always-on,
-multiplayer AI actors. It runs
-engineering work out of the box, and the same infrastructure runs marketing, sales, support, or a
-product of your own. You give these actors jobs, not tasks: the responsibilities they keep up and
-the outcomes they deliver. A Tag is a proactive, always-on, multiplayer AI actor with its own
-identity, responsibilities, permissions, and work history. Give it an ongoing responsibility and it acts on it without being
-asked; your teammates' Tags coordinate with it without involving you. You talk to a Tag or give it an outcome
-with success criteria, constraints, a budget, a deadline, and decisions that need a person. It
-plans the work, hands pieces to other Tags on its Team, reviews what they report, and keeps going
-until the outcome is met or it needs a person's decision. Together, your Teams of
-Tags make up an **autonomous organization**: Teams may pursue different outcomes, called
-Projects, but share one Control Plane (the service that stores and coordinates them), one set of
-rules, and one record of the work. This page calls it the organization.
-[The organizational model](organization.md) describes this structure in management terms.
+A **Session** groups turns in a conversation. A **Run** is one turn, started by a message,
+a schedule, or an event. The **Control Plane** stores Tags and schedules Runs.
+A **Worker Host** supplies the machine or sandbox that executes them.
 
-The Tags SuperTag comes with are built for engineering work. The concepts below are general: the
-same actors, permissions, and coordination are the base for building your own assistants and
-products for other kinds of work.
-
-A team like that needs actors, responsibilities, goals, work, groups, and ways to
-communicate. SuperTag represents each of these directly and keeps them available across harness
-sessions, process restarts, and the machines that execute work.
+For a longer outcome, a Tag can own a **Project** and start separate work Sessions.
+A **Team** brings people and Tags together. The [organizational model](organization.md)
+shows how these pieces fit together in a larger deployment.
 
 ```text
 Project: the outcome to achieve, owned by one Tag
@@ -34,8 +21,8 @@ Project: the outcome to achieve, owned by one Tag
           |
           +-- Run: one turn of that Session
 
-Team: a flat list of member Tags that message each other
-Role: a job a Tag holds: purpose, responsibilities, how it works, success
+Team: a group of people and Tags that coordinate work
+Role: reusable instructions, context, and permissions for a Tag
 Workstream: a Team's shared record of posts
 Mailbox: a Tag's inbox for messages from other Tags
 ```
@@ -47,9 +34,8 @@ start separate work Sessions. The same Tag keeps its configuration, open assignm
 across those Sessions and when the model changes. A Tag keeps one harness; its work Sessions may
 run another.
 
-A [Role](roles.md) describes a job, like a job description: its purpose, its responsibilities,
-how the Tag works in it, and what success looks like, with access through Permission Sets and
-knowledge through Context Sets. Release management and security review are examples. A Tag can
+A [Role](roles.md) defines reusable instructions and responsibilities. It can supply
+access through Permission Sets and knowledge through Context Sets. Release management and security review are examples. A Tag can
 hold several Roles, and the Tag reads them on every Run. The live, tracked work is a Project.
 A Role's **standing** responsibilities can receive routine events through one active holder.
 
@@ -58,7 +44,7 @@ Each concept answers one question:
 | Concept | Question |
 | --- | --- |
 | Tag | Who is acting? |
-| Role | What job do they hold: its purpose, responsibilities, ways of working, and success? |
+| Role | Which reusable instructions and permissions apply? |
 | Permission Set | What may they do? |
 | Context Set | What do they know? |
 | Project | What outcome are they achieving or maintaining, and how is it going? |
@@ -75,7 +61,7 @@ person a question when it needs a decision. The work happens in work Sessions of
 started beneath it. When the Project needs another Tag, it asks its own Tag's inbox, which
 messages that Tag.
 
-A [Team](../guides/teams.md) is a flat list of member Tags. Members may message each other and
+A [Team](../guides/teams.md) is a group of people and Tags. Members may message each other and
 share the Team's Workstream.
 
 ## Communicate within and across Teams

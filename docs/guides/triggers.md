@@ -1,6 +1,6 @@
 # Wake a Tag from another system
 
-A **Tag** is a proactive, always-on, multiplayer AI actor with its own identity, responsibilities,
+A **Tag** is a persistent, proactive, multiplayer AI actor with its own identity, responsibilities,
 permissions, and work history. A **Session** is one of its threads of work, and a **Run** is one
 turn of a Session. The **Gateway** is the SuperTag endpoint that clients and collaboration surfaces
 reach, and the **Control Plane** behind it stores the organization and queues work. See the

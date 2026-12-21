@@ -9,11 +9,10 @@ Helping someone *use, develop against, or deploy* SuperTag is a different job â€
 
 ## What SuperTag is
 
-Open infrastructure for building and running autonomous engineering teams or organizations made of
-AI actors, on any model, harness, and environment. People set outcomes and direct the team from
-Slack, GitHub, Lark/Feishu, Linear, Microsoft Teams, the CLI, or an API. A **Tag** is a persistent,
-proactive, multiplayer AI actor with its own identity, responsibilities, permissions, and work
-history. A **Session** is one Tag's thread of work and a **Run** is one
+SuperTag is open infrastructure for persistent, proactive, multiplayer AI actors.
+A **Tag** is one such actor with its own identity, permissions, and work history.
+It can be a personal assistant, a shared teammate, or part of an application.
+Teams and engineering workflows are optional examples. A **Session** is one Tag's thread of work and a **Run** is one
 turn of it. **Context Sets** select reusable knowledge, and **Permission Sets** select allowed
 actions. Each Run keeps the
 policy recorded when SuperTag accepted it.
