@@ -330,7 +330,7 @@ class _ConfiguredWorker:
                 await runtime_environment.dispose(reason)
                 runtime_environment = None
             yield run_event(attempt, "execution.completed")
-        except Exception as error:
+        except (Exception, GeneratorExit) as error:
             reason = "cancelled" if cancellation.cancelled else "failed"
             cleanup_errors: list[str] = []
             if execution is not None:
@@ -358,6 +358,9 @@ class _ConfiguredWorker:
                     "; ".join(cleanup_errors) or str(error)
                 )
                 raise self._cleanup_failure from error
+            if isinstance(error, GeneratorExit):
+                # aclose() must finish without yielding a terminal event.
+                raise
             yield run_event(
                 attempt,
                 "execution.failed",
