@@ -1,7 +1,7 @@
 # Run your first Team
 
-A **Tag** is a proactive, always-on, multiplayer AI actor with its own identity, responsibilities, permissions, and work history. A **Team** is
-a flat list of member Tags. A **Project** is an outcome owned by one Tag; it works in
+A **Tag** is a persistent, proactive, multiplayer AI actor with its own identity, responsibilities, permissions, and work history. A **Team** is
+a group of people and Tags. A **Project** is an outcome owned by one Tag; it works in
 **Sessions**, threads of **Runs** with one Run per turn. Use a Team when one Tag should own an
 outcome and another should do part of the work.
 

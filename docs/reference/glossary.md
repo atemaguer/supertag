@@ -3,24 +3,20 @@
 This page is a quick reminder of SuperTag's public vocabulary. If these terms are new, start with
 [core concepts](../concepts/README.md). Concept pages provide the full explanations.
 
-<a id="autonomous-organization"></a><a id="autonomous-engineering-team"></a>An **autonomous
-organization** is your [Teams](#team) of [Tags](#tag), taken together. Teams may pursue different
-[Projects](#project), but they share one [Control Plane](#control-plane), one set of rules, and
-one record of the work. People define each outcome: the result, how success is verified, the
-constraints, budget, and deadline, and which decisions need a person. The Tags plan, divide, and
-review the work within that authority. Docs shorten it to "organization". The term describes the
-whole system rather than another first-class resource.
-
+<a id="autonomous-organization"></a><a id="autonomous-engineering-team"></a>
 ## Organization
 
-- <a id="tag"></a>**Tag** — a proactive, always-on, multiplayer AI actor that holds Roles, owns
-  Projects, and performs work under delegated authority. Its identity, work history, and memory
-  outlive the models and machines that run its work. See [Tags](../concepts/tags.md).
+An **organization** is the people, [Tags](#tag), and optional [Teams](#team) that share
+one [Control Plane](#control-plane), its policies, and its record of work. It can be as
+small as one person and a single Tag.
+
+- <a id="tag"></a>**Tag** — a persistent, proactive, multiplayer AI actor with its own
+  identity, permissions, and work history. See [Tags](../concepts/tags.md).
 - <a id="lead-tag"></a>**lead Tag** — the Control Plane's default Tag, the one `supertag init` creates,
   which the desktop app shows first. At most one Tag is the lead. It is the default Tag that
   clients open first, and has nothing to do with a Team's [lead](#lead). See
   [the Tag fields](resource-model.md).
-- <a id="role"></a>**Role** — a reusable job description a Tag holds. It can include a purpose,
+- <a id="role"></a>**Role** — reusable guidance for one or more Tags. It can include a purpose,
   responsibilities, instructions (how the Tag works), what success looks like, reusable knowledge,
   and allowed actions. One active holder handles each event for a standing
   responsibility. A Tag can hold several Roles. See [Roles](../concepts/roles.md).

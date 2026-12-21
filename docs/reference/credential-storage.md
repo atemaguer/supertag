@@ -1,6 +1,6 @@
 # Credential storage
 
-If the [organization](glossary.md#autonomous-organization) and execution terms on this page are new,
+If the [organization](glossary.md#organization) and execution terms on this page are new,
 start with [core concepts](../concepts/README.md).
 
 This page uses these SuperTag terms, each defined in the glossary: [Tag](glossary.md#tag),

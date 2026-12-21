@@ -1,8 +1,7 @@
 # Context resolution
 
 This page describes the implementation contract behind how a **Context Set** selects reusable
-knowledge that may be added to a **Run**, one assignment accepted for a **Tag** (a proactive,
-always-on, multiplayer AI actor with its own identity, responsibilities, permissions, and work history), while a **Permission Set** selects the
+knowledge that may be added to a **Run**, one assignment accepted for a **Tag** (a persistent, proactive, multiplayer AI actor with its own identity, responsibilities, permissions, and work history), while a **Permission Set** selects the
 actions it may perform. Start with [Context Sets and Permission
 Sets](../concepts/context-and-permissions.md) for the plain-language model.
 
@@ -22,7 +21,7 @@ and [Workspace](glossary.md#workspace).
 ## Stored Run inputs
 
 The **Control Plane** is the service that stores the
-[organization](glossary.md#autonomous-organization) and accepts its work. When it accepts a Run, it
+[organization](glossary.md#organization) and accepts its work. When it accepts a Run, it
 stores a policy snapshot with it that holds two independent parts:
 
 - **Context Plan** — the versioned declarations of knowledge that may be added, called Context

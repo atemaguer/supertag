@@ -1,6 +1,6 @@
 # Organize Tags into Teams
 
-A **Tag** is a proactive, always-on, multiplayer AI actor with its own identity, responsibilities, permissions, and work history. A **Team** is
+A **Tag** is a persistent, proactive, multiplayer AI actor with its own identity, responsibilities, permissions, and work history. A **Team** is
 a group of member Tags and people, which may have a lead and sit under another Team. A **Project**
 is an outcome owned by a Tag, worked on in **Sessions**: threads of **Runs**, one Run per turn.
 The **Control Plane** is the SuperTag service that stores and runs this work. See the
@@ -17,10 +17,9 @@ A Team answers four questions:
 A Tag reaches its teammates from its inbox and from its conversations with people. A
 Project's turns ask their own Tag instead.
 
-Together, your Teams of Tags make up an **autonomous organization**: Teams may pursue different
-Projects but share one Control Plane, its rules, and its record of the work. A **Role**
-describes a job a Tag holds: its purpose, responsibilities, how it works, and what it may do; membership of a Team is separate and grants
-no permissions. Local subagents that an agent system creates inside one execution are not members.
+Teams can pursue different Projects on the same Control Plane. A **Role** defines reusable
+instructions and permissions for a Tag. Team membership alone grants no permissions.
+Local subagents that an agent system creates inside one execution are not members.
 
 ## Before you start
 

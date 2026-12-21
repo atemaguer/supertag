@@ -1,6 +1,6 @@
 # Give a Tag a mailbox
 
-Give a **Tag**, a proactive, always-on, multiplayer AI actor with its own identity,
+Give a **Tag**, a persistent, proactive, multiplayer AI actor with its own identity,
 responsibilities, permissions, and work history, its own email address. People you allow write to
 that address, and the Tag answers in the same email thread.
 

@@ -10,7 +10,7 @@ Write **Attempt** for one execution or retry of a [Run](#operational-resources).
 
 SuperTag exposes a deliberately small resource model. It gives operators stable objects to
 configure without turning every database row into a public abstraction. These resources describe
-the [organization](glossary.md#autonomous-organization) and its work; the
+the [organization](glossary.md#organization) and its work; the
 [Control Plane and Worker Hosts](#runtime-components) are the top-level runtime components that
 manage and execute them.
 
@@ -41,7 +41,7 @@ and [execution environments](glossary.md#execution-environment).
 
 ## Configuration resources
 
-- **Tag** — a proactive, always-on, multiplayer AI actor with its own identity,
+- **Tag** — a persistent, proactive, multiplayer AI actor with its own identity,
   responsibilities, permissions, and work history. It holds [Roles](glossary.md#role), a [Mailbox](glossary.md#mailbox), and bindings
   to eligible Worker Hosts, and may hold Permission Sets, Context Sets and [Resource Sets](resource-sets.md) directly. You assign work to a Tag by name. Its configuration, open
   assignments, and results persist across model and harness sessions.
@@ -50,7 +50,7 @@ and [execution environments](glossary.md#execution-environment).
   (`operator:<id>`) and [Users](#users) (`user:<name>`) that may decide. See [IAM approval](iam.md#approval).
 - **[Resource Set](resource-sets.md)** — shared limits on starts, concurrent work, tokens or spend.
 - **Context Set** — reusable knowledge and [Skills](glossary.md#skill) that may enter a Run.
-- **Role** — a reusable job description: a purpose, ordered responsibilities, instructions (how
+- **Role** — reusable settings for a Tag, including a purpose, ordered responsibilities, instructions (how
   the Tag works), what success looks like, Context Sets, Permission Sets and Resource Sets. A Tag can hold
   several. See [Role responsibilities](#role-responsibilities).
 - **Volume** — a named storage location, a directory or an S3 bucket prefix: a Workspace Volume

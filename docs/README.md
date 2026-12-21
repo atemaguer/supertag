@@ -1,30 +1,18 @@
 # SuperTag documentation
 
-SuperTag is open infrastructure for autonomous organizations. Build and run proactive,
-always-on, multiplayer AI actors and give them jobs, not tasks. Each actor is a **Tag**
-with its own identity, responsibilities, permissions, and work history. It exists independently of the
-model or harness executing its work. Talk to it in your terminal, in Slack, or on a GitHub issue.
-It runs work on your coding agents, asks when a decision is yours, and returns a git branch to
-review. For bigger work, give it a **Project** with a result to verify, a budget, and a
-deadline. The Tag plans the work and hands pieces to other Tags on its Team. Give it an ongoing
-responsibility, and it acts on new reports and alerts without being asked. Your teammates direct
-Tags on the same Control Plane, and Tags on different machines and coding agents work together.
+SuperTag is open infrastructure for persistent, proactive, multiplayer AI actors.
+Each actor is a **Tag**. It keeps its identity and work history across conversations,
+can respond to events, and can collaborate with people and other Tags.
 
-Run three kinds of work on it. Engineering works out of the box: one command puts a Tag to work
-in your repository, and the same setup grows into an
-[engineering organization](guides/engineering-organization.md)
-([example](../examples/engineering-org/)). Marketing, sales, support, or any other function runs
-on the same infrastructure once you choose its Roles, tools, and events; see
-[Build your own organization](guides/build-your-own.md) and the
-[marketing example](../examples/marketing-org/). You can also build your own product, such as
-your own alternative to Devin Bots, OpenAI dots, or Grok Bot, on SuperTag's API. See
-[Applications built on SuperTag](concepts/supertag-and-other-agent-systems.md#applications-built-on-supertag).
+- **Personal assistant.** Start with [one Tag](guides/talk-to-a-tag.md) and give it a
+  [schedule](guides/talk-to-a-tag.md) or [incoming event](guides/triggers.md) to follow up when something changes.
+- **Shared teammate.** [Connect a tool](surfaces/README.md) so people can ask the same
+  Tag for help. [Add a Team](guides/first-team.md) when you want Tags to coordinate.
+- **Application.** Use the [API](reference/control-plane-api.md) to put a Tag behind
+  your own interface and decide what each actor can do.
 
-A **Team** is a flat list of member Tags. Together, your Teams of Tags make up an **autonomous
-organization**: Teams may pursue different Projects but share one Control Plane, its rules, and
-its record of the work. The **Control Plane** stores the organization and schedules work.
-A **Worker Host** is a machine or sandbox that runs that work. A **collaboration surface** connects
-an external work tool, such as Slack or GitHub.
+One machine can run the **Control Plane**, which stores Tags and schedules work, and
+serve as a **Worker Host**, which runs it. You can connect more machines later.
 
 ## Start here
 
@@ -79,9 +67,8 @@ Follow this order on your first visit:
 
 Read these in order when you want the complete mental model:
 
-1. A [Tag](concepts/tags.md) is a proactive, always-on, multiplayer AI actor that holds Roles, owns Projects, and
-   performs work under delegated authority.
-2. A [Role](concepts/roles.md) describes a job a Tag holds: its purpose, responsibilities, how it works, and what it may do.
+1. A [Tag](concepts/tags.md) is a persistent, proactive, multiplayer AI actor with its own permissions and history.
+2. A [Role](concepts/roles.md) defines reusable instructions and permissions for a Tag.
 3. A [Project](guides/projects.md) is a desired outcome with a budget, a deadline, and a
    status. A Session is one Tag's thread of work, and a [Run](concepts/runs.md) is one turn of
    it.
@@ -148,7 +135,7 @@ Choose the tool your team already uses:
 
 - [Define and complete a Project](guides/projects.md)
 - [Organize Tags into Teams](guides/teams.md)
-- [Set up an autonomous engineering organization](guides/engineering-organization.md) — twelve Tags in a lead, platform and product teams, shared reviewers, reliability, and release, from one example
+- [Coordinate engineering teams with Tags](guides/engineering-organization.md) — twelve Tags in a lead, platform and product teams, shared reviewers, reliability, and release, from one example
 - [Share a Team's Workstream](guides/workstreams.md)
 - [Talk to a Tag from your terminal](guides/talk-to-a-tag.md)
 - [Send messages between Tags](guides/tag-messaging.md)

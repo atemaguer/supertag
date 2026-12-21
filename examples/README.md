@@ -1,6 +1,6 @@
 # Examples
 
-`supertag init` creates one **Tag**, `lead`: a proactive, always-on, multiplayer AI actor with its own identity,
+`supertag init` creates one **Tag**, `lead`: a persistent, proactive, multiplayer AI actor with its own identity,
 responsibilities, permissions, and work history. These examples go further. Each one shows a
 part of what makes Tags different, in manifests you can copy, rename, and apply.
 
@@ -12,7 +12,7 @@ part of what makes Tags different, in manifests you can copy, rename, and apply.
 | [`engineering-org`](engineering-org/) | **An organization.** A lead splits outcomes across a platform team and a product team, shared specialists review and verify, reliability owns production, and a release manager prepares a weekly release | 12 Tags in four functions, on Codex and Claude Code, across five host services | You want a whole engineering organization: teams, shared review, standing responsibilities, and a release cadence |
 | [`marketing-org`](marketing-org/) | **Another function.** The same machinery runs marketing: a lead owns campaigns, content arrives as branches, releases and analytics arrive as events, and nothing is published without a person | 6 Tags in one Team on Claude Code, with a shared brand-voice Role | You want Tags for work other than engineering; see [Build your own organization: marketing](../docs/guides/build-your-own.md) |
 
-[Set up an autonomous engineering organization](../docs/guides/engineering-organization.md)
+[Coordinate engineering teams with Tags](../docs/guides/engineering-organization.md)
 walks through `engineering-org` step by step.
 
 Each example has two files:

@@ -1,9 +1,7 @@
 # Requirements
 
-These requirements prepare a computer to run SuperTag. A **Tag** is a proactive, always-on, multiplayer AI actor with
-its own identity, responsibilities, permissions, and work history, and Tags work in Teams. Together, your Teams
-of Tags make up an **autonomous organization**: Teams may pursue different goals but share one set
-of rules and one record of the work. For example, a laptop can run the **Control Plane**, which
+You can run a single **Tag**, a persistent, proactive, multiplayer AI actor,
+on one computer. For example, a laptop can run the **Control Plane**, which
 stores your organization and accepts work, and act as a **Worker Host**, which provides execution
 capacity. Each **Run**, one turn of a Tag's work, runs on a Worker Host through a **harness**: an
 agent system such as Codex, Claude Code, or Cursor. Its **Worklet**, `supertag worklet`, claims the

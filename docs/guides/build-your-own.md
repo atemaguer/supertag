@@ -1,6 +1,6 @@
 # Build your own organization: marketing
 
-None of SuperTag's infrastructure is specific to engineering. **Tags** are proactive, always-on, multiplayer AI actors,
+None of SuperTag's infrastructure is specific to engineering. **Tags** are persistent, proactive, multiplayer AI actors,
 each with its own identity, responsibilities, permissions, and work history. **Roles**,
 **Teams**, **Projects**, permissions, **Memory**, **Schedules**, events, and approvals work the
 same way for any kind of work. You adapt SuperTag to a function by choosing four things:
@@ -69,7 +69,7 @@ The example needs one host service that runs Claude Code with `claude-opus-5-5` 
 
 ## 1. Write the Roles and the voice
 
-A **Role** describes a job a Tag holds: its purpose, responsibilities, how it works, and what it may do. Its instructions apply to every **Run**,
+A **Role** defines reusable instructions and permissions for a Tag. Its instructions apply to every **Run**,
 one turn of a Tag's work. The example has one Role per function, and one shared Role every Tag
 holds:
 
@@ -435,7 +435,7 @@ Each uses the same machinery with other Roles, tools, and events.
 
 ## Next
 
-- [Set up an autonomous engineering organization](engineering-organization.md)
+- [Coordinate engineering teams with Tags](engineering-organization.md)
 - [Maintain an ongoing responsibility](ongoing-responsibilities.md)
 - [Organize Tags into Teams](teams.md)
 - [Send messages between Tags](tag-messaging.md)

@@ -1,29 +1,19 @@
 # SuperTag and other agent systems
 
-SuperTag is open infrastructure for autonomous organizations, built from proactive, always-on,
-multiplayer AI actors. Each actor, a
-Tag, owns outcomes and ongoing responsibilities. Your coding agents do the work; the Tag keeps the
-goal, acts on its responsibilities without being asked, and coordinates with your teammates' Tags.
-It runs on the coding agents and machines you choose.
-
-Engineering works out of the box. The same infrastructure runs marketing, sales, support, or any
-other function, and it is the base for a product of your own. This page compares SuperTag with
-systems in each of those roles.
+SuperTag is open infrastructure for persistent, proactive, multiplayer AI actors.
+It provides the identity, permissions, event handling, and history that an application
+can use to offer a personal assistant or a shared teammate.
 
 If these terms are new, start with [core concepts](README.md).
 
-Security and accountability are part of that design. Each **Tag** is a proactive, always-on,
-multiplayer AI actor with its own identity, responsibilities, permissions, and work history.
+Security and accountability are part of that design. Each **Tag** is a persistent, proactive, multiplayer AI actor with its own identity, responsibilities, permissions, and work history.
 SuperTag gives each Tag a non-human identity in its access
 model. A **Context Set** selects reusable knowledge that may be included, a **Permission Set**
 selects allowed actions, and a **Run** is one turn of work that records the policy that
 applies to it.
 
-A **Role** describes a job a Tag holds: its purpose, responsibilities, how it works, and what it may do. A **Team** is a flat list of member
-Tags, and its shared record of posts is its **Workstream**. A **Project** is an outcome a Tag
-owns. A **Mailbox** is a Tag's inbox for messages from other Tags. Together, your Teams of Tags make up an **autonomous
-organization**: Teams may pursue different Projects but share one Control Plane, its rules, and
-its record of the work. The **Control Plane** is the service that stores the organization
+A **Role** defines reusable instructions and permissions for a Tag. A **Team** is a group of people and Tags, and its shared record of posts is its **Workstream**. A **Project** is an outcome a Tag
+owns. A **Mailbox** is a Tag's inbox for messages from other Tags. The **Control Plane** is the service that stores the organization
 and applies its rules. **Worker Hosts** are machines or sandboxes that run the work. On a Worker
 Host, each Attempt runs in a **Worker** that drives a **harness**, an agent system such as
 Codex.
@@ -47,13 +37,12 @@ of November 2026. The links point to each system's own documentation.
 
 These categories overlap. Grok Bot coordinates several Bots, and dots plans teams of dots. OpenClaw
 can route work among isolated agents. Hermes Agent can coordinate specialist Bots and persistent
-work boards. Coding harnesses can delegate to native subagents. SuperTag focuses on designing and
-operating the **autonomous organization itself**.
+work boards. Coding harnesses can delegate to native subagents. SuperTag lets applications keep the same
+actor across turns, tools, and machines.
 
 ## What SuperTag keeps over time
 
-SuperTag represents the parts of an organization that must survive any one prompt, model process,
-or harness session:
+The following records can outlive a single harness session.
 
 - **Tags and Roles** define accountable actors, how they work, and what they may do.
 - **Teams** establish membership.
@@ -95,9 +84,7 @@ Workstream.
 Another may provide no chat surface at all and direct the organization through an API or a custom
 control interface.
 
-“Autonomous” means the organization can work on its own within limits. Humans decide the authority,
-budgets, approval points, knowledge boundaries, and intervention paths. SuperTag checks those rules
-before work reaches execution.
+People choose permissions, budgets, and approval points for each actor.
 SuperTag does not provide the underlying model intelligence, and describing a “Claude Tag-like”
 application pattern does not claim compatibility with or affiliation to Anthropic's product.
 
@@ -115,7 +102,7 @@ To build an organization for another function from configuration, follow
 - Use a coding agent when the main need is agentic software work while you work with it.
 - Use a parallel agent tool, or Projects in Cursor or Claude Code, when you want several coding agents at once and will
   decide what each works on, or when one company's agents are enough.
-- Use SuperTag when you want proactive, always-on, multiplayer AI actors that run on your own
+- Use SuperTag when you want persistent, proactive, multiplayer AI actors that run on your own
   machines and coding agents: Tags that keep the work going, act without being asked, work in
   Teams with Roles, and own outcomes within the permissions and approvals you set. Engineering
   works out of the box. For another function, or for a product of your own, build on the same

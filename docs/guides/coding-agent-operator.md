@@ -4,7 +4,7 @@ An operator thread is one lasting conversation in your coding agent that runs Su
 describe a goal; it checks progress, handles routine questions, and brings decisions back. It works
 like the coordinating conversation of Projects in Claude Code or Cursor, but the team it directs
 is SuperTag's. A **Tag** is a
-proactive, always-on, multiplayer AI actor with its own identity, responsibilities, permissions, and work history. A **Project** records a
+persistent, proactive, multiplayer AI actor with its own identity, responsibilities, permissions, and work history. A **Project** records a
 desired outcome and how to verify it. The lead Tag owns that Project.
 
 For example, ask your coding agent to coordinate a documentation fix while you work elsewhere.
@@ -28,9 +28,7 @@ curl --fail --location \
   --output ~/.local/share/supertag-operator/SKILL.md
 ```
 
-Tags work in Teams, groups of member Tags and people. Together,
-your Teams of Tags make up an **autonomous organization**: Teams may pursue different Projects but
-share one Control Plane, its rules, and its record of the work. The **Control Plane** stores the
+Tags work in Teams, groups of member Tags and people. Teams can pursue different Projects on the same Control Plane. The **Control Plane** stores the
 organization and schedules work. A **Worker Host** provides execution capacity. Check that `supertag status`
 shows the host `ready`. Note the lead Tag's name; the example below uses `lead`. Do not start a
 second Control Plane. Operator commands use your local services unless you name another Control

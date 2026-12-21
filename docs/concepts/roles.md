@@ -1,21 +1,18 @@
 # Roles
 
-> **A Role describes a job: what it is for, what it keeps up, how it is done, and what it may do.**
+A **Role** defines reusable instructions, context, and permissions for a [Tag](tags.md),
+a persistent, proactive, multiplayer AI actor. For example, several personal assistants
+can use the same Role to summarize documents while keeping separate identities and histories.
 
-A **Tag** is a proactive, always-on, multiplayer AI actor with its own identity, responsibilities, permissions, and work
-history. A **Role** is a reusable job description for that actor, like one a company writes for
-an employee: its purpose, its responsibilities, how it works, what success looks like, its
-knowledge, and its permissions. Other terms on this page (see the
+Other terms on this page (see the
 [glossary](../reference/glossary.md)): a **Run** is one accepted assignment; a
-**Mailbox** is the Tag's inbox for messages from other Tags; a **Team** is a flat list of member
-Tags; a **Project** is an outcome owned by a Tag; a **Worker Host** is the machine that
-runs a Run. Together, your Teams of Tags make up an **autonomous organization**: Teams may
-pursue different Projects but share one Control Plane, its rules, and its record of the work.
+**Mailbox** is the Tag's inbox for messages from other Tags; a **Team** is a group of people and Tags. A **Project** is an outcome owned by a Tag; a **Worker Host** is the machine that
+runs a Run. Teams can pursue different Projects on the same Control Plane.
 
 A Role can include:
 
-- a **purpose**: one sentence on what the job is for;
-- **responsibilities**: the ongoing duties of the job, in order;
+- a **purpose**: one sentence on what the Role is for;
+- **responsibilities**: what the Tag should keep doing, in order;
 - **instructions**: how the Tag works in the job, its standards and habits;
 - **success**: what success looks like;
 - **Context Sets** that add approved knowledge or reusable instruction packages called **Skills**; and
@@ -58,8 +55,8 @@ changes affect later Runs without changing work already accepted.
 ## When to use a Tag or a Role
 
 Create a **Tag** when you need a distinct actor with its own name, Mailbox, Run history, Team
-membership, or accountability. Create a **Role** when you need a job description, with its
-standards and permissions, that can guide one or more existing actors.
+membership, or accountability. Create a **Role** to reuse the same instructions, standards,
+and permissions across actors.
 
 | Need | Use | Example |
 | --- | --- | --- |
@@ -132,8 +129,8 @@ the Tags to change that list.
 
 ## How a Role carries knowledge and permissions
 
-Put a set in a Role when it belongs to a job: every Tag that holds the Role gets it for all its
-work. A Role is the reusable path, not the only one. When one Tag needs a set for all its work,
+Put a set in a Role when every Tag with that Role needs it for all its work.
+When one Tag needs a set for all its work,
 such as one MCP server or a few Skills, let the Tag hold the set directly instead of writing a
 Role for it:
 

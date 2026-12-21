@@ -4,12 +4,12 @@
 `supertag up` reads it and brings those services up. There are two service types:
 
 - A **`control-plane` service** runs a local **Control Plane**, the SuperTag service that stores
-  your [organization](glossary.md#autonomous-organization) and schedules its work. A file has at
+  your [organization](glossary.md#organization) and schedules its work. A file has at
   most one. `supertag up` always runs a local **Gateway** beside it: the service the CLI and the
   desktop app connect to, which also carries collaboration surfaces and
   operator notifications.
 - A **`host` service** runs a **Worklet** that connects this machine as a **Worker Host**, a
-  computer that runs [Runs](glossary.md#run) for Tags, the proactive, always-on, multiplayer AI actors with their own
+  computer that runs [Runs](glossary.md#run) for Tags, the persistent, proactive, multiplayer AI actors with their own
   identities, responsibilities, permissions, and work histories. A file can have any number.
 
 The file declares how SuperTag runs on this machine, not what your organization contains:
