@@ -25,6 +25,10 @@
     "node": ">=22.13.0"
   },
   "exports": {
+    "./connectors": {
+      "types": "./dist/connectors.d.ts",
+      "import": "./dist/connectors.js"
+    },
     "./gateway-client": {
       "types": "./dist/gateway-client.d.ts",
       "import": "./dist/gateway-client.js"

@@ -75,3 +75,24 @@ describes compatibility.
 [Documentation](https://github.com/atemaguer/supertag/blob/main/docs/README.md) ·
 [Repository](https://github.com/atemaguer/supertag) ·
 [Changelog](https://github.com/atemaguer/supertag/blob/main/CHANGELOG.md)
+
+## Connectors
+
+Bind one resource and grant only the capabilities a Tag needs.
+
+```ts
+import { bindConnector } from "supertag-ai/connectors";
+
+const repo = bindConnector(
+  { id: "forge", capabilities: [{ kind: "source", name: "issue.opened" }] },
+  {
+    id: "project", owner: "acme", connector: "forge", resource: "repo:42",
+    grants: [{ tag: "triage", host: "gateway", kind: "source", name: "issue.opened" }],
+  },
+);
+const streams = repo.sources();
+```
+
+Enroll the streams through the Gateway and sign each routed source body with its own
+secret. Derive the principal and address from authenticated context. Keep credentials
+outside the installation. See the [Connector contract](https://github.com/atemaguer/supertag/blob/main/docs/reference/connector-contract.md).
