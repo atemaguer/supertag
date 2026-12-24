@@ -4279,3 +4279,40 @@ async fn a_codex_memory_turn_hears_its_memory_and_never_consolidates() -> Result
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn native_quota_only_before_work_and_without_retry() -> Result<()> {
+    for (worked, code, expected) in [
+        (
+            false,
+            "usageLimitExceeded",
+            "Codex native usage limit reached before work started",
+        ),
+        (true, "usageLimitExceeded", "Codex reported a failed turn"),
+        (
+            false,
+            "apiKeySpendLimitExceeded",
+            "Codex reported a failed turn",
+        ),
+    ] {
+        let mut events = vec![
+            json!({"type":"thread.started","thread_id":"thread"}),
+            json!({"type":"turn.started"}),
+        ];
+        if worked {
+            events.push(json!({"type":"item.completed","item":{"id":"answer","type":"agent_message","text":"done"}}));
+        }
+        events.push(json!({"type":"notification.raw","method":"error","params":{
+            "willRetry":false,"error":{"codexErrorInfo":code,"message":"private provider text"}
+        }}));
+        let fixture = NativeFixture::new(&event_lines(&events), "exit 0")?;
+        let server = HarnessProcess::start(&["files:read"]).await?;
+        run(fixture.options(), server.bootstrap.clone()).await?;
+        let observed = server.observed.lock().await;
+        let outcome = observed.outcome.as_ref().unwrap();
+        assert!(!outcome.succeeded);
+        assert_eq!(outcome.result, expected);
+        assert!(outcome.checkpoint.is_none());
+    }
+    Ok(())
+}

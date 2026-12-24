@@ -195,6 +195,51 @@ impl Transport {
     }
 }
 
+// Only typed terminal notifications from the owned turn count. Provider prose,
+// transient rate limits and billing ceilings never authorize a replay.
+fn initial_limit(method: &str, params: &Value, turn: &str) -> bool {
+    match method {
+        "error" => {
+            params["turnId"] == turn
+                && params["willRetry"] == false
+                && params["error"]["codexErrorInfo"] == "usageLimitExceeded"
+        }
+        "turn/completed" => {
+            params["turn"]["id"] == turn
+                && params["turn"]["status"] == "failed"
+                && params["turn"]["error"]["codexErrorInfo"] == "usageLimitExceeded"
+                && params["turn"]["items"]
+                    .as_array()
+                    .is_some_and(|items| items.iter().all(|i| i["type"] == "userMessage"))
+        }
+        _ => false,
+    }
+}
+
+#[test]
+fn initial_limit_is_scoped_and_terminal() {
+    let mut v =
+        json!({"turnId":"a","willRetry":false,"error":{"codexErrorInfo":"usageLimitExceeded"}});
+    assert!(initial_limit("error", &v, "a"));
+    assert!(!initial_limit("error", &v, "b"));
+    v["willRetry"] = json!(true);
+    assert!(!initial_limit("error", &v, "a"));
+    v["willRetry"] = json!(false);
+    for code in [
+        "rateLimitExceeded",
+        "apiKeySpendLimitExceeded",
+        "projectSpendLimitExceeded",
+        "sessionBudgetExceeded",
+    ] {
+        v["error"]["codexErrorInfo"] = json!(code);
+        assert!(!initial_limit("error", &v, "a"));
+    }
+    let mut done = json!({"turn":{"id":"a","status":"failed","items":[],"error":{"codexErrorInfo":"usageLimitExceeded"}}});
+    assert!(initial_limit("turn/completed", &done, "a"));
+    done["turn"]["items"] = json!([{"type":"commandExecution"}]);
+    assert!(!initial_limit("turn/completed", &done, "a"));
+}
+
 struct Stream {
     native: events::Stream,
     thread: String,
@@ -209,6 +254,7 @@ struct Stream {
     usage_sequence: u64,
     sequence: u64,
     turn_requested: bool,
+    work_seen: bool,
     resumed: bool,
     inventory: crate::questions::Tools,
     /// Commands are admitted, but the code-mode host stays off; see `config::code_mode_host`.
@@ -256,6 +302,7 @@ impl Stream {
             usage_sequence: 0,
             sequence: 0,
             turn_requested: false,
+            work_seen: false,
             resumed,
             inventory,
             commands_without_code_mode,
@@ -327,6 +374,19 @@ impl Stream {
             && let Some(turn) = params.get("turnId").and_then(Value::as_str)
         {
             self.turn(turn)?;
+        }
+        if method.starts_with("item/") && params["item"]["type"] != "userMessage" {
+            self.work_seen = true;
+        }
+        if self.turn_requested
+            && !self.completed
+            && !self.work_seen
+            && self.usage_sequence == 0
+            && params["threadId"].as_str() == Some(self.thread.as_str())
+            && self.turn.is_some()
+            && initial_limit(method, params, self.turn.as_deref().unwrap_or_default())
+        {
+            bail!("Codex native usage limit reached before work started")
         }
         match method {
             "remoteControl/status/changed" => ensure!(
@@ -765,7 +825,7 @@ async fn settle(
 
 async fn respond_tool(
     transport: &mut Transport,
-    stream: &Stream,
+    stream: &mut Stream,
     questions: &mut crate::questions::Bridge,
     value: &Value,
 ) -> Result<bool> {
@@ -776,6 +836,7 @@ async fn respond_tool(
         stream.turn_requested && !stream.completed && stream.turn.is_some(),
         "Codex requested a coordination tool outside its active turn"
     );
+    stream.work_seen = true;
     let params = &value["params"];
     ensure!(
         params["threadId"].as_str() == Some(stream.thread.as_str())
@@ -932,7 +993,7 @@ pub(crate) async fn execute(
     stream.code_mode_grant =
         supertag_protocol::native_tools::grant_advice(run, &["web:fetch", "files:write"]);
     for notification in buffered.drain(..) {
-        if respond_tool(&mut transport, &stream, questions, &notification).await? {
+        if respond_tool(&mut transport, &mut stream, questions, &notification).await? {
             continue;
         }
         stream
@@ -998,7 +1059,7 @@ pub(crate) async fn execute(
     let mut mascc_steers: std::collections::HashSet<u64> = Default::default();
     let outcome=async {
         for notification in buffered.drain(..) {
-            if !respond_tool(&mut transport, &stream, questions, &notification).await? {
+            if !respond_tool(&mut transport, &mut stream, questions, &notification).await? {
                 stream.notification(notification, harness, token, secrets).await?;
             }
         }
@@ -1029,7 +1090,7 @@ pub(crate) async fn execute(
                 value=transport.output.recv()=>{
                     let Some(value)=value else {ensure!(stream.completed,"Codex process ended without a completed turn");break;};
                     let value=value?;
-                    if respond_tool(&mut transport, &stream, questions, &value).await? {continue;}
+                    if respond_tool(&mut transport, &mut stream, questions, &value).await? {continue;}
                     if transport.deny_request(&value).await? {continue;}
                     if value.get("method").is_some() {
                         stream.notification(value,harness,token,secrets).await?;
