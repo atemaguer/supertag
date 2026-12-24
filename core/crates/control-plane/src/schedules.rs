@@ -8,6 +8,7 @@
 //! its Session. It never starts a run: the Session queue, the Project's pause, limits and budget,
 //! and the Tag's current policy decide when and how the turn runs.
 use crate::AttemptAccess;
+use crate::maintenance::{self, Failures, settle};
 use chrono::{DateTime, LocalResult, NaiveDateTime, TimeZone};
 use chrono_tz::Tz;
 use croner::{
@@ -1092,32 +1093,42 @@ impl Store {
         if work.is_none() {
             return Ok(0);
         }
-        let (mut tx, _) = self.write().await?;
+        let (mut write, _) = self.write().await?;
+        let tx = &mut write;
         // A cancelled or expired Attempt may never send FinishRun.
         sqlx::query("DELETE FROM supertag_v2_event_changes WHERE NOT EXISTS
                     (SELECT 1 FROM supertag_v2_runs r WHERE r.attempt_id=supertag_v2_event_changes.attempt_id
                      AND r.state=$1)")
-            .bind(RunState::Running as i64).execute(&mut *tx).await?;
+            .bind(RunState::Running as i64).execute(&mut **tx).await?;
         sqlx::query("DELETE FROM supertag_v2_filter_tests WHERE NOT EXISTS
                     (SELECT 1 FROM supertag_v2_runs r WHERE r.attempt_id=supertag_v2_filter_tests.attempt_id
                      AND r.state=$1)")
-            .bind(RunState::Running as i64).execute(&mut *tx).await?;
+            .bind(RunState::Running as i64).execute(&mut **tx).await?;
         // A staged Schedule whose turn no longer runs never takes effect.
         let stale = sqlx::query("DELETE FROM supertag_v2_schedules WHERE state=$1 AND NOT EXISTS (SELECT 1 FROM supertag_v2_runs t WHERE t.run_id=supertag_v2_schedules.origin_run_id AND t.attempt_id=supertag_v2_schedules.origin_attempt_id AND t.state IN ($2,$3))")
             .bind(STAGED).bind(RunState::Claimed as i64).bind(RunState::Running as i64)
-            .execute(&mut *tx).await?.rows_affected();
-        let due = sqlx::query("SELECT * FROM supertag_v2_schedules WHERE state=$1 AND next_due_at_ms<=$2 ORDER BY next_due_at_ms,schedule_id LIMIT $3")
-            .bind(ACTIVE).bind(now).bind(SWEEP_BATCH).fetch_all(&mut *tx).await?;
+            .execute(&mut **tx).await?.rows_affected();
+        let due = sqlx::query(&format!("SELECT * FROM supertag_v2_schedules WHERE state=$1 AND next_due_at_ms<=$2 AND {} ORDER BY next_due_at_ms,schedule_id LIMIT $3", maintenance::due(maintenance::SCHEDULES, "supertag_v2_schedules.schedule_id", "$2")))
+            .bind(ACTIVE).bind(now).bind(SWEEP_BATCH).fetch_all(&mut **tx).await?;
         let mut fired = 0;
+        let mut failures = Failures::load_in(tx, maintenance::SCHEDULES).await?;
         for row in &due {
-            if fire_in(&mut tx, row, now, self.time_zone()).await? {
+            let id: String = row.try_get("schedule_id")?;
+            if settle!(failures, tx, &id, now, |step| Box::pin(fire_in(
+                step,
+                row,
+                now,
+                self.time_zone()
+            )))
+            .unwrap_or(false)
+            {
                 fired += 1;
             }
         }
         if stale == 0 && due.is_empty() {
-            tx.rollback().await?;
+            write.rollback().await?;
         } else {
-            tx.commit().await?;
+            write.commit().await?;
         }
         if fired > 0 {
             // A fired turn is a new conversation message: wake the open follows.

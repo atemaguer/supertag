@@ -15,6 +15,7 @@ const DEBOUNCE_MS: i64 = 3_000;
 
 fn send(operation: &str, recipient: &str, text: &str) -> SendAttemptTagMessageRequest {
     SendAttemptTagMessageRequest {
+        artifact_ids: vec![],
         kind: 0,
         operation_id: operation.into(),
         recipient_tag_id: recipient.into(),

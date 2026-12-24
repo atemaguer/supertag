@@ -209,6 +209,13 @@ fn metrics_json(snapshot: &MetricSnapshot) -> Value {
             "backlog": replies.backlog,
             "failed": replies.failed,
         },
+        "maintenance": snapshot.maintenance.map(|maintenance| json!({
+            "failing": maintenance.failing,
+            "oldest_failing_since": maintenance
+                .oldest_failing_since_ms
+                .and_then(Timestamp::from_millis)
+                .map(|at| at.to_string()),
+        })),
         "admission": snapshot.admission.as_ref().map(|admission| json!({
             "since": Timestamp::from_millis(admission.since_ms).map(|at| at.to_string()),
             "surfaces": admission.surfaces.iter().map(|surface| json!({
@@ -305,6 +312,22 @@ fn phase_text(name: &str, phase: Option<&MetricPhase>) -> Option<String> {
     ))
 }
 
+/// Says what maintenance could not settle, when there is any.
+fn maintenance_text(snapshot: &MetricSnapshot) -> String {
+    let maintenance = snapshot.maintenance.unwrap_or_default();
+    if maintenance.failing == 0 {
+        return String::new();
+    }
+    let since = maintenance
+        .oldest_failing_since_ms
+        .and_then(Timestamp::from_millis)
+        .map_or_else(String::new, |at| format!(" since {at}"));
+    format!(
+        "Maintenance: {} resources could not be settled{since}; the Control Plane's log names each and why\n",
+        maintenance.failing
+    )
+}
+
 fn metrics_text(snapshot: &MetricSnapshot) -> String {
     let resources = snapshot.resources.unwrap_or_default();
     let runs = snapshot.runs.unwrap_or_default();
@@ -326,7 +349,7 @@ fn metrics_text(snapshot: &MetricSnapshot) -> String {
          Queue: {} placed, waited {} on average and {} at most before a claim; started {} on average and {} at most after it{}\n\
          {}\
          Recovery: {} Attempts await a decision, {} cancelled Attempts await cleanup; {} resolved as failed, {} retried; {} Sessions wait behind an unfinished Run; {} live inputs have an unknown delivery\n\
-         Mailbox backlog {}, reply backlog {}, failed replies {}\n",
+         Mailbox backlog {}, reply backlog {}, failed replies {}\n{}",
         resources.tags,
         resources.sessions,
         resources.roles,
@@ -404,6 +427,7 @@ fn metrics_text(snapshot: &MetricSnapshot) -> String {
         mailbox.pending,
         replies.backlog,
         replies.failed,
+        maintenance_text(snapshot),
     )
 }
 

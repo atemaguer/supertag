@@ -194,6 +194,19 @@ async fn verified_location_in(
     Ok(None)
 }
 
+/// Whether every file of the capture has a verified copy on a registered Volume.
+pub(crate) async fn has_verified_copy_in(
+    tx: &mut Transaction<'_, Any>,
+    artifact: &CapturedArtifact,
+) -> Result<bool> {
+    for file in &artifact.files {
+        if verified_location_in(tx, artifact, file).await?.is_none() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// The revision of a live Volume.
 pub(crate) async fn revision_in(tx: &mut Transaction<'_, Any>, id: &str) -> Result<Option<u64>> {
     let revision: Option<i64> = sqlx::query_scalar(

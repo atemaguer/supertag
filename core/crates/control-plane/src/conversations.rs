@@ -790,12 +790,7 @@ async fn conversation_id_in(
     principal: &str,
     tag: &str,
 ) -> Result<Option<String>> {
-    Ok(sqlx::query_scalar(
-        "SELECT conversation_id FROM supertag_v2_conversations WHERE direct_key=$1",
-    )
-    .bind(person_key(principal, tag))
-    .fetch_optional(&mut **tx)
-    .await?)
+    Ok(messages::direct_id_in(tx, Member::Principal(principal), Member::Tag(tag)).await?)
 }
 
 /// Starts a Session of `principal`'s conversation with a Tag, and the conversation with it when it

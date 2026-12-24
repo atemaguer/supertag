@@ -11,6 +11,23 @@ pub const MAX_TOOLS: usize = 128;
 pub const MAX_ARGUMENT_BYTES: usize = 64 * 1024;
 pub const MAX_RESULT_BYTES: usize = 256 * 1024;
 
+/// The MCP server each Worker provides for messages between Tags, where the Worker Host's catalog
+/// declares none by this name. A Permission Set grants its tools as it does a catalog server's.
+pub const MESSAGING_SERVER: &str = "messaging";
+/// Changes whenever a tool of [`MESSAGING_SERVER`] does, so an Attempt is only given the tools its
+/// Run was accepted for.
+const MESSAGING_REVISION: &[u8] = b"supertag messaging tools v1";
+
+/// What a host advertises for its Workers' own [`MESSAGING_SERVER`].
+pub fn messaging_capability() -> McpServerCapability {
+    use sha2::{Digest, Sha256};
+    McpServerCapability {
+        name: MESSAGING_SERVER.into(),
+        provider_binding: Some(format!("{:x}", Sha256::digest(MESSAGING_REVISION))),
+        ..Default::default()
+    }
+}
+
 /// The MCP grants frozen when the Control Plane accepted this Run.
 pub fn grants(run: &Run) -> impl Iterator<Item = (&PermissionSet, &PolicyPermission)> {
     run.policy_snapshot

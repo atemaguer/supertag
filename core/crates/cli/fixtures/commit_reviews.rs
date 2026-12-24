@@ -23,6 +23,7 @@ pub async fn exercise(
             harness_mailbox_client::HarnessMailboxClient::connect(bootstrap.endpoint.clone())
                 .await?;
         let plain = HarnessSendTagMessageRequest {
+            artifact_ids: vec![],
             recipient_project_id: String::new(),
             reply_to: String::new(),
             kind: 0,
@@ -58,6 +59,7 @@ pub async fn exercise(
             harness_mailbox_client::HarnessMailboxClient::connect(bootstrap.endpoint.clone())
                 .await?;
         let input = HarnessSendTagMessageRequest {
+            artifact_ids: vec![],
             recipient_project_id: String::new(),
             reply_to: String::new(),
             kind: 0,
@@ -140,6 +142,7 @@ pub async fn exercise(
         let patch = std::str::from_utf8(&page.data)?;
         ensure!(patch.contains("workspace.txt") && patch.contains("Inspect child evidence"));
         let input = HarnessSendTagMessageRequest {
+            artifact_ids: vec![],
             recipient_project_id: String::new(),
             reply_to: String::new(),
             kind: 0,

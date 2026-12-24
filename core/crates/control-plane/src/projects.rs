@@ -1,5 +1,6 @@
 //! Durable Project lifecycle. Every mutation and execution hook shares the Store write lock.
 
+use crate::maintenance::{self, Failures, settle};
 use std::collections::{BTreeMap, BTreeSet};
 
 use prost::Message;
@@ -1302,12 +1303,32 @@ impl Store {
         Ok(record.value)
     }
 
+    /// Every Project controller, in turn.
     pub async fn sweep_projects(&self) -> Result<()> {
+        self.sweep_standing_projects().await?;
+        self.sweep_delegations().await?;
+        self.sweep_project_limits().await
+    }
+
+    pub(crate) async fn sweep_standing_projects(&self) -> Result<()> {
         let (mut tx, _) = self.write().await?;
-        let now_ms = self.execution_now_ms();
-        crate::standing_projects::drain_in(&mut tx, now_ms).await?;
-        Box::pin(delegation::retry_in(&mut tx, now_ms)).await?;
-        project_sweep_in(&mut tx, now_ms).await?;
+        crate::standing_projects::drain_in(&mut tx, self.execution_now_ms()).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub(crate) async fn sweep_delegations(&self) -> Result<()> {
+        let (mut tx, _) = self.write().await?;
+        Box::pin(delegation::retry_in(&mut tx, self.execution_now_ms())).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Reconciles every open Project with its limits.
+    pub(crate) async fn sweep_project_limits(&self) -> Result<()> {
+        let _wake = self.hint_after_commit();
+        let (mut tx, _) = self.write().await?;
+        project_sweep_in(&mut tx, self.execution_now_ms()).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -2441,8 +2462,27 @@ pub(crate) async fn reconcile_in(
     {
         save_in(tx, &record).await?;
     }
-    for notice in limits::notices_to_deliver(&record.limits) {
-        internal_turn_in(tx, &record, &notice.key, &notice.message, "notice", now_ms).await?;
+    // The limits hold whether or not the Project can hear about them: a notice its Session cannot
+    // take, such as one whose Tag's Role now names another harness, is tried again on its own.
+    let notices = limits::notices_to_deliver(&record.limits);
+    let mut failures = if notices.is_empty() {
+        None
+    } else {
+        Some(Failures::load_in(tx, maintenance::PROJECT_NOTICES).await?)
+    };
+    for notice in notices {
+        let failures = failures.as_mut().expect("read for the notices");
+        let resource = format!("{project_id}/{}", notice.key);
+        if !failures.waiting(&resource, now_ms) {
+            settle!(failures, tx, &resource, now_ms, |step| internal_turn_in(
+                step,
+                &record,
+                &notice.key,
+                &notice.message,
+                "notice",
+                now_ms
+            ));
+        }
         // A person in the Project's home thread learns of every limit event: the
         // budget warning, an approaching deadline, and a reached budget or deadline
         // (TS `projectLimitEvents` through `BudgetNotifications`). Setting a
@@ -2506,8 +2546,12 @@ pub(crate) async fn run_project_sweep_in(
 pub(crate) async fn project_sweep_in(tx: &mut Transaction<'_, Any>, now_ms: i64) -> Result<()> {
     let ids: Vec<String> = sqlx::query_scalar("SELECT project_id FROM supertag_v2_projects WHERE status NOT IN ($1,$2) ORDER BY project_id")
         .bind(ProjectStatus::Completed as i64).bind(ProjectStatus::Cancelled as i64).fetch_all(&mut **tx).await?;
+    // A Project's limits are enforced on every pass, so one that failed never waits its turn.
+    let mut failures = Failures::load_in(tx, maintenance::PROJECTS).await?;
     for id in ids {
-        reconcile_in(tx, &id, now_ms).await?;
+        settle!(failures, tx, &id, now_ms, |step| Box::pin(reconcile_in(
+            step, &id, now_ms
+        )));
     }
     Ok(())
 }

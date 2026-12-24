@@ -92,6 +92,11 @@ path = "tests/crash_durability.rs"
 required-features = ["test-fixtures"]
 
 [[test]]
+name = "session_routes_runtime"
+path = "tests/session_routes_runtime.rs"
+required-features = ["test-fixtures"]
+
+[[test]]
 name = "worklet_kill_runtime"
 path = "tests/worklet_kill_runtime.rs"
 required-features = ["test-fixtures"]

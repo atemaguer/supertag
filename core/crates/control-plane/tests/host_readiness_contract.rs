@@ -39,6 +39,7 @@ fn report(sequence: u64) -> ReportHostRequest {
             volumes: vec![],
             remote_egress_relay: false,
             capabilities: vec![],
+            credential_profiles: vec![],
             workspace_mounts: vec![],
             declared_run_outputs: false,
             model_ids: vec!["codex-alpha".into(), "codex-beta".into()],

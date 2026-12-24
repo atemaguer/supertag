@@ -27,9 +27,10 @@ use crate::{
 
 /// Opens the connection to a data endpoint URL with the transport options the Worker Host uses
 /// for its Control Plane: the same scheme rules, TLS roots and client identity, and proxy.
-pub type DataDialer = Box<
-    dyn FnOnce(String) -> Pin<Box<dyn Future<Output = Result<supertag_transport::Target>> + Send>>
-        + Send,
+pub type DataDialer = Arc<
+    dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<supertag_transport::Target>> + Send>>
+        + Send
+        + Sync,
 >;
 
 /// What a Worker reads from its own arguments, as its Worklet read the same harness's: what it
@@ -88,6 +89,12 @@ pub async fn run_worker(options: WorkerProcessOptions) -> Result<()> {
         Some(source) => McpCatalog::received(source, McpLoginStore::default_location().ok())?,
         None => McpCatalog::default(),
     };
+    if let Some(profile) = assign.secrets.profile.clone() {
+        for value in assign.secrets.provider.values() {
+            crate::failures::remember_credential(value);
+        }
+        crate::credentials::set_profile(profile);
+    }
     crate::credentials::set_provider_credentials(assign.secrets.provider.clone())?;
     crate::credentials::set_redactions(
         assign
@@ -110,13 +117,21 @@ pub async fn run_worker(options: WorkerProcessOptions) -> Result<()> {
         })
         .collect::<Result<Vec<_>>>()?;
     let registration = assign.registration.0.clone();
-    // Every call the Attempt credential authorizes goes to the data endpoint, and only there:
-    // the Worker has no connection to the Control Plane. Its host calls go to its Worklet.
-    let channel = data_target(&assign.data_endpoint, options.data_dialer)
+    // Every call the Attempt credential authorizes goes to the data endpoint, and only there, or,
+    // for messages between Tags, to the messaging endpoint a deployment names: the Worker has no
+    // connection to the Control Plane. Its host calls go to its Worklet.
+    let channel = data_target(&assign.data_endpoint, &options.data_dialer)
         .await?
         .connect_lazy();
+    let messaging = if registration.messaging_endpoint.is_empty() {
+        channel.clone()
+    } else {
+        data_target(&registration.messaging_endpoint, &options.data_dialer)
+            .await?
+            .connect_lazy()
+    };
     let headers = HostHeaders::new(registration.generation, assign.protocol);
-    let coordination = registration::attempt_clients(&channel, &headers);
+    let coordination = registration::attempt_clients(&channel, &messaging, &headers);
     let inputs = AttemptInputsClient::with_interceptor(channel.clone(), headers.clone())
         .max_decoding_message_size(MAX_MESSAGE_BYTES)
         .max_encoding_message_size(MAX_MESSAGE_BYTES);
@@ -177,7 +192,7 @@ pub async fn run_worker(options: WorkerProcessOptions) -> Result<()> {
 /// The Worker's one connection for its Attempt's data calls: to `endpoint`, the data endpoint
 /// its Worklet assigned. A connection it cannot open fails `Unavailable`, as an unreachable
 /// Control Plane does, and names the endpoint. There is no fallback to another address.
-async fn data_target(endpoint: &str, dial: DataDialer) -> Result<supertag_transport::Target> {
+async fn data_target(endpoint: &str, dial: &DataDialer) -> Result<supertag_transport::Target> {
     ensure!(
         !endpoint.is_empty(),
         "the Worklet assigned no data endpoint"
@@ -207,7 +222,7 @@ mod tests {
 
     /// A dialer that records the URL it was asked for.
     fn recording(dialed: Arc<std::sync::Mutex<Vec<String>>>) -> DataDialer {
-        Box::new(move |url: String| {
+        Arc::new(move |url: String| {
             dialed.lock().unwrap().push(url.clone());
             Box::pin(async move {
                 supertag_transport::Target::new(&url, Default::default())
@@ -220,7 +235,7 @@ mod tests {
     async fn a_worker_dials_only_the_data_endpoint_it_was_assigned() {
         let endpoint = refusing();
         let dialed = Arc::new(std::sync::Mutex::new(vec![]));
-        let target = data_target(&endpoint, recording(dialed.clone()))
+        let target = data_target(&endpoint, &recording(dialed.clone()))
             .await
             .unwrap();
         assert_eq!(*dialed.lock().unwrap(), vec![endpoint.clone()]);
@@ -230,12 +245,14 @@ mod tests {
     #[tokio::test]
     async fn an_unreachable_data_endpoint_fails_retryably_and_names_itself() {
         let endpoint = refusing();
-        let target = data_target(&endpoint, recording(Arc::default()))
+        let target = data_target(&endpoint, &recording(Arc::default()))
             .await
             .unwrap();
         let headers = crate::HostHeaders::new(1, 1);
-        let mut clients =
-            crate::worklet::registration::attempt_clients(&target.connect_lazy(), &headers);
+        let mut clients = {
+            let channel = target.connect_lazy();
+            crate::worklet::registration::attempt_clients(&channel, &channel, &headers)
+        };
         let status = clients
             .attempt
             .append_event(tonic::Request::new(Default::default()))
@@ -253,17 +270,17 @@ mod tests {
 
     #[tokio::test]
     async fn an_unusable_data_endpoint_is_an_error_naming_it() {
-        let failing: DataDialer = Box::new(|_| {
+        let failing: DataDialer = Arc::new(|_| {
             Box::pin(async { Err(anyhow!("cleartext endpoint must use a loopback IP address")) })
         });
-        let error = data_target("http://gateway.example:3434", failing)
+        let error = data_target("http://gateway.example:3434", &failing)
             .await
             .unwrap_err();
         assert_eq!(
             format!("{error:#}"),
             "the data endpoint http://gateway.example:3434 is not usable: cleartext endpoint must use a loopback IP address"
         );
-        let error = data_target("", recording(Arc::default()))
+        let error = data_target("", &recording(Arc::default()))
             .await
             .unwrap_err();
         assert_eq!(error.to_string(), "the Worklet assigned no data endpoint");

@@ -1,6 +1,7 @@
 //! A child Project reserves part of its requester's budget under the Store write lock.
 use super::*;
 use crate::AttemptAccess;
+use crate::maintenance::{self, Failures, settle};
 use sqlx::Acquire;
 
 const MAX_DEPTH: usize = 8;
@@ -337,8 +338,28 @@ pub(super) async fn retry_in(tx: &mut Transaction<'_, Any>, now: i64) -> Result<
     )
     .fetch_all(&mut **tx)
     .await?;
+    let mut failures = Failures::load_in(tx, maintenance::DELEGATIONS).await?;
     for r in rows {
-        Box::pin(deliver_in(tx, &row(&r)?, now)).await?;
+        let id: String = r.try_get("delegation_id")?;
+        if failures.waiting(&id, now) {
+            continue;
+        }
+        settle!(failures, tx, &id, now, |step| async {
+            // A return its parent refuses stays pending; say why it does.
+            match Box::pin(return_in(step, &row(&r)?, now)).await? {
+                true => {
+                    sqlx::query(
+                        "UPDATE supertag_v2_project_delegations SET return_pending=0
+                         WHERE delegation_id=$1",
+                    )
+                    .bind(&id)
+                    .execute(&mut **step)
+                    .await?;
+                    Ok(())
+                }
+                false => Ok(()),
+            }
+        });
     }
     Ok(())
 }

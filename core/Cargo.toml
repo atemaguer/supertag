@@ -40,6 +40,7 @@ supertag-credential-vault = { path = "crates/credential-vault" }
 supertag-gateway = { path = "crates/gateway" }
 supertag-git-delivery = { path = "crates/git-delivery" }
 supertag-github = { path = "crates/github" }
+supertag-messaging = { path = "crates/messaging" }
 supertag-local-state = { path = "crates/local-state" }
 supertag-transport = { path = "crates/transport" }
 supertag-worker-host = { path = "crates/worker-host" }

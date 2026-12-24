@@ -26,6 +26,7 @@ mod mailbox;
 mod manifests;
 mod mcp;
 mod memories;
+mod messaging_service;
 mod network;
 mod node_bridges;
 mod notifications;
@@ -461,6 +462,20 @@ enum Command {
         )]
         traces: String,
     },
+    /// Run messages between Tags as a service of its own, beside a Control Plane and over the same
+    /// database (SUPERTAG_DATABASE_URL). A Control Plane serves them itself, so most deployments
+    /// need none. Set SUPERTAG_MESSAGING_ENDPOINT on the Control Plane to this service's URL to
+    /// send Attempts here.
+    MessagingService {
+        /// Address this service listens on. Port 0 picks a free port. Outside loopback it requires
+        /// TLS, configured as the Control Plane's.
+        #[arg(long, default_value = "127.0.0.1:0")]
+        listen: SocketAddr,
+        /// Also accept gRPC carried in a WebSocket on this address. Its bound address is reported
+        /// after the gRPC address.
+        #[arg(long)]
+        websocket_listen: Option<SocketAddr>,
+    },
     /// Run a Gateway: the endpoint clients and operators connect to, which forwards their calls to
     /// the Control Plane, and collaboration surface webhooks and connections, reply delivery, and
     /// operator notifications as gateway:NAME. Or enroll, revoke, and rotate the credentials of
@@ -653,7 +668,7 @@ enum Command {
         #[command(subcommand)]
         command: workspace_mounts::VolumeCommand,
     },
-    /// Close a Work Session so it no longer counts toward its Tag's limit.
+    /// Close a Work Session, or move a Session to another provider account.
     Session {
         #[command(flatten)]
         connection: Connection,
@@ -857,6 +872,7 @@ fn dispatch(gateway: Option<String>, command: Command) -> Result<()> {
                     | Command::Export(_)
                     | Command::Import(_)
                     | Command::ControlPlane { .. }
+                    | Command::MessagingService { .. }
                     | Command::Gateway {
                         command: None | Some(enrollments::GatewayCommand::Enroll { .. }),
                         ..
@@ -1068,6 +1084,10 @@ async fn run(command: Command) -> Result<()> {
             )
             .await?
         }
+        Command::MessagingService {
+            listen,
+            websocket_listen,
+        } => messaging_service::run(listen, websocket_listen).await?,
         Command::Gateway {
             command: Some(command),
             ..
@@ -1288,22 +1308,7 @@ async fn control_plane(
         })?;
         plane = plane.with_partition_grace(std::time::Duration::from_secs(seconds));
     }
-    // Tests move the Control Plane's clock forward by the milliseconds this file holds, so a
-    // Schedule falls due without waiting.
-    #[cfg(feature = "test-fixtures")]
-    if let Some(path) = std::env::var_os("SUPERTAG_TEST_CLOCK_OFFSET_FILE") {
-        let path = std::path::PathBuf::from(path);
-        plane = plane.with_execution_clock(move || {
-            let offset = std::fs::read_to_string(&path)
-                .ok()
-                .and_then(|value| value.trim().parse::<i64>().ok())
-                .unwrap_or(0);
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |elapsed| elapsed.as_millis() as i64);
-            now.saturating_add(offset)
-        });
-    }
+    plane = with_test_clock(plane);
     // A single-machine deployment's own Worker Host and Gateway start enrolled.
     for (variable, role) in [
         (
@@ -1349,6 +1354,13 @@ async fn control_plane(
             .with_context(|| format!("SUPERTAG_DATA_ENDPOINT {endpoint:?} is not a Gateway URL"))?;
         api = api.with_data_endpoint(endpoint);
     }
+    // A separate messaging service over this database, named the same way.
+    if let Some(endpoint) = nonempty_env("SUPERTAG_MESSAGING_ENDPOINT") {
+        network::endpoint(endpoint.clone()).await.with_context(|| {
+            format!("SUPERTAG_MESSAGING_ENDPOINT {endpoint:?} is not a messaging service URL")
+        })?;
+        api = api.with_messaging_endpoint(endpoint);
+    }
     // The Control Plane signs S3 Volume object URLs with credentials from its vault; it maps no
     // Volume and carries no Volume bytes.
     // Without a state directory there is no vault, and an S3 Volume's capture fails, naming why.
@@ -1371,10 +1383,19 @@ async fn control_plane(
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let garbage = VolumeGarbage(maintenance.clone());
         let mut tick = 0u64;
+        let mut unclaimed = None;
         loop {
             interval.tick().await;
-            if let Err(error) = maintenance.maintain(Duration::from_secs(1)).await {
-                errln!("Control Plane maintenance failed: {error}");
+            // Each failure is already written once as it starts; a pass that never ran is not.
+            match maintenance.maintain(Duration::from_secs(1)).await {
+                Ok(_) => unclaimed = None,
+                Err(error) => {
+                    let error = error.to_string();
+                    if unclaimed.as_ref() != Some(&error) {
+                        errln!("Control Plane maintenance failed: {error}");
+                        unclaimed = Some(error);
+                    }
+                }
             }
             // S3 Volume objects nothing keeps go every 10 seconds; hosts delete file Volumes'.
             tick += 1;
@@ -1584,6 +1605,27 @@ fn git_delivery(directory: Option<PathBuf>) -> Result<Option<supertag_git_delive
 }
 
 /// Serves the state owner to the API tier until `shutdown`.
+/// Tests move a service's clock forward by the milliseconds the file named by
+/// SUPERTAG_TEST_CLOCK_OFFSET_FILE holds, so a Schedule falls due or a lease lapses without
+/// waiting.
+fn with_test_clock(plane: ControlPlane) -> ControlPlane {
+    #[cfg(feature = "test-fixtures")]
+    if let Some(path) = std::env::var_os("SUPERTAG_TEST_CLOCK_OFFSET_FILE") {
+        let path = std::path::PathBuf::from(path);
+        return plane.with_execution_clock(move || {
+            let offset = std::fs::read_to_string(&path)
+                .ok()
+                .and_then(|value| value.trim().parse::<i64>().ok())
+                .unwrap_or(0);
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |elapsed| elapsed.as_millis() as i64);
+            now.saturating_add(offset)
+        });
+    }
+    plane
+}
+
 async fn state_owner(
     plane: ControlPlane,
     incoming: supertag_api::in_process::Incoming,
@@ -1668,6 +1710,7 @@ async fn state_owner(
         .add_service(plane.work_sessions_service())
         .add_service(plane.attempt_work_sessions_service())
         .add_service(plane.attempt_mailbox_service())
+        .add_service(plane.attempt_messaging_service())
         .add_service(plane.attempt_tag_sessions_service())
         .add_service(plane.schedules_service())
         .add_service(plane.attempt_schedules_service())
@@ -1680,6 +1723,7 @@ async fn state_owner(
         .add_service(plane.attempt_mcp_effects_service())
         .add_service(plane.attempt_changed_paths_service())
         .add_service(plane.attempt_effects_service())
+        .add_service(plane.session_routes_service())
         .add_service(plane.spend_service())
         .add_service(plane.metrics_service())
         .add_service(plane.project_overview_service())
@@ -2924,6 +2968,8 @@ fn run_json(run: &Run) -> serde_json::Value {
         "run_id": run.run_id, "tag_id": run.tag_id, "session_id": run.session_id,
         "state": run.state().as_str_name(), "result": run.result, "quiet": run.quiet, "attempt_id": run.attempt_id,
         "harness": run.harness_kind().as_str_name(),
+        // The provider account its Session is bound to; null for the Worker Host's own.
+        "credential_profile": (!run.credential_profile.is_empty()).then_some(&run.credential_profile),
         // When the Run was accepted, first claimed and started, and when it ended.
         "accepted_at_ms": run.accepted_at_ms,
         "claimed_at_ms": run.claimed_at_ms,

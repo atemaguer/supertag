@@ -64,7 +64,7 @@ import {
   validCoordinationArguments,
   WORKSTREAM_POST_ACTION,
 } from "./coordination.js";
-import { CREDENTIAL_KEYS, nativeEnvironment } from "./environment.js";
+import { CREDENTIAL_KEYS, credentialProfile, nativeEnvironment } from "./environment.js";
 import { attemptHooks, conflictReporter, masccFromEnvironment, masccRecorder } from "./mascc.js";
 import { runMcpTools } from "./mcp.js";
 import { REMOTE_WORKSPACE_SERVER, remoteWorkspaceTools } from "./remote.js";
@@ -961,7 +961,12 @@ export async function runAdapter(
       Object.assign(env, egressCertificateEnvironment(environment));
     }
     phase = "checkpoint validation";
-    const checkpointed = restoreCheckpoint(harnessAttempt.checkpoint, run, cwd);
+    const checkpointed = restoreCheckpoint(
+      harnessAttempt.checkpoint,
+      run,
+      cwd,
+      credentialProfile(environment),
+    );
     // A resumed Claude Code Session keeps the tools it started with, so a turn whose admitted
     // tools changed, such as one newly granted commands:execute, starts fresh from the recap.
     const restored = resumable(checkpointed, tools) ? checkpointed : undefined;
@@ -1366,6 +1371,7 @@ export async function runAdapter(
       secrets,
       lastTotalCostUsd,
       tools,
+      credentialProfile(environment),
     );
     const outcome = withProjectReport(
       {

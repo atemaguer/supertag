@@ -19,6 +19,7 @@
 //! Tag there releases them at once, before the Tag answers. Only Schedule fires are paced in a
 //! conversation, since clients show no other unprompted turn before it finishes; on a surface
 //! every unprompted turn is. A reported Project status or a wait for approvals never waits.
+use crate::maintenance::{self, Failures, settle};
 use sqlx::{Any, Transaction};
 use supertag_protocol::v2::{AttentionSummary, FinishRunRequest, ProjectSignal, Run};
 
@@ -356,8 +357,15 @@ pub(crate) async fn release_due_in(tx: &mut Transaction<'_, Any>, now: i64) -> R
     .fetch_all(&mut **tx)
     .await?;
     let mut released = 0;
+    let mut failures = Failures::load_in(tx, maintenance::ATTENTION).await?;
     for (tag, audience) in due {
-        if release_in(tx, &tag, &audience, now).await? {
+        let resource = format!("{tag}/{audience}");
+        if !failures.waiting(&resource, now)
+            && settle!(failures, tx, &resource, now, |step| release_in(
+                step, &tag, &audience, now
+            ))
+            .unwrap_or(false)
+        {
             released += 1;
         }
     }

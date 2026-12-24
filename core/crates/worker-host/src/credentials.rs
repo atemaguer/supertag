@@ -6,6 +6,9 @@ use supertag_protocol::v2::HarnessKind;
 /// Provider credentials this Worker's `Assign` carried, which its Worklet read from a file at
 /// start rather than its environment.
 static FILE_CREDENTIALS: OnceLock<BTreeMap<String, String>> = OnceLock::new();
+/// The credential profile this Worker's Attempt runs under, when its Session is bound to one: only
+/// the assigned credential is used, never one of the host's own.
+static PROFILE: OnceLock<String> = OnceLock::new();
 
 /// Whether a provider variable holds a secret (a key or token), as opposed to a path such as
 /// `HOME`. Supervisors hand secrets to a Worker Host in a file, never its environment.
@@ -44,6 +47,17 @@ pub(crate) fn set_provider_credentials(credentials: BTreeMap<String, String>) ->
     Ok(())
 }
 
+/// Records that the credentials this Worker was assigned are `profile`'s, which its Attempt uses
+/// alone.
+pub(crate) fn set_profile(profile: String) {
+    let _ = PROFILE.set(profile);
+}
+
+/// The credential profile this Worker's Attempt runs under, if its Session is bound to one.
+pub(crate) fn profile() -> Option<&'static str> {
+    PROFILE.get().map(String::as_str)
+}
+
 /// Values the Worker's `Assign` named only so its redaction hides them.
 static REDACTIONS: std::sync::OnceLock<Vec<supertag_protocol::redaction::SensitiveValue>> =
     std::sync::OnceLock::new();
@@ -67,13 +81,18 @@ pub(crate) fn assigned_values() -> Vec<String> {
 }
 
 /// A provider variable's value: from the credentials the Worker was assigned, else from the
-/// host's environment.
+/// host's environment. Under a credential profile, the environment holds only the host's own
+/// sign-in, so nothing but `HOME` is read from it.
 pub fn provider_variable(name: &str) -> Option<OsString> {
     FILE_CREDENTIALS
         .get()
         .and_then(|credentials| credentials.get(name))
         .map(OsString::from)
-        .or_else(|| std::env::var_os(name))
+        .or_else(|| {
+            (profile().is_none() || name == "HOME")
+                .then(|| std::env::var_os(name))
+                .flatten()
+        })
 }
 
 pub fn provider_environment(harness: HarnessKind) -> &'static [&'static str] {

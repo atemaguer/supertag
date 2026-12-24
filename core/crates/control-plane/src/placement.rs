@@ -931,6 +931,53 @@ impl Store {
     }
 }
 
+/// Whether a connected Worker Host can run `run`, a Run bound to a credential profile, now or when
+/// a slot frees: bound to its Tag, not draining, carrying its labels, mapping its Workspace, and
+/// with a lane that offers the profile. With `only`, no other host counts.
+pub(crate) async fn offered_in(
+    tx: &mut Transaction<'_, Any>,
+    run: &Run,
+    only: Option<&str>,
+    now: i64,
+) -> Result<bool> {
+    let mut required = required_labels_in(tx, &run.tag_id).await?;
+    add_workspace_labels(&mut required, run);
+    let ids: Vec<String> = sqlx::query_scalar(
+        "SELECT host_id FROM supertag_v2_hosts h WHERE revoked_at_ms IS NULL AND ((all_tags=1 AND NOT EXISTS (SELECT 1 FROM supertag_v2_tags owned WHERE owned.tag_id=$1 AND owned.owner_user IS NOT NULL)) OR EXISTS (SELECT 1 FROM supertag_v2_host_tags scope WHERE scope.host_id=h.host_id AND scope.tag_id=$1 AND (scope.work_sessions_only=0 OR $2 LIKE 'work/%'))) ORDER BY host_id",
+    )
+    .bind(&run.tag_id)
+    .bind(&run.session_id)
+    .fetch_all(&mut **tx)
+    .await?;
+    for id in ids {
+        if only.is_some_and(|only| only != id) {
+            continue;
+        }
+        let status = crate::store::host_status_in(tx, &id, now).await?;
+        if !matches!(status.phase(), HostPhase::Ready | HostPhase::Busy)
+            || !required.iter().all(|label| status.labels.contains(label))
+        {
+            continue;
+        }
+        let runs = |harness: HarnessKind, profile: Option<&HarnessExecutionProfile>| {
+            harness == run.harness_kind()
+                && profile.is_some_and(|profile| {
+                    crate::store::lane_requirement(run, harness, profile).is_none()
+                })
+        };
+        if status
+            .harnesses
+            .iter()
+            .any(|lane| runs(lane.harness_kind(), lane.execution_profile.as_ref()))
+            || (status.harnesses.is_empty()
+                && runs(status.harness_kind(), status.execution_profile.as_ref()))
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Whether `host_id` could take `run` now by its recorded status: ready (connected, with a free
 /// slot, not draining), bound to the Run's Tag, and running its harness.
 pub(crate) async fn ready_for_in(
@@ -960,11 +1007,22 @@ pub(crate) async fn ready_for_in(
             lane == harness
         }
     };
+    // A Session bound to a credential profile waits only for a host that still offers it.
+    let offers = |profile: Option<&HarnessExecutionProfile>| {
+        run.credential_profile.is_empty()
+            || profile.is_some_and(|profile| {
+                profile
+                    .credential_profiles
+                    .contains(&run.credential_profile)
+            })
+    };
     let serves = status
         .harnesses
         .iter()
-        .any(|lane| runs(lane.harness_kind()))
-        || (status.harnesses.is_empty() && runs(status.harness_kind()));
+        .any(|lane| runs(lane.harness_kind()) && offers(lane.execution_profile.as_ref()))
+        || (status.harnesses.is_empty()
+            && runs(status.harness_kind())
+            && offers(status.execution_profile.as_ref()));
     Ok(status.phase() == HostPhase::Ready && serves)
 }
 

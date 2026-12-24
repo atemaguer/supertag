@@ -140,6 +140,12 @@ impl Bridge {
                     "MCP execution authority ended before dispatch",
                 ));
             }
+            if mcp.answers_messaging(&input.server) {
+                let call = self.call_messaging(&input.tool, arguments, &input.operation_id);
+                return time::timeout_at(until, call).await.map_err(|_| {
+                    Status::deadline_exceeded("the messaging service did not confirm the request")
+                })?;
+            }
             let result_json =
                 time::timeout_at(until, mcp.call(&input.server, &input.tool, arguments))
                     .await
@@ -200,13 +206,27 @@ impl Bridge {
         let provider_deadline = authorized_until.min(deadline - Duration::from_millis(500));
         let result = if self.inputs.active_deadline().is_ok() && Instant::now() < provider_deadline
         {
-            time::timeout_at(
-                provider_deadline,
-                mcp.call(&input.server, &input.tool, arguments),
-            )
-            .await
-            .ok()
-            .and_then(Result::ok)
+            let call = async {
+                if !mcp.answers_messaging(&input.server) {
+                    return mcp.call(&input.server, &input.tool, arguments).await;
+                }
+                let answered = self
+                    .call_messaging(&input.tool, arguments, &input.operation_id)
+                    .await?;
+                // This call was approved; the send it makes may need an approval of its own.
+                Ok(match answered.approval_id {
+                    Some(approval) => serde_json::json!({"isError":true,"content":[{
+                        "type":"text",
+                        "text":format!("The message was not sent: it awaits approval {approval}. Finish this turn with a brief reply; send it again once it is approved."),
+                    }]})
+                    .to_string(),
+                    None => answered.result_json,
+                })
+            };
+            time::timeout_at(provider_deadline, call)
+                .await
+                .ok()
+                .and_then(Result::ok)
         } else {
             None
         };

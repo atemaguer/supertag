@@ -959,7 +959,7 @@ async fn wake_limits_in(
     cursor: &Cursor,
     creator: &str,
 ) -> Result<(Vec<InboxItem>, bool)> {
-    use crate::messages::wakes::{LIMIT_PAIR, LIMIT_PROJECT, LIMIT_TAG};
+    use crate::wakes::{LIMIT_PAIR, LIMIT_PROJECT, LIMIT_TAG};
     const DAY_MS: i64 = 86_400_000;
     let rows = sqlx::query(
         "SELECT trip.* FROM supertag_v2_wake_limit_trips trip

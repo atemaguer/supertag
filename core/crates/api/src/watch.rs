@@ -65,7 +65,7 @@ impl operator_events_server::OperatorEvents for ApiWatch {
 /// Opens a server stream on the Control Plane for an authenticated caller and relays it, ending
 /// it when `shutdown` is cancelled or within a second of the caller's credential being revoked or
 /// rotated. The stream has no deadline unless the caller set one.
-pub(crate) async fn relay<T, R, F>(
+pub(crate) async fn relay<T: 'static, R, F>(
     api: &Api,
     shutdown: &CancellationToken,
     request: Request<T>,
@@ -110,7 +110,7 @@ where
                 message = upstream.message() => message.map(Some),
             };
             match read {
-                Ok(None) => api.recheck(&caller).await?,
+                Ok(None) => api.recheck_stream::<T>(&caller).await?,
                 Ok(Some(Some(event))) => yield event,
                 Ok(Some(None)) => break,
                 Err(error) => Err(error)?,

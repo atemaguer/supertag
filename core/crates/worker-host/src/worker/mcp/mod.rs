@@ -2,6 +2,7 @@ mod auth;
 mod catalog;
 mod host;
 mod http;
+pub(crate) mod messaging;
 mod oauth;
 mod stdio;
 mod workspace;
@@ -181,6 +182,8 @@ enum Connection {
     Own(Arc<Session>),
     /// A host catalog server, which the Worklet keeps running for every Attempt on the host.
     Host(Arc<dyn HostServers>),
+    /// The Worker's own messaging tools, which its harness bridge answers.
+    Messaging,
 }
 
 struct AttemptServer {
@@ -255,6 +258,36 @@ impl AttemptMcp {
         let mut count = 0usize;
         for name in names {
             let own = workspace_names.contains(name);
+            if !own && messaging::provided(name, catalog, run) {
+                let discovered = discover(
+                    Pages::Held([messaging::tools()].iter()),
+                    &|| vec![],
+                    run,
+                    (name, &BTreeMap::new()),
+                    &attempt.secrets,
+                )
+                .await;
+                let tools = match discovered {
+                    Ok(tools) => tools,
+                    Err(failure) => {
+                        attempt.close().await;
+                        return Err(failure.into());
+                    }
+                };
+                attempt.servers.insert(
+                    name.into(),
+                    AttemptServer {
+                        connection: Connection::Messaging,
+                        unconfirmed: Mutex::new(false),
+                        resources: BTreeMap::new(),
+                        tools,
+                        provider_binding: mcp::messaging_capability()
+                            .provider_binding
+                            .unwrap_or_default(),
+                    },
+                );
+                continue;
+            }
             let config = if own {
                 workspace
                     .and_then(|workspace| workspace.servers.get(name))
@@ -304,7 +337,14 @@ impl AttemptMcp {
                 let discovery = async {
                     session.initialize().await?;
                     let pages = Pages::Live(&session);
-                    discover(pages, &credentials, run, (name, config), &attempt.secrets).await
+                    discover(
+                        pages,
+                        &credentials,
+                        run,
+                        (name, &config.resources),
+                        &attempt.secrets,
+                    )
+                    .await
                 };
                 let tools = tokio::select! {
                     biased;
@@ -341,7 +381,14 @@ impl AttemptMcp {
                 let tools = {
                     let credentials = || opened.credentials.clone();
                     let pages = Pages::Held(opened.pages.iter());
-                    discover(pages, &credentials, run, (name, config), &attempt.secrets).await
+                    discover(
+                        pages,
+                        &credentials,
+                        run,
+                        (name, &config.resources),
+                        &attempt.secrets,
+                    )
+                    .await
                 };
                 (Connection::Host(host.clone()), opened.credentials, tools)
             };
@@ -456,6 +503,8 @@ impl AttemptMcp {
                 sanitized(&result, &[&self.secrets, &session.credentials()])?
             }
             // The Worklet withholds a result that carries the shared server's credentials.
+            // The bridge answers these before they reach a provider.
+            Connection::Messaging => return Err(Failure::Denied.into()),
             Connection::Host(host) => {
                 let result = host.call(name, tool, arguments).await?;
                 if has_secret(&result, &self.secrets) {
@@ -466,6 +515,13 @@ impl AttemptMcp {
         };
         *unconfirmed = false;
         Ok(result.to_string())
+    }
+
+    /// Whether the Worker itself answers the server's calls.
+    pub(crate) fn answers_messaging(&self, server: &str) -> bool {
+        self.servers
+            .get(server)
+            .is_some_and(|server| matches!(server.connection, Connection::Messaging))
     }
 
     /// Closes the servers this Attempt opened. Host catalog servers keep running.
@@ -593,7 +649,7 @@ async fn discover(
     mut pages: Pages<'_>,
     credentials: &dyn Fn() -> Vec<String>,
     run: &Run,
-    (name, config): (&str, &catalog::Server),
+    (name, resources): (&str, &BTreeMap<String, Vec<McpResourceRule>>),
     secrets: &[String],
 ) -> Result<BTreeMap<String, HarnessMcpTool>, Failure> {
     let mut tools = BTreeMap::new();
@@ -615,9 +671,9 @@ async fn discover(
             if !names.insert(name_of_tool.to_owned()) || names.len() > 1024 {
                 return Err(Failure::InvalidResponse);
             }
-            if !matches(run, name, name_of_tool).any(|grant| {
-                grant.resource.is_empty() || config.resources.contains_key(name_of_tool)
-            }) {
+            if !matches(run, name, name_of_tool)
+                .any(|grant| grant.resource.is_empty() || resources.contains_key(name_of_tool))
+            {
                 continue;
             }
             let schema = definition

@@ -28,7 +28,7 @@
 //! ([`Store::wake_session_conflict`]): the conflict is recorded the same way, and the Session
 //! takes one turn for it, once per warning.
 use super::*;
-use crate::{messages::OperationScope, messages::wakes::WakeRequest, work_sessions::CHILD};
+use crate::{messages::OperationScope, wakes::WakeRequest, work_sessions::CHILD};
 
 /// How long after its last warning a conflict lets its Sessions message each other.
 pub(crate) const CONFLICT_TTL_MS: i64 = 24 * 60 * 60 * 1000;
@@ -682,7 +682,7 @@ impl Store {
         };
         crate::tags::require_active(&mut tx, to_tag).await?;
         let recipient = recipient_in(&mut tx, to_tag, to_session, now).await?;
-        if direct::sent_in(&mut tx, &run.run_id).await? >= direct::SENDS_PER_RUN {
+        if messages::sent_by_run_in(&mut tx, &run.run_id).await? >= direct::SENDS_PER_RUN {
             return Err(StoreError::FailedPrecondition(
                 "this Run already sent three messages".into(),
             ));

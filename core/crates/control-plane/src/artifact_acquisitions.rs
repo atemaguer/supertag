@@ -36,7 +36,24 @@ fn receipt(row: &AnyRow) -> Result<ArtifactAcquisition> {
 fn missing() -> StoreError {
     StoreError::NotFound("artifact was not found".into())
 }
+/// The artifact, when the Run `consumer` may read it: it is its own ([`own_in`]), or a direct
+/// message the Run may read refers to it. Every way to an artifact's manifest or bytes asks this
+/// again.
 pub(crate) async fn visible_in(
+    tx: &mut Transaction<'_, Any>,
+    consumer: &str,
+    id: &str,
+) -> Result<CapturedArtifact> {
+    match own_in(tx, consumer, id).await {
+        Err(StoreError::NotFound(_)) => crate::mailbox::artifacts::received_in(tx, consumer, id)
+            .await?
+            .ok_or_else(missing),
+        own => own,
+    }
+}
+/// The artifact, when it was selected as the Run's context, or the Run's own Session or Project
+/// captured it. Only such an artifact can be sent on in a message.
+pub(crate) async fn own_in(
     tx: &mut Transaction<'_, Any>,
     consumer: &str,
     id: &str,

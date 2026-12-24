@@ -5,7 +5,9 @@ use supertag_protocol::negotiation::ProtocolChannel;
 use supertag_protocol::{
     MAX_MESSAGE_BYTES,
     v2::{
-        CloseWorkSessionRequest, GetWorkSessionRequest, ListWorkSessionsRequest, WorkSession,
+        CloseWorkSessionRequest, GetSessionRouteRequest, GetWorkSessionRequest,
+        ListWorkSessionsRequest, NativeConversation, SessionRouteReceipt, SessionRouteState,
+        StartSessionRouteRequest, WorkSession, session_routes_client::SessionRoutesClient,
         work_sessions_client::WorkSessionsClient,
     },
 };
@@ -43,13 +45,143 @@ pub enum SessionCommand {
         #[arg(long)]
         discard: bool,
     },
+    /// Move a Session to another provider account, a credential profile its Worker Host offers, by
+    /// starting one Run there in a new conversation.
+    Route {
+        #[command(subcommand)]
+        command: RouteCommand,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum RouteCommand {
+    /// Start one Run of the Session under a credential profile, and keep the Session on it. Starts
+    /// only while the expected Run is still the Session's latest and ended cleanly, and at most
+    /// once for an operation ID. Prints the receipt.
+    Start {
+        /// Idempotency key: a repeat of the same request returns the first receipt, and any other
+        /// request with the key is refused.
+        #[arg(long)]
+        operation_id: String,
+        /// Session to move: a Work Session, or one you submit Runs to.
+        #[arg(long)]
+        session: String,
+        /// The Session's latest Run, as you last saw it.
+        #[arg(long)]
+        expected_run: String,
+        /// Credential profile to run it under.
+        #[arg(long)]
+        profile: String,
+        /// Authorize a new conversation. A provider account cannot resume another's, so what only
+        /// the old conversation held is not carried over.
+        #[arg(long, required = true)]
+        new_conversation: bool,
+        /// What to ask. Leave it out to run the expected Run's own request again, if that Run
+        /// failed.
+        prompt: Option<String>,
+    },
+    /// Show what an operation ID did: started, absent, or unknown while a start could still be on
+    /// its way.
+    Get {
+        /// The operation ID supplied to session route start.
+        operation_id: String,
+        /// If nothing started, retire the ID so that nothing can, and answer absent. A later start
+        /// needs a new ID.
+        #[arg(long)]
+        fence: bool,
+    },
+}
+
+fn receipt(receipt: &SessionRouteReceipt) -> Value {
+    json!({
+        "operation_id": receipt.operation_id,
+        "session_id": receipt.session_id,
+        "profile": receipt.profile,
+        "conversation": match receipt.conversation() {
+            NativeConversation::Fresh => "fresh",
+            NativeConversation::Unspecified => "unspecified",
+        },
+        "run_id": receipt.run_id,
+        "tag_id": receipt.tag_id,
+        "expected_run_id": receipt.expected_run_id,
+        "accepted_at_ms": receipt.accepted_at_ms,
+        "not_carried": receipt.not_carried,
+        "carried": receipt.carried,
+    })
+}
+
+async fn route(connection: Connection, command: RouteCommand) -> Result<()> {
+    let (channel, token) = connect_operator(connection).await?;
+    let mut client = SessionRoutesClient::new(channel)
+        .max_decoding_message_size(MAX_MESSAGE_BYTES)
+        .max_encoding_message_size(MAX_MESSAGE_BYTES);
+    let output = match command {
+        RouteCommand::Start {
+            operation_id,
+            session,
+            expected_run,
+            profile,
+            new_conversation,
+            prompt,
+        } => {
+            let conversation = if new_conversation {
+                NativeConversation::Fresh
+            } else {
+                NativeConversation::Unspecified
+            };
+            let started = client
+                .start(request(
+                    StartSessionRouteRequest {
+                        operation_id,
+                        session_id: session,
+                        expected_run_id: expected_run,
+                        profile,
+                        conversation: conversation.into(),
+                        prompt: prompt.unwrap_or_default(),
+                    },
+                    &token,
+                )?)
+                .await?
+                .into_inner();
+            receipt(&started)
+        }
+        RouteCommand::Get {
+            operation_id,
+            fence,
+        } => {
+            let observed = client
+                .get(request(
+                    GetSessionRouteRequest {
+                        operation_id,
+                        fence,
+                    },
+                    &token,
+                )?)
+                .await?
+                .into_inner();
+            json!({
+                "operation_id": observed.operation_id,
+                "known": match observed.state() {
+                    SessionRouteState::Started => "started",
+                    SessionRouteState::Absent => "absent",
+                    SessionRouteState::Unknown | SessionRouteState::Unspecified => "unknown",
+                },
+                "receipt": observed.receipt.as_ref().map(receipt),
+            })
+        }
+    };
+    crate::terminal::print_json(&output)?;
+    Ok(())
 }
 
 pub async fn run(connection: Connection, command: SessionCommand) -> Result<()> {
-    let SessionCommand::Close {
-        work_session_id,
-        discard,
-    } = command;
+    let (work_session_id, discard) = match command {
+        SessionCommand::Close {
+            work_session_id,
+            discard,
+        } => (work_session_id, discard),
+        SessionCommand::Route { command } => return route(connection, command).await,
+    };
     let (channel, token) = connect_operator(connection).await?;
     let closed = close(channel, &token, work_session_id, false, discard).await?;
     crate::terminal::print_json(&view(&closed))?;

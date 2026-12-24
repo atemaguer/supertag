@@ -3,6 +3,7 @@
 
 mod artifact_inputs;
 mod artifact_snapshots;
+mod credential_profiles;
 mod credentials;
 pub mod environment;
 mod failures;
@@ -14,6 +15,7 @@ mod worker;
 mod worklet;
 mod workspace_mounts;
 
+pub use credential_profiles::CredentialProfiles;
 pub use credentials::{
     is_provider_secret, provider_environment, provider_environment_for, provider_variable,
     read_provider_credentials, validate_opencode_model,
@@ -53,6 +55,7 @@ use supertag_protocol::{
         attempt_mailbox_client::AttemptMailboxClient,
         attempt_mcp_effects_client::AttemptMcpEffectsClient,
         attempt_memory_client::AttemptMemoryClient,
+        attempt_messaging_client::AttemptMessagingClient,
         attempt_run_files_client::AttemptRunFilesClient,
         attempt_schedules_client::AttemptSchedulesClient,
         attempt_tag_sessions_client::AttemptTagSessionsClient,
@@ -113,15 +116,21 @@ pub(crate) type RegisteredInputs = AttemptInputsClient<InterceptedService<Channe
 /// The Attempt-scoped data clients a Worker's harness bridge and setup relay its calls through:
 /// the data half of `WorkerHost`, Mailbox, Workstreams, Memory, Tag and Work Sessions,
 /// Schedules, Effects, Run files, artifact captures and acquisition, and Workspace mounts. The
-/// Worker builds them on its own channel to its data endpoint; they hold no credential, and
-/// every call carries the Attempt credential. The host's own storage is `HostStorage`.
+/// Worker builds them on its own channel to its data endpoint, and those about messages between
+/// Tags on one to the messaging endpoint, when its registration names one; they hold no
+/// credential, and every call carries the Attempt credential. The host's own storage is `HostStorage`.
 #[derive(Clone)]
 pub(crate) struct AttemptClients {
     attempt: worklet::authority::AttemptClient,
     acquisitions: AttemptArtifactsClient<InterceptedService<Channel, HostHeaders>>,
     workspace_mounts: AttemptWorkspaceMountsClient<InterceptedService<Channel, HostHeaders>>,
     workstreams: AttemptWorkstreamsClient<InterceptedService<Channel, HostHeaders>>,
+    /// At the messaging endpoint.
     mailbox: AttemptMailboxClient<InterceptedService<Channel, HostHeaders>>,
+    /// At the messaging endpoint.
+    messaging: AttemptMessagingClient<InterceptedService<Channel, HostHeaders>>,
+    /// `AttemptMailbox.DelegateProject`, which is about Projects and stays at the data endpoint.
+    delegations: AttemptMailboxClient<InterceptedService<Channel, HostHeaders>>,
     work_sessions: AttemptWorkSessionsClient<InterceptedService<Channel, HostHeaders>>,
     tag_sessions: AttemptTagSessionsClient<InterceptedService<Channel, HostHeaders>>,
     schedules: AttemptSchedulesClient<InterceptedService<Channel, HostHeaders>>,

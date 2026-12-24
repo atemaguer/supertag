@@ -1,7 +1,8 @@
 //! Commit review records bind one Mailbox request to an immutable published delivery.
 //! Verdicts are audit evidence, not permission grants or Project completion signals.
+use crate::maintenance::{self, Failures, settle};
 use prost::Message;
-use sqlx::{Acquire, Any, Row, Transaction, any::AnyRow};
+use sqlx::{Any, Row, Transaction, any::AnyRow};
 use supertag_protocol::v2::*;
 
 use crate::{
@@ -480,23 +481,17 @@ async fn deliver_notice_in(
 pub(crate) async fn sweep_in(tx: &mut Transaction<'_, Any>, now_ms: i64) -> Result<()> {
     let ids: Vec<String> = sqlx::query_scalar("SELECT r.request_id FROM supertag_v2_commit_reviews r JOIN supertag_v2_projects o ON o.project_id=r.project_id WHERE r.decision IS NOT NULL AND r.notice_run_id IS NULL AND r.notice_retry_at_ms<=$2 AND o.status=$1 AND o.paused_at_ms IS NULL ORDER BY r.created_order LIMIT 100")
         .bind(ProjectStatus::Working as i64).bind(now_ms).fetch_all(&mut **tx).await?;
+    let mut failures = Failures::load_in(tx, maintenance::COMMIT_REVIEWS).await?;
     for id in ids {
-        let mut notice = tx.begin().await?;
-        match deliver_notice_in(&mut notice, &id, now_ms).await {
-            Ok(()) => notice.commit().await?,
-            Err(
-                StoreError::FailedPrecondition(_)
-                | StoreError::NotFound(_)
-                | StoreError::PermissionDenied
-                | StoreError::InvalidArgument(_),
-            ) => {
-                notice.rollback().await?;
-                // A blocked owner cannot starve later notices. Preserve the
-                // record for a future sweep after its configuration is fixed.
-                sqlx::query("UPDATE supertag_v2_commit_reviews SET notice_retry_at_ms=$1 WHERE request_id=$2 AND notice_run_id IS NULL")
-                    .bind(now_ms.saturating_add(30_000)).bind(&id).execute(&mut **tx).await?;
-            }
-            Err(error) => return Err(error),
+        if settle!(failures, tx, &id, now_ms, |step| deliver_notice_in(
+            step, &id, now_ms
+        ))
+        .is_none()
+        {
+            // A blocked owner cannot starve later notices. Preserve the
+            // record for a future sweep after its configuration is fixed.
+            sqlx::query("UPDATE supertag_v2_commit_reviews SET notice_retry_at_ms=$1 WHERE request_id=$2 AND notice_run_id IS NULL")
+                .bind(now_ms.saturating_add(30_000)).bind(&id).execute(&mut **tx).await?;
         }
     }
     Ok(())

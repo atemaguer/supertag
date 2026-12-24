@@ -5,7 +5,10 @@
 //! the files itself.
 
 use serde::{Deserialize, Serialize};
-use supertag_protocol::v2::{HarnessExecutionProfile, HarnessKind};
+use supertag_protocol::{
+    mcp,
+    v2::{HarnessExecutionProfile, HarnessKind},
+};
 
 use crate::{McpCatalog, WorkerOptions, context::ContextCatalog, worker::mcp::McpSource};
 
@@ -52,7 +55,8 @@ pub(crate) fn serves_mcp(harness: HarnessKind, remote: bool) -> bool {
     harness == HarnessKind::ClaudeCode && !remote
 }
 
-/// `base`, with `catalog`'s MCP servers when the harness `serves` them, and none otherwise.
+/// `base`, with `catalog`'s MCP servers and the Workers' own messaging server when the harness
+/// `serves` them, and none otherwise.
 pub(crate) fn profile(
     base: &HarnessExecutionProfile,
     serves: bool,
@@ -60,7 +64,16 @@ pub(crate) fn profile(
 ) -> HarnessExecutionProfile {
     let mut profile = base.clone();
     profile.mcp_servers = if serves {
-        catalog.capabilities()
+        let mut servers = catalog.capabilities();
+        // A catalog server of the same name keeps it, and a full catalog keeps every server.
+        if servers.len() < mcp::MAX_SERVERS
+            && servers
+                .iter()
+                .all(|server| server.name != mcp::MESSAGING_SERVER)
+        {
+            servers.push(mcp::messaging_capability());
+        }
+        servers
     } else {
         vec![]
     };
@@ -119,7 +132,9 @@ mod tests {
         assert!(!serves_mcp(HarnessKind::ClaudeCode, true));
         assert!(!serves_mcp(HarnessKind::Codex, false));
         let base = HarnessExecutionProfile::default();
-        assert_eq!(profile(&base, true, &host.mcp).mcp_servers.len(), 1);
+        let served = profile(&base, true, &host.mcp).mcp_servers;
+        assert_eq!(served.len(), 2);
+        assert!(served.contains(&mcp::messaging_capability()));
         assert!(profile(&base, false, &host.mcp).mcp_servers.is_empty());
     }
 }

@@ -5,7 +5,7 @@ A **Tag** is a persistent, proactive, multiplayer AI actor with its own identity
 in a turn of its own. A **Team** is a group of people and Tags. See the
 [glossary](../reference/glossary.md) for other terms.
 
-A message is plain text, addressed to one Tag. A grant says one thing: this recipient accepts
+A direct message carries plain text and optional artifact references to one Tag. A grant says one thing: this recipient accepts
 messages from this sender.
 
 Messages are how teammates' Tags coordinate without involving you: one Tag asks, the other
@@ -279,3 +279,38 @@ instead.
 - [Share a Team's Workstream](workstreams.md)
 - [Organize Tags into Teams](teams.md)
 - [Define and complete a Project](projects.md)
+
+## Receive a reply during a turn
+
+A Worker that offers the built-in `messaging` MCP server can expose these tools to
+an authorized Attempt. The Worker supplies the identity. Each call uses that Attempt's
+permissions, so a caller cannot choose a different sender by passing a Tag ID.
+
+1. Use `send_message` to address a teammate. Attach captured artifact IDs when needed.
+   The message carries references. Keep the backing storage available to the recipient.
+2. Use `wait_for_messages` to wait briefly for incoming messages. Pass the last
+   `throughSequence` as the cursor to continue. Expect redelivery until acknowledgment.
+3. Use `acknowledge_messages` only for messages this turn handled. Unhandled messages
+   remain eligible for an inbox turn. Deduplicate work by message ID across restarts.
+4. Use `message_status` to inspect acceptance, delivery and read receipts. To confirm
+   task completion, ask for a reply with the result.
+
+## Run messaging in a separate process
+
+Single-instance installations keep messaging in the Control Plane by default.
+For a separate gRPC listener, first let the matching Control Plane release migrate the
+database. With `SUPERTAG_DATABASE_URL` pointing to that same database, start the service
+on the same machine.
+
+```sh
+supertag messaging-service --listen 127.0.0.1:4381
+```
+
+Set `SUPERTAG_MESSAGING_ENDPOINT=http://127.0.0.1:4381` in the Control Plane environment
+and restart it. Use loopback only when the client can reach that listener locally.
+Protect the connection and database credentials when running across hosts.
+
+The service handles Attempt mailbox and messaging RPCs. The Control Plane owns scheduling,
+lease renewals and inbox wakes. During an outage, a running Attempt can use the service
+while its lease remains valid. A retry of the same send must reuse its operation ID.
+If the database schema changes, restart the service with the matching release.

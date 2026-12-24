@@ -922,6 +922,63 @@ service AttemptMailbox {
   rpc MessageSession(MessageSessionRequest) returns (MessageSessionResponse);
 }
 
+// Messages between Tags, for one running Attempt: what its Tag was sent and has not been given,
+// as it arrives, and what became of the messages it sent. The Control Plane serves it, and so
+// does a separate messaging service (`supertag messaging-service`) where a deployment runs one.
+// The Attempt credential names the Tag, and every call and open stream ends with the Attempt's
+// lease, so no request names who asks. Only a turn that may read its Tag's Mailbox may call it.
+// Sending is AttemptMailbox.SendMessage. Since protocol 0.4.1.
+service AttemptMessaging {
+  // Streams the direct messages the Tag was sent and has not been given, oldest first, then each
+  // as it is accepted. Delivery is at least once: a message comes again on a later stream until
+  // it is acknowledged or a turn of the Tag is given it, always with the same `message_id`.
+  rpc Subscribe(SubscribeMessagesRequest) returns (stream SubscribeMessagesResponse);
+  // Records that the Tag has these messages, so no later stream or inbox turn brings them, and
+  // no turn starts only for them. Repeating it changes nothing.
+  rpc Acknowledge(AcknowledgeMessagesRequest) returns (AcknowledgeMessagesResponse);
+  // One message the Tag sent or was sent.
+  rpc GetMessage(GetTagMessageRequest) returns (TagMessage);
+}
+
+message SubscribeMessagesRequest {
+  // The highest `delivery_sequence` the subscriber already holds, to resume a broken stream. 0
+  // starts from the oldest message the Tag has not been given.
+  uint64 after_sequence = 1;
+}
+
+message SubscribeMessagesResponse {
+  // Empty in the first response when nothing waits, and in a heartbeat, at least every 15 s.
+  repeated TagMessage messages = 1;
+  // Where to resume: every message up to it was sent on this stream or skipped, because an inbox
+  // turn must handle it, as it must a commit review request.
+  uint64 through_sequence = 2;
+}
+
+message AcknowledgeMessagesRequest {
+  // Between 1 and 64 messages the Tag was sent. If it was not sent one of them, none is
+  // acknowledged.
+  repeated string message_ids = 1;
+  // The Tag also read them.
+  bool read = 2;
+}
+
+message AcknowledgeMessagesResponse {
+  // In the request's order.
+  repeated MessageReceipt receipts = 1;
+}
+
+message MessageReceipt {
+  string message_id = 1;
+  int64 delivered_at_ms = 2;
+  optional int64 read_at_ms = 3;
+  // False when the Tag had it before.
+  bool delivered_now = 4;
+}
+
+message GetTagMessageRequest {
+  string message_id = 1;
+}
+
 // One conflict warning: the changes of the Attempt's Session and of another Session conflict.
 // Recording it lets each Session of the two message the other, and only the other, with
 // MessageSession, until either closes or the conflict is a day old. The request carries no
@@ -1025,6 +1082,30 @@ message TagMessage {
   // Deprecated: unspecified on reads. A send's receipt repeats the kind its request named, which
   // Worker Hosts that still send one check.
   MessageKind kind = 14;
+  // The recipient's own number for this message, in the order it was sent them: the position
+  // AttemptMessaging.Subscribe resumes from. Since protocol 0.4.1, as are the fields after it.
+  uint64 delivery_sequence = 15;
+  // A message is accepted at `created_at_ms`, when SuperTag stored it. It is delivered once a
+  // turn of the recipient was given it, or the recipient acknowledged that it has it, and read
+  // once the recipient says so or the turn that was given it succeeded. None of the three says
+  // that what the message asks for was done.
+  optional int64 delivered_at_ms = 16;
+  optional int64 read_at_ms = 17;
+  // What the message refers to. A reader opens one with its own authority.
+  repeated MessageArtifact artifacts = 18;
+}
+
+// An artifact a direct message refers to. The recipient's turns that may read the Mailbox may
+// inspect, read and attach it, while the sender may still message the recipient.
+message MessageArtifact {
+  string artifact_id = 1;
+  string title = 2;
+  string kind = 3;
+  uint32 file_count = 4;
+  uint64 byte_length = 5;
+  // Every file has a verified copy on a Volume, so it can be read when the Worker Host that
+  // captured it is gone.
+  bool durable = 6;
 }
 
 enum CommitReviewDecision {
@@ -1081,6 +1162,9 @@ message SendAttemptTagMessageRequest {
   // Session's next turn. For a Project answer, identifies the open question in that Project.
   // Required if several are open. Empty for a message that answers none.
   string reply_to = 8;
+  // Captured artifacts the message refers to, at most 8. The sending turn must be able to read
+  // each. Only a direct message to another Tag takes them. Since protocol 0.4.1.
+  repeated string artifact_ids = 9;
 }
 
 message SendTagMessageResponse {
@@ -1874,6 +1958,11 @@ service HarnessMailbox {
   rpc ReportSessionConflict(ReportSessionConflictRequest) returns (ReportSessionConflictResponse);
   // Since protocol 0.2.1.
   rpc MessageSession(MessageSessionRequest) returns (MessageSessionResponse);
+  // The messages an AttemptMessaging subscription holds from a position, or the next to arrive.
+  // Since protocol 0.4.1, as are the two below.
+  rpc WaitForMessages(HarnessWaitForMessagesRequest) returns (SubscribeMessagesResponse);
+  rpc AcknowledgeMessages(AcknowledgeMessagesRequest) returns (AcknowledgeMessagesResponse);
+  rpc GetMessage(GetTagMessageRequest) returns (TagMessage);
 }
 
 // The supervising Worker Host supplies the Attempt identity.
@@ -1926,6 +2015,15 @@ message HarnessSendTagMessageRequest {
   string recipient_project_id = 6;
   // As SendAttemptTagMessageRequest.reply_to.
   string reply_to = 7;
+  // As SendAttemptTagMessageRequest.artifact_ids.
+  repeated string artifact_ids = 8;
+}
+
+message HarnessWaitForMessagesRequest {
+  // As SubscribeMessagesRequest.after_sequence.
+  uint64 after_sequence = 1;
+  // How long to wait for a message when none waits, at most 10 s.
+  uint32 wait_ms = 2;
 }
 
 message HarnessAskTagRequest {
@@ -2128,6 +2226,10 @@ message HostRecord {
   // that forwards them to this Control Plane. Empty means the Control Plane the host registered
   // with. It grants nothing: the Control Plane checks each data call's Attempt credential.
   string data_endpoint = 4;
+  // Where this host's Attempts send their calls about messages between Tags, when the deployment
+  // runs a separate messaging service: its URL, in the same forms. Empty means the data endpoint.
+  // It grants nothing either. Since protocol 0.4.1.
+  string messaging_endpoint = 5;
 }
 
 enum RunState {
@@ -2684,6 +2786,10 @@ message Run {
   // The Project context this turn reads. Set only on the Run a Worker Host is handed, for a
   // turn of a Project's conversation or of a Work Session beneath it; absent outside a Project.
   ProjectContextGrant project_context = 8300;
+  // The credential profile the Session is bound to: every Attempt of the Run uses it, on a Worker
+  // Host that offers it, and never the host's own sign-in. Empty for a Session no operator routed.
+  // See SessionRoutes.
+  string credential_profile = 8400;
 }
 
 // A Project's context: a folder of plain files its Worker Host keeps for every Session of the
@@ -3006,6 +3112,10 @@ message HarnessExecutionProfile {
   // A security or limit capability counts only when the Control Plane's own table agrees; an
   // empty list from an older host means the Control Plane's table alone.
   repeated string capabilities = 2300;
+  // Names of the credential profiles this lane can run an Attempt under, besides the host's own
+  // sign-in. Only names: the credentials, where they are kept, and the Tags each profile may
+  // serve never leave the host, which checks them again before every Attempt.
+  repeated string credential_profiles = 8400;
 }
 
 message VolumeMapping {

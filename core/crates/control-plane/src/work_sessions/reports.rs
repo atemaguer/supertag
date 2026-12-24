@@ -1,5 +1,6 @@
 //! A settled child owes one durable turn to the Session that started it.
 //! Reports reuse the starter's accepted policy and destination, never current Tag settings.
+use crate::maintenance::{self, Failures, settle};
 use sha2::{Digest, Sha256};
 use sqlx::{Any, Row, Transaction};
 use supertag_protocol::v2::{ProjectStatus, Run, RunState};
@@ -468,22 +469,44 @@ pub(crate) async fn parent_has_pending_in(
 }
 
 pub(crate) async fn sweep_in(tx: &mut Transaction<'_, Any>, now_ms: i64) -> Result<()> {
-    let ids: Vec<String> = sqlx::query_scalar("SELECT t.run_id FROM supertag_v2_work_session_runs k JOIN supertag_v2_runs t ON t.run_id=k.run_id WHERE k.kind=1 AND t.state IN ($1,$2,$3) AND t.cleanup_pending=0 AND NOT EXISTS (SELECT 1 FROM supertag_v2_work_session_reports r WHERE r.child_run_id=t.run_id) ORDER BY t.accepted_order LIMIT $4")
-        .bind(RunState::Succeeded as i64).bind(RunState::Failed as i64).bind(RunState::Cancelled as i64).bind(SWEEP_BATCH).fetch_all(&mut **tx).await?;
+    let ids: Vec<String> = sqlx::query_scalar(&format!("SELECT t.run_id FROM supertag_v2_work_session_runs k JOIN supertag_v2_runs t ON t.run_id=k.run_id WHERE k.kind=1 AND t.state IN ($1,$2,$3) AND t.cleanup_pending=0 AND NOT EXISTS (SELECT 1 FROM supertag_v2_work_session_reports r WHERE r.child_run_id=t.run_id) AND {} ORDER BY t.accepted_order LIMIT $4", maintenance::due(maintenance::WORK_SESSION_REPORTS, "t.run_id", "$5")))
+        .bind(RunState::Succeeded as i64).bind(RunState::Failed as i64).bind(RunState::Cancelled as i64).bind(SWEEP_BATCH).bind(now_ms).fetch_all(&mut **tx).await?;
+    let mut failures = Failures::load_in(tx, maintenance::WORK_SESSION_REPORTS).await?;
     for id in ids {
-        let run = run_in(tx, &id).await?;
-        settle_in(tx, &run, now_ms).await?;
+        settle!(failures, tx, &id, now_ms, |step| async {
+            let run = run_in(step, &id).await?;
+            settle_in(step, &run, now_ms).await
+        });
     }
     Ok(())
 }
 
 impl Store {
+    /// Every Work Session controller, in turn.
     pub async fn sweep_work_sessions(&self) -> Result<()> {
+        self.sweep_work_session_reports().await?;
+        self.sweep_idle_work_sessions().await?;
+        self.sweep_closed_session_tasks().await
+    }
+
+    pub(crate) async fn sweep_work_session_reports(&self) -> Result<()> {
+        let _wake = self.hint_after_commit();
         let (mut tx, _) = self.write().await?;
-        let now = self.execution_now_ms();
-        sweep_in(&mut tx, now).await?;
-        super::close_idle_in(&mut tx, now).await?;
-        crate::project_tasks::release_closed_in(&mut tx, now).await?;
+        sweep_in(&mut tx, self.execution_now_ms()).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub(crate) async fn sweep_idle_work_sessions(&self) -> Result<()> {
+        let (mut tx, _) = self.write().await?;
+        super::close_idle_in(&mut tx, self.execution_now_ms()).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub(crate) async fn sweep_closed_session_tasks(&self) -> Result<()> {
+        let (mut tx, _) = self.write().await?;
+        crate::project_tasks::release_closed_in(&mut tx, self.execution_now_ms()).await?;
         tx.commit().await?;
         Ok(())
     }

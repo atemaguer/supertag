@@ -96,6 +96,11 @@ pub(crate) async fn grant_in(
     tx: &mut Transaction<'_, Any>,
     run: &Run,
 ) -> Result<Option<NativeMemoryGrant>> {
+    // Native memory is native state: a Session on another provider account neither reads what the
+    // Tag's Sessions kept on the host's own, nor writes to it.
+    if !run.credential_profile.is_empty() {
+        return Ok(None);
+    }
     let Some(audience) = audience_in(tx, run).await? else {
         return Ok(None);
     };

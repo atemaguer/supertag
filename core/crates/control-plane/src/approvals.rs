@@ -1,4 +1,5 @@
 //! Approval decisions authorize one bound effect, never a Worker or native process.
+use crate::maintenance::{self, Failures, settle};
 use std::{collections::BTreeMap, fmt};
 
 use prost::Message;
@@ -471,32 +472,40 @@ impl Store {
     }
 
     pub async fn sweep_approvals(&self) -> Result<()> {
-        let (mut tx, _) = self.write().await?;
+        let (mut write, _) = self.write().await?;
+        let tx = &mut write;
         let now = self.execution_now_ms();
         let cursor = sqlx::query(
             "SELECT request_order,wait_order FROM supertag_v2_approval_sweep WHERE singleton=1",
         )
-        .fetch_one(&mut *tx)
+        .fetch_one(&mut **tx)
         .await?;
         let rows=sqlx::query("SELECT approval_id,requested_order FROM supertag_v2_approvals WHERE state IN (1,2) AND requested_order>$1 ORDER BY requested_order LIMIT 128")
-            .bind(cursor.try_get::<i64,_>("request_order")?).fetch_all(&mut *tx).await?;
+            .bind(cursor.try_get::<i64,_>("request_order")?).fetch_all(&mut **tx).await?;
         let request_order = if rows.len() == 128 {
             rows.last().unwrap().try_get::<i64, _>("requested_order")?
         } else {
             0
         };
+        let mut failures = Failures::load_in(tx, maintenance::APPROVALS).await?;
         for row in rows {
             let id: String = row.try_get("approval_id")?;
-            let value = load_in(&mut tx, &id).await?;
-            if effective_state(&mut tx, &value, now).await? == ApprovalState::Expired {
-                sqlx::query("UPDATE supertag_v2_approvals SET state=4 WHERE approval_id=$1")
-                    .bind(id)
-                    .execute(&mut *tx)
-                    .await?;
+            if failures.waiting(&id, now) {
+                continue;
             }
+            settle!(failures, tx, &id, now, |step| async {
+                let value = load_in(step, &id).await?;
+                if effective_state(step, &value, now).await? == ApprovalState::Expired {
+                    sqlx::query("UPDATE supertag_v2_approvals SET state=4 WHERE approval_id=$1")
+                        .bind(&id)
+                        .execute(&mut **step)
+                        .await?;
+                }
+                Ok(())
+            });
         }
         let waiting=sqlx::query("SELECT w.run_id,t.accepted_order FROM supertag_v2_approval_waits w JOIN supertag_v2_runs t ON t.run_id=w.run_id WHERE w.continuation_run_id IS NULL AND t.accepted_order>$1 ORDER BY t.accepted_order LIMIT 128")
-            .bind(cursor.try_get::<i64,_>("wait_order")?).fetch_all(&mut *tx).await?;
+            .bind(cursor.try_get::<i64,_>("wait_order")?).fetch_all(&mut **tx).await?;
         let wait_order = if waiting.len() == 128 {
             waiting
                 .last()
@@ -506,10 +515,15 @@ impl Store {
             0
         };
         for row in waiting {
-            continue_in(&mut tx, &row.try_get::<String, _>("run_id")?, now).await?;
+            let run_id: String = row.try_get("run_id")?;
+            if !failures.waiting(&run_id, now) {
+                settle!(failures, tx, &run_id, now, |step| Box::pin(continue_in(
+                    step, &run_id, now
+                )));
+            }
         }
-        sqlx::query("UPDATE supertag_v2_approval_sweep SET request_order=$1,wait_order=$2 WHERE singleton=1").bind(request_order).bind(wait_order).execute(&mut *tx).await?;
-        tx.commit().await?;
+        sqlx::query("UPDATE supertag_v2_approval_sweep SET request_order=$1,wait_order=$2 WHERE singleton=1").bind(request_order).bind(wait_order).execute(&mut **tx).await?;
+        write.commit().await?;
         Ok(())
     }
 }

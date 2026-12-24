@@ -1,3 +1,4 @@
+use crate::maintenance::{self, Failures, settle};
 use sqlx::{Any, Row, Transaction, any::AnyRow};
 use supertag_protocol::v2::{
     BindHostTagsRequest, HostRecord, RunState, UnbindHostTagsRequest, WorkerHostStatus,
@@ -344,32 +345,49 @@ impl Store {
         }
         let (mut transaction, _) = self.write().await?;
         let mut removed = vec![];
+        let mut failures =
+            Failures::load_in(&mut transaction, maintenance::EPHEMERAL_HOSTS).await?;
         // Recheck under the write lock: a report may have arrived meanwhile.
         for row in sqlx::query(query).fetch_all(&mut *transaction).await? {
             let id: String = row.try_get("host_id")?;
-            if !candidates.contains(&id) || !due(&row)? {
+            if !candidates.contains(&id) || !due(&row)? || failures.waiting(&id, now) {
                 continue;
             }
-            let generation: i64 = host_in(&mut transaction, &id)
-                .await?
-                .ok_or(StoreError::PermissionDenied)?
-                .try_get("generation")?;
-            fence_execution_in(&mut transaction, &id, generation, now).await?;
-            settle_removed_host_in(&mut transaction, &id, generation, now).await?;
-            sqlx::query("UPDATE supertag_v2_hosts SET generation=$1,revoked_at_ms=$2,removed_at_ms=$2,all_tags=0 WHERE host_id=$3")
-                .bind(next_generation(generation)?).bind(now).bind(&id)
-                .execute(&mut *transaction).await?;
-            sqlx::query("DELETE FROM supertag_v2_host_tags WHERE host_id=$1")
-                .bind(&id)
-                .execute(&mut *transaction)
-                .await?;
-            revoke_enrollment_in(&mut transaction, Role::Host, &id, now).await?;
-            removed.push(id);
+            let tx = &mut transaction;
+            if settle!(failures, tx, &id, now, |step| Box::pin(
+                remove_ephemeral_in(step, &id, now)
+            ))
+            .is_some()
+            {
+                removed.push(id);
+            }
         }
         crate::projects::project_sweep_in(&mut transaction, now).await?;
         transaction.commit().await?;
         Ok(removed)
     }
+}
+
+/// Removes one ephemeral Worker Host: fences its execution, unbinds its Tags and revokes it.
+async fn remove_ephemeral_in(
+    transaction: &mut Transaction<'_, Any>,
+    id: &str,
+    now: i64,
+) -> Result<()> {
+    let generation: i64 = host_in(transaction, id)
+        .await?
+        .ok_or(StoreError::PermissionDenied)?
+        .try_get("generation")?;
+    fence_execution_in(transaction, id, generation, now).await?;
+    settle_removed_host_in(transaction, id, generation, now).await?;
+    sqlx::query("UPDATE supertag_v2_hosts SET generation=$1,revoked_at_ms=$2,removed_at_ms=$2,all_tags=0 WHERE host_id=$3")
+        .bind(next_generation(generation)?).bind(now).bind(id)
+        .execute(&mut **transaction).await?;
+    sqlx::query("DELETE FROM supertag_v2_host_tags WHERE host_id=$1")
+        .bind(id)
+        .execute(&mut **transaction)
+        .await?;
+    revoke_enrollment_in(transaction, Role::Host, id, now).await
 }
 
 pub(crate) async fn current_scope_in(
@@ -397,6 +415,7 @@ fn host_row(row: &AnyRow) -> Result<HostRecord> {
         revoked: row.try_get::<Option<i64>, _>("revoked_at_ms")?.is_some(),
         // The API tier names the deployment's data endpoint; the store keeps none.
         data_endpoint: String::new(),
+        messaging_endpoint: String::new(),
     })
 }
 

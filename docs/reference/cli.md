@@ -13,71 +13,72 @@ edit by hand: change the command's help, then rerun that test with
 Usage: supertag [OPTIONS] [COMMAND]
 
 Commands:
-  init              Set up SuperTag on this machine, or add what an existing setup is missing; in a git repository, also add it as a Workspace with a lead Tag
-  up                Start local services or configured Worker Hosts in the background and return when ready
-  tui               Open the terminal UI; plain supertag opens it too
-  message           Send a message to your conversation with a Tag and print its reply
-  status            Show Worker Hosts, Tags, unfinished Projects, and the operator inbox
-  ps                List this machine's SuperTag services and the Workers each Worklet runs
-  logs              Print this machine's service logs
-  down              Stop this machine's SuperTag services, draining local Worker Hosts first
-  health            Check a public or private gRPC service using the configured TLS trust
-  setup             Prepare a deployment of the Control Plane and Gateway, or connect a collaboration surface account
-  check             Validate a deployment's configuration without connecting
-  verify            Check a running deployment through its public Control Plane endpoint
-  deploy            Deploy the Control Plane and its optional Gateway from supertag-deploy.yaml, wait until it is healthy, and print its URL
-  diff              Preview an organization manifest through the Control Plane
-  apply             Apply an organization manifest through the Control Plane
-  workspace         Add local git repositories as Workspaces, declare remote Workspaces on any git server and their Workspace Credentials, and check them
-  reply             Resolve uncertain connector replies from provider evidence
-  role              Define reusable Roles: purpose, responsibilities, instructions, success, Permission Sets, and Context Sets
-  role-assignment   Assign Roles to Tags and deactivate assignments
-  permission-set    Define reusable Permission Sets and apply them at surface locations
-  context-set       Define reusable Context Sets and apply them at surface locations
-  resource-set      Define shared resource limits and inspect usage
-  surface-account   Record verified connector accounts for surface policy
-  surface-location  Bind a connector account's locations to a Tag and its policy
-  host              Enroll, drain, resume, bind, and revoke Worker Hosts, and rotate their credentials
-  placement         Choose which labelled Worker Hosts run a Tag, and explain waiting Runs
-  question          Answer questions a Tag sends to your inbox
-  approval          Approve or deny actions waiting on an operator, or on you for your own personal Tag
-  mcp               List this host's catalog MCP servers and log in to OAuth servers
-  mailbox-grant     Manage permission to send direct messages between Tags
-  operator-token    Issue, rotate, and revoke named Operator Tokens. Admin operator token only
-  audit             List recorded operator changes, newest first, with actor, action, target, and outcome
-  team              Manage Teams and read their Workstream posts
-  sign-in           Check that a harness's Worker Host credentials work, and say how to sign in when not
-  export            Write every row of the Control Plane's database to a file, read in one snapshot while it runs
-  import            Load a file that supertag export wrote into an empty database, creating its schema first
-  version           Print this CLI's version and the version of the running local services
-  update            Install the latest SuperTag release, or the one --version names, and restart the local services on it
-  config            Print the resolved supertag.yaml that supertag up runs
-  control-plane     Run the Control Plane: the public API for operator clients, Worker Hosts, and Gateways, and the service that stores work and schedules execution
-  gateway           Run a Gateway: the endpoint clients and operators connect to, which forwards their calls to the Control Plane, and collaboration surface webhooks and connections, reply delivery, and operator notifications as gateway:NAME. Or enroll, revoke, and rotate the credentials of Gateways
-  worklet           Run this Worker Host's Worklet, which connects the host and runs accepted Runs
-  client            Revoke client devices and rotate their credentials
-  auth-key          Create and revoke Auth Keys that enroll Worker Hosts and Gateways
-  user              Admit people as Users: one invite key joins all of a User's devices and Worker Hosts
-  connect           Save a Gateway under a name for `--gateway NAME`. Reads one secret from SUPERTAG_OPERATOR_TOKEN, or from standard input when that is not set, with a masked prompt in a terminal: an operator token is checked and saved; a User's invite key (stak_...) enrolls this device as client:NAME and saves only the resulting credential. With --keep-credential it reads no secret and points a saved Gateway at a new URL
-  disconnect        Forget a Gateway saved with `supertag connect`: remove it and its credential from this device. Its enrolled client stays until an operator revokes it. A Gateway saved in the desktop app is removed there
-  tag               Set up and retire Tags
-  run               Submit, cancel, and steer Runs, and read their events, usage, and published results
-  volume            Register Volumes and copy immutable artifact files into explicitly mapped storage
-  workspace-volume  Register a Volume whose files Runs receive as Workspace copies
-  session           Close a Work Session so it no longer counts toward its Tag's limit
-  schedule          Wake a Tag later in your conversation with it, or pause and resume a Schedule
-  trigger           Manage signed event sources, test a Trigger, or inspect deliveries
-  input             Resolve a message whose delivery to a running Run is uncertain
-  test              Check operator settings by sending a sample
-  spend             Report recorded spend by Project, Tag, day, or Team
-  metrics           Read an operational snapshot: resource and Run counts, usage, Worker Host capacity, Mailbox and reply backlogs, and how Tags' memory is used on this machine's Worker Hosts
-  get               Read one resource by kind and ID, or list a kind, as JSON
-  describe          Describe one resource in readable text
-  delete            Delete one resource by kind and ID
-  watch             Stream change notices, reconnecting from the last resume token
-  outcome           Set a measurable goal, record observations and check the result
-  project           Manage a Project and inspect its owner's work
-  help              Print this message or the help of the given subcommand(s)
+  init               Set up SuperTag on this machine, or add what an existing setup is missing; in a git repository, also add it as a Workspace with a lead Tag
+  up                 Start local services or configured Worker Hosts in the background and return when ready
+  tui                Open the terminal UI; plain supertag opens it too
+  message            Send a message to your conversation with a Tag and print its reply
+  status             Show Worker Hosts, Tags, unfinished Projects, and the operator inbox
+  ps                 List this machine's SuperTag services and the Workers each Worklet runs
+  logs               Print this machine's service logs
+  down               Stop this machine's SuperTag services, draining local Worker Hosts first
+  health             Check a public or private gRPC service using the configured TLS trust
+  setup              Prepare a deployment of the Control Plane and Gateway, or connect a collaboration surface account
+  check              Validate a deployment's configuration without connecting
+  verify             Check a running deployment through its public Control Plane endpoint
+  deploy             Deploy the Control Plane and its optional Gateway from supertag-deploy.yaml, wait until it is healthy, and print its URL
+  diff               Preview an organization manifest through the Control Plane
+  apply              Apply an organization manifest through the Control Plane
+  workspace          Add local git repositories as Workspaces, declare remote Workspaces on any git server and their Workspace Credentials, and check them
+  reply              Resolve uncertain connector replies from provider evidence
+  role               Define reusable Roles: purpose, responsibilities, instructions, success, Permission Sets, and Context Sets
+  role-assignment    Assign Roles to Tags and deactivate assignments
+  permission-set     Define reusable Permission Sets and apply them at surface locations
+  context-set        Define reusable Context Sets and apply them at surface locations
+  resource-set       Define shared resource limits and inspect usage
+  surface-account    Record verified connector accounts for surface policy
+  surface-location   Bind a connector account's locations to a Tag and its policy
+  host               Enroll, drain, resume, bind, and revoke Worker Hosts, and rotate their credentials
+  placement          Choose which labelled Worker Hosts run a Tag, and explain waiting Runs
+  question           Answer questions a Tag sends to your inbox
+  approval           Approve or deny actions waiting on an operator, or on you for your own personal Tag
+  mcp                List this host's catalog MCP servers and log in to OAuth servers
+  mailbox-grant      Manage permission to send direct messages between Tags
+  operator-token     Issue, rotate, and revoke named Operator Tokens. Admin operator token only
+  audit              List recorded operator changes, newest first, with actor, action, target, and outcome
+  team               Manage Teams and read their Workstream posts
+  sign-in            Check that a harness's Worker Host credentials work, and say how to sign in when not
+  export             Write every row of the Control Plane's database to a file, read in one snapshot while it runs
+  import             Load a file that supertag export wrote into an empty database, creating its schema first
+  version            Print this CLI's version and the version of the running local services
+  update             Install the latest SuperTag release, or the one --version names, and restart the local services on it
+  config             Print the resolved supertag.yaml that supertag up runs
+  control-plane      Run the Control Plane: the public API for operator clients, Worker Hosts, and Gateways, and the service that stores work and schedules execution
+  messaging-service  Run messages between Tags as a service of its own, beside a Control Plane and over the same database (SUPERTAG_DATABASE_URL). A Control Plane serves them itself, so most deployments need none. Set SUPERTAG_MESSAGING_ENDPOINT on the Control Plane to this service's URL to send Attempts here
+  gateway            Run a Gateway: the endpoint clients and operators connect to, which forwards their calls to the Control Plane, and collaboration surface webhooks and connections, reply delivery, and operator notifications as gateway:NAME. Or enroll, revoke, and rotate the credentials of Gateways
+  worklet            Run this Worker Host's Worklet, which connects the host and runs accepted Runs
+  client             Revoke client devices and rotate their credentials
+  auth-key           Create and revoke Auth Keys that enroll Worker Hosts and Gateways
+  user               Admit people as Users: one invite key joins all of a User's devices and Worker Hosts
+  connect            Save a Gateway under a name for `--gateway NAME`. Reads one secret from SUPERTAG_OPERATOR_TOKEN, or from standard input when that is not set, with a masked prompt in a terminal: an operator token is checked and saved; a User's invite key (stak_...) enrolls this device as client:NAME and saves only the resulting credential. With --keep-credential it reads no secret and points a saved Gateway at a new URL
+  disconnect         Forget a Gateway saved with `supertag connect`: remove it and its credential from this device. Its enrolled client stays until an operator revokes it. A Gateway saved in the desktop app is removed there
+  tag                Set up and retire Tags
+  run                Submit, cancel, and steer Runs, and read their events, usage, and published results
+  volume             Register Volumes and copy immutable artifact files into explicitly mapped storage
+  workspace-volume   Register a Volume whose files Runs receive as Workspace copies
+  session            Close a Work Session, or move a Session to another provider account
+  schedule           Wake a Tag later in your conversation with it, or pause and resume a Schedule
+  trigger            Manage signed event sources, test a Trigger, or inspect deliveries
+  input              Resolve a message whose delivery to a running Run is uncertain
+  test               Check operator settings by sending a sample
+  spend              Report recorded spend by Project, Tag, day, or Team
+  metrics            Read an operational snapshot: resource and Run counts, usage, Worker Host capacity, Mailbox and reply backlogs, and how Tags' memory is used on this machine's Worker Hosts
+  get                Read one resource by kind and ID, or list a kind, as JSON
+  describe           Describe one resource in readable text
+  delete             Delete one resource by kind and ID
+  watch              Stream change notices, reconnecting from the last resume token
+  outcome            Set a measurable goal, record observations and check the result
+  project            Manage a Project and inspect its owner's work
+  help               Print this message or the help of the given subcommand(s)
 
 Options:
       --gateway <URL|NAME>  Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app, for the operator command that follows, or for the terminal UI when no command follows
@@ -2537,6 +2538,22 @@ Options:
           Print help
 ```
 
+## `supertag messaging-service`
+
+```text
+Run messages between Tags as a service of its own, beside a Control Plane and over the same database (SUPERTAG_DATABASE_URL). A Control Plane serves them itself, so most deployments need none. Set SUPERTAG_MESSAGING_ENDPOINT on the Control Plane to this service's URL to send Attempts here
+
+Usage: supertag messaging-service [OPTIONS]
+
+Options:
+      --listen <LISTEN>
+          Address this service listens on. Port 0 picks a free port. Outside loopback it requires TLS, configured as the Control Plane's [default: 127.0.0.1:0]
+      --websocket-listen <WEBSOCKET_LISTEN>
+          Also accept gRPC carried in a WebSocket on this address. Its bound address is reported after the gRPC address
+  -h, --help
+          Print help
+```
+
 ## `supertag gateway`
 
 ```text
@@ -2784,6 +2801,9 @@ Options:
 
       --network-credential <NAME=VARIABLE>
           NAME=VARIABLE: a network credential the egress proxy injects for Runs whose network scope names NAME. The sandbox sees VARIABLE holding a placeholder; the value comes from this host's SUPERTAG_NETWORK_CREDENTIAL_NAME variable. Repeat for more credentials
+
+      --credential-profiles <FILE>
+          A private file naming the credential profiles this Claude Code host offers: other provider accounts that `supertag session route` may move a Session to. Only their names leave the host. See the Worker Host reference for its format
 
       --claude-path <CLAUDE_PATH>
           Claude executable used by the Agent SDK
@@ -3780,12 +3800,13 @@ Options:
 ## `supertag session`
 
 ```text
-Close a Work Session so it no longer counts toward its Tag's limit
+Close a Work Session, or move a Session to another provider account
 
 Usage: supertag session [OPTIONS] <COMMAND>
 
 Commands:
   close  Close a Work Session, so it no longer counts toward its Tag's open Work Sessions. A closed Work Session cannot be continued
+  route  Move a Session to another provider account, a credential profile its Worker Host offers, by starting one Run there in a new conversation
   help   Print this message or the help of the given subcommand(s)
 
 Options:
@@ -3810,6 +3831,77 @@ Arguments:
 Options:
       --discard
           Close it without landing its changes, where its Workspace would merge them
+      --gateway <URL|NAME>
+          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --state-directory <STATE_DIRECTORY>
+          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+  -h, --help
+          Print help
+```
+
+## `supertag session route`
+
+```text
+Move a Session to another provider account, a credential profile its Worker Host offers, by starting one Run there in a new conversation
+
+Usage: supertag session route [OPTIONS] <COMMAND>
+
+Commands:
+  start  Start one Run of the Session under a credential profile, and keep the Session on it. Starts only while the expected Run is still the Session's latest and ended cleanly, and at most once for an operation ID. Prints the receipt
+  get    Show what an operation ID did: started, absent, or unknown while a start could still be on its way
+  help   Print this message or the help of the given subcommand(s)
+
+Options:
+      --gateway <URL|NAME>
+          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --state-directory <STATE_DIRECTORY>
+          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+  -h, --help
+          Print help
+```
+
+## `supertag session route start`
+
+```text
+Start one Run of the Session under a credential profile, and keep the Session on it. Starts only while the expected Run is still the Session's latest and ended cleanly, and at most once for an operation ID. Prints the receipt
+
+Usage: supertag session route start [OPTIONS] --operation-id <OPERATION_ID> --session <SESSION> --expected-run <EXPECTED_RUN> --profile <PROFILE> --new-conversation [PROMPT]
+
+Arguments:
+  [PROMPT]  What to ask. Leave it out to run the expected Run's own request again, if that Run failed
+
+Options:
+      --gateway <URL|NAME>
+          Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
+      --operation-id <OPERATION_ID>
+          Idempotency key: a repeat of the same request returns the first receipt, and any other request with the key is refused
+      --session <SESSION>
+          Session to move: a Work Session, or one you submit Runs to
+      --state-directory <STATE_DIRECTORY>
+          Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
+      --expected-run <EXPECTED_RUN>
+          The Session's latest Run, as you last saw it
+      --profile <PROFILE>
+          Credential profile to run it under
+      --new-conversation
+          Authorize a new conversation. A provider account cannot resume another's, so what only the old conversation held is not carried over
+  -h, --help
+          Print help
+```
+
+## `supertag session route get`
+
+```text
+Show what an operation ID did: started, absent, or unknown while a start could still be on its way
+
+Usage: supertag session route get [OPTIONS] <OPERATION_ID>
+
+Arguments:
+  <OPERATION_ID>  The operation ID supplied to session route start
+
+Options:
+      --fence
+          If nothing started, retire the ID so that nothing can, and answer absent. A later start needs a new ID
       --gateway <URL|NAME>
           Gateway URL or the name of a Gateway saved with `supertag connect` or in the desktop app. A URL reads the operator token from SUPERTAG_OPERATOR_TOKEN
       --state-directory <STATE_DIRECTORY>

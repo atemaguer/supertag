@@ -1,6 +1,6 @@
 //! A Tag's Mailbox: its direct messages with other Tags and the Workstream posts addressed to it,
 //! and the inbox turns that deliver them. Both are stored as conversation messages
-//! ([`crate::messages`]); a direct message is a direct conversation's message and a post is its
+//! (`supertag_messaging`); a direct message is a direct conversation's message and a post is its
 //! Team channel's. Only a direct message wakes its recipient. Every inbox turn of a Team member
 //! opens with the digest of its Team's unread posts, which is how addressed posts reach it. The
 //! receiving Tag's accepted policy owns the inbox turn; a sender's Project is provenance, never
@@ -13,23 +13,27 @@
 //! binds messages from several Tags, under the receiving Tag's own policy. The inbox Run reserves
 //! the due messages when it is admitted and binds what fits, held messages last, when it starts.
 use crate::AttemptAccess;
+use crate::maintenance::{self, Failures, settle};
 use sqlx::{Any, Row, Transaction, any::AnyRow};
 use supertag_protocol::{MAX_MESSAGE_BYTES, v2::*};
 use tonic::{Request, Response, Status};
 
 use crate::{
     ControlPlane, Store, StoreError,
-    messages::{self, ConversationKind, Member, wakes},
+    messages::{self, ConversationKind, Member, MessageRow, deliveries},
     store::{
         MAX_RUN_PROMPT_BYTES, Result, increment_order, insert_run, invalid, lease_is_live, name,
         owned,
     },
+    wakes,
 };
 
+pub(crate) mod artifacts;
 pub(crate) mod direct;
 pub(crate) mod project_asks;
 pub(crate) mod replies;
 pub(crate) mod session_messages;
+mod subscriptions;
 
 const MAX_MESSAGE_UTF16: usize = 8_000;
 const PAGE_LIMIT: u32 = 16;
@@ -74,12 +78,24 @@ impl Store {
         authority: &AttemptAccess,
         input: &ReadMailboxRequest,
     ) -> Result<ListMailboxMessagesResponse> {
-        let host = authority.host();
+        let mut tx = self.pool.begin().await?;
+        let (tag, _) = self.mailbox_reader_in(&mut tx, authority).await?;
+        let page = history_in(&mut tx, &tag, input.limit, &input.cursor).await?;
+        tx.rollback().await?;
+        Ok(page)
+    }
+
+    /// The Tag and Session of a running Attempt, when its lease is live and its turn may read its
+    /// Tag's Mailbox.
+    async fn mailbox_reader_in(
+        &self,
+        tx: &mut Transaction<'_, Any>,
+        authority: &AttemptAccess,
+    ) -> Result<(String, String)> {
         let attempt = authority.lease();
-        let (mut tx, _) = self.write().await?;
         let row = owned(
-            &mut tx,
-            host,
+            tx,
+            authority.host(),
             &attempt.run_id,
             &attempt.attempt_id,
             &attempt.lease_token,
@@ -94,19 +110,10 @@ impl Store {
         }
         let tag: String = row.try_get("tag_id")?;
         let session: String = row.try_get("session_id")?;
-        // Only the inbox Session and person conversations reach other Tags.
-        if crate::work_sessions::run_kind_in(&mut tx, &attempt.run_id)
-            .await?
-            .is_some()
-            || project_asks::project_session_in(&mut tx, &tag, &session)
-                .await?
-                .is_some()
-        {
+        if !reads_mailbox_in(tx, &attempt.run_id, &tag, &session).await? {
             return Err(StoreError::PermissionDenied);
         }
-        let page = history_in(&mut tx, &tag, input.limit, &input.cursor).await?;
-        tx.rollback().await?;
-        Ok(page)
+        Ok((tag, session))
     }
 
     pub async fn sweep_mailbox(&self) -> Result<()> {
@@ -118,15 +125,59 @@ impl Store {
     }
 }
 
+/// Whether the Run may read its Tag's Mailbox. Only the inbox Session and person conversations
+/// reach other Tags: a Work Session's Runs and a Project's Session do not.
+async fn reads_mailbox_in(
+    tx: &mut Transaction<'_, Any>,
+    run_id: &str,
+    tag: &str,
+    session: &str,
+) -> Result<bool> {
+    Ok(crate::work_sessions::run_kind_in(tx, run_id)
+        .await?
+        .is_none()
+        && project_asks::project_session_in(tx, tag, session)
+            .await?
+            .is_none())
+}
+
 /// Releases the wakes the pair limit deferred until this Run ended, in the transaction that ends
-/// it, and starts their inbox turns.
+/// it, and starts their inbox turns. The messages a turn was given are read once it succeeds.
 pub(crate) async fn run_ended_in(
     tx: &mut Transaction<'_, Any>,
     run_id: &str,
     now: i64,
 ) -> Result<()> {
+    given_were_read_in(tx, run_id, now).await?;
     if wakes::release_in(tx, run_id, now).await? > 0 {
         sweep_in(tx, now).await?;
+    }
+    Ok(())
+}
+
+/// Marks what the Run was given as read, when it succeeded: its harness answered a prompt that held
+/// those messages. That says nothing of whether what they ask for was done.
+async fn given_were_read_in(tx: &mut Transaction<'_, Any>, run_id: &str, now: i64) -> Result<()> {
+    let state: Option<i64> =
+        sqlx::query_scalar("SELECT state FROM supertag_v2_runs WHERE run_id=$1")
+            .bind(run_id)
+            .fetch_optional(&mut **tx)
+            .await?;
+    if state != Some(RunState::Succeeded as i64) {
+        return Ok(());
+    }
+    if let Some((conversation, seq, tag)) = messages::asks::reply_run_by_in(tx, run_id).await? {
+        deliveries::read_in(tx, &conversation, &tag, (seq, seq), now).await?;
+    }
+    let given: Vec<(String, String, i64, i64)> = sqlx::query_as(
+        "SELECT tag_id,conversation_id,first_seq,through_seq FROM supertag_v2_session_inputs
+         WHERE run_id=$1 AND conversation_id IS NOT NULL AND through_seq IS NOT NULL",
+    )
+    .bind(run_id)
+    .fetch_all(&mut **tx)
+    .await?;
+    for (tag, conversation, first, through) in given {
+        deliveries::read_in(tx, &conversation, &tag, (first, through), now).await?;
     }
     Ok(())
 }
@@ -136,36 +187,44 @@ pub(crate) async fn run_ended_in(
 pub(crate) async fn sweep_in(tx: &mut Transaction<'_, Any>, now: i64) -> Result<()> {
     // Runs also end outside finish and cancel, such as when their Project is cancelled.
     wakes::release_ended_in(tx, now).await?;
-    for recipient in wakes::due_recipients_in(tx, now, 128).await? {
-        let order = increment_order(tx).await?;
-        let run = match insert_run(
-            tx,
-            order,
-            &recipient,
-            &format!("inbox:{recipient}"),
-            "Messages are waiting in this Tag's inbox.",
-        )
-        .await
-        {
-            Ok(run) => run,
-            // The Tag may now require a different Workspace, or a Role another harness. Keep
-            // its mail pending without blocking unrelated delivery or claim polls.
-            Err(StoreError::FailedPrecondition(_)) => continue,
-            Err(error) => return Err(error),
-        };
-        // No inbox Run of this Tag is Queued or Claimed (`due_recipients_in`), so every due
-        // message is free to reserve, including one an ended or running turn left behind.
-        sqlx::query(
-            "UPDATE supertag_v2_session_inputs SET admitted_run_id=$1
+    let recipients = wakes::due_recipients_in(tx, now, 128).await?;
+    if recipients.is_empty() {
+        return Ok(());
+    }
+    let mut failures = Failures::load_in(tx, maintenance::MAILBOX).await?;
+    for recipient in recipients {
+        // The Tag may now require a different Workspace, or a Role another harness. Its mail
+        // stays pending without blocking unrelated delivery or claim polls.
+        settle!(failures, tx, &recipient, now, |step| admit_inbox_in(
+            step, &recipient, now
+        ));
+    }
+    Ok(())
+}
+
+/// Queues the recipient's inbox turn and reserves its due messages for it.
+async fn admit_inbox_in(tx: &mut Transaction<'_, Any>, recipient: &str, now: i64) -> Result<()> {
+    let order = increment_order(tx).await?;
+    let run = insert_run(
+        tx,
+        order,
+        recipient,
+        &format!("inbox:{recipient}"),
+        "Messages are waiting in this Tag's inbox.",
+    )
+    .await?;
+    // No inbox Run of this Tag is Queued or Claimed (`due_recipients_in`), so every due
+    // message is free to reserve, including one an ended or running turn left behind.
+    sqlx::query(
+        "UPDATE supertag_v2_session_inputs SET admitted_run_id=$1
              WHERE tag_id=$2 AND run_id IS NULL AND conversation_id IS NOT NULL
                AND not_before_ms<=$3",
-        )
-        .bind(&run.run_id)
-        .bind(&recipient)
-        .bind(now)
-        .execute(&mut **tx)
-        .await?;
-    }
+    )
+    .bind(&run.run_id)
+    .bind(recipient)
+    .bind(now)
+    .execute(&mut **tx)
+    .await?;
     Ok(())
 }
 
@@ -182,27 +241,6 @@ struct PendingWake {
     origin_run_id: Option<String>,
     project_id: Option<String>,
     deferred_reason: Option<String>,
-}
-
-/// The messages addressed to `tag` in the conversation from `from_seq` on, in seq order.
-async fn addressed_in(
-    tx: &mut Transaction<'_, Any>,
-    conversation_id: &str,
-    tag: &str,
-    from_seq: i64,
-    limit: i64,
-) -> Result<Vec<AnyRow>> {
-    Ok(sqlx::query(
-        "SELECT m.* FROM supertag_v2_message_addressees a
-         JOIN supertag_v2_messages m ON m.conversation_id=a.conversation_id AND m.seq=a.seq
-         WHERE a.conversation_id=$1 AND a.tag_id=$2 AND a.seq>=$3 ORDER BY a.seq LIMIT $4",
-    )
-    .bind(conversation_id)
-    .bind(tag)
-    .bind(from_seq)
-    .bind(limit)
-    .fetch_all(&mut **tx)
-    .await?)
 }
 
 async fn running_work_in(tx: &mut Transaction<'_, Any>, recipient: &str) -> Result<String> {
@@ -280,22 +318,23 @@ impl Prompt {
 }
 
 /// One rendered direct message.
-async fn entry_in(tx: &mut Transaction<'_, Any>, row: &AnyRow) -> Result<String> {
-    let id: String = row.try_get("message_id")?;
-    let sender: String = row.try_get("sender_id")?;
-    let text: String = row.try_get("text")?;
+async fn entry_in(tx: &mut Transaction<'_, Any>, message: &MessageRow) -> Result<String> {
+    let id = &message.message_id;
     let provenance = "via=\"direct message\"";
     // Escape markup delimiters in untrusted message data and attributes.
-    let from = serde_json::to_string(&sender)?
+    let from = serde_json::to_string(&message.sender_id)?
         .replace('<', "&lt;")
         .replace('>', "&gt;");
     let mut entry = format!(
         "<tag-message from={from} id=\"{id}\" {provenance}>\n{}\n</tag-message>\n",
-        text.replace('&', "&amp;")
+        message
+            .text
+            .replace('&', "&amp;")
             .replace('<', "&lt;")
             .replace('>', "&gt;")
     );
-    if let Some(review) = crate::commit_reviews::for_message_in(tx, &id).await? {
+    entry.push_str(&artifacts::prompt_in(tx, id).await?);
+    if let Some(review) = crate::commit_reviews::for_message_in(tx, id).await? {
         entry.push_str(&format!(
             "Commit review request {id} is assigned to this Run for immutable commit {}. Use read_review_patch with requestId {id}, starting at offset zero and following nextOffset. Record the verdict using send_message to the requester's Tag with review.requestId {id} and review.verdict approved or changes_requested.\n",
             review.commit
@@ -306,24 +345,6 @@ async fn entry_in(tx: &mut Transaction<'_, Any>, row: &AnyRow) -> Result<String>
 
 /// Room kept for the unread header, which is written last.
 const HEADER_BYTES: usize = 128;
-
-/// Unread messages from others after `after`, and the member's mention count.
-async fn unread_in(
-    tx: &mut Transaction<'_, Any>,
-    conversation_id: &str,
-    tag: &str,
-    after: i64,
-) -> Result<i64> {
-    Ok(sqlx::query_scalar(
-        "SELECT COUNT(*) FROM supertag_v2_messages
-         WHERE conversation_id=$1 AND seq>$2 AND NOT (sender_kind=1 AND sender_id=$3)",
-    )
-    .bind(conversation_id)
-    .bind(after)
-    .bind(tag)
-    .fetch_one(&mut **tx)
-    .await?)
-}
 
 /// Bind at the first authorized start, never on a lost-Start replay or a retry of an already
 /// executed Run. The turn opens with the digest of each of the recipient's Team channels, then
@@ -337,6 +358,10 @@ pub(crate) async fn started_in(
     run_id: &str,
     now: i64,
 ) -> Result<()> {
+    // A reply that returned to the Session that asked is what this Run was started with.
+    if let Some((conversation, seq, tag)) = messages::asks::reply_run_by_in(tx, run_id).await? {
+        deliveries::delivered_in(tx, &conversation, &tag, seq, now).await?;
+    }
     // An inbox Run reserved Tag messages; it binds once, never on a lost-Start replay or a
     // redelivery.
     let recipient: Option<String> = sqlx::query_scalar(
@@ -420,7 +445,7 @@ pub(crate) async fn started_in(
                 .await?
             }
             None => {
-                addressed_in(
+                deliveries::waiting_in(
                     tx,
                     &wake.conversation_id,
                     &recipient,
@@ -437,16 +462,16 @@ pub(crate) async fn started_in(
             ));
         }
         let mut included: Vec<i64> = Vec::new();
-        for row in &rows {
+        for message in &rows {
             let entry = match &asking {
-                Some(project) => project_asks::entry(project, row)?,
-                None => entry_in(tx, row).await?,
+                Some(project) => project_asks::entry(project, message)?,
+                None => entry_in(tx, message).await?,
             };
             if !prompt.fits(included.len(), section.len(), &entry) {
                 break;
             }
             section.push_str(&entry);
-            included.push(row.try_get("seq")?);
+            included.push(message.seq);
         }
         if included.is_empty() && !rows.is_empty() {
             // Nothing more fits; the wake stays pending for the next turn.
@@ -458,10 +483,14 @@ pub(crate) async fn started_in(
             .map_or(wake.first_seq, |seq| wake.first_seq.min(*seq));
         if let Some(member) = &member {
             prompt.unread +=
-                unread_in(tx, &wake.conversation_id, &recipient, member.delivered_seq).await?;
+                messages::unread_in(tx, &wake.conversation_id, &recipient, member.delivered_seq)
+                    .await?;
             prompt.mentions += member.mention_count;
         }
         prompt.entries += included.len() as i64;
+        for seq in &included {
+            deliveries::delivered_in(tx, &wake.conversation_id, &recipient, *seq, now).await?;
+        }
         prompt.text.push_str(&section);
         sqlx::query(
             "UPDATE supertag_v2_session_inputs
@@ -504,15 +533,7 @@ pub(crate) async fn started_in(
             .await?;
         }
         if member.is_some() {
-            messages::advance_in(
-                tx,
-                &wake.conversation_id,
-                me,
-                Some(through),
-                Some(through),
-                now,
-            )
-            .await?;
+            messages::advance_in(tx, &wake.conversation_id, me, None, Some(through), now).await?;
         }
     }
     // What this turn did not bind is not its own: a redelivery or a lost-Start replay of it binds
@@ -524,6 +545,9 @@ pub(crate) async fn started_in(
     .bind(run_id)
     .execute(&mut **tx)
     .await?;
+    if prompt.entries == 0 && prompt.unread == 0 {
+        prompt.text.push_str("Another turn of this Tag already took every message that waited here. There is nothing to handle.\n");
+    }
     let header = format!(
         "{} unread {}, {} address you.\n\n",
         prompt.unread.max(prompt.entries),
@@ -552,18 +576,7 @@ async fn digests_in(
     prompt: &mut Prompt,
     now: i64,
 ) -> Result<()> {
-    let channels: Vec<(String, i64, i64)> = sqlx::query_as(
-        "SELECT mem.conversation_id,mem.delivered_seq,mem.mention_count
-         FROM supertag_v2_conversation_members mem
-         JOIN supertag_v2_conversations c ON c.conversation_id=mem.conversation_id
-         WHERE mem.member_kind=1 AND mem.member_id=$1 AND mem.left_at_ms IS NULL
-           AND c.kind=$2 AND c.archived_at_ms IS NULL
-         ORDER BY mem.conversation_id",
-    )
-    .bind(recipient)
-    .bind(ConversationKind::Channel as i64)
-    .fetch_all(&mut **tx)
-    .await?;
+    let channels = messages::member_channels_in(tx, recipient).await?;
     for (conversation_id, delivered_seq, mentions) in channels {
         let room = MAX_RUN_PROMPT_BYTES.saturating_sub(prompt.text.len() + HEADER_BYTES);
         let digest = messages::digest::channel_digest_in(
@@ -577,7 +590,8 @@ async fn digests_in(
         let Some(through) = digest.through_seq else {
             continue;
         };
-        prompt.unread += unread_in(tx, &conversation_id, recipient, delivered_seq).await?;
+        prompt.unread +=
+            messages::unread_in(tx, &conversation_id, recipient, delivered_seq).await?;
         prompt.mentions += mentions;
         prompt.text.push_str(&digest.text);
         if !digest.text.is_empty() {
@@ -587,11 +601,12 @@ async fn digests_in(
             tx,
             &conversation_id,
             Member::Tag(recipient),
-            Some(through),
+            None,
             Some(through),
             now,
         )
         .await?;
+        deliveries::shown_in(tx, &conversation_id, recipient, through, now).await?;
     }
     Ok(())
 }
@@ -638,44 +653,19 @@ async fn history_in(
     } else {
         limit.min(PAGE_LIMIT)
     } as usize;
-    // Each side reads its own index; a Tag is never both sender and addressee of one entry.
-    let side = |column: &str| {
-        format!(
-            "SELECT m.*,a.tag_id AS addressee,c.kind AS conversation_kind
-             FROM supertag_v2_message_addressees a
-             JOIN supertag_v2_messages m ON m.conversation_id=a.conversation_id AND m.seq=a.seq
-             JOIN supertag_v2_conversations c ON c.conversation_id=a.conversation_id
-             WHERE a.{column}=$1 AND c.kind IN (1,2)
-               AND (a.created_at_ms<$2 OR (a.created_at_ms=$2 AND (a.conversation_id<$3
-                 OR (a.conversation_id=$3 AND (a.seq<$4 OR (a.seq=$4 AND a.tag_id<$5))))))"
-        )
-    };
-    let sql = format!(
-        "SELECT * FROM ({} UNION ALL {}) entries
-         ORDER BY created_at_ms DESC,conversation_id DESC,seq DESC,addressee DESC LIMIT $6",
-        side("tag_id"),
-        side("sender_tag_id")
-    );
-    let rows = sqlx::query(&sql)
-        .bind(tag)
-        .bind(before.0)
-        .bind(&before.1)
-        .bind(before.2)
-        .bind(&before.3)
-        .bind((limit + 1) as i64)
-        .fetch_all(&mut **tx)
-        .await?;
+    let rows = deliveries::history_in(tx, tag, &before, (limit + 1) as i64).await?;
     let more = rows.len() > limit;
     let mut next_cursor = String::new();
     let mut messages = Vec::with_capacity(limit);
     for row in rows.iter().take(limit) {
         messages.push(tag_message_in(tx, row).await?);
         if more {
+            let message = &row.delivery.message;
             next_cursor = encode_cursor(&(
-                row.try_get("created_at_ms")?,
-                row.try_get("conversation_id")?,
-                row.try_get("seq")?,
-                row.try_get("addressee")?,
+                message.created_at_ms,
+                message.conversation_id.clone(),
+                message.seq,
+                row.addressee.clone(),
             ))?;
         }
     }
@@ -685,17 +675,22 @@ async fn history_in(
     })
 }
 
-/// One Mailbox entry from a message row with its `addressee` and `conversation_kind`. Its state is
-/// the state of the inbox turn whose bound wake holds it.
-async fn tag_message_in(tx: &mut Transaction<'_, Any>, row: &AnyRow) -> Result<TagMessage> {
-    let message_id: String = row.try_get("message_id")?;
-    let conversation_id: String = row.try_get("conversation_id")?;
-    let seq: i64 = row.try_get("seq")?;
-    let addressee: String = row.try_get("addressee")?;
-    let channel = ConversationKind::from_stored(row.try_get("conversation_kind")?)?
-        == ConversationKind::Channel;
+/// One Mailbox entry. Its state is the state of the inbox turn whose bound wake holds it; when it
+/// was delivered and read are its own.
+async fn tag_message_in(
+    tx: &mut Transaction<'_, Any>,
+    entry: &deliveries::HistoryEntry,
+) -> Result<TagMessage> {
+    let deliveries::HistoryEntry {
+        delivery: entry,
+        addressee,
+    } = entry;
+    let message = &entry.message;
+    let (message_id, conversation_id, seq) =
+        (&message.message_id, &message.conversation_id, message.seq);
+    let channel = entry.conversation_kind == ConversationKind::Channel;
     // A reply returned to the Session that asked is handled by the turn it started there.
-    let delivery: Option<(String, i64)> = match replies::turn_in(tx, &message_id).await? {
+    let delivery: Option<(String, i64)> = match replies::turn_in(tx, message_id).await? {
         Some(turn) => Some(turn),
         None => {
             sqlx::query_as(
@@ -705,8 +700,8 @@ async fn tag_message_in(tx: &mut Transaction<'_, Any>, row: &AnyRow) -> Result<T
                    AND w.first_seq<=$3 AND w.through_seq>=$3
                  ORDER BY w.bound_at_ms,w.position LIMIT 1",
             )
-            .bind(&addressee)
-            .bind(&conversation_id)
+            .bind(addressee)
+            .bind(conversation_id)
             .bind(seq)
             .fetch_optional(&mut **tx)
             .await?
@@ -719,38 +714,23 @@ async fn tag_message_in(tx: &mut Transaction<'_, Any>, row: &AnyRow) -> Result<T
         Some(RunState::Succeeded) => TagMessageState::Handled,
         Some(RunState::Failed | RunState::Cancelled) => TagMessageState::Failed,
         // A post wakes nobody: it is handled once a digest showed it to its addressee.
-        None if channel => {
-            let delivered: Option<i64> = sqlx::query_scalar(
-                "SELECT delivered_seq FROM supertag_v2_conversation_members
-                 WHERE conversation_id=$1 AND member_kind=1 AND member_id=$2",
-            )
-            .bind(&conversation_id)
-            .bind(&addressee)
-            .fetch_optional(&mut **tx)
-            .await?;
-            if delivered.is_some_and(|delivered| delivered >= seq) {
-                TagMessageState::Handled
-            } else {
-                TagMessageState::Pending
-            }
-        }
+        None if channel && entry.delivered_at_ms.is_some() => TagMessageState::Handled,
         _ => TagMessageState::Pending,
     };
-    let review = crate::commit_reviews::for_message_in(tx, &message_id).await?;
+    let review = crate::commit_reviews::for_message_in(tx, message_id).await?;
+    let artifacts = artifacts::summaries_in(tx, message_id).await?;
     Ok(TagMessage {
         workstream_post_id: channel.then(|| message_id.clone()),
-        message_id,
-        sender_tag_id: row.try_get("sender_id")?,
-        recipient_tag_id: addressee,
-        source_run_id: row
-            .try_get::<Option<String>, _>("source_run_id")?
-            .unwrap_or_default(),
-        project_id: row.try_get("project_id")?,
-        text: row.try_get("text")?,
-        hops: row.try_get::<i64, _>("hops")? as u32,
+        message_id: message_id.clone(),
+        sender_tag_id: message.sender_id.clone(),
+        recipient_tag_id: addressee.clone(),
+        source_run_id: message.source_run_id.clone().unwrap_or_default(),
+        project_id: message.project_id.clone(),
+        text: message.text.clone(),
+        hops: message.hops as u32,
         run_id: delivery.map(|(run, _)| run),
         state: state as i32,
-        created_at_ms: row.try_get("created_at_ms")?,
+        created_at_ms: message.created_at_ms,
         origin: if channel {
             TagMessageOrigin::Workstream
         } else {
@@ -759,6 +739,10 @@ async fn tag_message_in(tx: &mut Transaction<'_, Any>, row: &AnyRow) -> Result<T
         review,
         // Messages have no kind; the field stays on the wire for older peers.
         kind: 0,
+        delivery_sequence: entry.delivery_seq as u64,
+        delivered_at_ms: entry.delivered_at_ms,
+        read_at_ms: entry.read_at_ms,
+        artifacts,
     })
 }
 
@@ -767,18 +751,10 @@ pub(crate) async fn tag_message_by_id_in(
     tx: &mut Transaction<'_, Any>,
     message_id: &str,
 ) -> Result<TagMessage> {
-    let row = sqlx::query(
-        "SELECT m.*,a.tag_id AS addressee,c.kind AS conversation_kind
-         FROM supertag_v2_messages m
-         JOIN supertag_v2_message_addressees a ON a.conversation_id=m.conversation_id AND a.seq=m.seq
-         JOIN supertag_v2_conversations c ON c.conversation_id=m.conversation_id
-         WHERE m.message_id=$1 ORDER BY a.tag_id LIMIT 1",
-    )
-    .bind(message_id)
-    .fetch_optional(&mut **tx)
-    .await?
-    .ok_or_else(|| StoreError::NotFound("message was not found".into()))?;
-    tag_message_in(tx, &row).await
+    let entry = deliveries::entry_in(tx, message_id)
+        .await?
+        .ok_or_else(|| StoreError::NotFound("message was not found".into()))?;
+    tag_message_in(tx, &entry).await
 }
 
 impl ControlPlane {
@@ -789,6 +765,13 @@ impl ControlPlane {
     }
     pub fn attempt_mailbox_service(&self) -> attempt_mailbox_server::AttemptMailboxServer<Self> {
         attempt_mailbox_server::AttemptMailboxServer::new(self.clone())
+            .max_decoding_message_size(MAX_MESSAGE_BYTES)
+            .max_encoding_message_size(MAX_MESSAGE_BYTES)
+    }
+    pub fn attempt_messaging_service(
+        &self,
+    ) -> attempt_messaging_server::AttemptMessagingServer<Self> {
+        attempt_messaging_server::AttemptMessagingServer::new(self.clone())
             .max_decoding_message_size(MAX_MESSAGE_BYTES)
             .max_encoding_message_size(MAX_MESSAGE_BYTES)
     }

@@ -79,6 +79,19 @@ pub enum StoreError {
     Data(#[from] serde_json::Error),
 }
 
+impl From<supertag_messaging::Error> for StoreError {
+    fn from(error: supertag_messaging::Error) -> Self {
+        use supertag_messaging::Error;
+        match error {
+            Error::InvalidArgument(message) => Self::InvalidArgument(message),
+            Error::NotFound(message) => Self::NotFound(message),
+            Error::Conflict(message) => Self::Conflict(message),
+            Error::Storage(error) => Self::Storage(error),
+            Error::Data(error) => Self::Data(error),
+        }
+    }
+}
+
 pub(crate) type Result<T> = std::result::Result<T, StoreError>;
 /// Every write holds the one `supertag_v2_write_order` row lock until commit, so a replica that
 /// froze or lost its network inside a transaction would stall every replica. PostgreSQL ends a
@@ -116,6 +129,8 @@ pub struct Store {
     migrated: Option<(i64, i64)>,
     /// Wakes open conversation follows after a change.
     pub(crate) live: Arc<crate::conversations::Live>,
+    /// Which maintenance controllers last failed.
+    pub(crate) controllers: Arc<crate::maintenance::ControllerLog>,
     /// The zone Schedules read times in when a request names none.
     pub(crate) time_zone: chrono_tz::Tz,
     /// Where the organization keeps traces; see [`crate::traces`].
@@ -125,6 +140,7 @@ pub struct Store {
 /// The named capabilities `GetServerInfo` reports, in name order: what clients may rely on
 /// beyond the protocol minor. See "Server information" in docs/reference/control-plane-api.md.
 pub const CAPABILITIES: &[&str] = &[
+    "credential-profiles",
     "event-subscriptions",
     "harness-capabilities",
     "host-tag-bindings",
@@ -148,40 +164,47 @@ pub const CAPABILITIES: &[&str] = &[
 /// The line the Control Plane writes to standard error as it starts migrating an existing database.
 pub const MIGRATING: &str = "Migrating the database schema from version";
 
-pub const SCHEMA_VERSION: i64 = 176;
+pub const SCHEMA_VERSION: i64 = 179;
+
+/// Connects to a database, and says how to listen to a PostgreSQL one and whether it is SQLite.
+async fn connect(
+    url: &str,
+) -> anyhow::Result<(AnyPool, Option<sqlx::postgres::PgConnectOptions>, bool)> {
+    sqlx::any::install_default_drivers();
+    let sqlite = url.starts_with("sqlite:");
+    anyhow::ensure!(
+        sqlite || url.starts_with("postgres:") || url.starts_with("postgresql:"),
+        "expected a SQLite or PostgreSQL database URL"
+    );
+    if sqlite {
+        sqlite_files::make_private(url)?;
+    }
+    let options = AnyConnectOptions::from_str(url)?;
+    // The tail's PostgreSQL listener connects on its own, outside the pool.
+    let listen = if sqlite {
+        None
+    } else {
+        Some(crate::bus::listener::options(url)?)
+    };
+    let mut pool = AnyPoolOptions::new()
+        .max_connections(if sqlite { 1 } else { 8 })
+        .acquire_timeout(Duration::from_secs(10));
+    if !sqlite {
+        pool = pool.after_connect(|connection, _| {
+            Box::pin(async move {
+                sqlx::Executor::execute(&mut *connection, POSTGRES_SESSION_LIMITS).await?;
+                Ok(())
+            })
+        });
+    }
+    Ok((pool.connect_with(options).await?, listen, sqlite))
+}
 
 impl Store {
     pub async fn open(url: &str) -> anyhow::Result<Self> {
         /// `pg_advisory_xact_lock` key that serializes schema checks and migrations.
         const SCHEMA_LOCK: i64 = 0x5375_7065_7254_6167;
-        sqlx::any::install_default_drivers();
-        let sqlite = url.starts_with("sqlite:");
-        anyhow::ensure!(
-            sqlite || url.starts_with("postgres:") || url.starts_with("postgresql:"),
-            "expected a SQLite or PostgreSQL database URL"
-        );
-        if sqlite {
-            sqlite_files::make_private(url)?;
-        }
-        let options = AnyConnectOptions::from_str(url)?;
-        // The tail's PostgreSQL listener connects on its own, outside the pool.
-        let listen = if sqlite {
-            None
-        } else {
-            Some(crate::bus::listener::options(url)?)
-        };
-        let mut pool = AnyPoolOptions::new()
-            .max_connections(if sqlite { 1 } else { 8 })
-            .acquire_timeout(Duration::from_secs(10));
-        if !sqlite {
-            pool = pool.after_connect(|connection, _| {
-                Box::pin(async move {
-                    sqlx::Executor::execute(&mut *connection, POSTGRES_SESSION_LIMITS).await?;
-                    Ok(())
-                })
-            });
-        }
-        let pool = pool.connect_with(options).await?;
+        let (pool, listen, sqlite) = connect(url).await?;
         let process_lock = if sqlite {
             match sqlite_files::lock_single_process(url) {
                 Ok(lock) => lock,
@@ -452,6 +475,9 @@ impl Store {
                 include_str!("../migrations/sqlite/0174_subscription_inspection.sql"),
                 include_str!("../migrations/sqlite/0175_tag_context.sql"),
                 include_str!("../migrations/sqlite/0176_tag_context_workers.sql"),
+                include_str!("../migrations/sqlite/0177_maintenance_failures.sql"),
+                include_str!("../migrations/sqlite/0178_message_deliveries.sql"),
+                include_str!("../migrations/sqlite/0179_credential_profiles.sql"),
             ]
         } else {
             [
@@ -633,7 +659,17 @@ impl Store {
                 include_str!("../migrations/postgresql/0174_subscription_inspection.sql"),
                 include_str!("../migrations/postgresql/0175_tag_context.sql"),
                 include_str!("../migrations/postgresql/0176_tag_context_workers.sql"),
+                include_str!("../migrations/postgresql/0177_maintenance_failures.sql"),
+                include_str!("../migrations/postgresql/0178_message_deliveries.sql"),
+                include_str!("../migrations/postgresql/0179_credential_profiles.sql"),
             ]
+        };
+        // A messaging service beside this process reads the schema of the release it is, so none
+        // may run while it changes.
+        let _alone = if sqlite && version > 0 && version < SCHEMA_VERSION {
+            sqlite_files::lock_companions(url, sqlite_files::Companions::Refuse)?
+        } else {
+            None
         };
         if version < SCHEMA_VERSION {
             if version > 0 {
@@ -692,16 +728,88 @@ impl Store {
             "unsupported Rust database schema"
         );
         Ok(Self {
+            migrated: (version > 0 && version < SCHEMA_VERSION)
+                .then_some((version, SCHEMA_VERSION)),
+            ..Self::over(pool, listen, process_lock)
+        })
+    }
+
+    /// Opens the database a Control Plane keeps, beside it, for a messaging service: the same
+    /// rows under the same rules, with none of the Control Plane's own work. It neither creates
+    /// nor migrates a database, and refuses one of any other schema version. A SQLite database
+    /// needs both processes on one machine; while this one runs, a newer Control Plane does not
+    /// migrate it.
+    pub async fn open_beside(url: &str) -> anyhow::Result<Self> {
+        let lock = if url.starts_with("sqlite:") {
+            Some(
+                sqlite_files::lock_companions(url, sqlite_files::Companions::Join)?
+                    .ok_or_else(|| anyhow::anyhow!("a messaging service cannot share an in-memory database; use a SQLite file or PostgreSQL"))?,
+            )
+        } else {
+            None
+        };
+        let (pool, listen, sqlite) = connect(url).await?;
+        let store = Self::over(pool, listen, lock);
+        let ready = async {
+            store.check_schema().await?;
+            if sqlite {
+                let mode: String = sqlx::query_scalar("PRAGMA journal_mode")
+                    .fetch_one(&store.pool)
+                    .await?;
+                anyhow::ensure!(
+                    mode == "wal",
+                    "the SQLite database is not one a Control Plane keeps (journal mode {mode})"
+                );
+            }
+            Ok(())
+        }
+        .await;
+        if let Err(error) = ready {
+            store.close().await;
+            return Err(error);
+        }
+        Ok(store)
+    }
+
+    /// Fails unless the database has exactly this release's schema.
+    async fn check_schema(&self) -> anyhow::Result<()> {
+        let versions = match self.schema_versions().await {
+            Ok(versions) => versions,
+            Err(StoreError::Storage(sqlx::Error::Database(error))) => anyhow::bail!(
+                "the database holds no SuperTag schema; start the Control Plane on it first ({error})"
+            ),
+            Err(error) => return Err(error.into()),
+        };
+        anyhow::ensure!(
+            versions == [SCHEMA_VERSION],
+            "the database's schema version is {versions:?} and this SuperTag release ({}) needs {SCHEMA_VERSION}: run the messaging service and the Control Plane from the same release",
+            supertag_protocol::negotiation::build_version()
+        );
+        Ok(())
+    }
+
+    pub(crate) async fn schema_versions(&self) -> Result<Vec<i64>> {
+        Ok(sqlx::query_scalar("SELECT version FROM supertag_v2_schema")
+            .fetch_all(&self.pool)
+            .await?)
+    }
+
+    fn over(
+        pool: AnyPool,
+        listen: Option<sqlx::postgres::PgConnectOptions>,
+        process_lock: Option<Arc<std::fs::File>>,
+    ) -> Self {
+        Self {
+            controllers: Arc::default(),
             pool,
             execution_clock: None,
             partition_grace_ms: 0,
             ephemeral_watch_since: Arc::default(),
             _process_lock: process_lock,
             audit_sink: None,
-            migrated: (version > 0 && version < SCHEMA_VERSION)
-                .then_some((version, SCHEMA_VERSION)),
+            migrated: None,
             live: Arc::new(crate::conversations::Live::new(crate::bus::Bus::new(
-                (!sqlite).then_some(listen).flatten(),
+                listen,
             ))),
             time_zone: crate::schedules::default_zone(),
             trace_store: supertag_protocol::v2::TraceStore {
@@ -709,7 +817,7 @@ impl Store {
                 volume_id: String::new(),
                 search_index: true,
             },
-        })
+        }
     }
 
     /// What this Control Plane is, for `GetServerInfo`.
@@ -1456,19 +1564,18 @@ impl Store {
         if assignment.is_some() {
             // The Run is handed out at once; the sweeps follow without delaying it.
             let store = self.clone();
-            tokio::spawn(async move {
-                let _ = store.sweep_after_claim().await;
-            });
+            tokio::spawn(async move { store.sweep_after_claim().await });
         } else {
-            self.sweep_after_claim().await?;
+            self.sweep_after_claim().await;
         }
         Ok(assignment)
     }
 
     /// The Project, Mailbox and Work Session report sweeps, at most every 250 ms whoever
     /// claims. They create or settle work rather than decide what a claim may take, and the
-    /// periodic maintenance pass runs them too. A Run one creates wakes the claims waiting.
-    async fn sweep_after_claim(&self) -> Result<()> {
+    /// periodic maintenance pass runs them too. A Run one creates wakes the claims waiting. A sweep
+    /// that fails is reported and stops neither the others nor the claim.
+    async fn sweep_after_claim(&self) {
         const EVERY_MS: i64 = 250;
         // Paced by the wall clock; the sweeps themselves use the execution clock.
         let wall = authority::system_now_ms();
@@ -1488,16 +1595,18 @@ impl Store {
                 )
                 .is_err()
         {
-            return Ok(());
+            return;
         }
-        let _wake = self.hint_after_commit();
-        let (mut transaction, _) = self.write().await?;
-        let now = self.execution_now_ms();
-        crate::projects::project_sweep_in(&mut transaction, now).await?;
-        crate::mailbox::sweep_in(&mut transaction, now).await?;
-        crate::work_sessions::reports::sweep_in(&mut transaction, now).await?;
-        transaction.commit().await?;
-        Ok(())
+        self.controllers
+            .note(crate::maintenance::MAILBOX, self.sweep_mailbox().await);
+        self.controllers.note(
+            crate::maintenance::PROJECTS,
+            self.sweep_project_limits().await,
+        );
+        self.controllers.note(
+            crate::maintenance::WORK_SESSION_REPORTS,
+            self.sweep_work_session_reports().await,
+        );
     }
 
     async fn claim_once(
@@ -1517,6 +1626,11 @@ impl Store {
         let profile = execution::normalize_profile(execution_profile)?;
         if profile.command_sandbox && harness != HarnessKind::ClaudeCode {
             return Err(invalid("only a Claude Code lane runs a command sandbox"));
+        }
+        if !profile.credential_profiles.is_empty() && harness != HarnessKind::ClaudeCode {
+            return Err(invalid(
+                "only a Claude Code lane offers credential profiles",
+            ));
         }
         let profile_bytes = profile.encode_to_vec();
         if workspace_ids.len() > 128 || workspace_ids.iter().any(|id| !valid_resource_id(id)) {
@@ -2944,7 +3058,7 @@ async fn insert_accepted_run(
     } = accepted;
     let selection = execution::select(&policy.snapshot, requested_execution)?;
     let id = Uuid::new_v4().to_string();
-    sqlx::query("INSERT INTO supertag_v2_runs (run_id, tag_id, session_id, prompt, instructions, allowed_actions, tag_revision, state, accepted_order, workspace_id, workspace_base_commit,harness_kind,approval_rules,policy_snapshot,policy_effective_digest,execution_selection,workspace_remote,workspace_mounts,workspace_mcp_servers,accepted_at_ms,workspace_base_ref,workspace_references) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)")
+    sqlx::query("INSERT INTO supertag_v2_runs (run_id, tag_id, session_id, prompt, instructions, allowed_actions, tag_revision, state, accepted_order, workspace_id, workspace_base_commit,harness_kind,approval_rules,policy_snapshot,policy_effective_digest,execution_selection,workspace_remote,workspace_mounts,workspace_mcp_servers,accepted_at_ms,workspace_base_ref,workspace_references,credential_profile) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,COALESCE((SELECT bound.profile FROM supertag_v2_session_credential_profiles bound WHERE bound.tag_id=$2 AND bound.session_id=$3),''))")
         .bind(&id).bind(tag_id).bind(session_id).bind(prompt)
         .bind(policy.instructions).bind(serde_json::to_string(&policy.allowed_actions)?)
         .bind(revision).bind(RunState::Queued as i64).bind(order)
@@ -2978,9 +3092,10 @@ pub(crate) async fn insert_run_from_snapshot(
     sqlx::query(
         "INSERT INTO supertag_v2_runs
            (run_id,tag_id,session_id,prompt,instructions,allowed_actions,tag_revision,state,accepted_order,
-            workspace_id,workspace_base_commit,harness_kind,approval_rules,policy_snapshot,policy_effective_digest,execution_limits,execution_selection,workspace_remote,workspace_mounts,workspace_mcp_servers,accepted_at_ms,workspace_base_ref,workspace_references)
+            workspace_id,workspace_base_commit,harness_kind,approval_rules,policy_snapshot,policy_effective_digest,execution_limits,execution_selection,workspace_remote,workspace_mounts,workspace_mcp_servers,accepted_at_ms,workspace_base_ref,workspace_references,credential_profile)
          SELECT $1, tag_id, $2, $3, instructions, allowed_actions, tag_revision, $4, $5,
-                workspace_id, workspace_base_commit, harness_kind, approval_rules, policy_snapshot, policy_effective_digest,execution_limits,execution_selection,workspace_remote,workspace_mounts,workspace_mcp_servers,$7,workspace_base_ref,workspace_references
+                workspace_id, workspace_base_commit, harness_kind, approval_rules, policy_snapshot, policy_effective_digest,execution_limits,execution_selection,workspace_remote,workspace_mounts,workspace_mcp_servers,$7,workspace_base_ref,workspace_references,
+                COALESCE((SELECT bound.profile FROM supertag_v2_session_credential_profiles bound WHERE bound.tag_id=supertag_v2_runs.tag_id AND bound.session_id=$2),'')
          FROM supertag_v2_runs WHERE run_id=$6",
     )
     .bind(&id).bind(session_id).bind(prompt).bind(RunState::Queued as i64).bind(order)
@@ -3291,6 +3406,7 @@ pub(crate) fn run_row(row: &AnyRow) -> Result<Run> {
         finished_at_ms: None,
         attempts: vec![],
         project_context: None,
+        credential_profile: row.try_get("credential_profile")?,
     })
 }
 

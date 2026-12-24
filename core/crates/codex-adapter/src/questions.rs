@@ -602,6 +602,18 @@ impl Bridge {
                     .read_mailbox(page, &self.tag_id, &self.token, &self.secrets)
                     .await?
             }
+            Arguments::WaitForMessages(wait) if self.capabilities.may_read_mailbox => {
+                self.coordination
+                    .wait_for_messages(wait, &self.tag_id, &self.token, &self.secrets)
+                    .await?
+            }
+            Arguments::AcknowledgeMessages(input)
+                if self.capabilities.may_read_mailbox && !self.asked =>
+            {
+                self.coordination
+                    .acknowledge_messages(input, &self.token, &self.secrets)
+                    .await?
+            }
             Arguments::ReadReviewPatch(page) if self.capabilities.may_read_mailbox => {
                 self.coordination
                     .read_review_patch(page, &self.token, &self.secrets)

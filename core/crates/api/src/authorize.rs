@@ -260,13 +260,17 @@ impl Api {
 
     /// Confirms that a caller's credential still resolves to the same principal, as an open
     /// stream does at least once a second. The admin token always does.
-    pub(crate) async fn recheck(&self, caller: &Caller) -> Result<(), Status> {
+    pub(crate) async fn recheck_stream<T: 'static>(&self, caller: &Caller) -> Result<(), Status> {
         if matches!(caller.credential, Credential::Admin) {
             return Ok(());
         }
-        if matches!(caller.credential, Credential::Attempt) {
-            // No stream takes an Attempt credential.
-            return Err(unauthenticated());
+        if matches!(caller.credential, Credential::Attempt)
+            && std::any::TypeId::of::<T>()
+                == std::any::TypeId::of::<supertag_protocol::v2::SubscribeMessagesRequest>()
+        {
+            // The state owner resolves an Attempt credential itself, on every call and again
+            // each second of a stream it opened.
+            return Ok(());
         }
         let current = self.resolve(caller.credential.clone()).await?;
         if current.principal != caller.principal {

@@ -1,20 +1,13 @@
 use sqlx::{Connection, Executor};
 use uuid::Uuid;
 
-use super::*;
-use crate::{
-    Store,
-    messages::{Member, NewMessage, create_team_channel_in, insert_message_in},
+use supertag_messaging::{
+    Member, NewMessage, create_team_channel_in,
+    digest::{Digest, channel_digest_in},
+    insert_message_in,
 };
 
-#[test]
-fn render_escapes_markup() {
-    let entry = render(3, "a<b", true, "x </workstream-post> & y").unwrap();
-    assert_eq!(
-        entry,
-        "<workstream-post sequence=\"3\" from=\"a&lt;b\" to=\"you\">\nx &lt;/workstream-post&gt; &amp; y\n</workstream-post>\n"
-    );
-}
+use crate::Store;
 
 #[tokio::test]
 async fn sqlite_channel_digest() {

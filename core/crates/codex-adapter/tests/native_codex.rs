@@ -504,6 +504,27 @@ impl HarnessWorkstreams for HarnessFixture {
 
 #[tonic::async_trait]
 impl HarnessMailbox for HarnessFixture {
+    async fn wait_for_messages(
+        &self,
+        _: tonic::Request<supertag_protocol::v2::HarnessWaitForMessagesRequest>,
+    ) -> Result<tonic::Response<supertag_protocol::v2::SubscribeMessagesResponse>, Status> {
+        Err(Status::unimplemented("not used by these tests"))
+    }
+
+    async fn acknowledge_messages(
+        &self,
+        _: tonic::Request<supertag_protocol::v2::AcknowledgeMessagesRequest>,
+    ) -> Result<tonic::Response<supertag_protocol::v2::AcknowledgeMessagesResponse>, Status> {
+        Err(Status::unimplemented("not used by these tests"))
+    }
+
+    async fn get_message(
+        &self,
+        _: tonic::Request<supertag_protocol::v2::GetTagMessageRequest>,
+    ) -> Result<tonic::Response<supertag_protocol::v2::TagMessage>, Status> {
+        Err(Status::unimplemented("not used by these tests"))
+    }
+
     async fn read_review_file(
         &self,
         request: Request<supertag_protocol::v2::HarnessReadReviewFileRequest>,

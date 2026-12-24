@@ -92,7 +92,7 @@ pub(crate) async fn run_kind_in(
 /// A Work Session's next Run: its parent Run's accepted policy, in the Work Session. A Work
 /// Session always runs on its parent's Tag; another Tag's work is that Tag's to take, through its
 /// inbox.
-async fn insert_child_in(
+pub(crate) async fn insert_child_in(
     tx: &mut Transaction<'_, Any>,
     order: i64,
     parent: &Run,

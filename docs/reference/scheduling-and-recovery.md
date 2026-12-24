@@ -16,8 +16,9 @@ a queued Run only to a host that:
 2. carries every label in the Tag's `runsOn`;
 3. serves the Run's harness and, when the Run names one, its model, and can enforce the limits
    the Run requires;
-4. maps the Run's Workspace and any Workspace Volume it copies;
-5. is ready, not draining, and has a free slot for that harness.
+4. offers the Run's [credential profile](credential-profiles.md), when its Session was moved to one;
+5. maps the Run's Workspace and any Workspace Volume it copies;
+6. is ready, not draining, and has a free slot for that harness.
 
 The Control Plane also checks [Resource Sets](resource-sets.md), shared limits on concurrent work,
 starts, tokens or spend. A Run that cannot reserve its share stays queued. Its placement
@@ -42,7 +43,8 @@ Session's checkpoint; see [Session checkpoints](control-plane.md#session-checkpo
 eligible hosts have no free slot for the Run's harness, it is `capacity`, and the summary names
 each host's state: busy, offline, draining, or a slot kept by an uncertain Attempt, with the
 `supertag run resolve-attempt` command that frees it. It is `harness` when no eligible host runs
-the Run's harness. A Run waiting for the Session's last delivery reports `workspace-holder` with
+the Run's harness, and `credential-profile` when none offers the
+[credential profile](credential-profiles.md) its Session was moved to. A Run waiting for the Session's last delivery reports `workspace-holder` with
 the name of the Worker Host holding it: a local Workspace's Session continues only on that host,
 and a remote Workspace's waits until that host's Worklet has pushed the Session's branch. It is
 `team-halted` while a [Team](coordination.md#halts-and-the-tree) the Run's Tag belongs to, or a Team above one, is halted, and names that Team. The desktop app shows this summary under a waiting message.

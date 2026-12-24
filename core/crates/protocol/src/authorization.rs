@@ -65,6 +65,8 @@ pub const TABLE: &[(&str, &str, u16)] = &[
     ("Operator", "ListEvents", OC),
     ("Operator", "CancelRun", OC),
     ("Placement", "*", O),
+    // Moving a Session to another provider account is an operator's decision.
+    ("SessionRoutes", "*", O),
     ("PolicyCatalog", "*", O),
     ("SurfacePolicyCatalog", "*", O),
     ("ManifestRelationships", "*", O),
@@ -167,6 +169,7 @@ pub const TABLE: &[(&str, &str, u16)] = &[
     ("AttemptInputs", "*", ATTEMPT),
     ("AttemptWorkstreams", "*", ATTEMPT),
     ("AttemptMailbox", "*", ATTEMPT),
+    ("AttemptMessaging", "*", ATTEMPT),
     // A root turn reads its own Tag's Sessions and Projects.
     ("AttemptTagSessions", "*", ATTEMPT),
     ("AttemptSchedules", "*", ATTEMPT),

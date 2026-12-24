@@ -1,8 +1,11 @@
 use sqlx::{Connection, Executor};
 use supertag_protocol::v2::*;
 
-use super::{wakes::*, *};
-use crate::Store;
+use sqlx::{Any, Transaction};
+use supertag_messaging::*;
+use uuid::Uuid;
+
+use crate::{Store, StoreError, wakes::*};
 
 const OPERATOR: &str = "operator:alice";
 
@@ -200,11 +203,11 @@ async fn contract(url: &str) {
     // Refused messages.
     assert!(matches!(
         insert_message_in(&mut tx, &note(&ab, Member::Tag("alice"), "", &bob)).await,
-        Err(StoreError::InvalidArgument(_))
+        Err(Error::InvalidArgument(_))
     ));
     assert!(matches!(
         insert_message_in(&mut tx, &note(&ab, Member::Principal(OPERATOR), "Hi", &bob)).await,
-        Err(StoreError::InvalidArgument(_))
+        Err(Error::InvalidArgument(_))
     ));
     assert!(matches!(
         insert_message_in(
@@ -212,7 +215,7 @@ async fn contract(url: &str) {
             &note("direct/missing", Member::Tag("alice"), "Hi", &[])
         )
         .await,
-        Err(StoreError::NotFound(_))
+        Err(Error::NotFound(_))
     ));
 
     // Operation receipts are scoped.

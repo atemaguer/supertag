@@ -1,3 +1,4 @@
+mod accounts;
 mod artifact_acquisition;
 mod budget;
 mod checkpoints;
@@ -59,6 +60,9 @@ async fn main() -> Result<()> {
         "bootstrap exceeds the fixture limit"
     );
     let bootstrap = AdapterBootstrap::decode(bootstrap.as_slice())?;
+    if let Some(provider) = accounts::provider() {
+        return accounts::run(bootstrap, provider).await;
+    }
     let mut harness = HarnessClient::connect(bootstrap.endpoint.clone()).await?;
     let start_work = std::env::args().any(|arg| arg == "--start-work-session");
     let reject_work = std::env::args().any(|arg| arg == "--reject-work-session-start");
@@ -164,6 +168,7 @@ async fn main() -> Result<()> {
     }
     let direct_mailbox = std::env::args().any(|arg| arg == "--direct-mailbox");
     let direct_input = HarnessSendTagMessageRequest {
+        artifact_ids: vec![],
         recipient_project_id: String::new(),
         reply_to: String::new(),
         kind: 0,
@@ -494,6 +499,7 @@ async fn main() -> Result<()> {
         let denied = mailbox
             .send_message(authenticated_request(
                 HarnessSendTagMessageRequest {
+                    artifact_ids: vec![],
                     recipient_project_id: String::new(),
                     reply_to: String::new(),
                     kind: 0,

@@ -129,6 +129,11 @@ enum Service {
         /// from it. Only the path is configured; the file stays where it is.
         #[serde(default, rename = "opencode-auth-file")]
         opencode_auth_file: Option<PathBuf>,
+        /// The file of credential profiles the host's Claude Code lane offers, by path: names of
+        /// other provider accounts, the private files holding their credentials, and the Tags each
+        /// may serve.
+        #[serde(default, rename = "credential-profiles")]
+        credential_profiles: Option<PathBuf>,
         #[serde(default)]
         restart: Restart,
         #[serde(default)]
@@ -826,6 +831,7 @@ pub(crate) fn parse(
             unsandboxed,
             sandboxed,
             opencode_auth_file,
+            credential_profiles,
             restart,
             depends_on,
             concurrency,
@@ -1112,8 +1118,9 @@ pub(crate) fn parse(
                 models.is_empty()
                     && unsandboxed.is_empty()
                     && sandboxed.is_empty()
-                    && opencode_auth_file.is_none(),
-                "protocol adapters cannot configure native models, unsandboxed commands, or an OpenCode auth file"
+                    && opencode_auth_file.is_none()
+                    && credential_profiles.is_none(),
+                "protocol adapters cannot configure native models, unsandboxed commands, an OpenCode auth file, or credential profiles"
             );
             let mut args = vec![
                 OsString::from("host"),
@@ -1148,6 +1155,13 @@ pub(crate) fn parse(
                 opencode_auth_file.is_none() || harnesses.iter().any(|h| h == "opencode"),
                 "host {name}: opencode-auth-file requires the opencode harness"
             );
+            ensure!(
+                credential_profiles.is_none() || harnesses.iter().any(|h| h == "claude-code"),
+                "host {name}: credential-profiles requires the claude-code harness"
+            );
+            let credential_profiles = credential_profiles
+                .map(|path| resolve_path(base, &path))
+                .transpose()?;
             let opencode_auth_file = opencode_auth_file
                 .map(|path| resolve_path(base, &path))
                 .transpose()?;
@@ -1187,6 +1201,15 @@ pub(crate) fn parse(
                     .filter(|_| harness == "opencode")
                 {
                     args.extend(["--opencode-auth-file".into(), path.clone().into_os_string()]);
+                }
+                if let Some(path) = credential_profiles
+                    .as_ref()
+                    .filter(|_| harness == "claude-code")
+                {
+                    args.extend([
+                        "--credential-profiles".into(),
+                        path.clone().into_os_string(),
+                    ]);
                 }
                 selections.push(args);
             }
@@ -1770,6 +1793,48 @@ secrets:
         assert_eq!(ca("absolute"), Some(PathBuf::from("/etc/ca.pem")));
         assert_eq!(ca("unset"), None);
     }
+    #[test]
+    fn credential_profiles_reach_only_the_claude_code_lane_by_path() {
+        let host = |lines: &str| {
+            parse(
+                format!("services:\n  control-plane: {{type: control-plane}}\n  laptop:\n    type: host\n{lines}").as_bytes(),
+                Path::new("/trusted"),
+                |_| None,
+            )
+        };
+        let config =
+            host("    harnesses: [codex, claude-code]\n    credential-profiles: ./profiles.json\n")
+                .unwrap();
+        let [codex, claude] = &config.hosts[0].harnesses[..] else {
+            panic!("two lanes");
+        };
+        assert_eq!(codex.credential_profiles(), None);
+        let path = Path::new("/trusted/profiles.json");
+        assert_eq!(claude.credential_profiles(), Some(path));
+        // The Worklet gets the path; the profile's names come only from the file it reads.
+        let args = claude.worker_args();
+        let flag = args
+            .iter()
+            .position(|arg| arg == "--credential-profiles")
+            .unwrap();
+        assert_eq!(Path::new(&args[flag + 1]), path);
+        assert!(
+            claude
+                .execution_profile()
+                .unwrap()
+                .credential_profiles
+                .is_empty()
+        );
+        let error = host("    harnesses: [codex]\n    credential-profiles: ./profiles.json\n")
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(
+            error.contains("requires the claude-code harness"),
+            "{error}"
+        );
+    }
+
     #[test]
     fn network_credentials_reach_only_codex_lanes_by_name() {
         let c = parse(

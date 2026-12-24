@@ -191,6 +191,7 @@ echoing secret values.
 | `allow-unsandboxed-commands` | none | `claude-code`, `cursor`, or `opencode` from `harnesses`. See [Unsandboxed harnesses](#unsandboxed-harnesses) |
 | `sandbox-commands` | none | `claude-code` from `harnesses`. See [Sandboxed Claude Code commands](#sandboxed-claude-code-commands) |
 | `opencode-auth-file` | none | OpenCode's sign-in file, usually `~/.local/share/opencode/auth.json`, for providers without a key variable. Needs `opencode` in `harnesses`. See [OpenCode sign-in](#opencode-sign-in) |
+| `credential-profiles` | none | A private JSON file naming other provider accounts Claude Code Sessions can be moved to. Needs `claude-code` in `harnesses`. See [Credential profiles](credential-profiles.md) |
 | `network-credentials` | none | Credential name to `{ secret, environment }`, added to a Run's requests by the egress proxy. Codex, or every harness on a local-vm host. See [Network credentials](#network-credentials) |
 | `volumes` | none | Volume ID to an absolute, owner-only directory: a file Volume this host maps and writes directly, such as the copies of a Tag's captures. Tags on that Volume run only on hosts that map it. See [Keep every capture on a Volume](artifacts.md#keep-every-capture-on-a-volume) |
 | `concurrency` | `1` | Attempts the host runs at once across all its harnesses, from 1 through 16. See [Host concurrency](#host-concurrency) |

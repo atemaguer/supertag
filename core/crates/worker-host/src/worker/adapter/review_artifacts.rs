@@ -369,6 +369,14 @@ mod tests {
                     channel.clone(),
                     headers.clone(),
                 ),
+                messaging: supertag_protocol::v2::attempt_messaging_client::AttemptMessagingClient::with_interceptor(
+                    channel.clone(),
+                    headers.clone(),
+                ),
+                delegations: attempt_mailbox_client::AttemptMailboxClient::with_interceptor(
+                    channel.clone(),
+                    headers.clone(),
+                ),
                 work_sessions:
                     attempt_work_sessions_client::AttemptWorkSessionsClient::with_interceptor(
                         channel.clone(),

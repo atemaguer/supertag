@@ -3216,6 +3216,7 @@ dependencies = [
  "sha2 0.10.9",
  "sqlx",
  "subtle",
+ "supertag-messaging",
  "supertag-protocol",
  "tempfile",
  "thiserror 2.0.21",
@@ -3334,6 +3335,16 @@ dependencies = [
  "serde_json",
  "supertag-protocol",
  "tempfile",
+]
+
+[[package]]
+name = "supertag-messaging"
+version = "0.4.0"
+dependencies = [
+ "serde_json",
+ "sqlx",
+ "thiserror 2.0.21",
+ "uuid",
 ]
 
 [[package]]

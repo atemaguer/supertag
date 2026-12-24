@@ -17,6 +17,7 @@ use supertag_protocol::{
         attempt_effects_client::AttemptEffectsClient, attempt_mailbox_client::AttemptMailboxClient,
         attempt_mcp_effects_client::AttemptMcpEffectsClient,
         attempt_memory_client::AttemptMemoryClient,
+        attempt_messaging_client::AttemptMessagingClient,
         attempt_run_files_client::AttemptRunFilesClient,
         attempt_schedules_client::AttemptSchedulesClient,
         attempt_tag_sessions_client::AttemptTagSessionsClient,
@@ -201,8 +202,12 @@ pub(crate) fn host_storage(
 }
 
 /// The Attempt-scoped clients a Worker's data calls go through, each call carrying its Attempt
-/// credential.
-pub(crate) fn attempt_clients(channel: &Channel, headers: &HostHeaders) -> AttemptClients {
+/// credential. `messaging` is the channel to the messaging endpoint, or `channel` again.
+pub(crate) fn attempt_clients(
+    channel: &Channel,
+    messaging: &Channel,
+    headers: &HostHeaders,
+) -> AttemptClients {
     AttemptClients {
         attempt: AttemptClient::new(
             WorkerHostClient::with_interceptor(channel.clone(), headers.clone())
@@ -215,7 +220,13 @@ pub(crate) fn attempt_clients(channel: &Channel, headers: &HostHeaders) -> Attem
         workstreams: AttemptWorkstreamsClient::with_interceptor(channel.clone(), headers.clone())
             .max_decoding_message_size(MAX_MESSAGE_BYTES)
             .max_encoding_message_size(MAX_MESSAGE_BYTES),
-        mailbox: AttemptMailboxClient::with_interceptor(channel.clone(), headers.clone())
+        mailbox: AttemptMailboxClient::with_interceptor(messaging.clone(), headers.clone())
+            .max_decoding_message_size(MAX_MESSAGE_BYTES)
+            .max_encoding_message_size(MAX_MESSAGE_BYTES),
+        messaging: AttemptMessagingClient::with_interceptor(messaging.clone(), headers.clone())
+            .max_decoding_message_size(MAX_MESSAGE_BYTES)
+            .max_encoding_message_size(MAX_MESSAGE_BYTES),
+        delegations: AttemptMailboxClient::with_interceptor(channel.clone(), headers.clone())
             .max_decoding_message_size(MAX_MESSAGE_BYTES)
             .max_encoding_message_size(MAX_MESSAGE_BYTES),
         work_sessions: AttemptWorkSessionsClient::with_interceptor(

@@ -228,6 +228,23 @@ fn rule(path: &str) -> Option<Rule> {
                 &value.tag_id
             ))
         }
+        ("SessionRoutes", "Start") => rule!(
+            "session.route",
+            "Session",
+            StartSessionRouteRequest,
+            |value| named("Session", &value.session_id)
+        ),
+        // A plain query changes nothing; a fence retires the operation ID.
+        ("SessionRoutes", "Get") => rule!(
+            "session-route.fence",
+            "SessionRoute",
+            GetSessionRouteRequest,
+            |value| if value.fence {
+                named("SessionRoute", &value.operation_id)
+            } else {
+                Some(Target::Skip)
+            }
+        ),
         ("Operator", "CancelRun") => rule!("run.cancel", "Run", CancelRunRequest, |value| {
             named("Run", &value.run_id)
         }),

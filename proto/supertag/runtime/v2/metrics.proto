@@ -28,6 +28,16 @@ message MetricSnapshot {
   MetricRecovery recovery = 5400;
   // How long this Control Plane process took to admit collaboration surface events.
   MetricAdmission admission = 8;
+  // What maintenance could not settle and keeps trying. Since protocol 0.4.1.
+  MetricMaintenance maintenance = 9;
+}
+
+// Resources, such as a Project owed a notice, that a maintenance pass was refused and set aside
+// so the others could go on. The Control Plane's standard error names each one and why.
+message MetricMaintenance {
+  int64 failing = 1;
+  // When the one failing longest first failed.
+  optional int64 oldest_failing_since_ms = 2;
 }
 
 // Surface event admissions this Control Plane process served, from the request arriving to the

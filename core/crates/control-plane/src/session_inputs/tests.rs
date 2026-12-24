@@ -8,8 +8,9 @@ use uuid::Uuid;
 use super::*;
 use crate::{
     Store,
-    messages::{self, Member, NewMessage, wakes},
+    messages::{self, Member, NewMessage},
     store::{increment_order, insert_run, run_in},
+    wakes,
 };
 
 const ALICE: &str = "operator:alice";

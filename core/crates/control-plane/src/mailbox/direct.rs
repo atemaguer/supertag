@@ -4,7 +4,7 @@ use sha2::{Digest, Sha256};
 use supertag_protocol::v2::commit_review_submission::Kind as ReviewKind;
 
 use super::*;
-use crate::{commit_reviews, messages::OperationScope, messages::wakes::WakeRequest};
+use crate::{commit_reviews, messages::OperationScope, wakes::WakeRequest};
 
 pub(super) const SENDS_PER_RUN: i64 = 3;
 
@@ -100,7 +100,7 @@ async fn record_operation_in(
     digest: &str,
     message_id: &str,
 ) -> Result<()> {
-    messages::record_operation_in(
+    Ok(messages::record_operation_in(
         tx,
         OperationScope::Mailbox,
         run_id,
@@ -108,19 +108,6 @@ async fn record_operation_in(
         digest,
         message_id,
     )
-    .await
-}
-
-/// The messages the Run has sent other Tags and Sessions: direct messages, and messages to a
-/// Session a conflict warning named. Its asks of its own Tag are counted apart.
-pub(super) async fn sent_in(tx: &mut Transaction<'_, Any>, run_id: &str) -> Result<i64> {
-    Ok(sqlx::query_scalar(
-        "SELECT COUNT(*) FROM supertag_v2_messages m
-         JOIN supertag_v2_conversations c ON c.conversation_id=m.conversation_id AND c.kind=1
-         WHERE m.source_run_id=$1 AND m.sender_kind=1 AND substr(c.direct_key,1,2)<>'o:'",
-    )
-    .bind(run_id)
-    .fetch_one(&mut **tx)
     .await?)
 }
 
@@ -292,6 +279,12 @@ impl Store {
         }
         let mut arguments =
             serde_json::json!({"recipient_tag_id": input.recipient_tag_id, "text": text});
+        let artifact_ids = messages::artifacts::normalize(&input.artifact_ids)?;
+        if !artifact_ids.is_empty() && review.is_some() {
+            return Err(invalid(
+                "a commit review request or verdict takes no artifacts",
+            ));
+        }
         let digest = if let Some(review) = &review {
             arguments["review"] = review_arguments(review);
             fingerprint(&arguments)?
@@ -300,6 +293,13 @@ impl Store {
         } else {
             arguments["reply_to"] = input.reply_to.as_str().into();
             fingerprint(&(&input.recipient_tag_id, text, "reply", &input.reply_to))?
+        };
+        // An approver sees what the message shares, and a repeat must share the same.
+        let digest = if artifact_ids.is_empty() {
+            digest
+        } else {
+            arguments["artifacts"] = artifact_ids.as_slice().into();
+            fingerprint(&(digest, "artifacts", &artifact_ids))?
         };
         let approval_request = RequestApprovalRequest {
             attempt: Some(attempt.clone()),
@@ -457,13 +457,18 @@ impl Store {
         let ask = if input.reply_to.is_empty() {
             None
         } else {
-            super::replies::answered_in(&mut tx, &sender, &input.recipient_tag_id, &input.reply_to)
+            messages::asks::open_in(&mut tx, &sender, &input.recipient_tag_id, &input.reply_to)
                 .await?
         };
+        // A turn shares only its own artifacts, checked before anyone is asked to approve: one it
+        // was sent goes no further, so whoever sent it can still withdraw it.
+        for artifact_id in &artifact_ids {
+            crate::artifact_acquisitions::own_in(&mut tx, &attempt.run_id, artifact_id).await?;
+        }
         let (is_verdict, (hops, origin)) = if matches!(review, Some(ReviewKind::Response(_))) {
             (true, (0, attempt.run_id.clone()))
         } else {
-            if sent_in(&mut tx, &attempt.run_id).await? >= SENDS_PER_RUN {
+            if messages::sent_by_run_in(&mut tx, &attempt.run_id).await? >= SENDS_PER_RUN {
                 return Err(StoreError::FailedPrecondition(
                     "this Run already sent three direct messages".into(),
                 ));
@@ -548,6 +553,7 @@ impl Store {
         )
         .await?;
         let id = stored.message_id;
+        messages::artifacts::attach_in(&mut tx, &id, &artifact_ids).await?;
         if let Some(request) = validated_request {
             commit_reviews::insert_request_in(&mut tx, &id, &request, now, order).await?;
         }

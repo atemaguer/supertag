@@ -28,11 +28,13 @@ mod history;
 mod inbox;
 mod inputs;
 mod mailbox;
+mod maintenance;
 mod manifest_fields;
 mod manifest_relationships;
 mod mcp_effects;
 mod memories;
-mod messages;
+#[cfg(test)]
+mod messaging;
 mod metrics;
 mod native_memory;
 mod network_logs;
@@ -57,6 +59,7 @@ mod run_files;
 mod run_times;
 mod schedules;
 mod session_inputs;
+mod session_routes;
 mod session_summaries;
 mod spend;
 mod standing_projects;
@@ -74,6 +77,7 @@ mod traces;
 mod triggers;
 mod usage;
 mod volume_garbage;
+mod wakes;
 mod watch;
 mod work_sessions;
 mod workspace_credentials;
@@ -81,6 +85,9 @@ mod workspace_landings;
 mod workspace_mounts;
 mod workspace_references;
 mod workspaces;
+
+/// The messages the Control Plane keeps, whose tables `supertag-messaging` owns.
+use supertag_messaging as messages;
 
 pub use audit::{AuditChange, AuditChanges, AuditLayer, AuditService};
 pub use audit_sink::AuditSink;
@@ -152,6 +159,33 @@ impl ControlPlane {
             slow_sweep: Arc::default(),
             admissions: Arc::default(),
         })
+    }
+
+    /// The state owner of a separate messaging service, over the database a Control Plane keeps;
+    /// see [`Store::open_beside`]. It decides every call by the same rows and rules, renews no
+    /// lease, and runs no maintenance.
+    pub async fn open_messaging(
+        database_url: &str,
+        internal_token: String,
+    ) -> anyhow::Result<Self> {
+        anyhow::ensure!(
+            !internal_token.is_empty(),
+            "an internal API tier credential is required"
+        );
+        Ok(Self {
+            store: Store::open_beside(database_url).await?,
+            internal_token: Arc::new(internal_token),
+            // Nothing it serves is an operator's.
+            admin_operator: Arc::new("operator:messaging".into()),
+            slow_sweep: Arc::default(),
+            admissions: Arc::default(),
+        })
+    }
+
+    /// Whether the database still has this release's schema. An error is a database that does not
+    /// answer.
+    pub async fn schema_is_current(&self) -> anyhow::Result<bool> {
+        Ok(self.store.schema_versions().await? == [SCHEMA_VERSION])
     }
 
     /// The schema versions opening the store migrated an existing database from and to.
@@ -229,14 +263,19 @@ impl ControlPlane {
         self.attempt_for(request, AttemptCall::Report).await
     }
 
+    /// The SHA-256 of the Attempt credential the API tier was presented.
+    fn attempt_digest<T>(&self, request: &Request<T>) -> Result<Vec<u8>, Status> {
+        let principal = self.principal(request, supertag_protocol::ATTEMPT_PRINCIPAL_PREFIX)?;
+        hex_digest(&principal[supertag_protocol::ATTEMPT_PRINCIPAL_PREFIX.len()..])
+            .ok_or_else(|| Status::permission_denied("invalid caller identity"))
+    }
+
     async fn attempt_for<T>(
         &self,
         request: &Request<T>,
         call: AttemptCall,
     ) -> Result<AttemptAccess, Status> {
-        let principal = self.principal(request, supertag_protocol::ATTEMPT_PRINCIPAL_PREFIX)?;
-        let digest = hex_digest(&principal[supertag_protocol::ATTEMPT_PRINCIPAL_PREFIX.len()..])
-            .ok_or_else(|| Status::permission_denied("invalid caller identity"))?;
+        let digest = self.attempt_digest(request)?;
         self.store
             .resolve_attempt_credential(&digest, call)
             .await?
@@ -253,27 +292,57 @@ impl ControlPlane {
         Ok(true)
     }
 
+    /// Runs every maintenance controller, each whatever the others did, and then returns the
+    /// failures of those that failed as a whole. A resource a controller could not settle is no
+    /// failure of the pass: it is reported and tried again (`maintenance`).
     pub async fn sweep(&self) -> anyhow::Result<()> {
-        self.store.sweep_projects().await?;
-        self.store.sweep_expired_attempts().await?;
-        self.store.sweep_inputs().await?;
-        self.store.sweep_artifact_transfer_grants().await?;
-        self.store.sweep_mailbox().await?;
-        self.store.sweep_approvals().await?;
-        self.store.sweep_work_sessions().await?;
-        self.store.sweep_commit_reviews().await?;
-        self.store.sweep_replies().await?;
-        self.store.sweep_ephemeral_hosts().await?;
-        self.store.sweep_schedules().await?;
-        self.store.sweep_attention().await?;
-        if self.slow_sweep_due() {
-            self.store.sweep_checkpoints().await?;
-            self.store.sweep_memory().await?;
-            self.store.sweep_native_memory_objects().await?;
-            self.store.sweep_event_receipts().await?;
-            self.store.sweep_run_progress().await?;
+        let mut failed = Vec::new();
+        macro_rules! run {
+            ($($controller:expr => $sweep:ident),* $(,)?) => {$(
+                if let Some(error) = self
+                    .store
+                    .controllers
+                    .note($controller, self.store.$sweep().await)
+                {
+                    failed.push(format!("{}: {error}", $controller));
+                }
+            )*};
         }
-        self.store.prune_watch().await?;
+        // Leases first: what expired or stopped decides what the others may settle.
+        run!(
+            "leases" => sweep_expired_leases,
+            maintenance::STOPPED_ATTEMPTS => sweep_stopped_attempts,
+            "live-inputs" => sweep_inputs,
+            maintenance::MAILBOX => sweep_mailbox,
+            maintenance::STANDING_PROJECTS => sweep_standing_projects,
+            maintenance::DELEGATIONS => sweep_delegations,
+            maintenance::PROJECTS => sweep_project_limits,
+            "artifact-transfers" => sweep_artifact_transfer_grants,
+            maintenance::APPROVALS => sweep_approvals,
+            maintenance::WORK_SESSION_REPORTS => sweep_work_session_reports,
+            "idle-work-sessions" => sweep_idle_work_sessions,
+            "project-tasks" => sweep_closed_session_tasks,
+            maintenance::COMMIT_REVIEWS => sweep_commit_reviews,
+            "replies" => sweep_replies,
+            maintenance::EPHEMERAL_HOSTS => sweep_ephemeral_hosts,
+            maintenance::SCHEDULES => sweep_schedules,
+            maintenance::ATTENTION => sweep_attention,
+        );
+        if self.slow_sweep_due() {
+            run!(
+                "checkpoints" => sweep_checkpoints,
+                maintenance::MEMORY_REVIEWS => sweep_memory,
+                "native-memory-objects" => sweep_native_memory_objects,
+                "event-receipts" => sweep_event_receipts,
+                "run-progress" => sweep_run_progress,
+                "maintenance-failures" => prune_maintenance_failures,
+            );
+        }
+        run!(
+            "watch-feed" => prune_watch,
+            "maintenance-reports" => report_maintenance_failures,
+        );
+        anyhow::ensure!(failed.is_empty(), "{}", failed.join("; "));
         Ok(())
     }
 

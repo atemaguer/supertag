@@ -125,7 +125,12 @@ impl Store {
         scheduling.queued = runs.queued;
         scheduling.worker_hosts = worker_hosts;
 
+        let (failing, oldest_failing_since_ms) = self.maintenance_backlog().await?;
         Ok(MetricSnapshot {
+            maintenance: Some(MetricMaintenance {
+                failing,
+                oldest_failing_since_ms,
+            }),
             captured_at_ms,
             resources: Some(resources),
             scheduling: Some(scheduling),

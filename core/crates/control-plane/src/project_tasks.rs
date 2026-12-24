@@ -604,9 +604,9 @@ async fn blocked_wake_in(
         }
     }
     let team = crate::tags::home_team_in(tx, &tag).await?;
-    if let Some(reason) = crate::messages::wakes::turn_refusal_in(
+    if let Some(reason) = crate::wakes::turn_refusal_in(
         tx,
-        &crate::messages::wakes::WakeRequest {
+        &crate::wakes::WakeRequest {
             tag_id: &tag,
             conversation_id: "",
             sender_tag_id: &tag,

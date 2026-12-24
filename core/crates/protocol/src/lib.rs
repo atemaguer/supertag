@@ -446,6 +446,15 @@ pub fn valid_resource_id(value: &str) -> bool {
         && bytes.iter().all(|byte| edge(byte) || *byte == b'-')
 }
 
+/// The most credential profiles a Worker Host offers.
+pub const MAX_CREDENTIAL_PROFILES: usize = 32;
+
+/// Whether `name` names a credential profile: a resource ID, the one thing about a profile that
+/// leaves its Worker Host.
+pub fn valid_credential_profile(name: &str) -> bool {
+    valid_resource_id(name)
+}
+
 /// The error for a `kind` (such as "Role ID") that is not a resource ID; it states the rule.
 pub fn resource_id_error(kind: &str) -> String {
     format!("{kind} must be {RESOURCE_ID_RULE}")

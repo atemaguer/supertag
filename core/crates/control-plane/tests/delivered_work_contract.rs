@@ -635,6 +635,7 @@ async fn review_request_routing(url: &str) {
             .send_attempt_tag_message(
                 &AttemptAccess::new(&host, &inbox),
                 &SendAttemptTagMessageRequest {
+                    artifact_ids: vec![],
                     kind: 0,
                     operation_id: operation.into(),
                     recipient_tag_id: "reviewer".into(),

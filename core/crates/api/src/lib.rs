@@ -34,6 +34,7 @@ mod policy;
 mod readiness_tests;
 mod run_files;
 mod schedules;
+mod session_routes;
 mod spend;
 mod surface_policy;
 mod tag_sessions;
@@ -79,6 +80,10 @@ pub struct Api {
     credentials: Arc<Credentials>,
     /// The Gateway URL `RegisterHost` names for Attempts' data calls, if the deployment set one.
     data_endpoint: Option<Arc<str>>,
+    /// The messaging service URL `RegisterHost` names, if the deployment runs one.
+    messaging_endpoint: Option<Arc<str>>,
+    /// This tier is the messaging service's, which serves only messages between Tags.
+    messaging_only: bool,
 }
 
 struct Credentials {
@@ -126,6 +131,8 @@ impl Api {
                 admin_principal,
             }),
             data_endpoint: None,
+            messaging_endpoint: None,
+            messaging_only: false,
         })
     }
 
@@ -136,6 +143,40 @@ impl Api {
     pub fn with_data_endpoint(mut self, endpoint: String) -> Self {
         self.data_endpoint = Some(endpoint.into());
         self
+    }
+
+    /// Names `endpoint`, a separate messaging service over this Control Plane's database, in every
+    /// `RegisterHost` response, so a Worklet's Workers send it their calls about messages
+    /// between Tags. As with the data endpoint, naming it grants nothing.
+    pub fn with_messaging_endpoint(mut self, endpoint: String) -> Self {
+        self.messaging_endpoint = Some(endpoint.into());
+        self
+    }
+
+    /// Every service of a separate messaging service's listener: messages between Tags, for
+    /// Attempts, and health. `shutdown` ends open subscriptions.
+    pub async fn messaging_routes(
+        mut self,
+        shutdown: tokio_util::sync::CancellationToken,
+    ) -> tonic::service::Routes {
+        use tonic::server::NamedService;
+        self.messaging_only = true;
+        let (health, health_service) = tonic_health::server::health_reporter();
+        for name in [
+            attempt_mailbox_server::AttemptMailboxServer::<Self>::NAME,
+            attempt_messaging_server::AttemptMessagingServer::<mailbox::ApiMessaging>::NAME,
+        ] {
+            health
+                .set_service_status(name, tonic_health::ServingStatus::Serving)
+                .await;
+        }
+        let mut routes = tonic::service::Routes::builder();
+        routes
+            .add_service(self.negotiation_service())
+            .add_service(self.attempt_mailbox_service())
+            .add_service(self.attempt_messaging_service(shutdown))
+            .add_service(health_service);
+        routes.routes()
     }
 
     pub fn operator_service(&self) -> OperatorServer<Self> {
@@ -230,6 +271,7 @@ impl Api {
             self.work_sessions_service(),
             self.attempt_work_sessions_service(),
             self.attempt_mailbox_service(),
+            self.attempt_messaging_service(shutdown.clone()),
             transfers.attempt_tag_sessions_service(),
             self.schedules_service(),
             self.attempt_schedules_service(),
@@ -241,6 +283,7 @@ impl Api {
             self.attempt_mcp_effects_service(),
             self.attempt_changed_paths_service(),
             self.attempt_effects_service(),
+            self.session_routes_service(),
             self.spend_service(),
             self.metrics_service(),
             self.project_overview_service(),
@@ -1011,6 +1054,9 @@ impl WorkerHost for Api {
             .await?;
         if let Some(endpoint) = &self.data_endpoint {
             record.get_mut().data_endpoint = endpoint.to_string();
+        }
+        if let Some(endpoint) = &self.messaging_endpoint {
+            record.get_mut().messaging_endpoint = endpoint.to_string();
         }
         Ok(record)
     }

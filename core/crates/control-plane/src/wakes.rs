@@ -538,7 +538,7 @@ pub(crate) async fn due_recipients_in(
     now: i64,
     limit: i64,
 ) -> Result<Vec<String>> {
-    Ok(sqlx::query_scalar(
+    Ok(sqlx::query_scalar(&format!(
         "SELECT w.tag_id FROM supertag_v2_session_inputs w
          JOIN supertag_v2_tags tag ON tag.tag_id=w.tag_id
          WHERE w.run_id IS NULL AND w.conversation_id IS NOT NULL AND w.not_before_ms<=$1
@@ -554,10 +554,12 @@ pub(crate) async fn due_recipients_in(
                OR COALESCE(previous.workspace_base_ref,'')<>COALESCE(tag.workspace_base_ref,'')
                OR (tag.workspace_base_ref IS NULL
                  AND COALESCE(previous.workspace_base_commit,'')<>COALESCE(tag.workspace_base_commit,''))))
+           AND {}
          GROUP BY w.tag_id
          ORDER BY MIN(w.not_before_ms),MIN(w.created_at_ms),w.tag_id
          LIMIT $2",
-    )
+        crate::maintenance::due(crate::maintenance::MAILBOX, "w.tag_id", "$1"),
+    ))
     .bind(now)
     .bind(limit)
     .bind(supertag_protocol::v2::RunState::Queued as i64)

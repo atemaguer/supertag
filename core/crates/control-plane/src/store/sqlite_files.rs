@@ -8,7 +8,9 @@
 //! link whose target is missing gets its target created owner-only.
 //!
 //! SQLite serves one Control Plane process. An exclusive lock on a private `.lock` file beside the
-//! database refuses a second process; Store handles within one process share that lock.
+//! database refuses a second process; Store handles within one process share that lock. A messaging
+//! service (`Store::open_beside`) is the one other process: it holds a shared lock on a
+//! `.messaging.lock` file, which a Control Plane takes exclusively to migrate the schema.
 
 use std::{
     collections::HashMap,
@@ -158,6 +160,59 @@ pub(crate) fn lock_single_process(url: &str) -> Result<Option<Arc<File>>> {
     let file = Arc::new(file);
     held.insert(lock, Arc::downgrade(&file));
     Ok(Some(file))
+}
+
+/// What a process wants of the messaging services beside a database.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Companions {
+    /// To be one of them.
+    Join,
+    /// That none runs, while the handle lives.
+    Refuse,
+}
+
+/// Takes the lock that keeps messaging services and a schema migration apart. `None` for an
+/// in-memory database, which no other process reaches. The database must exist.
+pub(crate) fn lock_companions(url: &str, companions: Companions) -> Result<Option<Arc<File>>> {
+    let Some((path, _)) = database_file(url)? else {
+        return Ok(None);
+    };
+    let target = fs::canonicalize(&path).with_context(|| {
+        format!(
+            "there is no SQLite database at {}; start the Control Plane first",
+            path.display()
+        )
+    })?;
+    let mut lock = target.clone().into_os_string();
+    lock.push(".messaging.lock");
+    let lock = PathBuf::from(lock);
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(&lock)
+        .with_context(|| format!("open {}", lock.display()))?;
+    tighten(&lock)?;
+    let taken = match companions {
+        Companions::Join => file.try_lock_shared(),
+        Companions::Refuse => file.try_lock(),
+    };
+    match (taken, companions) {
+        (Ok(()), _) => Ok(Some(Arc::new(file))),
+        (Err(TryLockError::WouldBlock), Companions::Join) => bail!(
+            "a Control Plane is migrating the SQLite database {}; start the messaging service again once it runs",
+            target.display()
+        ),
+        (Err(TryLockError::WouldBlock), Companions::Refuse) => bail!(
+            "a messaging service is using the SQLite database {}, whose schema this release has to migrate; stop it, start the Control Plane, then start the messaging service from this release",
+            target.display()
+        ),
+        (Err(TryLockError::Error(error)), _) => {
+            Err(error).with_context(|| format!("lock {}", lock.display()))
+        }
+    }
 }
 
 #[cfg(test)]

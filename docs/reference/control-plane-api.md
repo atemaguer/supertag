@@ -141,6 +141,7 @@ name in `supertag audit`.
 | `ProjectOverviews` | The readable progress overview that `describe project` prints |
 | `Inbox` | Inbox items, questions and their answers, and approval decisions |
 | `WorkSessions` | Work Sessions started from a parent Session, how many their Tag has open, and closing one |
+| `SessionRoutes` | Move a Session to a [credential profile](credential-profiles.md) of a Worker Host, and find out what a move did |
 | `Schedules` | [Schedules](coordination.md#schedules) for a conversation, Project or Role duty. Create, read, list, pause, resume and delete |
 | `Triggers` | [Triggers](resource-model.md#declared-triggers) that let another system wake a Tag: put, read, list, delete, and their recent deliveries. Gateways read them and deliver events. Operators also use `ConfigureSource` and `GetSource` for [self-service subscriptions](../guides/triggers.md#let-tags-choose-their-own-events). A Gateway uses `GetSource` and `Publish` for signed source events |
 | `Memories` | Operators can manage [Tag Context](../guides/triggers.md#carry-an-onboarding-procedure-to-another-worker-host) or reset a Tag's native [memory](coordination.md#memory) on every Worker Host |
@@ -170,6 +171,7 @@ rather than guessing from a deployment's address or release. `supertag get serve
 
 | Capability | The Control Plane serves |
 | --- | --- |
+| `credential-profiles` | `SessionRoutes`, which moves a Session to another provider account. See [Credential profiles](credential-profiles.md) |
 | `event-subscriptions` | [Event sources](../guides/triggers.md#let-tags-choose-their-own-events), historical example import, subscription inspection and compound filters |
 | `harness-capabilities` | Each Worker Host lane's `capabilities`, and `Tag.harness_support` from `GetTag` and `PutTag`; see [Harness capabilities](harnesses.md) |
 | `host-tag-bindings` | `Operator.BindHostTags` and `UnbindHostTags`, and each Worker Host's bindings in `GetHost` and `ListHosts` |

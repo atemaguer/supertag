@@ -8,7 +8,7 @@
 //! an ask is due until it is answered: a turn that ends with nothing else running then waits
 //! instead of being woken as idle.
 use super::*;
-use crate::{messages::OperationScope, messages::wakes::WakeRequest};
+use crate::{messages::OperationScope, wakes::WakeRequest};
 
 /// At most this many asks in one Run.
 const ASKS_PER_RUN: i64 = 3;
@@ -71,8 +71,8 @@ pub(super) async fn asks_in(
     conversation_id: &str,
     from_seq: i64,
     limit: i64,
-) -> Result<Vec<AnyRow>> {
-    Ok(sqlx::query(
+) -> Result<Vec<MessageRow>> {
+    sqlx::query(
         "SELECT m.* FROM supertag_v2_project_asks k
          JOIN supertag_v2_messages m ON m.message_id=k.message_id
          WHERE m.conversation_id=$1 AND m.seq>=$2 ORDER BY m.seq LIMIT $3",
@@ -81,36 +81,37 @@ pub(super) async fn asks_in(
     .bind(from_seq)
     .bind(limit)
     .fetch_all(&mut **tx)
-    .await?)
+    .await?
+    .iter()
+    .map(|row| Ok(messages::message_row(row)?))
+    .collect()
 }
 
 /// One rendered ask, as the inbox turn sees it, with how to answer it.
-pub(super) fn entry(project_id: &str, row: &AnyRow) -> Result<String> {
-    let id: String = row.try_get("message_id")?;
-    let text: String = row.try_get("text")?;
+pub(super) fn entry(project_id: &str, message: &MessageRow) -> Result<String> {
+    let id = &message.message_id;
     let project = serde_json::to_string(project_id)?
         .replace('<', "&lt;")
         .replace('>', "&gt;");
     Ok(format!(
         "<project-message project={project} id=\"{id}\" via=\"ask_tag\">\n{}\n</project-message>\nThis Tag's Project {project} asked this and waits for the answer: answer it with send_message, project {project} and replyTo \"{id}\". The answer runs as the Project's next turn.\n",
-        untrusted(&text)
+        untrusted(&message.text)
     ))
 }
 
 /// The inbox Session's answer to a Project, as a Mailbox entry: it names the Project and no
 /// recipient Tag.
 async fn answer_message_in(tx: &mut Transaction<'_, Any>, message_id: &str) -> Result<TagMessage> {
-    let row = sqlx::query(
-        "SELECT m.*,
-                (SELECT k.answer_run_id FROM supertag_v2_project_asks k
-                 WHERE k.answer_message_id=m.message_id LIMIT 1) AS answer_run_id
-         FROM supertag_v2_messages m WHERE m.message_id=$1",
+    let message = messages::message_by_id_in(tx, message_id)
+        .await?
+        .ok_or_else(|| StoreError::NotFound("message was not found".into()))?;
+    let run_id: Option<String> = sqlx::query_scalar(
+        "SELECT answer_run_id FROM supertag_v2_project_asks
+         WHERE answer_message_id=$1 AND answer_run_id IS NOT NULL LIMIT 1",
     )
     .bind(message_id)
     .fetch_optional(&mut **tx)
-    .await?
-    .ok_or_else(|| StoreError::NotFound("message was not found".into()))?;
-    let run_id: Option<String> = row.try_get("answer_run_id")?;
+    .await?;
     let state = match &run_id {
         Some(run) => {
             let state: i64 =
@@ -127,22 +128,17 @@ async fn answer_message_in(tx: &mut Transaction<'_, Any>, message_id: &str) -> R
         None => TagMessageState::Pending,
     };
     Ok(TagMessage {
-        message_id: row.try_get("message_id")?,
-        sender_tag_id: row.try_get("sender_id")?,
-        recipient_tag_id: String::new(),
-        source_run_id: row
-            .try_get::<Option<String>, _>("source_run_id")?
-            .unwrap_or_default(),
-        workstream_post_id: None,
-        project_id: row.try_get("project_id")?,
-        text: row.try_get("text")?,
-        hops: row.try_get::<i64, _>("hops")? as u32,
+        message_id: message.message_id,
+        sender_tag_id: message.sender_id,
+        source_run_id: message.source_run_id.unwrap_or_default(),
+        project_id: message.project_id,
+        text: message.text,
+        hops: message.hops as u32,
         run_id,
         state: state as i32,
-        created_at_ms: row.try_get("created_at_ms")?,
+        created_at_ms: message.created_at_ms,
         origin: TagMessageOrigin::Direct as i32,
-        review: None,
-        kind: 0,
+        ..Default::default()
     })
 }
 
@@ -292,6 +288,11 @@ impl Store {
         if input.review.is_some() {
             return Err(invalid(
                 "a commit review goes to a Tag; an answer to a Project takes only text",
+            ));
+        }
+        if !input.artifact_ids.is_empty() {
+            return Err(invalid(
+                "artifacts go to a Tag; an answer to a Project takes only text",
             ));
         }
         let text = message_text(&input.text)?;

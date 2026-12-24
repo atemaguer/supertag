@@ -191,7 +191,7 @@ async fn resolves_each_credential_kind_to_its_principal() -> anyhow::Result<()> 
             ),
             (role, principal, generation, false)
         );
-        api.recheck(&caller).await?;
+        api.recheck_stream::<()>(&caller).await?;
     }
     assert_eq!(
         api.authenticate(&bearer(REVOKED)).await.unwrap_err().code(),

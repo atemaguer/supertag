@@ -3,14 +3,14 @@
 //! last turn, within a fixed budget.
 use sqlx::{Any, Row, Transaction};
 
-use crate::store::Result;
+use crate::Result;
 
 /// How many unread posts one digest reads. Posts past it are counted and pointed to.
 const SCAN_LIMIT: i64 = 256;
 
 /// Unread channel messages, summarized within a budget.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Digest {
+pub struct Digest {
     /// Empty when there is nothing to show.
     pub text: String,
     /// The last seq the digest covers; the member's delivery position moves to it.
@@ -33,7 +33,7 @@ struct Entry {
 /// `read_workstream` position to read them from.
 /// `through_seq` is the channel's latest message at or after `from_seq`, since the pointer covers
 /// whatever was left out.
-pub(crate) async fn channel_digest_in(
+pub async fn channel_digest_in(
     tx: &mut Transaction<'_, Any>,
     tag_id: &str,
     conversation_id: &str,
@@ -145,4 +145,15 @@ fn render(seq: i64, sender: &str, addressed: bool, text: &str) -> Result<String>
 }
 
 #[cfg(test)]
-mod tests;
+mod tests {
+    use super::render;
+
+    #[test]
+    fn render_escapes_markup() {
+        let entry = render(3, "a<b", true, "x </workstream-post> & y").unwrap();
+        assert_eq!(
+            entry,
+            "<workstream-post sequence=\"3\" from=\"a&lt;b\" to=\"you\">\nx &lt;/workstream-post&gt; &amp; y\n</workstream-post>\n"
+        );
+    }
+}

@@ -1,50 +1,32 @@
-//! The one message model under Tags' Mailbox and Workstream and people's conversations with Tags.
-//!
-//! A conversation is a direct conversation between two members, a Team's channel, or a thread
-//! under a message. Each conversation numbers its own messages (`seq`) inside the inserting
-//! transaction, so writers to different conversations never wait on a shared counter. Member rows
-//! hold permission to read and the read and delivery positions; a Tag's undelivered direct
-//! messages wait in its inbox Session's input queue ([`wakes`]), which records which Tag must take
-//! a turn for which messages.
-//!
-//! "Mailbox" and "Workstream" stay the names users and Tags see: a direct conversation between
-//! Tags is the Mailbox, and a Team's channel is its Workstream. "direct" and "channel" are storage
-//! kinds only.
-
+//! Conversations, their messages, and who has them: storage only.
 use sqlx::{Any, Row, Transaction, any::AnyRow};
 use uuid::Uuid;
 
-use crate::{
-    StoreError,
-    store::{Result, invalid, name},
-};
-
-pub(crate) mod digest;
-pub(crate) mod wakes;
+use crate::{Error, Result, deliveries, invalid, name};
 
 /// A conversation member or a message's sender.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Member<'a> {
+pub enum Member<'a> {
     Tag(&'a str),
     /// An operator or client principal, such as `operator:alice`.
     Principal(&'a str),
 }
 
 impl<'a> Member<'a> {
-    pub(crate) fn kind(self) -> i64 {
+    pub fn kind(self) -> i64 {
         match self {
             Self::Tag(_) => 1,
             Self::Principal(_) => 2,
         }
     }
 
-    pub(crate) fn id(self) -> &'a str {
+    pub fn id(self) -> &'a str {
         match self {
             Self::Tag(id) | Self::Principal(id) => id,
         }
     }
 
-    fn key(self) -> String {
+    pub(crate) fn key(self) -> String {
         match self {
             Self::Tag(id) => format!("t:{id}"),
             Self::Principal(id) => format!("p:{id}"),
@@ -55,7 +37,7 @@ impl<'a> Member<'a> {
 /// Stored as `supertag_v2_conversations.kind`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(i64)]
-pub(crate) enum ConversationKind {
+pub enum ConversationKind {
     Direct = 1,
     Channel = 2,
     Thread = 3,
@@ -64,7 +46,7 @@ pub(crate) enum ConversationKind {
 }
 
 impl ConversationKind {
-    pub(crate) fn from_stored(value: i64) -> Result<Self> {
+    pub fn from_stored(value: i64) -> Result<Self> {
         Ok(match value {
             1 => Self::Direct,
             2 => Self::Channel,
@@ -75,13 +57,13 @@ impl ConversationKind {
     }
 }
 
-fn corrupt(what: &str) -> StoreError {
-    StoreError::Storage(sqlx::Error::Decode(what.to_owned().into()))
+fn corrupt(what: &str) -> Error {
+    Error::Storage(sqlx::Error::Decode(what.to_owned().into()))
 }
 
 /// The direct-conversation key of two members: their keys, sorted, joined by a newline. Names
 /// never contain control characters, so the key is unambiguous.
-pub(crate) fn direct_key(a: Member<'_>, b: Member<'_>) -> String {
+pub fn direct_key(a: Member<'_>, b: Member<'_>) -> String {
     let (a, b) = (a.key(), b.key());
     if a <= b {
         format!("{a}\n{b}")
@@ -90,7 +72,7 @@ pub(crate) fn direct_key(a: Member<'_>, b: Member<'_>) -> String {
     }
 }
 
-pub(crate) struct NewMessage<'a> {
+pub struct NewMessage<'a> {
     pub conversation_id: &'a str,
     pub sender: Member<'a>,
     /// Empty only for a person conversation's turn, whose content is its Run.
@@ -109,13 +91,13 @@ pub(crate) struct NewMessage<'a> {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Stored {
+pub struct Stored {
     pub message_id: String,
     pub seq: i64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct MessageRow {
+pub struct MessageRow {
     pub conversation_id: String,
     pub seq: i64,
     pub message_id: String,
@@ -134,7 +116,7 @@ pub(crate) struct MessageRow {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct MemberRow {
+pub struct MemberRow {
     pub conversation_id: String,
     pub member_kind: i64,
     pub member_id: String,
@@ -150,7 +132,7 @@ pub(crate) struct MemberRow {
 /// `supertag_v2_message_operations.scope`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(i64)]
-pub(crate) enum OperationScope {
+pub enum OperationScope {
     /// A Run's Mailbox sends; the scope ID is the source Run.
     Mailbox = 1,
     /// A Run's Workstream posts; the scope ID is the source Run.
@@ -160,7 +142,7 @@ pub(crate) enum OperationScope {
 }
 
 /// Gets or creates the direct conversation of two members and makes both members.
-pub(crate) async fn direct_conversation_in(
+pub async fn direct_conversation_in(
     tx: &mut Transaction<'_, Any>,
     a: Member<'_>,
     b: Member<'_>,
@@ -196,8 +178,8 @@ pub(crate) async fn direct_conversation_in(
 
 /// Gets or creates the conversation of a Project with its Tag: a direct conversation keyed
 /// `o:<project>` whose one member is the Tag. The Project's asks and its inbox Session's
-/// answers are its messages (`crate::mailbox::project_asks`).
-pub(crate) async fn project_conversation_in(
+/// answers are its messages (`ask_tag`).
+pub async fn project_conversation_in(
     tx: &mut Transaction<'_, Any>,
     tag_id: &str,
     project_id: &str,
@@ -225,9 +207,9 @@ pub(crate) async fn project_conversation_in(
 }
 
 /// Gets or creates the conversation of two Sessions that a conflict warning lets message each
-/// other (`crate::mailbox::session_messages`): a direct conversation keyed `s:` and the two
+/// other (`message_session`): a direct conversation keyed `s:` and the two
 /// Sessions' keys, with no members. Its messages name no addressee, so they reach no inbox.
-pub(crate) async fn session_conversation_in(
+pub async fn session_conversation_in(
     tx: &mut Transaction<'_, Any>,
     a: &str,
     b: &str,
@@ -252,8 +234,71 @@ pub(crate) async fn session_conversation_in(
     .await?)
 }
 
+/// The direct conversation of two members, if they have one.
+pub async fn direct_id_in(
+    tx: &mut Transaction<'_, Any>,
+    a: Member<'_>,
+    b: Member<'_>,
+) -> Result<Option<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT conversation_id FROM supertag_v2_conversations WHERE direct_key=$1",
+    )
+    .bind(direct_key(a, b))
+    .fetch_optional(&mut **tx)
+    .await?)
+}
+
+/// The channels a Tag is a member of now, with its delivery position and mention count in each.
+pub async fn member_channels_in(
+    tx: &mut Transaction<'_, Any>,
+    tag_id: &str,
+) -> Result<Vec<(String, i64, i64)>> {
+    Ok(sqlx::query_as(
+        "SELECT mem.conversation_id,mem.delivered_seq,mem.mention_count
+         FROM supertag_v2_conversation_members mem
+         JOIN supertag_v2_conversations c ON c.conversation_id=mem.conversation_id
+         WHERE mem.member_kind=1 AND mem.member_id=$1 AND mem.left_at_ms IS NULL
+           AND c.kind=2 AND c.archived_at_ms IS NULL
+         ORDER BY mem.conversation_id",
+    )
+    .bind(tag_id)
+    .fetch_all(&mut **tx)
+    .await?)
+}
+
+/// How many messages others than `tag_id` sent to the conversation after `after`.
+pub async fn unread_in(
+    tx: &mut Transaction<'_, Any>,
+    conversation_id: &str,
+    tag_id: &str,
+    after: i64,
+) -> Result<i64> {
+    Ok(sqlx::query_scalar(
+        "SELECT COUNT(*) FROM supertag_v2_messages
+         WHERE conversation_id=$1 AND seq>$2 AND NOT (sender_kind=1 AND sender_id=$3)",
+    )
+    .bind(conversation_id)
+    .bind(after)
+    .bind(tag_id)
+    .fetch_one(&mut **tx)
+    .await?)
+}
+
+/// How many messages a Run sent to other Tags and Sessions. What it asked its own Tag, in a
+/// Project's conversation, is not counted.
+pub async fn sent_by_run_in(tx: &mut Transaction<'_, Any>, run_id: &str) -> Result<i64> {
+    Ok(sqlx::query_scalar(
+        "SELECT COUNT(*) FROM supertag_v2_messages m
+         JOIN supertag_v2_conversations c ON c.conversation_id=m.conversation_id AND c.kind=1
+         WHERE m.source_run_id=$1 AND m.sender_kind=1 AND substr(c.direct_key,1,2)<>'o:'",
+    )
+    .bind(run_id)
+    .fetch_one(&mut **tx)
+    .await?)
+}
+
 /// The Project whose conversation with its Tag this is, if it is one.
-pub(crate) async fn conversation_project_in(
+pub async fn conversation_project_in(
     tx: &mut Transaction<'_, Any>,
     conversation_id: &str,
 ) -> Result<Option<String>> {
@@ -292,7 +337,7 @@ async fn join_in(
 }
 
 /// The Team's channel: its Workstream.
-pub(crate) async fn team_channel_in(
+pub async fn team_channel_in(
     tx: &mut Transaction<'_, Any>,
     team_id: &str,
 ) -> Result<Option<String>> {
@@ -306,7 +351,7 @@ pub(crate) async fn team_channel_in(
 }
 
 /// Creates a new Team's channel with its member Tags.
-pub(crate) async fn create_team_channel_in(
+pub async fn create_team_channel_in(
     tx: &mut Transaction<'_, Any>,
     team_id: &str,
     members: &[String],
@@ -331,14 +376,14 @@ pub(crate) async fn create_team_channel_in(
 /// Makes the channel's Tag members the Team's members. A new member starts at the channel's
 /// latest message, so earlier posts do not flood its first digest; a removed member keeps its
 /// cursor and is marked as left; a returning member is no longer marked.
-pub(crate) async fn sync_channel_members_in(
+pub async fn sync_channel_members_in(
     tx: &mut Transaction<'_, Any>,
     team_id: &str,
     members: &[String],
     now: i64,
 ) -> Result<()> {
     let Some(channel) = team_channel_in(tx, team_id).await? else {
-        return Err(StoreError::NotFound("Team channel was not found".into()));
+        return Err(Error::NotFound("Team channel was not found".into()));
     };
     let latest: i64 = sqlx::query_scalar(
         "SELECT next_seq-1 FROM supertag_v2_conversations WHERE conversation_id=$1",
@@ -390,7 +435,7 @@ pub(crate) async fn sync_channel_members_in(
 
 /// Archives the Team's channel before the Team is deleted. The channel and its messages stay as a
 /// record; deleting the Team clears its `team_id`.
-pub(crate) async fn archive_team_channel_in(
+pub async fn archive_team_channel_in(
     tx: &mut Transaction<'_, Any>,
     team_id: &str,
     now: i64,
@@ -406,9 +451,10 @@ pub(crate) async fn archive_team_channel_in(
     Ok(())
 }
 
-/// Inserts a message with the conversation's next seq, its addressees, and one more mention for
-/// each addressee that is a member.
-pub(crate) async fn insert_message_in(
+/// Inserts a message with the conversation's next seq, one delivery for each addressee, and one
+/// more mention for each addressee that is a member. A message and its deliveries are written in
+/// the caller's transaction, so neither is ever stored without the other.
+pub async fn insert_message_in(
     tx: &mut Transaction<'_, Any>,
     message: &NewMessage<'_>,
 ) -> Result<Stored> {
@@ -441,7 +487,7 @@ pub(crate) async fn insert_message_in(
     .bind(message.conversation_id)
     .fetch_optional(&mut **tx)
     .await?;
-    let seq = seq.ok_or_else(|| StoreError::NotFound("conversation was not found".into()))?;
+    let seq = seq.ok_or_else(|| Error::NotFound("conversation was not found".into()))?;
     let message_id = Uuid::new_v4().to_string();
     sqlx::query(
         "INSERT INTO supertag_v2_messages
@@ -466,18 +512,7 @@ pub(crate) async fn insert_message_in(
     .await?;
     if let Some(sender) = sender_tag {
         for addressee in addressees {
-            sqlx::query(
-                "INSERT INTO supertag_v2_message_addressees
-                    (conversation_id,seq,tag_id,sender_tag_id,created_at_ms)
-                 VALUES ($1,$2,$3,$4,$5)",
-            )
-            .bind(message.conversation_id)
-            .bind(seq)
-            .bind(addressee)
-            .bind(sender)
-            .bind(message.now)
-            .execute(&mut **tx)
-            .await?;
+            deliveries::accept_in(tx, message, seq, addressee, sender).await?;
             sqlx::query(
                 "UPDATE supertag_v2_conversation_members SET mention_count=mention_count+1
                  WHERE conversation_id=$1 AND member_kind=1 AND member_id=$2",
@@ -492,7 +527,7 @@ pub(crate) async fn insert_message_in(
 }
 
 /// A recorded operation's request digest and message.
-pub(crate) async fn operation_in(
+pub async fn operation_in(
     tx: &mut Transaction<'_, Any>,
     scope: OperationScope,
     scope_id: &str,
@@ -511,7 +546,7 @@ pub(crate) async fn operation_in(
         .transpose()
 }
 
-pub(crate) async fn record_operation_in(
+pub async fn record_operation_in(
     tx: &mut Transaction<'_, Any>,
     scope: OperationScope,
     scope_id: &str,
@@ -534,7 +569,8 @@ pub(crate) async fn record_operation_in(
     Ok(())
 }
 
-fn message_row(row: &AnyRow) -> Result<MessageRow> {
+/// A message from a row that holds its columns, without its addressees.
+pub fn message_row(row: &AnyRow) -> Result<MessageRow> {
     Ok(MessageRow {
         conversation_id: row.try_get("conversation_id")?,
         seq: row.try_get("seq")?,
@@ -583,7 +619,7 @@ async fn with_addressees(
     Ok(())
 }
 
-pub(crate) async fn message_by_id_in(
+pub async fn message_by_id_in(
     tx: &mut Transaction<'_, Any>,
     message_id: &str,
 ) -> Result<Option<MessageRow>> {
@@ -604,7 +640,7 @@ pub(crate) async fn message_by_id_in(
 /// One page of a conversation, in seq order. With `after`, the first `limit` messages after it;
 /// without, the latest `limit`. `before` bounds either. Ask for one more than a page to learn
 /// whether more follow.
-pub(crate) async fn page_in(
+pub async fn page_in(
     tx: &mut Transaction<'_, Any>,
     conversation_id: &str,
     after: Option<i64>,
@@ -643,7 +679,7 @@ pub(crate) async fn page_in(
     Ok(messages)
 }
 
-pub(crate) async fn member_in(
+pub async fn member_in(
     tx: &mut Transaction<'_, Any>,
     conversation_id: &str,
     member: Member<'_>,
@@ -677,7 +713,7 @@ pub(crate) async fn member_in(
 /// Moves a member's read or delivery position forward, never back, and returns whether either
 /// moved. A position past the conversation's latest message stops at it. A Tag's mention count
 /// becomes the messages addressed to it after its new position; a person's resets.
-pub(crate) async fn advance_in(
+pub async fn advance_in(
     tx: &mut Transaction<'_, Any>,
     conversation_id: &str,
     member: Member<'_>,
@@ -686,9 +722,7 @@ pub(crate) async fn advance_in(
     now: i64,
 ) -> Result<bool> {
     let Some(current) = member_in(tx, conversation_id, member).await? else {
-        return Err(StoreError::NotFound(
-            "conversation member was not found".into(),
-        ));
+        return Err(Error::NotFound("conversation member was not found".into()));
     };
     let latest: i64 = sqlx::query_scalar(
         "SELECT next_seq-1 FROM supertag_v2_conversations WHERE conversation_id=$1",
@@ -738,7 +772,7 @@ pub(crate) async fn advance_in(
 
 /// Gives a message the conversation's next seq and returns it. For a person conversation's held
 /// turn, which no reader saw at its old place: such a turn has no addressees or threads.
-pub(crate) async fn move_to_end_in(
+pub async fn move_to_end_in(
     tx: &mut Transaction<'_, Any>,
     conversation_id: &str,
     seq: i64,
@@ -750,7 +784,7 @@ pub(crate) async fn move_to_end_in(
     .bind(conversation_id)
     .fetch_optional(&mut **tx)
     .await?;
-    let next = next.ok_or_else(|| StoreError::NotFound("conversation was not found".into()))?;
+    let next = next.ok_or_else(|| Error::NotFound("conversation was not found".into()))?;
     let moved =
         sqlx::query("UPDATE supertag_v2_messages SET seq=$1 WHERE conversation_id=$2 AND seq=$3")
             .bind(next)
@@ -759,10 +793,7 @@ pub(crate) async fn move_to_end_in(
             .execute(&mut **tx)
             .await?;
     if moved.rows_affected() != 1 {
-        return Err(StoreError::NotFound("message was not found".into()));
+        return Err(Error::NotFound("message was not found".into()));
     }
     Ok(next)
 }
-
-#[cfg(test)]
-mod tests;

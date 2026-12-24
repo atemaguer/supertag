@@ -1,6 +1,6 @@
 //! A reply returns to the Session that asked. A Tag that sends a direct message from a Session
 //! other than its inbox, such as its conversation with a person, leaves an ask
-//! (`supertag_v2_message_asks`): that Session waits for the answer. When the recipient answers
+//! (`supertag_messaging::asks`): that Session waits for the answer. When the recipient answers
 //! with `send_message` and names the message in `replyTo`, the reply runs as the asking Session's
 //! next turn, built from the asking Run's accepted policy, for its requester and audience,
 //! instead of waking the sender's inbox, which knows nothing of that Session. The turn waits its
@@ -12,14 +12,10 @@
 //! the ask is answered, a wake limit is passed, or the asking Run is gone, wakes the inbox as an
 //! ordinary message.
 use super::*;
-use crate::messages::wakes::WakeRequest;
-
-/// The ask a reply answers.
-pub(super) struct Ask {
-    message_id: String,
-    session_id: String,
-    run_id: String,
-}
+use crate::{
+    messages::asks::{self, Ask},
+    wakes::WakeRequest,
+};
 
 /// Records that `run_id`'s Session, which is not its Tag's inbox, sent the message and may get
 /// its reply.
@@ -34,57 +30,7 @@ pub(super) async fn asked_in(
     if private_session(session_id) {
         return Ok(());
     }
-    sqlx::query(
-        "INSERT INTO supertag_v2_message_asks (message_id,tag_id,session_id,run_id,asked_at_ms)
-         VALUES ($1,$2,$3,$4,$5)",
-    )
-    .bind(message_id)
-    .bind(tag_id)
-    .bind(session_id)
-    .bind(run_id)
-    .bind(now)
-    .execute(&mut **tx)
-    .await?;
-    Ok(())
-}
-
-/// The open ask that `caller`'s message to `to` answers when it names `reply_to`. None when the
-/// named message waits for no reply the caller can give: it was sent from an inbox turn, came
-/// from another Tag than `to`, or is answered. A message `caller` did not receive directly is
-/// refused, whether or not it exists.
-pub(super) async fn answered_in(
-    tx: &mut Transaction<'_, Any>,
-    caller: &str,
-    to: &str,
-    reply_to: &str,
-) -> Result<Option<Ask>> {
-    let row = sqlx::query(
-        "SELECT m.sender_id,k.session_id,k.run_id,k.answered_at_ms
-         FROM supertag_v2_messages m
-         JOIN supertag_v2_conversations c ON c.conversation_id=m.conversation_id AND c.kind=1
-         JOIN supertag_v2_message_addressees a
-           ON a.conversation_id=m.conversation_id AND a.seq=m.seq AND a.tag_id=$2
-         LEFT JOIN supertag_v2_message_asks k ON k.message_id=m.message_id
-         WHERE m.message_id=$1 AND m.sender_kind=1",
-    )
-    .bind(reply_to)
-    .bind(caller)
-    .fetch_optional(&mut **tx)
-    .await?
-    .ok_or_else(|| invalid("replyTo names no direct message this Tag received"))?;
-    let session: Option<String> = row.try_get("session_id")?;
-    let (Some(session_id), None) = (session, row.try_get::<Option<i64>, _>("answered_at_ms")?)
-    else {
-        return Ok(None);
-    };
-    if row.try_get::<String, _>("sender_id")? != to {
-        return Ok(None);
-    }
-    Ok(Some(Ask {
-        message_id: reply_to.to_owned(),
-        session_id,
-        run_id: row.try_get("run_id")?,
-    }))
+    Ok(asks::record_in(tx, message_id, tag_id, session_id, run_id, now).await?)
 }
 
 /// Runs the reply as the asking Session's next turn. False when it cannot: the asking Run is
@@ -159,16 +105,7 @@ pub(super) async fn return_in(
         wake.now,
     )
     .await?;
-    sqlx::query(
-        "UPDATE supertag_v2_message_asks SET answer_message_id=$1,answer_run_id=$2,answered_at_ms=$3
-         WHERE message_id=$4 AND answered_at_ms IS NULL",
-    )
-    .bind(reply_id)
-    .bind(&turn.run_id)
-    .bind(wake.now)
-    .bind(&ask.message_id)
-    .execute(&mut **tx)
-    .await?;
+    asks::answer_in(tx, &ask.message_id, reply_id, &turn.run_id, wake.now).await?;
     Ok(true)
 }
 
@@ -177,12 +114,13 @@ pub(super) async fn turn_in(
     tx: &mut Transaction<'_, Any>,
     reply_id: &str,
 ) -> Result<Option<(String, i64)>> {
-    Ok(sqlx::query_as(
-        "SELECT t.run_id,t.state FROM supertag_v2_message_asks k
-         JOIN supertag_v2_runs t ON t.run_id=k.answer_run_id
-         WHERE k.answer_message_id=$1",
+    let Some(run_id) = asks::answer_run_in(tx, reply_id).await? else {
+        return Ok(None);
+    };
+    Ok(
+        sqlx::query_as("SELECT run_id,state FROM supertag_v2_runs WHERE run_id=$1")
+            .bind(run_id)
+            .fetch_optional(&mut **tx)
+            .await?,
     )
-    .bind(reply_id)
-    .fetch_optional(&mut **tx)
-    .await?)
 }

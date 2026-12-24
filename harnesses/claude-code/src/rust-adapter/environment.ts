@@ -9,6 +9,27 @@ export const CREDENTIAL_KEYS = [
   "CLAUDE_CODE_OAUTH_TOKEN",
 ] as const;
 
+/** Names the credential profile the Attempt runs under, when its Session is bound to one. */
+export const CREDENTIAL_PROFILE = "SUPERTAG_CREDENTIAL_PROFILE";
+
+/**
+ * The Attempt's credential profile, if any. The Worker gives such an Attempt the profile's one
+ * credential and none of the host's; without it, Claude Code would find the host user's own sign-in
+ * (the Keychain, or `~/.claude`), so the Attempt is refused instead.
+ */
+export function credentialProfile(environment: NodeJS.ProcessEnv): string | undefined {
+  const profile = environment[CREDENTIAL_PROFILE];
+  if (!profile) return undefined;
+  const keychain =
+    process.platform === "darwin" && !!environment["CLAUDE_SECURESTORAGE_CONFIG_DIR"];
+  if (CREDENTIAL_KEYS.filter((key) => environment[key]).length + Number(keychain) !== 1)
+    throw new Error("The Attempt's credential profile came without its one credential");
+  // The Tag's native memory is another account's native state.
+  if (environment[NATIVE_MEMORY_DIRECTORY])
+    throw new Error("An Attempt under a credential profile uses no native memory");
+  return profile;
+}
+
 async function ownedDirectory(path: string): Promise<string> {
   if (!isAbsolute(path)) throw new Error("Adapter directories must be absolute");
   const stat = await lstat(path);
@@ -31,6 +52,7 @@ export const NATIVE_MEMORY_DIRECTORY = "SUPERTAG_NATIVE_MEMORY_DIRECTORY";
 
 /** Copy only provider credentials, never user settings, plugins, hooks, or service credentials. */
 export async function nativeEnvironment(environment: NodeJS.ProcessEnv, declaredOutput?: string) {
+  credentialProfile(environment);
   const state = await ownedDirectory(environment["SUPERTAG_ADAPTER_STATE_DIRECTORY"] ?? "");
   const cwd = await realpath(environment["SUPERTAG_WORKSPACE_DIRECTORY"] ?? "");
   if (!(await lstat(cwd)).isDirectory()) throw new Error("Workspace directory is missing");

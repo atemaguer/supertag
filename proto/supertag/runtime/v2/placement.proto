@@ -11,6 +11,79 @@ service Placement {
   rpc DiagnoseRun(DiagnoseRunPlacementRequest) returns (RunPlacementDiagnosis);
 }
 
+// Moves an existing Session to a named credential profile of a Worker Host, by starting one Run in
+// a new native conversation. A native conversation belongs to the provider account it began on, so
+// a profile change never resumes one. Operators only.
+service SessionRoutes {
+  // Accepts one Run of the Session under the profile, and binds the Session to it, in one
+  // transaction: only while `expected_run_id` is still the Session's latest Run, its latest Attempt
+  // ended cleanly, and nothing it began is unresolved. At most once per operation ID: a repeat of
+  // the same request returns the first receipt, and another request with the ID is refused.
+  rpc Start(StartSessionRouteRequest) returns (SessionRouteReceipt);
+  // What an operation ID did. With `fence`, an ID that started nothing is retired in the same
+  // transaction, so a Start still on its way is refused and ABSENT stays true.
+  rpc Get(GetSessionRouteRequest) returns (SessionRouteObservation);
+}
+
+// How a route starts its Run's harness.
+enum NativeConversation {
+  NATIVE_CONVERSATION_UNSPECIFIED = 0;
+  // A new native conversation: nothing of the previous one is resumed or copied.
+  NATIVE_CONVERSATION_FRESH = 1;
+}
+
+message StartSessionRouteRequest {
+  // 1 to 256 bytes, unique across the deployment.
+  string operation_id = 1;
+  string session_id = 2;
+  // The Session's latest Run, as the caller last saw it.
+  string expected_run_id = 3;
+  // A credential profile a Worker Host bound to the Session's Tag offers.
+  string profile = 4;
+  // Must be FRESH: the operator's explicit authorization of a new native conversation.
+  NativeConversation conversation = 5;
+  // What the Run is asked. Empty runs the expected Run's own request again, when that Run failed.
+  string prompt = 6;
+}
+
+// What a route started. A repeat of the request returns the same receipt.
+message SessionRouteReceipt {
+  string operation_id = 1;
+  string session_id = 2;
+  string profile = 3;
+  NativeConversation conversation = 4;
+  string run_id = 5;
+  string tag_id = 6;
+  string expected_run_id = 7;
+  int64 accepted_at_ms = 8;
+  // What the new native conversation does not have, in words.
+  repeated string not_carried = 9;
+  // What of the Session does reach the new account's provider, in words.
+  repeated string carried = 10;
+}
+
+message GetSessionRouteRequest {
+  string operation_id = 1;
+  // Retire the ID if it started nothing, so the answer is STARTED or ABSENT, never UNKNOWN.
+  bool fence = 2;
+}
+
+enum SessionRouteState {
+  SESSION_ROUTE_STATE_UNSPECIFIED = 0;
+  SESSION_ROUTE_STATE_STARTED = 1;
+  // Nothing started, and nothing will: the ID is retired.
+  SESSION_ROUTE_STATE_ABSENT = 2;
+  // Nothing is recorded for the ID, but a Start may still be on its way.
+  SESSION_ROUTE_STATE_UNKNOWN = 3;
+}
+
+message SessionRouteObservation {
+  string operation_id = 1;
+  SessionRouteState state = 2;
+  // Set when `state` is STARTED.
+  SessionRouteReceipt receipt = 3;
+}
+
 // Auth Key lifecycle beyond creation. Keys are named by the operator, and a
 // name is never reused. Revocation blocks new joins, including replays of
 // earlier joins; principals that already joined keep their enrollment.

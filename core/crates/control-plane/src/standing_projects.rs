@@ -1,6 +1,7 @@
 //! A duty lives on a Role. Resolve its recipient at admission, in the same transaction
 //! that accepts the event. The standing Projects table now contains only upgrade history.
 
+use crate::maintenance::{self, Failures, settle};
 use sqlx::{Any, Row, Transaction};
 use supertag_protocol::v2::*;
 use uuid::Uuid;
@@ -188,30 +189,36 @@ pub(crate) async fn drain_in(tx: &mut Transaction<'_, Any>, now: i64) -> Result<
     .bind(RunState::Uncertain as i64)
     .fetch_all(&mut **tx)
     .await?;
+    let mut failures = Failures::load_in(tx, maintenance::STANDING_PROJECTS).await?;
     for id in ids {
-        let project = crate::projects::project_in(tx, &id).await?;
-        if !matches!(
-            project.status(),
-            ProjectStatus::Completed | ProjectStatus::Cancelled
-        ) && Box::pin(crate::project_overview::completion_blockers_in(
-            tx, &project, now, false,
-        ))
-        .await?
-        .is_some()
-        {
-            // A quiet Run queue does not mean a pending decision or delivery is settled.
+        if failures.waiting(&id, now) {
             continue;
         }
-        crate::projects::close_in(tx, &id, "Standing responsibility moved to its Role.", now)
-            .await?;
-        sqlx::query(
-            "UPDATE supertag_v2_standing_projects SET released_at_ms=$1 WHERE project_id=$2",
-        )
+        settle!(failures, tx, &id, now, |step| release_in(step, &id, now));
+    }
+    Ok(())
+}
+
+async fn release_in(tx: &mut Transaction<'_, Any>, id: &str, now: i64) -> Result<()> {
+    let project = crate::projects::project_in(tx, id).await?;
+    if !matches!(
+        project.status(),
+        ProjectStatus::Completed | ProjectStatus::Cancelled
+    ) && Box::pin(crate::project_overview::completion_blockers_in(
+        tx, &project, now, false,
+    ))
+    .await?
+    .is_some()
+    {
+        // A quiet Run queue does not mean a pending decision or delivery is settled.
+        return Ok(());
+    }
+    crate::projects::close_in(tx, id, "Standing responsibility moved to its Role.", now).await?;
+    sqlx::query("UPDATE supertag_v2_standing_projects SET released_at_ms=$1 WHERE project_id=$2")
         .bind(now)
         .bind(id)
         .execute(&mut **tx)
         .await?;
-    }
     Ok(())
 }
 

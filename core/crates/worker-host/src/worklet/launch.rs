@@ -14,6 +14,8 @@ use tokio_util::sync::CancellationToken;
 use tonic::{Code, Status};
 
 use crate::{
+    CredentialProfiles,
+    credential_profiles::ProfileCredential,
     ensure_attempt, failures, lost_ownership, retryable, wait_for_work,
     worker::adapter,
     worklet::{
@@ -34,7 +36,24 @@ pub(crate) struct Launched {
     pub(crate) run: Run,
     pub(crate) workspace: Option<workspaces::PreparedWorkspace>,
     pub(crate) checkpoint: Option<SessionCheckpoint>,
+    /// The provider account the Attempt runs under, when its Session is bound to a credential
+    /// profile, in place of the host's own.
+    pub(crate) profile: Option<ProfileCredential>,
     pub(crate) valid_until: Instant,
+}
+
+/// The credential of the profile `run`'s Session is bound to, read now; `None` for a Run that uses
+/// the host's own sign-in, and why the host may not run one it cannot give the profile to.
+pub(crate) fn attempt_profile(
+    profiles: &CredentialProfiles,
+    run: &Run,
+) -> std::result::Result<Option<ProfileCredential>, String> {
+    if run.credential_profile.is_empty() {
+        return Ok(None);
+    }
+    profiles
+        .resolve(&run.credential_profile, &run.tag_id)
+        .map(Some)
 }
 
 /// Starts the journaled Attempt. `None` when the journal already holds what happened instead
@@ -43,6 +62,7 @@ pub(crate) struct Launched {
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn launch(
     (harness, profile): (HarnessKind, &HarnessExecutionProfile),
+    credential_profiles: &CredentialProfiles,
     attempt: Attempt,
     workspaces: &workspaces::Workspaces,
     transfers: &checkpoints::Transfers,
@@ -241,6 +261,19 @@ pub(crate) async fn launch(
             )
             .map(|()| None);
     }
+    // Before anything of the Attempt's is read or prepared: a profile this host cannot give the
+    // Attempt ends it here, never on the host's own sign-in.
+    let credential = match attempt_profile(credential_profiles, &run) {
+        Ok(credential) => credential,
+        Err(reason) => {
+            return authority
+                .finish(
+                    attempt,
+                    adapter::failed(&format!("{reason}. Native execution did not start.")),
+                )
+                .map(|()| None);
+        }
+    };
     let checkpoint = match time::timeout_at(
         valid_until,
         transfers.download(&attempt, (&run.tag_id, &run.session_id)),
@@ -344,6 +377,7 @@ pub(crate) async fn launch(
         run,
         workspace,
         checkpoint,
+        profile: credential,
         valid_until,
     }))
 }

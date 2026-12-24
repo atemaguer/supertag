@@ -20,6 +20,7 @@
 //! The notes Tags kept before (`remember` and `forget`) were moved by migration 121 into seeds,
 //! which the next trusted turn on the Tag's harness writes into its store ([`seeds_in`]).
 use crate::AttemptAccess;
+use crate::maintenance::{self, Failures, settle};
 use sqlx::{Any, Row, Transaction};
 use supertag_protocol::{MAX_MESSAGE_BYTES, v2::*};
 use tonic::{Request, Response, Status};
@@ -225,14 +226,22 @@ impl Store {
         if due.is_empty() {
             return Ok(0);
         }
-        let (mut tx, _) = self.write().await?;
+        let (mut write, _) = self.write().await?;
+        let tx = &mut write;
         let mut queued = 0;
+        let mut failures = Failures::load_in(tx, maintenance::MEMORY_REVIEWS).await?;
         for (tag, audience) in due {
-            if queue_review_in(&mut tx, &tag, &audience, now).await? {
+            let resource = format!("{tag}/{audience}");
+            if !failures.waiting(&resource, now)
+                && settle!(failures, tx, &resource, now, |step| queue_review_in(
+                    step, &tag, &audience, now
+                ))
+                .unwrap_or(false)
+            {
                 queued += 1;
             }
         }
-        tx.commit().await?;
+        write.commit().await?;
         Ok(queued)
     }
 }

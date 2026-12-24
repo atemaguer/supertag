@@ -1,3 +1,4 @@
+use crate::maintenance::{self, Failures, settle};
 use std::{
     collections::{BTreeSet, HashMap},
     sync::Arc,
@@ -82,17 +83,29 @@ impl Store {
     }
 
     pub async fn sweep_expired_attempts(&self) -> Result<u64> {
+        Ok(self.sweep_expired_leases().await? + self.sweep_stopped_attempts().await?)
+    }
+
+    pub(crate) async fn sweep_expired_leases(&self) -> Result<u64> {
         let _wake = self.hint_after_commit();
         let (mut transaction, _) = self.write().await?;
         let now = self.execution_now_ms();
-        let changed = expire_due_attempts(&mut transaction, now).await?
-            + settle_stopped_uncertain_in(&mut transaction, now).await?;
+        let changed = expire_due_attempts(&mut transaction, now).await?;
         if changed > 0 {
             transaction.commit().await?;
         } else {
             transaction.rollback().await?;
         }
         Ok(changed)
+    }
+
+    pub(crate) async fn sweep_stopped_attempts(&self) -> Result<u64> {
+        let _wake = self.hint_after_commit();
+        let (mut transaction, _) = self.write().await?;
+        let settled =
+            settle_stopped_uncertain_in(&mut transaction, self.execution_now_ms()).await?;
+        transaction.commit().await?;
+        Ok(settled)
     }
 
     pub async fn renew_attempt(
@@ -1225,69 +1238,88 @@ pub(super) async fn settle_stopped_uncertain_in(
     transaction: &mut Transaction<'_, Any>,
     now: i64,
 ) -> Result<u64> {
-    let rows = sqlx::query("SELECT * FROM supertag_v2_runs WHERE state=$1 AND cleanup_observed=1 AND cleanup_failure IS NULL AND attempt_id IS NOT NULL AND lease_expires_at_ms<=$2 ORDER BY lease_expires_at_ms,run_id LIMIT 100")
+    let rows = sqlx::query(&format!("SELECT * FROM supertag_v2_runs WHERE state=$1 AND cleanup_observed=1 AND cleanup_failure IS NULL AND attempt_id IS NOT NULL AND lease_expires_at_ms<=$2 AND {} ORDER BY lease_expires_at_ms,run_id LIMIT 100", maintenance::due(maintenance::STOPPED_ATTEMPTS, "supertag_v2_runs.run_id", "$3")))
         .bind(RunState::Uncertain as i64)
         .bind(now.saturating_sub(AUTO_RESOLVE_GRACE_MS))
+        .bind(now)
         .fetch_all(&mut **transaction)
         .await?;
     let mut settled = 0;
-    for row in rows {
-        let run = run_row(&row)?;
-        let Some(attempt_id) = run.attempt_id.clone() else {
-            continue;
-        };
-        let held = held_for_person_in(transaction, &run).await?.is_some();
-        if auto_resolve_at(&row, held)?.is_none_or(|at| at > now) {
-            continue;
+    let mut failures = Failures::load_in(transaction, maintenance::STOPPED_ATTEMPTS).await?;
+    for row in &rows {
+        let id: String = row.try_get("run_id")?;
+        if settle!(failures, transaction, &id, now, |step| Box::pin(
+            settle_stopped_in(step, row, now)
+        ))
+        .unwrap_or(false)
+        {
+            settled += 1;
         }
-        let decided: Option<i64> = sqlx::query_scalar(
-            "SELECT CAST(1 AS BIGINT) FROM supertag_v2_attempt_resolutions WHERE attempt_id=$1",
-        )
-        .bind(&attempt_id)
-        .fetch_optional(&mut **transaction)
-        .await?;
-        if decided.is_some() {
-            continue;
-        }
-        let evidence = format!(
-            "Decided by SuperTag {} s after the lease lapsed: the Worker Host confirmed execution stopped, and the Run recorded no reply, message, delivery, artifact, or other effect.",
-            AUTO_RESOLVE_GRACE_MS / 1000
-        );
-        // Run it again as a new Attempt, as a reclaimed one, unless repeating it could do
-        // something twice; then it fails saying why.
-        settle_lost_attempt_in(
-            transaction,
-            &run,
-            &attempt_id,
-            RunState::Failed,
-            AUTOMATIC_PRINCIPAL,
-            &evidence,
-            true,
-            auto_failed_result,
-            now,
-        )
-        .await?;
-        crate::audit::insert_in(
-            transaction,
-            None,
-            now,
-            crate::operator_access::AuditRecord {
-                actor: AUTOMATIC_PRINCIPAL.into(),
-                action: "attempt.resolve".into(),
-                target: format!("Run/{}", run.run_id),
-                succeeded: true,
-                code: "OK".into(),
-                method: "automatic".into(),
-            },
-            "Run",
-        )
-        .await?;
-        settled += 1;
     }
     if settled > 0 {
         crate::projects::project_sweep_in(transaction, now).await?;
     }
     Ok(settled)
+}
+
+/// Decides one uncertain Attempt whose host confirmed execution stopped. False when it is not due
+/// or already decided.
+async fn settle_stopped_in(
+    transaction: &mut Transaction<'_, Any>,
+    row: &AnyRow,
+    now: i64,
+) -> Result<bool> {
+    let run = run_row(row)?;
+    let Some(attempt_id) = run.attempt_id.clone() else {
+        return Ok(false);
+    };
+    let held = held_for_person_in(transaction, &run).await?.is_some();
+    if auto_resolve_at(row, held)?.is_none_or(|at| at > now) {
+        return Ok(false);
+    }
+    let decided: Option<i64> = sqlx::query_scalar(
+        "SELECT CAST(1 AS BIGINT) FROM supertag_v2_attempt_resolutions WHERE attempt_id=$1",
+    )
+    .bind(&attempt_id)
+    .fetch_optional(&mut **transaction)
+    .await?;
+    if decided.is_some() {
+        return Ok(false);
+    }
+    let evidence = format!(
+        "Decided by SuperTag {} s after the lease lapsed: the Worker Host confirmed execution stopped, and the Run recorded no reply, message, delivery, artifact, or other effect.",
+        AUTO_RESOLVE_GRACE_MS / 1000
+    );
+    // Run it again as a new Attempt, as a reclaimed one, unless repeating it could do
+    // something twice; then it fails saying why.
+    settle_lost_attempt_in(
+        transaction,
+        &run,
+        &attempt_id,
+        RunState::Failed,
+        AUTOMATIC_PRINCIPAL,
+        &evidence,
+        true,
+        auto_failed_result,
+        now,
+    )
+    .await?;
+    crate::audit::insert_in(
+        transaction,
+        None,
+        now,
+        crate::operator_access::AuditRecord {
+            actor: AUTOMATIC_PRINCIPAL.into(),
+            action: "attempt.resolve".into(),
+            target: format!("Run/{}", run.run_id),
+            succeeded: true,
+            code: "OK".into(),
+            method: "automatic".into(),
+        },
+        "Run",
+    )
+    .await?;
+    Ok(true)
 }
 
 /// The operator Inbox's reason for a Run that was not redelivered.

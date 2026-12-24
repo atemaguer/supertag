@@ -96,6 +96,11 @@ pub struct AdapterOptions {
     /// this host's SUPERTAG_NETWORK_CREDENTIAL_NAME variable. Repeat for more credentials.
     #[arg(long, value_name = "NAME=VARIABLE", requires = "harness")]
     network_credential: Vec<String>,
+    /// A private file naming the credential profiles this Claude Code host offers: other provider
+    /// accounts that `supertag session route` may move a Session to. Only their names leave the
+    /// host. See the Worker Host reference for its format.
+    #[arg(long, value_name = "FILE", requires = "harness")]
+    credential_profiles: Option<PathBuf>,
     /// Claude executable used by the Agent SDK.
     #[arg(long, requires = "harness")]
     claude_path: Option<PathBuf>,
@@ -284,6 +289,11 @@ impl AdapterOptions {
         }
     }
 
+    /// The file of credential profiles a Claude Code lane offers, when it has one.
+    pub fn credential_profiles(&self) -> Option<&std::path::Path> {
+        self.credential_profiles.as_deref()
+    }
+
     /// The OpenCode lane's `opencode-auth-file`, when it has one.
     pub fn opencode_auth_file(&self) -> Option<&std::path::Path> {
         self.opencode_auth_file.as_deref()
@@ -329,6 +339,8 @@ impl AdapterOptions {
         Ok(supertag_protocol::v2::HarnessExecutionProfile {
             // A built-in harness's come from SuperTag's table once the lane is known.
             capabilities: self.adapter_capabilities()?,
+            // Read by the Worklet, which offers only those whose credential it can read.
+            credential_profiles: vec![],
             mcp_login_servers: vec![],
             network_credentials,
             network_sandbox: self.harness_kind() == HarnessKind::ClaudeCode
@@ -439,6 +451,7 @@ impl AdapterOptions {
         for (flag, value) in [
             ("--opencode-path", self.opencode_path.as_ref()),
             ("--opencode-auth-file", self.opencode_auth_file.as_ref()),
+            ("--credential-profiles", self.credential_profiles.as_ref()),
         ] {
             if let Some(value) = value {
                 args.extend([flag.into(), value.as_os_str().to_owned()]);
