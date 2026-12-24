@@ -765,7 +765,6 @@ mod tests {
             protocol_minor: 0,
             data_endpoint: "http://127.0.0.1:1".into(),
             secrets: crate::local::AttemptSecrets {
-                profile: None,
                 provider: [("OPENAI_API_KEY".to_owned(), "sk-harness".to_owned())].into(),
                 network: vec![],
                 redact: vec![],

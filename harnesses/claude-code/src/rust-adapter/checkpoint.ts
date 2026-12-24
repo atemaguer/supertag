@@ -22,8 +22,6 @@ interface Archive {
   /** The built-in tools the native Session was offered, sorted. Claude Code keeps a resumed
    * Session's original tools, so a turn offered other tools starts fresh from the recap. */
   tools?: string[];
-  /** The credential profile the native Session began under; absent for the host's own sign-in. */
-  credentialProfile?: string;
 }
 
 function digest(payload: Uint8Array): string {
@@ -43,10 +41,7 @@ function archive(value: unknown, binding: Binding): Archive {
     (item.tools !== undefined &&
       (!Array.isArray(item.tools) ||
         item.tools.length > 64 ||
-        !item.tools.every((tool) => typeof tool === "string" && /^[A-Za-z0-9_]{1,64}$/.test(tool)))) ||
-    (item.credentialProfile !== undefined &&
-      (typeof item.credentialProfile !== "string" ||
-        !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(item.credentialProfile)))
+        !item.tools.every((tool) => typeof tool === "string" && /^[A-Za-z0-9_]{1,64}$/.test(tool))))
   )
     throw new Error("Claude checkpoint belongs to another Session or format");
   const transcripts = readClaudeTranscripts(item.transcripts);
@@ -67,7 +62,6 @@ function archive(value: unknown, binding: Binding): Archive {
     transcripts,
     ...(item.totalCostUsd !== undefined ? { totalCostUsd: item.totalCostUsd } : {}),
     ...(item.tools !== undefined ? { tools: [...item.tools] } : {}),
-    ...(item.credentialProfile !== undefined ? { credentialProfile: item.credentialProfile } : {}),
   };
 }
 
@@ -121,7 +115,6 @@ export function restoreCheckpoint(
   checkpoint: SessionCheckpoint | undefined,
   run: Binding,
   cwd: string,
-  credentialProfile?: string,
 ) {
   if (!checkpoint) return undefined;
   if (
@@ -132,10 +125,6 @@ export function restoreCheckpoint(
   )
     throw new Error("Incompatible or damaged Claude checkpoint; refusing a fresh-session fallback");
   const restored = archive(JSON.parse(Buffer.from(checkpoint.payload).toString("utf8")), run);
-  // The provider refuses a native Session of another account, and its transcript is not this
-  // account's to see.
-  if (restored.credentialProfile !== credentialProfile)
-    throw new Error("Claude checkpoint belongs to another credential profile");
   // Only SDK-owned top-level cwd metadata moves. Conversation/tool contents remain verbatim.
   for (const transcript of restored.transcripts)
     for (const entry of transcript.entries)
@@ -150,7 +139,6 @@ export function captureCheckpoint(
   secrets: readonly string[],
   totalCostUsd?: number,
   tools?: readonly string[],
-  credentialProfile?: string,
 ) {
   const data = archive(
     {
@@ -161,7 +149,6 @@ export function captureCheckpoint(
       transcripts,
       totalCostUsd,
       ...(tools ? { tools: toolSet(tools) } : {}),
-      ...(credentialProfile ? { credentialProfile } : {}),
     },
     run,
   );

@@ -11,11 +11,10 @@ service Placement {
   rpc DiagnoseRun(DiagnoseRunPlacementRequest) returns (RunPlacementDiagnosis);
 }
 
-// Moves an existing Session to a named credential profile of a Worker Host, by starting one Run in
-// a new native conversation. A native conversation belongs to the provider account it began on, so
-// a profile change never resumes one. Operators only.
+// Continue an existing Session on an eligible Worker Host in a fresh native conversation.
+// Only operators may move a Session.
 service SessionRoutes {
-  // Accepts one Run of the Session under the profile, and binds the Session to it, in one
+  // Accepts one Run on the target host and binds the Session to it in one
   // transaction: only while `expected_run_id` is still the Session's latest Run, its latest Attempt
   // ended cleanly, and nothing it began is unresolved. At most once per operation ID: a repeat of
   // the same request returns the first receipt, and another request with the ID is refused.
@@ -38,8 +37,9 @@ message StartSessionRouteRequest {
   string session_id = 2;
   // The Session's latest Run, as the caller last saw it.
   string expected_run_id = 3;
-  // A credential profile a Worker Host bound to the Session's Tag offers.
-  string profile = 4;
+  // Existing Worker Host authorized for this Session.
+  reserved 4;
+  string target_host = 11;
   // Must be FRESH: the operator's explicit authorization of a new native conversation.
   NativeConversation conversation = 5;
   // What the Run is asked. Empty runs the expected Run's own request again, when that Run failed.
@@ -50,7 +50,8 @@ message StartSessionRouteRequest {
 message SessionRouteReceipt {
   string operation_id = 1;
   string session_id = 2;
-  string profile = 3;
+  reserved 3;
+  string target_host = 11;
   NativeConversation conversation = 4;
   string run_id = 5;
   string tag_id = 6;
@@ -58,7 +59,7 @@ message SessionRouteReceipt {
   int64 accepted_at_ms = 8;
   // What the new native conversation does not have, in words.
   repeated string not_carried = 9;
-  // What of the Session does reach the new account's provider, in words.
+  // Context delivered to the new conversation.
   repeated string carried = 10;
 }
 

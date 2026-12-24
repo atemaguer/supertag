@@ -668,7 +668,7 @@ enum Command {
         #[command(subcommand)]
         command: workspace_mounts::VolumeCommand,
     },
-    /// Close a Work Session, or move a Session to another provider account.
+    /// Close a Work Session, or move a Session to another host.
     Session {
         #[command(flatten)]
         connection: Connection,
@@ -2969,7 +2969,7 @@ fn run_json(run: &Run) -> serde_json::Value {
         "state": run.state().as_str_name(), "result": run.result, "quiet": run.quiet, "attempt_id": run.attempt_id,
         "harness": run.harness_kind().as_str_name(),
         // The provider account its Session is bound to; null for the Worker Host's own.
-        "credential_profile": (!run.credential_profile.is_empty()).then_some(&run.credential_profile),
+        "target_host": (!run.target_host.is_empty()).then_some(&run.target_host),
         // When the Run was accepted, first claimed and started, and when it ended.
         "accepted_at_ms": run.accepted_at_ms,
         "claimed_at_ms": run.claimed_at_ms,

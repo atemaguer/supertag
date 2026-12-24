@@ -65,7 +65,7 @@ Commands:
   run                Submit, cancel, and steer Runs, and read their events, usage, and published results
   volume             Register Volumes and copy immutable artifact files into explicitly mapped storage
   workspace-volume   Register a Volume whose files Runs receive as Workspace copies
-  session            Close a Work Session, or move a Session to another provider account
+  session            Close a Work Session, or move a Session to another host
   schedule           Wake a Tag later in your conversation with it, or pause and resume a Schedule
   trigger            Manage signed event sources, test a Trigger, or inspect deliveries
   input              Resolve a message whose delivery to a running Run is uncertain
@@ -2802,9 +2802,6 @@ Options:
       --network-credential <NAME=VARIABLE>
           NAME=VARIABLE: a network credential the egress proxy injects for Runs whose network scope names NAME. The sandbox sees VARIABLE holding a placeholder; the value comes from this host's SUPERTAG_NETWORK_CREDENTIAL_NAME variable. Repeat for more credentials
 
-      --credential-profiles <FILE>
-          A private file naming the credential profiles this Claude Code host offers: other provider accounts that `supertag session route` may move a Session to. Only their names leave the host. See the Worker Host reference for its format
-
       --claude-path <CLAUDE_PATH>
           Claude executable used by the Agent SDK
 
@@ -3800,13 +3797,13 @@ Options:
 ## `supertag session`
 
 ```text
-Close a Work Session, or move a Session to another provider account
+Close a Work Session, or move a Session to another host
 
 Usage: supertag session [OPTIONS] <COMMAND>
 
 Commands:
   close  Close a Work Session, so it no longer counts toward its Tag's open Work Sessions. A closed Work Session cannot be continued
-  route  Move a Session to another provider account, a credential profile its Worker Host offers, by starting one Run there in a new conversation
+  route  Move a Session to an eligible Worker Host by starting one Run there in a new conversation
   help   Print this message or the help of the given subcommand(s)
 
 Options:
@@ -3842,12 +3839,12 @@ Options:
 ## `supertag session route`
 
 ```text
-Move a Session to another provider account, a credential profile its Worker Host offers, by starting one Run there in a new conversation
+Move a Session to an eligible Worker Host by starting one Run there in a new conversation
 
 Usage: supertag session route [OPTIONS] <COMMAND>
 
 Commands:
-  start  Start one Run of the Session under a credential profile, and keep the Session on it. Starts only while the expected Run is still the Session's latest and ended cleanly, and at most once for an operation ID. Prints the receipt
+  start  Start a Run on a Worker Host and keep the Session there. Starts only while the expected Run is still the Session's latest and ended cleanly, and at most once for an operation ID. Prints the receipt
   get    Show what an operation ID did: started, absent, or unknown while a start could still be on its way
   help   Print this message or the help of the given subcommand(s)
 
@@ -3863,9 +3860,9 @@ Options:
 ## `supertag session route start`
 
 ```text
-Start one Run of the Session under a credential profile, and keep the Session on it. Starts only while the expected Run is still the Session's latest and ended cleanly, and at most once for an operation ID. Prints the receipt
+Start a Run on a Worker Host and keep the Session there. Starts only while the expected Run is still the Session's latest and ended cleanly, and at most once for an operation ID. Prints the receipt
 
-Usage: supertag session route start [OPTIONS] --operation-id <OPERATION_ID> --session <SESSION> --expected-run <EXPECTED_RUN> --profile <PROFILE> --new-conversation [PROMPT]
+Usage: supertag session route start [OPTIONS] --operation-id <OPERATION_ID> --session <SESSION> --expected-run <EXPECTED_RUN> --target-host <TARGET_HOST> --new-conversation [PROMPT]
 
 Arguments:
   [PROMPT]  What to ask. Leave it out to run the expected Run's own request again, if that Run failed
@@ -3881,10 +3878,10 @@ Options:
           Use the local services `supertag up` runs from this state directory. Without either option, SUPERTAG_GATEWAY_URL, else the local services in SUPERTAG_STATE_DIR or ~/.supertag
       --expected-run <EXPECTED_RUN>
           The Session's latest Run, as you last saw it
-      --profile <PROFILE>
-          Credential profile to run it under
+      --target-host <TARGET_HOST>
+          Worker Host ID
       --new-conversation
-          Authorize a new conversation. A provider account cannot resume another's, so what only the old conversation held is not carried over
+          Authorize a fresh conversation. Context held only in the old conversation held is not carried over
   -h, --help
           Print help
 ```

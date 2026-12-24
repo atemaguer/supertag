@@ -174,7 +174,6 @@ struct Built {
     /// The Worklet variables this harness's Workers inherit besides the basics.
     environment: Vec<String>,
     provider_credentials: BTreeMap<String, String>,
-    credential_profiles: supertag_worker_host::CredentialProfiles,
     network_credentials: Vec<supertag_worker_host::egress::HostCredential>,
     workspaces: Vec<supertag_worker_host::WorkspaceMapping>,
     artifact_source: supertag_worker_host::ArtifactSourceConfig,
@@ -394,18 +393,6 @@ async fn build(args: WorkerHostArgs, worker: bool) -> Result<Built> {
     );
     let provider_model = adapter.provider_model();
     let mut execution_profile = adapter.execution_profile()?;
-    // A Worker is assigned the one credential its Attempt runs with, never the profiles.
-    let (credential_profiles, warnings) = supertag_worker_host::CredentialProfiles::load(
-        adapter
-            .credential_profiles()
-            .filter(|_| !worker)
-            .map(std::path::Path::to_path_buf),
-        harness,
-    )?;
-    for warning in warnings {
-        supertag_protocol::terminal_text::warn(&warning);
-    }
-    execution_profile.credential_profiles = credential_profiles.names().to_vec();
     // A Worker gets the values from its Worklet, for its Attempt only.
     let network_names = adapter.network_credentials()?;
     let network_credentials = network_names
@@ -619,7 +606,6 @@ async fn build(args: WorkerHostArgs, worker: bool) -> Result<Built> {
         worker,
         environment,
         provider_credentials,
-        credential_profiles,
         network_credentials,
         workspaces,
         artifact_source: artifact_source.context("artifact storage is unset")?,
@@ -743,7 +729,6 @@ pub(crate) async fn run_worklet(args: WorkerHostArgs) -> Result<()> {
                 environment: built.environment,
             },
             provider_credentials: built.provider_credentials,
-            credential_profiles: built.credential_profiles,
             network_credentials: built.network_credentials,
             limit,
         });

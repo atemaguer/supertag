@@ -185,9 +185,6 @@ database_tests! {
     claude_code_sdk_resumes_on_its_holder_and_starts_fresh_elsewhere;
     #[tokio::test]
     #[ignore = "requires SUPERTAG_RUST_TEST_NODE and a built Claude Code language adapter"]
-    claude_code_sdk_moves_to_a_credential_profile_in_a_fresh_conversation;
-    #[tokio::test]
-    #[ignore = "requires SUPERTAG_RUST_TEST_NODE and a built Claude Code language adapter"]
     claude_code_sdk_resumes_from_its_tags_volume_on_any_host;
     #[tokio::test]
     #[ignore = "requires SUPERTAG_RUST_TEST_NODE and a built Claude Code language adapter"]
@@ -1505,126 +1502,6 @@ async fn claude_code_sdk_resumes_on_its_holder_and_starts_fresh_elsewhere(
         assert_eq!(usage["cached_input_tokens"], 3);
         assert_eq!(usage["output_tokens"], 4);
     }
-    services.stop().await
-}
-
-/// Through the real Node adapter: a Session routed to a credential profile begins a new Claude Code
-/// conversation there, and its next turn resumes that one. `session_routes_runtime` covers the
-/// provider's refusals and the profile's isolation with a synthetic harness.
-async fn claude_code_sdk_moves_to_a_credential_profile_in_a_fresh_conversation(
-    database: String,
-) -> Result<()> {
-    let Some(interpreter) = crate::prerequisites::env("node", "SUPERTAG_RUST_TEST_NODE")? else {
-        return Ok(());
-    };
-    let entry = bridges::entry("claude-code")?;
-    let directory = tempfile::tempdir()?;
-    let native = claude_fixture(directory.path())?;
-    let private = |name: &str, text: &str| -> Result<std::path::PathBuf> {
-        let path = directory.path().join(name);
-        std::fs::write(&path, text)?;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
-        Ok(path)
-    };
-    let credential = private("backup.key", "fixture-backup-key")?;
-    let profiles = private(
-        "profiles.json",
-        &serde_json::json!({"version": 1, "profiles": {"backup": {
-            "variable": "ANTHROPIC_API_KEY", "credential-file": credential, "tags": ["claude"],
-        }}})
-        .to_string(),
-    )?;
-    let services = LanguageServices::start(directory.path(), &database).await?;
-    services
-        .operator(&[
-            "tag",
-            "put",
-            "claude",
-            "--instructions",
-            "Use the admitted tools.",
-            "--harness",
-            "claude-code",
-            "--allow",
-            "files:read",
-        ])
-        .await?;
-    let mut host = services.serving_worker(
-        "claude-code",
-        &directory.path().join("host"),
-        Path::new(&interpreter),
-        &entry,
-    );
-    let mut host = host
-        .arg("--claude-path")
-        .arg(&native)
-        .arg("--credential-profiles")
-        .arg(&profiles)
-        .env("ANTHROPIC_API_KEY", "fixture-provider-key")
-        .stdout(Stdio::null())
-        .spawn()?;
-    let ended = async |run_id: String| -> Result<Value> {
-        timeout(TURN_WAIT, async {
-            loop {
-                let run = services.operator(&["get", "run", &run_id]).await?;
-                if matches!(
-                    run["state"].as_str(),
-                    Some("RUN_STATE_SUCCEEDED" | "RUN_STATE_FAILED")
-                ) {
-                    return anyhow::Ok(run);
-                }
-                tokio::time::sleep(Duration::from_millis(200)).await;
-            }
-        })
-        .await?
-    };
-    let submit = async || -> Result<Value> {
-        let run = services
-            .operator(&[
-                "run",
-                "submit",
-                "--tag",
-                "claude",
-                "--session",
-                "moving-session",
-                "Continue this Session",
-            ])
-            .await?;
-        ended(run["run_id"].as_str().context("Run ID missing")?.to_owned()).await
-    };
-    let first = submit().await?;
-    assert_eq!(first["result"], "fixture first turn", "{first}");
-    let second = submit().await?;
-    assert_eq!(second["result"], "fixture resumed turn", "{second}");
-    let receipt = services
-        .operator(&[
-            "session",
-            "route",
-            "start",
-            "--operation-id",
-            "move",
-            "--session",
-            "moving-session",
-            "--expected-run",
-            second["run_id"].as_str().context("Run ID missing")?,
-            "--profile",
-            "backup",
-            "--new-conversation",
-            "Continue this Session",
-        ])
-        .await?;
-    let moved = ended(
-        receipt["run_id"]
-            .as_str()
-            .context("Run ID missing")?
-            .to_owned(),
-    )
-    .await?;
-    assert_eq!(moved["credential_profile"], "backup", "{moved}");
-    assert_eq!(moved["result"], "fixture first turn", "{moved}");
-    let after = submit().await?;
-    assert_eq!(after["credential_profile"], "backup", "{after}");
-    assert_eq!(after["result"], "fixture resumed turn", "{after}");
-    host.kill().await?;
     services.stop().await
 }
 

@@ -763,6 +763,9 @@ impl Store {
         // Lanes for the Run's harness, and what keeps each from running it.
         let mut lanes: Vec<Option<(String, String)>> = vec![];
         for id in ids {
+            if !run.target_host.is_empty() && run.target_host != id {
+                continue;
+            }
             let status = crate::store::host_status_in(&mut transaction, &id, now).await?;
             let mut profiles: Vec<(HarnessKind, Option<&HarnessExecutionProfile>)> = status
                 .harnesses
@@ -931,9 +934,7 @@ impl Store {
     }
 }
 
-/// Whether a connected Worker Host can run `run`, a Run bound to a credential profile, now or when
-/// a slot frees: bound to its Tag, not draining, carrying its labels, mapping its Workspace, and
-/// with a lane that offers the profile. With `only`, no other host counts.
+/// Check target placement and any existing workspace holder before a move.
 pub(crate) async fn offered_in(
     tx: &mut Transaction<'_, Any>,
     run: &Run,
@@ -950,7 +951,9 @@ pub(crate) async fn offered_in(
     .fetch_all(&mut **tx)
     .await?;
     for id in ids {
-        if only.is_some_and(|only| only != id) {
+        if (!run.target_host.is_empty() && run.target_host != id)
+            || only.is_some_and(|only| only != id)
+        {
             continue;
         }
         let status = crate::store::host_status_in(tx, &id, now).await?;
@@ -1012,22 +1015,14 @@ pub(crate) async fn ready_for_in(
             lane == harness
         }
     };
-    // A Session bound to a credential profile waits only for a host that still offers it.
-    let offers = |profile: Option<&HarnessExecutionProfile>| {
-        run.credential_profile.is_empty()
-            || profile.is_some_and(|profile| {
-                profile
-                    .credential_profiles
-                    .contains(&run.credential_profile)
-            })
-    };
+    if !run.target_host.is_empty() && run.target_host != host_id {
+        return Ok(false);
+    }
     let serves = status
         .harnesses
         .iter()
-        .any(|lane| runs(lane.harness_kind()) && offers(lane.execution_profile.as_ref()))
-        || (status.harnesses.is_empty()
-            && runs(status.harness_kind())
-            && offers(status.execution_profile.as_ref()));
+        .any(|lane| runs(lane.harness_kind()))
+        || (status.harnesses.is_empty() && runs(status.harness_kind()));
     Ok(status.phase() == HostPhase::Ready && serves)
 }
 

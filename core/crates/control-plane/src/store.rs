@@ -140,7 +140,6 @@ pub struct Store {
 /// The named capabilities `GetServerInfo` reports, in name order: what clients may rely on
 /// beyond the protocol minor. See "Server information" in docs/reference/control-plane-api.md.
 pub const CAPABILITIES: &[&str] = &[
-    "credential-profiles",
     "event-subscriptions",
     "harness-capabilities",
     "host-tag-bindings",
@@ -148,6 +147,7 @@ pub const CAPABILITIES: &[&str] = &[
     "report-turn-close",
     "resource-sets",
     "role-responsibilities",
+    "session-continuation",
     "tag-context",
     "tag-policy-sets",
     "tag-sponsors",
@@ -164,7 +164,7 @@ pub const CAPABILITIES: &[&str] = &[
 /// The line the Control Plane writes to standard error as it starts migrating an existing database.
 pub const MIGRATING: &str = "Migrating the database schema from version";
 
-pub const SCHEMA_VERSION: i64 = 180;
+pub const SCHEMA_VERSION: i64 = 181;
 
 /// Connects to a database, and says how to listen to a PostgreSQL one and whether it is SQLite.
 async fn connect(
@@ -479,6 +479,7 @@ impl Store {
                 include_str!("../migrations/sqlite/0178_message_deliveries.sql"),
                 include_str!("../migrations/sqlite/0179_credential_profiles.sql"),
                 include_str!("../migrations/sqlite/0180_reconcile_capacity.sql"),
+                include_str!("../migrations/sqlite/0181_session_targets.sql"),
             ]
         } else {
             [
@@ -664,6 +665,7 @@ impl Store {
                 include_str!("../migrations/postgresql/0178_message_deliveries.sql"),
                 include_str!("../migrations/postgresql/0179_credential_profiles.sql"),
                 include_str!("../migrations/postgresql/0180_reconcile_capacity.sql"),
+                include_str!("../migrations/postgresql/0181_session_targets.sql"),
             ]
         };
         // A messaging service beside this process reads the schema of the release it is, so none
@@ -1637,11 +1639,6 @@ impl Store {
         let profile = execution::normalize_profile(execution_profile)?;
         if profile.command_sandbox && harness != HarnessKind::ClaudeCode {
             return Err(invalid("only a Claude Code lane runs a command sandbox"));
-        }
-        if !profile.credential_profiles.is_empty() && harness != HarnessKind::ClaudeCode {
-            return Err(invalid(
-                "only a Claude Code lane offers credential profiles",
-            ));
         }
         let profile_bytes = profile.encode_to_vec();
         if workspace_ids.len() > 128 || workspace_ids.iter().any(|id| !valid_resource_id(id)) {
@@ -3069,7 +3066,7 @@ async fn insert_accepted_run(
     } = accepted;
     let selection = execution::select(&policy.snapshot, requested_execution)?;
     let id = Uuid::new_v4().to_string();
-    sqlx::query("INSERT INTO supertag_v2_runs (run_id, tag_id, session_id, prompt, instructions, allowed_actions, tag_revision, state, accepted_order, workspace_id, workspace_base_commit,harness_kind,approval_rules,policy_snapshot,policy_effective_digest,execution_selection,workspace_remote,workspace_mounts,workspace_mcp_servers,accepted_at_ms,workspace_base_ref,workspace_references,credential_profile) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,COALESCE((SELECT bound.profile FROM supertag_v2_session_credential_profiles bound WHERE bound.tag_id=$2 AND bound.session_id=$3),''))")
+    sqlx::query("INSERT INTO supertag_v2_runs (run_id, tag_id, session_id, prompt, instructions, allowed_actions, tag_revision, state, accepted_order, workspace_id, workspace_base_commit,harness_kind,approval_rules,policy_snapshot,policy_effective_digest,execution_selection,workspace_remote,workspace_mounts,workspace_mcp_servers,accepted_at_ms,workspace_base_ref,workspace_references,target_host) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,COALESCE((SELECT bound.target_host FROM supertag_v2_session_targets bound WHERE bound.tag_id=$2 AND bound.session_id=$3),''))")
         .bind(&id).bind(tag_id).bind(session_id).bind(prompt)
         .bind(policy.instructions).bind(serde_json::to_string(&policy.allowed_actions)?)
         .bind(revision).bind(RunState::Queued as i64).bind(order)
@@ -3103,10 +3100,10 @@ pub(crate) async fn insert_run_from_snapshot(
     sqlx::query(
         "INSERT INTO supertag_v2_runs
            (run_id,tag_id,session_id,prompt,instructions,allowed_actions,tag_revision,state,accepted_order,
-            workspace_id,workspace_base_commit,harness_kind,approval_rules,policy_snapshot,policy_effective_digest,execution_limits,execution_selection,workspace_remote,workspace_mounts,workspace_mcp_servers,accepted_at_ms,workspace_base_ref,workspace_references,credential_profile)
+            workspace_id,workspace_base_commit,harness_kind,approval_rules,policy_snapshot,policy_effective_digest,execution_limits,execution_selection,workspace_remote,workspace_mounts,workspace_mcp_servers,accepted_at_ms,workspace_base_ref,workspace_references,target_host)
          SELECT $1, tag_id, $2, $3, instructions, allowed_actions, tag_revision, $4, $5,
                 workspace_id, workspace_base_commit, harness_kind, approval_rules, policy_snapshot, policy_effective_digest,execution_limits,execution_selection,workspace_remote,workspace_mounts,workspace_mcp_servers,$7,workspace_base_ref,workspace_references,
-                COALESCE((SELECT bound.profile FROM supertag_v2_session_credential_profiles bound WHERE bound.tag_id=supertag_v2_runs.tag_id AND bound.session_id=$2),'')
+                COALESCE((SELECT bound.target_host FROM supertag_v2_session_targets bound WHERE bound.tag_id=supertag_v2_runs.tag_id AND bound.session_id=$2),'')
          FROM supertag_v2_runs WHERE run_id=$6",
     )
     .bind(&id).bind(session_id).bind(prompt).bind(RunState::Queued as i64).bind(order)
@@ -3418,7 +3415,7 @@ pub(crate) fn run_row(row: &AnyRow) -> Result<Run> {
         finished_at_ms: None,
         attempts: vec![],
         project_context: None,
-        credential_profile: row.try_get("credential_profile")?,
+        target_host: row.try_get("target_host")?,
     })
 }
 

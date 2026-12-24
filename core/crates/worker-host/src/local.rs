@@ -127,10 +127,6 @@ impl From<WireStatus> for Status {
 #[derive(Clone, Default, Deserialize, Serialize)]
 pub(crate) struct AttemptSecrets {
     pub(crate) provider: BTreeMap<String, String>,
-    /// The credential profile `provider` is, when the Attempt's Session is bound to one. The Worker
-    /// then uses no other provider credential.
-    #[serde(default)]
-    pub(crate) profile: Option<String>,
     pub(crate) network: Vec<NetworkCredential>,
     /// Values the Worker only hides, never uses: the secrets of the Worklet's own environment
     /// that a Worker no longer inherits, so its redaction still covers them. The host credential

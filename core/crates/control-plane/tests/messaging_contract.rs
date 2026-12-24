@@ -821,8 +821,8 @@ async fn upgrades_existing_messages(url: String) {
     let pool = sqlx::AnyPool::connect(&deployment.url).await.unwrap();
     for statement in [
         "DROP TABLE supertag_v2_session_routes",
-        "DROP TABLE supertag_v2_session_credential_profiles",
-        "ALTER TABLE supertag_v2_runs DROP COLUMN credential_profile",
+        "DROP TABLE supertag_v2_session_targets",
+        "ALTER TABLE supertag_v2_runs DROP COLUMN target_host",
         "DROP INDEX supertag_v2_message_addressees_delivery",
         "DROP INDEX supertag_v2_message_addressees_undelivered",
         "ALTER TABLE supertag_v2_message_addressees DROP COLUMN delivery_seq",

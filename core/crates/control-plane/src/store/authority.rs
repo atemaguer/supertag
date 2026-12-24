@@ -727,6 +727,9 @@ pub(super) async fn claim_candidate(
             let accepted_order: i64 = candidate.try_get("accepted_order")?;
             after = accepted_order;
             let run = run_in(transaction, &id).await?;
+            if !run.target_host.is_empty() && run.target_host != scope.host_id {
+                continue;
+            }
             let Some(attempt_execution) = scope
                 .admits(transaction, &mut placement, now, &run, accepted_order)
                 .await?

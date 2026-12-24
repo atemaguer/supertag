@@ -3,7 +3,6 @@
 
 mod artifact_inputs;
 mod artifact_snapshots;
-mod credential_profiles;
 mod credentials;
 pub mod environment;
 mod failures;
@@ -15,7 +14,6 @@ mod worker;
 mod worklet;
 mod workspace_mounts;
 
-pub use credential_profiles::CredentialProfiles;
 pub use credentials::{
     is_provider_secret, provider_environment, provider_environment_for, provider_variable,
     read_provider_credentials, validate_opencode_model,

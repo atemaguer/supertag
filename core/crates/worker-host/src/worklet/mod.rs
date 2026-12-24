@@ -171,8 +171,6 @@ pub struct HarnessService {
     pub launch: WorkerLaunch,
     /// This harness's provider keys and tokens, read from the file its supervisor wrote.
     pub provider_credentials: BTreeMap<String, String>,
-    /// Other provider accounts an Attempt may run under, when its Session is bound to one.
-    pub credential_profiles: crate::CredentialProfiles,
     /// Credentials the egress proxy injects for Runs whose network scope names them.
     pub network_credentials: Vec<egress::HostCredential>,
     /// At most this many of this harness's Attempts run at once, within the pool; `None` lets it

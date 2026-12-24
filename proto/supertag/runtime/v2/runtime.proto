@@ -2788,10 +2788,9 @@ message Run {
   // The Project context this turn reads. Set only on the Run a Worker Host is handed, for a
   // turn of a Project's conversation or of a Work Session beneath it; absent outside a Project.
   ProjectContextGrant project_context = 8300;
-  // The credential profile the Session is bound to: every Attempt of the Run uses it, on a Worker
-  // Host that offers it, and never the host's own sign-in. Empty for a Session no operator routed.
-  // See SessionRoutes.
-  string credential_profile = 8400;
+  reserved 8400;
+  // Empty for normal placement. A routed Session requires this Worker Host.
+  string target_host = 8401;
 }
 
 // A Project's context: a folder of plain files its Worker Host keeps for every Session of the
@@ -3121,10 +3120,7 @@ message HarnessExecutionProfile {
   // A security or limit capability counts only when the Control Plane's own table agrees; an
   // empty list from an older host means the Control Plane's table alone.
   repeated string capabilities = 2300;
-  // Names of the credential profiles this lane can run an Attempt under, besides the host's own
-  // sign-in. Only names: the credentials, where they are kept, and the Tags each profile may
-  // serve never leave the host, which checks them again before every Attempt.
-  repeated string credential_profiles = 8400;
+  reserved 8400;
 }
 
 message VolumeMapping {

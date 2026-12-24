@@ -1,11 +1,5 @@
-//! Moving a Session to a named credential profile: one Run, in a new native conversation.
-//!
-//! A native conversation belongs to the provider account it began on; a provider refuses to restore
-//! it under another. So an operator who moves a Session to another account authorizes a fresh one,
-//! and [`Store::start_session_route`] accepts its first Run, binds the Session to the profile, and
-//! drops the old conversation's checkpoint in one write transaction. Later Runs of the Session copy
-//! the binding when they are accepted (see `insert_accepted_run`), so they run under the same
-//! profile and resume the new conversation as any Session does.
+//! Continue a Session on an eligible Worker Host. Binding the host, clearing the native
+//! checkpoint and accepting the first Run are atomic. Subsequent Runs inherit the target.
 //!
 //! Every write takes the store's one write order first, so a route, a competing Run, and a fence
 //! are strictly ordered, on SQLite and PostgreSQL and across replicas. What an operation ID did is
@@ -14,7 +8,7 @@
 
 use sha2::{Digest, Sha256};
 use sqlx::{Any, Row, Transaction, any::AnyRow};
-use supertag_protocol::{MAX_MESSAGE_BYTES, v2::*, valid_credential_profile};
+use supertag_protocol::{MAX_MESSAGE_BYTES, v2::*, valid_resource_id};
 use tonic::{Request, Response, Status};
 
 use crate::{
@@ -32,11 +26,11 @@ pub const MAX_ACTIVE_ROUTES: i64 = 32;
 /// What a fresh native conversation does not have, for every receipt.
 const NOT_CARRIED: [&str; 4] = [
     "The previous native conversation: its transcript, reasoning, tool calls and tool output, and anything only it held. It is not copied, and no later turn resumes it.",
-    "The Tag's native memory: turns of this Session neither read nor write it while the Session is bound to a credential profile.",
+    "The Tag's native memory: turns of this Session neither read nor write it while the Session is bound to a Worker Host.",
     "Changes the last Attempt made in its checkout but did not deliver. The Workspace continues from the Session's last verified delivery.",
     "Native tasks, background processes, and temporary files of earlier Attempts.",
 ];
-/// What the new account's provider does receive, for every receipt.
+/// What the new harness does receive, for every receipt.
 const CARRIED: [&str; 4] = [
     "The Run's request, its Tag's instructions, Context Items and Project context, and the accepted permissions.",
     "The Session's bounded SuperTag recap: its recent requests, replies and messages, and its written summary.",
@@ -55,7 +49,7 @@ fn receipt_row(row: &AnyRow) -> Result<SessionRouteReceipt> {
     Ok(SessionRouteReceipt {
         operation_id: row.try_get("operation_id")?,
         session_id: row.try_get("session_id")?,
-        profile: row.try_get("profile")?,
+        target_host: row.try_get("target_host")?,
         conversation: NativeConversation::Fresh as i32,
         run_id: row.try_get("run_id")?,
         tag_id: row.try_get("tag_id")?,
@@ -358,7 +352,7 @@ async fn operator_session_in(tx: &mut Transaction<'_, Any>, run: &Run) -> Result
 }
 
 impl Store {
-    /// Starts one Run of a Session under a credential profile, in a new native conversation, at
+    /// Starts one Run of a Session on a Worker Host, in a new native conversation, at
     /// most once per operation ID. Everything it checks and everything it writes is one write
     /// transaction.
     pub async fn start_session_route(
@@ -373,23 +367,24 @@ impl Store {
         name("operation ID", &input.operation_id)?;
         name("Session ID", &input.session_id)?;
         name("expected Run ID", &input.expected_run_id)?;
-        if !valid_credential_profile(&input.profile) {
+        if !valid_resource_id(&input.target_host) {
             return Err(StoreError::InvalidArgument(
-                supertag_protocol::resource_id_error("credential profile"),
+                supertag_protocol::resource_id_error("Worker Host"),
             ));
         }
         if input.conversation() != NativeConversation::Fresh {
             return Err(invalid(
-                "a credential profile change needs a new native conversation, because a provider account cannot resume another's; authorize it by asking for a fresh one",
+                "a move requires authorization for a new native conversation",
             ));
         }
         text("prompt", &input.prompt, crate::store::MAX_RUN_PROMPT_BYTES)?;
         let digest = format!(
             "{:x}",
             Sha256::digest(serde_json::to_vec(&(
+                "target-host-v1",
                 &input.session_id,
                 &input.expected_run_id,
-                &input.profile,
+                &input.target_host,
                 &input.prompt,
             ))?)
         );
@@ -444,9 +439,6 @@ impl Store {
                 "only a Work Session, or a Session an operator submits Runs to, can be routed",
             );
         }
-        if expected.harness_kind() != HarnessKind::ClaudeCode {
-            return refused("credential profiles are supported only for Claude Code Sessions");
-        }
         let session = (expected.tag_id.as_str(), expected.session_id.as_str());
         require_settled_in(&mut tx, session, &expected).await?;
         let active: i64 = sqlx::query_scalar(
@@ -478,30 +470,30 @@ impl Store {
         } else {
             format!("{REPEATED}\n\n{}", expected.prompt)
         };
-        // The host that would run it: one connected now that offers the profile to this harness and,
+        // The host that would run it: one connected now that can provide a lane to this harness and,
         // for a local Workspace, holds the Session's last verified delivery.
         let mut probe = expected.clone();
-        probe.credential_profile.clone_from(&input.profile);
+        probe.target_host.clone_from(&input.target_host);
         let holder = crate::workspaces::local_holder_wait_in(&mut tx, &probe, None).await?;
         if !crate::placement::offered_in(&mut tx, &probe, holder.as_deref(), now).await? {
             return refused(format!(
-                "no connected Worker Host that can run this Session{} offers credential profile {}",
+                "no eligible connected Worker Host can run this Session{} at target {}",
                 if holder.is_some() {
                     " and holds its Workspace"
                 } else {
                     ""
                 },
-                input.profile
+                input.target_host
             ));
         }
         sqlx::query(
-            "INSERT INTO supertag_v2_session_credential_profiles (tag_id,session_id,profile,operation_id,bound_at_ms)
+            "INSERT INTO supertag_v2_session_targets (tag_id,session_id,target_host,operation_id,bound_at_ms)
              VALUES ($1,$2,$3,$4,$5) ON CONFLICT (tag_id,session_id) DO UPDATE SET
-               profile=excluded.profile, operation_id=excluded.operation_id, bound_at_ms=excluded.bound_at_ms",
+               target_host=excluded.target_host, operation_id=excluded.operation_id, bound_at_ms=excluded.bound_at_ms",
         )
         .bind(session.0)
         .bind(session.1)
-        .bind(&input.profile)
+        .bind(&input.target_host)
         .bind(&input.operation_id)
         .bind(now)
         .execute(&mut *tx)
@@ -520,15 +512,14 @@ impl Store {
             )
             .await?
         };
-        // Never accept a Run that would use another account than the one it was authorized for, or
+        // Never accept a Run that would use another host than the one it was authorized for, or
         // that another harness would run.
-        if run.credential_profile != input.profile || run.harness_kind() != expected.harness_kind()
-        {
-            return refused("the routed Run was not accepted under the credential profile");
+        if run.target_host != input.target_host || run.harness_kind() != expected.harness_kind() {
+            return refused("the routed Run was not accepted under the Worker Host");
         }
         let row = sqlx::query(
             "INSERT INTO supertag_v2_session_routes
-               (operation_id,state,principal,created_at_ms,request_digest,tag_id,session_id,expected_run_id,profile,run_id)
+               (operation_id,state,principal,created_at_ms,request_digest,tag_id,session_id,expected_run_id,target_host,run_id)
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *",
         )
         .bind(&input.operation_id)
@@ -539,7 +530,7 @@ impl Store {
         .bind(session.0)
         .bind(session.1)
         .bind(&expected.run_id)
-        .bind(&input.profile)
+        .bind(&input.target_host)
         .bind(&run.run_id)
         .fetch_one(&mut *tx)
         .await?;

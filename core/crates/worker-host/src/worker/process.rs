@@ -89,12 +89,6 @@ pub async fn run_worker(options: WorkerProcessOptions) -> Result<()> {
         Some(source) => McpCatalog::received(source, McpLoginStore::default_location().ok())?,
         None => McpCatalog::default(),
     };
-    if let Some(profile) = assign.secrets.profile.clone() {
-        for value in assign.secrets.provider.values() {
-            crate::failures::remember_credential(value);
-        }
-        crate::credentials::set_profile(profile);
-    }
     crate::credentials::set_provider_credentials(assign.secrets.provider.clone())?;
     crate::credentials::set_redactions(
         assign

@@ -1271,9 +1271,6 @@ fn opencode_file_key(options: &WorkerOptions, provider: &str) -> Option<String> 
         .filter(|key| !key.is_empty())
 }
 
-/// Names the credential profile the Attempt runs under, for an adapter; unset otherwise.
-const CREDENTIAL_PROFILE: &str = "SUPERTAG_CREDENTIAL_PROFILE";
-
 /// Names the private file that hands an adapter its provider keys.
 const PROVIDER_CREDENTIALS_FILE: &str = "SUPERTAG_PROVIDER_CREDENTIALS_FILE";
 
@@ -1522,11 +1519,6 @@ async fn supervise(
         command.envs(provider_variables.map(|(name, value)| (OsStr::new(name), value)));
         None
     };
-    // The adapter refuses to run without the profile's own credential, or to resume a native
-    // conversation another account began.
-    if let Some(profile) = crate::credentials::profile() {
-        command.env(CREDENTIAL_PROFILE, profile);
-    }
     // Behind the provider proxy the adapter gets placeholders and the proxy's URL, never the key.
     if let Some(provider) = provider {
         for (variable, placeholder) in provider.placeholders() {

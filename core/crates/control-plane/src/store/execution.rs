@@ -49,16 +49,6 @@ pub(super) fn normalize_profile(
             "a command sandbox runs on the Worker Host, alone, where Claude Code's sandbox can start",
         ));
     }
-    if profile.credential_profiles.len() > supertag_protocol::MAX_CREDENTIAL_PROFILES
-        || !profile
-            .credential_profiles
-            .iter()
-            .all(|name| supertag_protocol::valid_credential_profile(name))
-    {
-        return Err(invalid("invalid Worker Host credential profiles"));
-    }
-    profile.credential_profiles.sort_unstable();
-    profile.credential_profiles.dedup();
     if profile.model_ids.len() > 128
         || profile.model_ids.iter().any(|model| {
             model.is_empty()
@@ -213,22 +203,6 @@ pub(crate) fn lane_requirement(
     harness: HarnessKind,
     profile: &HarnessExecutionProfile,
 ) -> Option<(String, String)> {
-    // A Session bound to a credential profile runs only where the profile is offered: never on a
-    // host's own sign-in, and never on a host too old to know of profiles.
-    if !run.credential_profile.is_empty()
-        && (harness != HarnessKind::ClaudeCode
-            || !profile
-                .credential_profiles
-                .contains(&run.credential_profile))
-    {
-        return Some((
-            "credential-profile".into(),
-            format!(
-                "no bound Worker Host offers credential profile {}, which this Session is bound to; offer it again on a Claude Code Worker Host, or route the Session to another profile",
-                run.credential_profile
-            ),
-        ));
-    }
     if let Some(reason) = supertag_protocol::file_scope::reason(run, harness, profile) {
         return Some(("file-scope".into(), reason));
     }

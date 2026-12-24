@@ -295,7 +295,7 @@ const IDLE_SESSION: &str = "NOT EXISTS (SELECT 1 FROM supertag_v2_runs r WHERE r
 const NOT_RUNNING: &str = "NOT (t.state=$1 AND t.attempt_id=c.attempt_id)";
 
 /// Ends the Session's native conversation: its next turn resumes nothing. A route calls it in the
-/// transaction that binds the Session to a credential profile.
+/// transaction that binds the Session to a Worker Host.
 pub(crate) async fn end_conversation_in(
     tx: &mut Transaction<'_, Any>,
     tag: &str,
@@ -309,16 +309,15 @@ pub(crate) async fn end_conversation_in(
     prune_session_in(tx, tag, session, None).await
 }
 
-/// The checkpoint a Session points at, with when its turn finished, when that turn ran under the
-/// credential profile `run` does: a native conversation is never handed to another account.
+/// Only return a checkpoint created under the same placement binding.
 pub(crate) async fn current_in(
     tx: &mut Transaction<'_, Any>,
     run: &AnyRow,
 ) -> Result<Option<AnyRow>> {
-    Ok(sqlx::query("SELECT c.*,t.completed_at_ms AS checkpoint_completed_at_ms FROM supertag_v2_session_checkpoints s JOIN supertag_v2_checkpoints c ON s.attempt_id=c.attempt_id JOIN supertag_v2_runs t ON t.run_id=c.run_id WHERE s.tag_id=$1 AND s.session_id=$2 AND c.committed=1 AND t.credential_profile=$3")
+    Ok(sqlx::query("SELECT c.*,t.completed_at_ms AS checkpoint_completed_at_ms FROM supertag_v2_session_checkpoints s JOIN supertag_v2_checkpoints c ON s.attempt_id=c.attempt_id JOIN supertag_v2_runs t ON t.run_id=c.run_id WHERE s.tag_id=$1 AND s.session_id=$2 AND c.committed=1 AND t.target_host=$3")
         .bind(run.try_get::<String, _>("tag_id")?)
         .bind(run.try_get::<String, _>("session_id")?)
-        .bind(run.try_get::<String, _>("credential_profile")?)
+        .bind(run.try_get::<String, _>("target_host")?)
         .fetch_optional(&mut **tx).await?)
 }
 

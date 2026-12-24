@@ -251,8 +251,7 @@ A Worker starts from an allowlist of its Worklet's environment, never the whole 
 
 Another harness's variables never reach it. Its harness's provider keys and tokens, and the
 network credentials its Run may use, arrive in its assignment instead, never in its environment.
-An Attempt whose Session was moved to a [credential profile](credential-profiles.md) is assigned
-that profile's one credential in place of its harness's own, and uses no other.
+A [routed Session](session-continuation.md) uses the target host’s configured harness.
 The assignment also names the other secrets in the Worklet's environment, such as another
 harness's keys, so the Worker can hide them if a harness repeats them. It also carries the host's
 Skill and MCP catalogs as the Worklet read them, with the values of the variables the MCP catalog

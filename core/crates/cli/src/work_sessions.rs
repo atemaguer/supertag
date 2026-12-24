@@ -45,7 +45,7 @@ pub enum SessionCommand {
         #[arg(long)]
         discard: bool,
     },
-    /// Move a Session to another provider account, a credential profile its Worker Host offers, by
+    /// Move a Session to an eligible Worker Host by
     /// starting one Run there in a new conversation.
     Route {
         #[command(subcommand)]
@@ -55,7 +55,7 @@ pub enum SessionCommand {
 
 #[derive(Subcommand)]
 pub enum RouteCommand {
-    /// Start one Run of the Session under a credential profile, and keep the Session on it. Starts
+    /// Start a Run on a Worker Host and keep the Session there. Starts
     /// only while the expected Run is still the Session's latest and ended cleanly, and at most
     /// once for an operation ID. Prints the receipt.
     Start {
@@ -69,10 +69,10 @@ pub enum RouteCommand {
         /// The Session's latest Run, as you last saw it.
         #[arg(long)]
         expected_run: String,
-        /// Credential profile to run it under.
+        /// Worker Host ID.
         #[arg(long)]
-        profile: String,
-        /// Authorize a new conversation. A provider account cannot resume another's, so what only
+        target_host: String,
+        /// Authorize a fresh conversation. Context held only in
         /// the old conversation held is not carried over.
         #[arg(long, required = true)]
         new_conversation: bool,
@@ -96,7 +96,7 @@ fn receipt(receipt: &SessionRouteReceipt) -> Value {
     json!({
         "operation_id": receipt.operation_id,
         "session_id": receipt.session_id,
-        "profile": receipt.profile,
+        "target_host": receipt.target_host,
         "conversation": match receipt.conversation() {
             NativeConversation::Fresh => "fresh",
             NativeConversation::Unspecified => "unspecified",
@@ -120,7 +120,7 @@ async fn route(connection: Connection, command: RouteCommand) -> Result<()> {
             operation_id,
             session,
             expected_run,
-            profile,
+            target_host,
             new_conversation,
             prompt,
         } => {
@@ -135,7 +135,7 @@ async fn route(connection: Connection, command: RouteCommand) -> Result<()> {
                         operation_id,
                         session_id: session,
                         expected_run_id: expected_run,
-                        profile,
+                        target_host,
                         conversation: conversation.into(),
                         prompt: prompt.unwrap_or_default(),
                     },

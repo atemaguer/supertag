@@ -6,9 +6,6 @@ use supertag_protocol::v2::HarnessKind;
 /// Provider credentials this Worker's `Assign` carried, which its Worklet read from a file at
 /// start rather than its environment.
 static FILE_CREDENTIALS: OnceLock<BTreeMap<String, String>> = OnceLock::new();
-/// The credential profile this Worker's Attempt runs under, when its Session is bound to one: only
-/// the assigned credential is used, never one of the host's own.
-static PROFILE: OnceLock<String> = OnceLock::new();
 
 /// Whether a provider variable holds a secret (a key or token), as opposed to a path such as
 /// `HOME`. Supervisors hand secrets to a Worker Host in a file, never its environment.
@@ -34,40 +31,17 @@ pub fn read_provider_credentials(path: &Path) -> Result<BTreeMap<String, String>
     Ok(credentials)
 }
 
-// Only a validated, per-Attempt assignment may specify a macOS Keychain namespace.
-// Keep the credentials file key/token-only and never mix the directory with a secret.
-fn valid_assignment(credentials: &BTreeMap<String, String>, assigned: Option<&str>) -> bool {
-    if let Some(path) = credentials.get("CLAUDE_SECURESTORAGE_CONFIG_DIR") {
-        return cfg!(target_os = "macos")
-            && credentials.len() == 1
-            && assigned.is_some_and(supertag_protocol::valid_credential_profile)
-            && std::path::Path::new(path).is_absolute();
-    }
-    credentials.keys().all(|name| is_provider_secret(name))
-}
-
 /// Installs the provider credentials a Worker's `Assign` carried, once per Worker process.
 pub(crate) fn set_provider_credentials(credentials: BTreeMap<String, String>) -> Result<()> {
     ensure!(
-        valid_assignment(&credentials, profile()),
-        "invalid provider credential assignment"
+        credentials.keys().all(|name| is_provider_secret(name)),
+        "provider credentials name a variable that is not a key or token"
     );
     ensure!(
         FILE_CREDENTIALS.set(credentials).is_ok(),
         "provider credentials are already loaded"
     );
     Ok(())
-}
-
-/// Records that the credentials this Worker was assigned are `profile`'s, which its Attempt uses
-/// alone.
-pub(crate) fn set_profile(profile: String) {
-    let _ = PROFILE.set(profile);
-}
-
-/// The credential profile this Worker's Attempt runs under, if its Session is bound to one.
-pub(crate) fn profile() -> Option<&'static str> {
-    PROFILE.get().map(String::as_str)
 }
 
 /// Values the Worker's `Assign` named only so its redaction hides them.
@@ -93,18 +67,13 @@ pub(crate) fn assigned_values() -> Vec<String> {
 }
 
 /// A provider variable's value: from the credentials the Worker was assigned, else from the
-/// host's environment. Under a credential profile, the environment holds only the host's own
-/// sign-in, so nothing but `HOME` is read from it.
+/// host's environment.
 pub fn provider_variable(name: &str) -> Option<OsString> {
     FILE_CREDENTIALS
         .get()
         .and_then(|credentials| credentials.get(name))
         .map(OsString::from)
-        .or_else(|| {
-            (profile().is_none() || name == "HOME")
-                .then(|| std::env::var_os(name))
-                .flatten()
-        })
+        .or_else(|| std::env::var_os(name))
 }
 
 pub fn provider_environment(harness: HarnessKind) -> &'static [&'static str] {
@@ -175,21 +144,6 @@ mod tests {
         );
         assert_eq!(provider_variable("FIXTURE_PROVIDER_UNSET_KEY"), None);
         assert!(set_provider_credentials(BTreeMap::new()).is_err());
-    }
-    #[test]
-    fn keychain_assignment_requires_a_single_scoped_directory() {
-        let key = "CLAUDE_SECURESTORAGE_CONFIG_DIR".to_string();
-        let mut values = BTreeMap::from([(key.clone(), "/Users/test/private".to_string())]);
-        assert_eq!(
-            valid_assignment(&values, Some("claude-2")),
-            cfg!(target_os = "macos")
-        );
-        assert!(!valid_assignment(&values, None));
-        values.insert("ANTHROPIC_API_KEY".into(), "secret".into());
-        assert!(!valid_assignment(&values, Some("claude-2")));
-        values.remove("ANTHROPIC_API_KEY");
-        values.insert(key, "relative".into());
-        assert!(!valid_assignment(&values, Some("claude-2")));
     }
     #[test]
     fn only_keys_and_tokens_are_secrets() {

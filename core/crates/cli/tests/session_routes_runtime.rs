@@ -1,4 +1,4 @@
-//! A Session moves to another provider account, a credential profile, and stays on it: the shipped
+//! A Session moves to another Worker Host, and stays on it: the shipped
 //! `supertag` Control Plane, Worklet, Workers, and CLI as separate processes, on SQLite and
 //! PostgreSQL.
 //!
@@ -48,10 +48,6 @@ const WAIT: Duration = Duration::from_secs(60);
 // Shapeless on purpose: only knowing the value can redact it.
 const HOST_KEY: &str = "canary-host-account-0a1b2c";
 const BACKUP_KEY: &str = "canary-backup-account-3d4e5f";
-const PRIVATE_KEY: &str = "canary-private-account-6a7b8c";
-/// A directory name only the profiles file holds, so any path to a credential shows it.
-const SECRET_PLACE: &str = "canary-credential-place";
-
 /// The provider: accounts by key, and the account each conversation belongs to.
 struct Provider {
     conversations: Mutex<HashMap<String, &'static str>>,
@@ -107,7 +103,6 @@ async fn turn(
     let account = match key {
         HOST_KEY => "host",
         BACKUP_KEY => "backup",
-        PRIVATE_KEY => "private",
         _ => return refuse(StatusCode::UNAUTHORIZED),
     };
     let run = ask["run"].as_str().unwrap_or_default().to_owned();
@@ -230,7 +225,7 @@ impl World {
         };
         let source = world.path("source");
         std::fs::create_dir(&source)?;
-        std::fs::write(source.join("log.txt"), "")?;
+        std::fs::write(source.join("log.txt"), "shared base")?;
         for arguments in [
             &["init", "--quiet"][..],
             &["add", "log.txt"],
@@ -238,13 +233,6 @@ impl World {
         ] {
             git(&source, arguments).await?;
         }
-        let place = world.path(SECRET_PLACE);
-        std::fs::create_dir(&place)?;
-        for (name, key) in [("backup", BACKUP_KEY), ("private", PRIVATE_KEY)] {
-            private(&place.join(name), &format!("{key}\n"))?;
-        }
-        world.offer(&["*"], &["someone-else"])?;
-        // The Claude Code lane runs the fixture in place of Node and the packaged adapter.
         executables::write_executable(
             &world.path("runtime.sh"),
             format!(
@@ -280,20 +268,6 @@ impl World {
 
     fn path(&self, name: &str) -> PathBuf {
         self.directory.path().join(name)
-    }
-
-    /// Writes the operator's profiles file: which Tags `backup` and `private` may serve.
-    fn offer(&self, backup: &[&str], private_tags: &[&str]) -> Result<()> {
-        let place = self.path(SECRET_PLACE);
-        let entry = |variable: &str, name: &str, tags: &[&str]| json!({"variable": variable, "credential-file": place.join(name), "tags": tags});
-        private(
-            &self.path("profiles.json"),
-            &json!({"version": 1, "profiles": {
-                "backup": entry("CLAUDE_CODE_OAUTH_TOKEN", "backup", backup),
-                "private": entry("ANTHROPIC_API_KEY", "private", private_tags),
-            }})
-            .to_string(),
-        )
     }
 
     fn command(&self, args: &[&str]) -> Command {
@@ -342,8 +316,39 @@ impl World {
         Ok(())
     }
 
-    /// Starts the one Worklet, and waits until it offers its profiles.
+    async fn switch_host(&mut self) -> Result<()> {
+        let key = self
+            .cli(&[
+                "auth-key", "create", "join", "--role", "host", "--tag", "lead",
+            ])
+            .await?;
+        let file = self.path("join.key");
+        private(&file, key["auth_key"].as_str().context("missing join key")?)?;
+        let result = self
+            .command(&[
+                "host",
+                "enroll",
+                "backup",
+                "--control-plane",
+                &self.url,
+                "--auth-key",
+                &format!("file:{}", file.display()),
+            ])
+            .arg("--state-directory")
+            .arg(self.path("backup"))
+            .output()
+            .await?;
+        ensure!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        Self::kill(&mut self.worklet).await?;
+        self.start_worklet().await
+    }
+
     async fn start_worklet(&mut self) -> Result<()> {
+        let backup = self.path("backup/enrollment.json").exists();
         let mut command = self.command(&[
             "worklet",
             "--control-plane",
@@ -362,12 +367,16 @@ impl World {
             .arg(self.path("source"))
             .arg("--harness-runtime")
             .arg(self.path("runtime.sh"))
-            .arg("--credential-profiles")
-            .arg(self.path("profiles.json"))
             .arg("--state-directory")
-            .arg(self.path("host"))
-            .env("SUPERTAG_HOST_TOKEN", &self.host)
-            .env("ANTHROPIC_API_KEY", HOST_KEY)
+            .arg(self.path(if backup { "backup" } else { "host" }));
+        if !backup {
+            command.env("SUPERTAG_HOST_TOKEN", &self.host);
+        }
+        command
+            .env(
+                "ANTHROPIC_API_KEY",
+                if backup { BACKUP_KEY } else { HOST_KEY },
+            )
             .env("SUPERTAG_TEST_ANTHROPIC_ORIGIN", &self.provider_url)
             .stdout(Stdio::null())
             .stderr(self.log("worklet.log")?);
@@ -378,10 +387,10 @@ impl World {
         let deadline = Instant::now() + WAIT;
         loop {
             let hosts = self.cli(&["get", "hosts"]).await?;
-            let host = &hosts["hosts"][0];
-            if host["harnesses"][0]["credential_profiles"] == json!(["backup", "private"])
-                && matches!(host["phase"].as_str(), Some("ready" | "HOST_PHASE_READY"))
-            {
+            if hosts["hosts"].as_array().unwrap().iter().any(|host| {
+                (!backup || host["host_id"] == "backup")
+                    && matches!(host["phase"].as_str(), Some("ready" | "HOST_PHASE_READY"))
+            }) {
                 return Ok(());
             }
             ensure!(
@@ -473,12 +482,12 @@ impl World {
         Ok((run, value, report))
     }
 
-    async fn route(&self, operation: &str, expected: &str, profile: &str) -> Result<Value> {
-        self.cli(&route(operation, expected, profile)).await
+    async fn route(&self, operation: &str, expected: &str, target_host: &str) -> Result<Value> {
+        self.cli(&route(operation, expected, target_host)).await
     }
 }
 
-fn route<'a>(operation: &'a str, expected: &'a str, profile: &'a str) -> [&'a str; 13] {
+fn route<'a>(operation: &'a str, expected: &'a str, target_host: &'a str) -> [&'a str; 13] {
     [
         "session",
         "route",
@@ -489,8 +498,8 @@ fn route<'a>(operation: &'a str, expected: &'a str, profile: &'a str) -> [&'a st
         "feature",
         "--expected-run",
         expected,
-        "--profile",
-        profile,
+        "--target-host",
+        target_host,
         "--new-conversation",
         "Continue the work",
     ]
@@ -518,15 +527,13 @@ async fn git(directory: &Path, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8(output.stdout)?.trim().to_owned())
 }
 
-/// Every file beneath `directory`, but not the operator's own credential files.
+/// Every file beneath `directory`.
 fn files(directory: &Path, found: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(directory).into_iter().flatten().flatten() {
         let path = entry.path();
         match entry.file_type() {
             Ok(kind) if kind.is_dir() => {
-                if path.file_name().is_some_and(|name| name != SECRET_PLACE) {
-                    files(&path, found);
-                }
+                files(&path, found);
             }
             Ok(kind) if kind.is_file() => found.push(path),
             _ => {}
@@ -562,10 +569,6 @@ fn no_canaries(world: &World) -> Result<()> {
         ensure!(found.iter().any(|path| path == Path::new(database)));
     }
     for path in found {
-        // The operator's own file names the credential files; nothing else may.
-        if path.file_name().is_some_and(|name| name == "profiles.json") {
-            continue;
-        }
         // A Worker killed in mid-turn leaves its harness's own records, which are redacted only
         // when they are stored: they stay in an owner-only directory of the Worker Host's state.
         if let Some(raw) = path.parent().filter(|raw| {
@@ -583,9 +586,9 @@ fn no_canaries(world: &World) -> Result<()> {
         places.push((path.display().to_string(), std::fs::read(&path)?));
     }
     ensure!(places[0].1.len() > 10_000, "the relay recorded the calls");
-    ensure!(holds(&places[0].1, "backup"), "the profile's name crossed");
+    ensure!(holds(&places[0].1, "backup"), "the host's name crossed");
     for (place, bytes) in &places {
-        for canary in [HOST_KEY, BACKUP_KEY, PRIVATE_KEY, SECRET_PLACE] {
+        for canary in [HOST_KEY, BACKUP_KEY] {
             ensure!(!holds(bytes, canary), "{canary} is in {place}");
         }
     }
@@ -596,7 +599,7 @@ database_tests! {
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     a_session_moves_to_another_account_and_stays_there;
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    an_unsandboxed_lane_keeps_the_profiles_key_in_the_worker;
+    an_unsandboxed_lane_keeps_the_host_key_in_the_worker;
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     crashes_around_the_commit_start_at_most_once;
 }
@@ -607,16 +610,17 @@ async fn a_session_moves_to_another_account_and_stays_there(database: String) ->
 
     // Two turns on the host's own account: one conversation, resumed as ever.
     let (first, run, one) = world.turn("feature", "Begin").await?;
-    assert_eq!(run["credential_profile"], Value::Null);
+    assert_eq!(run["target_host"], Value::Null);
     assert_eq!(one["account"], "host", "{one}");
     assert_eq!(one["variable"], "ANTHROPIC_API_KEY");
-    assert_eq!(one["profile"], Value::Null);
     assert_eq!(one["memory"], json!([]));
     let (second, _, two) = world.turn("feature", "Go on").await?;
     assert_eq!(two["resumed"], one["conversation"], "{two}");
-    assert_eq!(two["workspace"], json!([first]));
+    assert_eq!(two["workspace"], json!("shared base"));
     assert_eq!(two["memory"], json!([first]));
 
+    // Unpublished work on the original host cannot be resumed elsewhere.
+    let (pinned, _, _) = world.turn("local-only", "Modify workspace").await?;
     // The account runs out. The turn fails, and nothing about it is uncertain.
     world.provider.exhausted.lock().unwrap().push("host");
     let (failed, run, _) = world.turn("feature", "Finish it").await?;
@@ -625,7 +629,7 @@ async fn a_session_moves_to_another_account_and_stays_there(database: String) ->
         "{run}"
     );
 
-    // A route needs its explicit authorization, an offered profile, and the latest Run.
+    // A route needs its explicit authorization, an eligible host, and the latest Run.
     let mut unauthorized = route("move-1", &failed, "backup").to_vec();
     unauthorized.retain(|arg| *arg != "--new-conversation");
     assert!(
@@ -639,10 +643,7 @@ async fn a_session_moves_to_another_account_and_stays_there(database: String) ->
             route("move-1", &second, "backup"),
             "no longer the Session's latest",
         ),
-        (
-            route("move-1", &failed, "nobody"),
-            "offers credential profile nobody",
-        ),
+        (route("move-1", &failed, "nobody"), "at target nobody"),
     ] {
         let refused = world.refused(&arguments).await?;
         assert!(refused.contains(reason), "{refused}");
@@ -666,26 +667,30 @@ async fn a_session_moves_to_another_account_and_stays_there(database: String) ->
     );
 
     // The route: the same Session and Workspace, a new conversation on the other account.
+    world.switch_host().await?;
+    let mut blocked = route("blocked", &pinned, "backup");
+    blocked[6] = "local-only";
+    let reason = world.refused(&blocked).await?;
+    assert!(reason.contains("Workspace"), "{reason}");
     let receipt = world.route("move-1", &failed, "backup").await?;
     assert_eq!(receipt["operation_id"], "move-1");
     assert_eq!(receipt["session_id"], "feature");
-    assert_eq!(receipt["profile"], "backup");
+    assert_eq!(receipt["target_host"], "backup");
     assert_eq!(receipt["conversation"], "fresh");
     assert_eq!(receipt["expected_run_id"], failed);
     assert!(receipt["not_carried"][0].is_string() && receipt["carried"][0].is_string());
     let moved = receipt["run_id"].as_str().context("no Run")?.to_owned();
     let (run, report) = world.ended(&moved).await?;
     assert_eq!(run["session_id"], "feature");
-    assert_eq!(run["credential_profile"], "backup");
+    assert_eq!(run["target_host"], "backup");
     assert_eq!(report["account"], "backup", "{report}");
-    assert_eq!(report["variable"], "CLAUDE_CODE_OAUTH_TOKEN");
-    assert_eq!(report["profile"], "backup");
+    assert_eq!(report["variable"], "ANTHROPIC_API_KEY");
     assert_eq!(report["said"], "I signed in with [REDACTED]");
     assert_eq!(report["resumed"], Value::Null);
     assert_ne!(report["conversation"], one["conversation"]);
     assert_eq!(
         report["workspace"],
-        json!([first, second]),
+        json!("shared base"),
         "the Workspace is kept"
     );
     assert_eq!(report["memory"], Value::Null, "native memory is not shared");
@@ -724,7 +729,7 @@ async fn a_session_moves_to_another_account_and_stays_there(database: String) ->
     let late = world.refused(&route("never", &refused, "backup")).await?;
     assert!(late.contains("retired"), "{late}");
 
-    // Two Sessions at once on the one Worklet, each on its own account: the provider answers
+    // Two Sessions at once on the one Worklet, each with its own conversation: the provider answers
     // neither until it has both.
     world.provider.exhausted.lock().unwrap().clear();
     let (here, there) = tokio::try_join!(
@@ -732,7 +737,7 @@ async fn a_session_moves_to_another_account_and_stays_there(database: String) ->
         world.turn("another", "together")
     )?;
     assert_eq!(here.2["account"], "backup", "{}", here.2);
-    assert_eq!(there.2["account"], "host", "{}", there.2);
+    assert_eq!(there.2["account"], "backup", "{}", there.2);
     assert_eq!(there.2["variable"], "ANTHROPIC_API_KEY");
 
     // Both services restart. The binding, the conversation, and the receipt are still there.
@@ -760,43 +765,6 @@ async fn a_session_moves_to_another_account_and_stays_there(database: String) ->
     assert_eq!(world.provider.accounts_of(&held), ["backup", "backup"]);
     ensure!(latest != held);
 
-    // A profile the host may not give this Tag, or cannot read, ends the Attempt before its
-    // harness starts, on no account at all.
-    let receipt = world.route("move-2", &held, "private").await?;
-    let denied = receipt["run_id"].as_str().context("no Run")?.to_owned();
-    let (run, _) = world.ended(&denied).await?;
-    assert!(
-        run["result"]
-            .as_str()
-            .is_some_and(|result| result.contains("not authorized for this Tag")),
-        "{run}"
-    );
-    assert!(world.provider.accounts_of(&denied).is_empty());
-    // The Session moves back to an account it may use: recovery from a failed route.
-    let receipt = world.route("move-3", &denied, "backup").await?;
-    let (_, back) = world
-        .ended(receipt["run_id"].as_str().context("no Run")?)
-        .await?;
-    assert_eq!(back["account"], "backup");
-    assert_eq!(back["resumed"], Value::Null);
-    let credential = world.path(SECRET_PLACE).join("backup");
-    std::fs::set_permissions(&credential, std::fs::Permissions::from_mode(0o644))?;
-    let (broken, run, _) = world.turn("feature", "With an exposed credential").await?;
-    assert!(
-        run["result"]
-            .as_str()
-            .is_some_and(|result| result.contains("misconfigured")),
-        "{run}"
-    );
-    assert!(world.provider.accounts_of(&broken).is_empty());
-    std::fs::set_permissions(&credential, std::fs::Permissions::from_mode(0o600))?;
-    let (_, _, repaired) = world.turn("feature", "Repaired").await?;
-    assert_eq!(repaired["account"], "backup");
-    // The Tag's other Session never left the host's account, or its native memory.
-    let (_, _, other) = world.turn("another", "Still here").await?;
-    assert_eq!(other["account"], "host");
-    assert_eq!(other["resumed"], there.2["conversation"]);
-
     // Each route and fence is audited, by the operator who made it; a plain query is not.
     let audit = world.output(&["audit"], &world.operator).await?;
     let audit = String::from_utf8(audit.stdout)?;
@@ -808,7 +776,7 @@ async fn a_session_moves_to_another_account_and_stays_there(database: String) ->
     ] {
         assert!(audit.contains(entry), "{entry}: {audit}");
     }
-    // The harness repeated the profile's key wherever it could; the Worker hid it each time.
+    // The harness repeated the host's key wherever it could; the Worker hid it each time.
     let trace = world
         .output(&["run", "trace", &moved, "--raw"], &world.operator)
         .await?;
@@ -819,9 +787,9 @@ async fn a_session_moves_to_another_account_and_stays_there(database: String) ->
     no_canaries(&world)
 }
 
-/// Behind the provider proxy, the harness holds a placeholder for the profile's key, and the proxy
+/// Behind the provider proxy, the harness holds a placeholder for the host's key, and the proxy
 /// puts that key, not the host's, on what it sends.
-async fn an_unsandboxed_lane_keeps_the_profiles_key_in_the_worker(database: String) -> Result<()> {
+async fn an_unsandboxed_lane_keeps_the_host_key_in_the_worker(database: String) -> Result<()> {
     let mut world = World::start(database, true).await?;
     world.start_worklet().await?;
     let (first, _, one) = world.turn("feature", "Begin").await?;
@@ -829,6 +797,7 @@ async fn an_unsandboxed_lane_keeps_the_profiles_key_in_the_worker(database: Stri
         (&one["account"], &one["placeholder"]),
         (&json!("host"), &json!(true))
     );
+    world.switch_host().await?;
     let receipt = world.route("move", &first, "backup").await?;
     let (_, report) = world
         .ended(receipt["run_id"].as_str().context("no Run")?)
@@ -849,6 +818,7 @@ async fn crashes_around_the_commit_start_at_most_once(database: String) -> Resul
     let mut world = World::start(database, false).await?;
     world.start_worklet().await?;
     let (mut latest, _, _) = world.turn("feature", "Begin").await?;
+    world.switch_host().await?;
     for (point, known) in [("before-commit", "absent"), ("committed", "started")] {
         let marker = world.path(point);
         World::kill(&mut world.plane).await?;

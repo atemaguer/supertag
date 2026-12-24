@@ -278,7 +278,6 @@ pub(crate) fn status_json(host: WorkerHostStatus) -> Value {
             "available_slots": harness.available_slots,
             "model_ids": harness.execution_profile.as_ref().map(|profile| profile.model_ids.clone()).unwrap_or_default(),
             // Names only: what `supertag session route` may move a Session to.
-            "credential_profiles": harness.execution_profile.as_ref().map(|profile| profile.credential_profiles.clone()).unwrap_or_default(),
         })).collect::<Vec<_>>(),
         "workspace_ids": host.workspace_ids,
         "enrolled_at_ms": host.enrolled_at_ms,

@@ -1526,7 +1526,6 @@ mod tests {
                 unverified_workspace_provider: false,
                 remote_egress_relay: false,
                 capabilities: vec![],
-                credential_profiles: vec![],
             }),
             ..Default::default()
         };

@@ -58,7 +58,7 @@ Follow this order on your first visit:
 | Add another agent system | [Write a harness adapter](guides/harness-adapters.md) |
 | Look up a command or flag | [CLI reference](reference/cli.md) |
 | Run an always-on deployment | [Self-host SuperTag](guides/self-hosting.md) |
-| Move a Session to another Claude account | [Credential profiles](reference/credential-profiles.md) |
+| Continue a Session on another Worker Host | [Session continuation](reference/session-continuation.md) |
 | Keep a Worker Host on a Linux server | [Run a Worker Host on a persistent machine](guides/persistent-worker-host.md) |
 | Host the Control Plane on Modal | [Deploy on Modal](guides/deploy-modal.md) |
 | Compare SuperTag with other agent systems | [SuperTag and other agent systems](concepts/supertag-and-other-agent-systems.md) |

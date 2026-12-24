@@ -36,7 +36,7 @@ use crate::worklet::claim::{CLAIM_WAIT, claim_request};
 use crate::worklet::finish::{
     deliver_reply, ensure_providers_stopped, save_finish, write_session_branch,
 };
-use crate::worklet::launch::{Launched, attempt_profile, launch};
+use crate::worklet::launch::{Launched, launch};
 use crate::worklet::pool::{OutcomeKind, Serve, WorkerProcess, serve};
 use crate::worklet::recovery::{
     cleanup_terminal, purge_discarded, reclaim, recovery_notice, resolved,
@@ -1045,7 +1045,6 @@ async fn slot_loop(worklet: &Worklet, slot: &Slot) -> Result<()> {
                 let profile = options.catalogs.borrow().profile(worker);
                 let launched = Box::pin(launch(
                     (worker.harness, &profile),
-                    &options.harnesses[harness].credential_profiles,
                     attempt,
                     workspaces,
                     transfers,
@@ -1771,15 +1770,6 @@ async fn resume_captures(
         .run
         .context("Control Plane started the Attempt without its Run")?;
     crate::ensure_attempt(&run, attempt)?;
-    // The harness already ran. Its captures use no provider, but the Worker still hides the
-    // credential the turn ran with.
-    let profile = match attempt_profile(
-        &worklet.options.harnesses[slot.harness()?].credential_profiles,
-        &run,
-    ) {
-        Ok(profile) => profile,
-        Err(_) => return capture_failed(attempt),
-    };
     let mut credentialed = attempt.clone();
     credentialed.attempt_credential = started.attempt_credential;
     if credentialed.attempt_credential.is_empty() {
@@ -1793,7 +1783,6 @@ async fn resume_captures(
             run,
             workspace: Some((**workspace).clone()),
             checkpoint: None,
-            profile,
             valid_until: Instant::now(),
         },
         Some(ResumeCaptures {
@@ -1850,7 +1839,6 @@ async fn run_worker(
         run,
         workspace,
         checkpoint,
-        profile,
         valid_until,
     } = launched;
     let index = slot.harness()?;
@@ -1921,11 +1909,7 @@ async fn run_worker(
             &worklet.options.control_plane.url(),
         ),
         secrets: AttemptSecrets {
-            provider: match &profile {
-                Some(profile) => profile.variables(),
-                None => harness.provider_credentials.clone(),
-            },
-            profile: profile.map(|profile| profile.profile),
+            provider: harness.provider_credentials.clone(),
             network,
             redact: {
                 let environment = std::env::vars().collect::<Vec<_>>();

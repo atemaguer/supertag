@@ -1,4 +1,4 @@
-//! Moving a Session to a named credential profile: one Run in a fresh native conversation, checked
+//! Moving a Session to a named Worker Host: one Run in a fresh native conversation, checked
 //! and started in one transaction, at most once per operation ID, with an absence that is final.
 mod support;
 
@@ -16,13 +16,6 @@ use uuid::Uuid;
 const BASE: i64 = 1_893_456_000_000;
 const OPERATOR: &str = "operator:controller";
 
-fn profile(names: &[&str]) -> HarnessExecutionProfile {
-    HarnessExecutionProfile {
-        credential_profiles: names.iter().map(|name| (*name).to_owned()).collect(),
-        ..Default::default()
-    }
-}
-
 struct Host {
     authority: HostAuthority,
     harness: HarnessKind,
@@ -30,11 +23,11 @@ struct Host {
 }
 
 impl Host {
-    async fn new(store: &Store, id: &str, harness: HarnessKind, names: &[&str]) -> Self {
+    async fn new(store: &Store, id: &str, harness: HarnessKind) -> Self {
         let host = Self {
             authority: support::register_host(store, id).await,
             harness,
-            profile: profile(names),
+            profile: Default::default(),
         };
         host.report(store, 1).await;
         host
@@ -162,13 +155,13 @@ fn route(
     operation: &str,
     session: &str,
     expected: &str,
-    profile: &str,
+    target_host: &str,
 ) -> StartSessionRouteRequest {
     StartSessionRouteRequest {
         operation_id: operation.into(),
         session_id: session.into(),
         expected_run_id: expected.into(),
-        profile: profile.into(),
+        target_host: target_host.into(),
         conversation: NativeConversation::Fresh.into(),
         prompt: "Continue the change".into(),
     }
@@ -245,18 +238,18 @@ async fn exercise(url: &str) {
             .await
             .unwrap();
     }
-    let plain = Host::new(&store, "plain", HarnessKind::ClaudeCode, &[]).await;
-    let mac = Host::new(&store, "mac", HarnessKind::ClaudeCode, &["backup", "third"]).await;
-    let codex = Host::new(&store, "codex", HarnessKind::Codex, &[]).await;
+    let plain = Host::new(&store, "plain", HarnessKind::ClaudeCode).await;
+    let mac = Host::new(&store, "mac", HarnessKind::ClaudeCode).await;
+    let codex = Host::new(&store, "codex", HarnessKind::Codex).await;
 
     // The host's own account: a turn with native memory, which leaves a native conversation.
     let first = submit(&store, "lead", "feature").await;
-    let queued = refusal(&store, &route("early", "feature", &first, "backup")).await;
+    let queued = refusal(&store, &route("early", "feature", &first, "mac")).await;
     assert!(queued.contains("has not finished"), "{queued}");
     let (assignment, attempt) = mac.claim(&store).await.unwrap();
-    assert_eq!(assignment.run.as_ref().unwrap().credential_profile, "");
+    assert_eq!(assignment.run.as_ref().unwrap().target_host, "");
     assert!(assignment.native_memory.is_some());
-    let running = refusal(&store, &route("early", "feature", &first, "backup")).await;
+    let running = refusal(&store, &route("early", "feature", &first, "mac")).await;
     assert!(running.contains("has not finished"), "{running}");
     mac.finish(&store, &attempt, true, Some("account A conversation"))
         .await;
@@ -264,15 +257,12 @@ async fn exercise(url: &str) {
     for (mut request, reason) in [
         (
             route("r", "feature", &first, "unknown"),
-            "offers credential profile unknown",
+            "at target unknown",
         ),
-        (
-            route("r", "feature", &first, "Not-A-Name"),
-            "credential profile",
-        ),
-        (route("r", "other", &first, "backup"), "no such Run"),
-        (route("r", "feature", "missing", "backup"), "no such Run"),
-        (route("", "feature", &first, "backup"), "operation ID"),
+        (route("r", "feature", &first, "Not-A-Name"), "Worker Host"),
+        (route("r", "other", &first, "mac"), "no such Run"),
+        (route("r", "feature", "missing", "mac"), "no such Run"),
+        (route("", "feature", &first, "mac"), "operation ID"),
     ] {
         if request.operation_id.is_empty() {
             let error = store.start_session_route(OPERATOR, &request).await;
@@ -289,14 +279,14 @@ async fn exercise(url: &str) {
             "{refused}"
         );
     }
-    let mut resume = route("r", "feature", &first, "backup");
+    let mut resume = route("r", "feature", &first, "mac");
     resume.conversation = NativeConversation::Unspecified.into();
-    assert!(refusal(&store, &resume).await.contains("authorize"));
+    assert!(refusal(&store, &resume).await.contains("authorization"));
     // Only operators start or query a route.
     for principal in ["client:laptop", "user:ada", "host:mac", "gateway:edge"] {
         assert!(matches!(
             store
-                .start_session_route(principal, &route("r", "feature", &first, "backup"))
+                .start_session_route(principal, &route("r", "feature", &first, "mac"))
                 .await,
             Err(StoreError::PermissionDenied)
         ));
@@ -315,15 +305,23 @@ async fn exercise(url: &str) {
             ));
         }
     }
-    // A harness without profiles.
+    // The target must support the harness. Codex also supports continuation.
     let codex_run = submit(&store, "coder", "codex-session").await;
     codex.turn(&store, &codex_run, true, None).await;
-    let refused = refusal(&store, &route("r", "codex-session", &codex_run, "backup")).await;
-    assert!(refused.contains("only for Claude Code"), "{refused}");
+    let refused = refusal(&store, &route("r", "codex-session", &codex_run, "mac")).await;
+    assert!(refused.contains("at target mac"), "{refused}");
+    let moved = store
+        .start_session_route(
+            OPERATOR,
+            &route("codex-move", "codex-session", &codex_run, "codex"),
+        )
+        .await
+        .unwrap();
+    codex.turn(&store, &moved.run_id, true, None).await;
 
     // Two different operations and a repeat of one race for the same expected Run: one starts.
-    let request = route("op-1", "feature", &first, "backup");
-    let rival = route("op-rival", "feature", &first, "third");
+    let request = route("op-1", "feature", &first, "mac");
+    let rival = route("op-rival", "feature", &first, "mac");
     let (one, two, other) = tokio::join!(
         store.start_session_route(OPERATOR, &request),
         store.start_session_route(OPERATOR, &request),
@@ -350,17 +348,17 @@ async fn exercise(url: &str) {
     };
     assert_eq!(receipt.operation_id, request.operation_id);
     assert_eq!(receipt.session_id, "feature");
-    assert_eq!(receipt.profile, request.profile);
+    assert_eq!(receipt.target_host, request.target_host);
     assert_eq!(receipt.conversation(), NativeConversation::Fresh);
     assert_eq!(receipt.expected_run_id, first);
     assert!(!receipt.not_carried.is_empty() && !receipt.carried.is_empty());
 
-    // Only a host offering the profile takes it, with no native conversation and no native memory.
+    // Only a host matching the target takes it, with no native conversation and no native memory.
     assert!(plain.claim(&store).await.is_none());
     let (assignment, attempt) = mac.claim(&store).await.unwrap();
     let run = assignment.run.unwrap();
     assert_eq!(run.run_id, receipt.run_id);
-    assert_eq!(run.credential_profile, request.profile);
+    assert_eq!(run.target_host, request.target_host);
     assert!(assignment.native_memory.is_none());
     let checkpoint = store
         .get_checkpoint(&mac.authority, &attempt)
@@ -370,12 +368,12 @@ async fn exercise(url: &str) {
     mac.finish(&store, &attempt, true, Some("account B conversation"))
         .await;
 
-    // The next turn stays on the profile and resumes the new conversation.
+    // The next turn stays on the host and resumes the new conversation.
     let next = submit(&store, "lead", "feature").await;
     assert!(plain.claim(&store).await.is_none());
     let (assignment, attempt) = mac.claim(&store).await.unwrap();
     assert_eq!(attempt.run_id, next);
-    assert_eq!(assignment.run.unwrap().credential_profile, request.profile);
+    assert_eq!(assignment.run.unwrap().target_host, request.target_host);
     let checkpoint = store
         .get_checkpoint(&mac.authority, &attempt)
         .await
@@ -395,7 +393,7 @@ async fn exercise(url: &str) {
     let sibling = submit(&store, "lead", "sibling").await;
     let (assignment, attempt) = plain.claim(&store).await.unwrap();
     assert_eq!(attempt.run_id, sibling);
-    assert_eq!(assignment.run.unwrap().credential_profile, "");
+    assert_eq!(assignment.run.unwrap().target_host, "");
     plain.finish(&store, &attempt, true, None).await;
 
     // An ID that nothing used is unknown until a fence retires it, and absent for good after.
@@ -431,35 +429,61 @@ async fn exercise(url: &str) {
         Err(StoreError::Conflict(_))
     ));
     let late = store
-        .start_session_route(OPERATOR, &route("never", "feature", &next, "backup"))
+        .start_session_route(OPERATOR, &route("never", "feature", &next, "mac"))
         .await
         .unwrap_err();
     assert!(late.to_string().contains("retired"), "{late}");
-    let stale = refusal(&store, &route("stale", "feature", &first, "backup")).await;
+    let stale = refusal(&store, &route("stale", "feature", &first, "mac")).await;
     assert!(stale.contains("no longer"), "{stale}");
     let third = submit(&store, "lead", "feature").await;
     let (assignment, attempt) = mac.claim(&store).await.unwrap();
     assert_eq!(attempt.run_id, third);
-    assert_eq!(assignment.run.unwrap().credential_profile, request.profile);
+    assert_eq!(assignment.run.unwrap().target_host, request.target_host);
     mac.finish(&store, &attempt, false, None).await;
 
     // A failed Run is asked again when the route gives no prompt; a successful one is not.
-    let mut again = route("again", "feature", &third, "third");
+    let mut again = route("again", "feature", &third, "mac");
     again.prompt.clear();
     let again = store.start_session_route(OPERATOR, &again).await.unwrap();
     let run = store.get_run(&again.run_id).await.unwrap();
     assert!(run.prompt.ends_with("Change the code"), "{}", run.prompt);
-    assert_eq!(run.credential_profile, "third");
+    assert_eq!(run.target_host, "mac");
     mac.turn(&store, &again.run_id, true, None).await;
-    let mut empty = route("empty", "feature", &again.run_id, "backup");
+    let mut empty = route("empty", "feature", &again.run_id, "mac");
     empty.prompt.clear();
     assert!(refusal(&store, &empty).await.contains("give a prompt"));
 
     observation_races_start(&store, &mac).await;
     unsettled_sessions_are_refused(url, &store, &mac, &clock).await;
     work_sessions_keep_their_parent(&store, &mac).await;
-    a_withdrawn_profile_waits(&store, &plain, &mac).await;
+    a_withdrawn_lane_waits(&store, &plain, &mac).await;
     store.close().await;
+
+    // Recreate the experimental schema with an alias that matches a real host ID.
+    // Upgrading must never translate it into permission to run on that host.
+    let mut raw = sqlx::AnyConnection::connect(url).await.unwrap();
+    for sql in [
+        "ALTER TABLE supertag_v2_session_targets RENAME TO supertag_v2_session_credential_profiles",
+        "ALTER TABLE supertag_v2_session_credential_profiles RENAME COLUMN target_host TO profile",
+        "ALTER TABLE supertag_v2_session_routes RENAME COLUMN target_host TO profile",
+        "ALTER TABLE supertag_v2_runs RENAME COLUMN target_host TO credential_profile",
+        "UPDATE supertag_v2_schema SET version=180",
+    ] {
+        raw.execute(sql).await.unwrap();
+    }
+    raw.close().await.unwrap();
+    let migrated = open(url, &clock).await;
+    assert_eq!(
+        migrated.get_run(&again.run_id).await.unwrap().target_host,
+        ":unassigned:"
+    );
+    let blocked = submit(&migrated, "lead", "feature").await;
+    assert_eq!(
+        migrated.get_run(&blocked).await.unwrap().target_host,
+        ":unassigned:"
+    );
+    assert!(mac.claim(&migrated).await.is_none());
+    migrated.close().await;
 }
 
 /// A fence and a Start with the same ID, at once: whichever commits first decides, and both agree.
@@ -469,7 +493,7 @@ async fn observation_races_start(store: &Store, mac: &Host) {
         let session = format!("race-{round}");
         let run = submit(store, "lead", &session).await;
         mac.turn(store, &run, true, None).await;
-        let request = route(&format!("race-op-{round}"), &session, &run, "backup");
+        let request = route(&format!("race-op-{round}"), &session, &run, "mac");
         let start = async {
             if round % 2 == 0 {
                 tokio::task::yield_now().await;
@@ -519,7 +543,7 @@ async fn unsettled_sessions_are_refused(
     let run = submit(store, "lead", session).await;
     let (_, attempt) = mac.claim(store).await.unwrap();
     mac.finish(store, &attempt, false, None).await;
-    let request = route("unsettled-op", session, &run, "backup");
+    let request = route("unsettled-op", session, &run, "mac");
     let attempt_id = &attempt.attempt_id;
     // Each state left behind by an Attempt whose outcome is not known, and how to clear it again.
     for (set, clear, reason) in [
@@ -590,7 +614,7 @@ async fn unsettled_sessions_are_refused(
     clock.fetch_add(60 * 60 * 1000, Ordering::SeqCst);
     mac.report(store, 100).await;
     store.sweep_expired_attempts().await.unwrap();
-    let refused = refusal(store, &route("lost", session, &routed, "third")).await;
+    let refused = refusal(store, &route("lost", session, &routed, "mac")).await;
     assert!(refused.contains("unknown outcome"), "{refused}");
     store
         .resolve_attempt(
@@ -608,7 +632,7 @@ async fn unsettled_sessions_are_refused(
         .unwrap();
     // An operator settled it, so the Session can move again: failure recovery.
     let recovered = store
-        .start_session_route(OPERATOR, &route("recovered", session, &routed, "third"))
+        .start_session_route(OPERATOR, &route("recovered", session, &routed, "mac"))
         .await
         .unwrap();
     // A person cancels it: nothing restarts what a person stopped.
@@ -618,7 +642,7 @@ async fn unsettled_sessions_are_refused(
         .unwrap();
     let refused = refusal(
         store,
-        &route("cancelled", session, &recovered.run_id, "third"),
+        &route("cancelled", session, &recovered.run_id, "mac"),
     )
     .await;
     assert!(refused.contains("cancelled"), "{refused}");
@@ -644,7 +668,7 @@ async fn work_sessions_keep_their_parent(store: &Store, mac: &Host) {
     mac.finish(store, &attempt, true, None).await;
     mac.turn(store, &started.latest_run_id, false, None).await;
     let session = started.work_session_id;
-    let mut request = route("work-route", &session, &started.latest_run_id, "backup");
+    let mut request = route("work-route", &session, &started.latest_run_id, "mac");
     request.prompt.clear();
     let receipt = store.start_session_route(OPERATOR, &request).await.unwrap();
     let moved = store.get_work_session(OPERATOR, &session).await.unwrap();
@@ -653,17 +677,13 @@ async fn work_sessions_keep_their_parent(store: &Store, mac: &Host) {
     let run = store.get_run(&receipt.run_id).await.unwrap();
     assert!(run.prompt.ends_with("Fix the parser"), "{}", run.prompt);
     // The failed turn's report and the moved turn are both queued; the moved one runs on the
-    // profile, and its result reaches the parent as any Work Session's does.
+    // host, and its result reaches the parent as any Work Session's does.
     for _ in 0..2 {
         let (assignment, attempt) = mac.claim(store).await.unwrap();
         let run = assignment.run.unwrap();
         assert_eq!(
-            run.credential_profile,
-            if run.session_id == session {
-                "backup"
-            } else {
-                ""
-            }
+            run.target_host,
+            if run.session_id == session { "mac" } else { "" }
         );
         mac.finish(store, &attempt, true, None).await;
     }
@@ -681,43 +701,31 @@ async fn work_sessions_keep_their_parent(store: &Store, mac: &Host) {
         )
         .await
         .unwrap();
-    let refused = refusal(store, &route("closed", &session, &receipt.run_id, "third")).await;
+    let refused = refusal(store, &route("closed", &session, &receipt.run_id, "mac")).await;
     assert!(refused.contains("closed"), "{refused}");
 }
 
-/// A bound Session waits for its profile, and never runs on a host's own sign-in.
-async fn a_withdrawn_profile_waits(store: &Store, plain: &Host, mac: &Host) {
+/// A bound Session waits for its lane, and never runs on a host's own sign-in.
+async fn a_withdrawn_lane_waits(store: &Store, plain: &Host, mac: &Host) {
     let run = submit(store, "lead", "withdrawn").await;
     mac.turn(store, &run, true, None).await;
     let receipt = store
-        .start_session_route(OPERATOR, &route("withdrawn", "withdrawn", &run, "backup"))
+        .start_session_route(OPERATOR, &route("withdrawn", "withdrawn", &run, "mac"))
         .await
         .unwrap();
     let without = Host {
         authority: mac.authority.clone(),
-        harness: mac.harness,
-        profile: profile(&["third"]),
+        harness: HarnessKind::Codex,
+        profile: Default::default(),
     };
     without.report(store, 200).await;
     plain.report(store, 200).await;
     assert!(without.claim(store).await.is_none());
     assert!(plain.claim(store).await.is_none());
     let waiting = store.diagnose_run_placement(&receipt.run_id).await.unwrap();
-    assert_eq!(waiting.requirement, "credential-profile", "{waiting:?}");
+    assert!(!waiting.requirement.is_empty(), "{waiting:?}");
     mac.report(store, 201).await;
     mac.turn(store, &receipt.run_id, true, None).await;
-    // Only a Claude Code lane may offer profiles.
-    let refused = store
-        .claim_run_with_sources(
-            &mac.authority,
-            &Uuid::new_v4().to_string(),
-            (&[], &[]),
-            HarnessKind::Codex,
-            &[],
-            Some(&mac.profile),
-        )
-        .await;
-    assert!(matches!(refused, Err(StoreError::InvalidArgument(_))));
 }
 
 #[tokio::test]

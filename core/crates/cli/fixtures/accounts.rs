@@ -90,12 +90,13 @@ pub async fn run(bootstrap: AdapterBootstrap, provider: String) -> Result<()> {
             .as_str()
             .context("no conversation")?
             .to_owned();
-        // The turn's work: one line in the Workspace, and one in native memory when it has any.
+        // A local unpushed commit would pin the Session to its original host.
         let workspace = std::env::var_os("SUPERTAG_WORKSPACE_DIRECTORY").map(|directory| {
-            append(
-                &std::path::Path::new(&directory).join("log.txt"),
-                &run.run_id,
-            )
+            let path = std::path::Path::new(&directory).join("log.txt");
+            if run.session_id == "local-only" {
+                std::fs::write(&path, "local change")?;
+            }
+            std::fs::read_to_string(path)
         });
         let memory = std::env::var_os("SUPERTAG_NATIVE_MEMORY_DIRECTORY").map(|directory| {
             append(
@@ -110,7 +111,6 @@ pub async fn run(bootstrap: AdapterBootstrap, provider: String) -> Result<()> {
             "variable": variable,
             "said": format!("I signed in with {key}"),
             "placeholder": key.starts_with("supertag-provider-"),
-            "profile": std::env::var("SUPERTAG_CREDENTIAL_PROFILE").ok(),
             "workspace": workspace.transpose()?,
             "memory": memory.transpose()?,
             "recap": attempt.history.iter().map(|entry| entry.run_id.clone()).collect::<Vec<_>>(),
