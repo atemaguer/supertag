@@ -527,7 +527,7 @@ fn validate_page(limit: Option<u32>, cursor: &str) -> Result<()> {
     Ok(())
 }
 
-/// A read tool's argument the model got wrong but may correct, such as a page limit out of range.
+/// A tool argument the model got wrong but may correct, such as a page limit out of range.
 /// The model gets it back as a tool error; it does not fail the Attempt.
 #[derive(Debug)]
 pub(crate) struct RetryableArgument(pub(crate) String);
@@ -560,13 +560,13 @@ pub(crate) fn retryable(error: &anyhow::Error) -> Option<&RetryableArgument> {
 pub(crate) fn close_spec() -> Value {
     json!({
         "type":"function", "name":"close_session",
-        "description":"Close one of this Tag's Work Sessions when its work is done. Closing lands its changes where its Workspace merges finished Work Sessions, unless discard is true, and it stops counting toward the Tag's limit of open Work Sessions. A closed Work Session cannot be continued.",
+        "description":"Close one of this Tag's Work Sessions when its work is done. Closing lands its changes where its Workspace merges finished Work Sessions, unless discard is true, and it stops counting toward the Tag's limit of open Work Sessions. A closed Work Session cannot be continued. For an ordinary close, pass only sessionId. Only when another Work Session replaces this one, pass discard true with replacementSessionId, expectedOriginalCommit, and expectedReplacementCommit, all together; otherwise omit those three.",
         "inputSchema":{"type":"object","properties":{
-            "sessionId":{"type":"string","minLength":1,"maxLength":256},
+            "sessionId":{"type":"string","minLength":1,"maxLength":256,"description":"The Work Session to close. The only field an ordinary close needs."},
             "discard":{"type":"boolean","description":"Close it without landing its changes, such as work you reviewed and rejected."},
-            "replacementSessionId":{"type":"string","minLength":1,"maxLength":256},
-            "expectedOriginalCommit":{"type":"string","pattern":FULL_COMMIT_PATTERN},
-            "expectedReplacementCommit":{"type":"string","pattern":FULL_COMMIT_PATTERN}
+            "replacementSessionId":{"type":"string","minLength":1,"maxLength":256,"description":"Replacement only: the other Work Session that replaces this one. Omit for an ordinary close."},
+            "expectedOriginalCommit":{"type":"string","pattern":FULL_COMMIT_PATTERN,"description":"Replacement only: the full commit ID of the Work Session being closed. Omit for an ordinary close."},
+            "expectedReplacementCommit":{"type":"string","pattern":FULL_COMMIT_PATTERN,"description":"Replacement only: the full commit ID of the replacement Work Session. Omit for an ordinary close."}
         },"required":["sessionId"],"additionalProperties":false}
     })
 }
@@ -576,24 +576,32 @@ pub(crate) fn close_arguments(params: &Value) -> Result<Option<CloseSession>> {
     if params["namespace"] != "supertag" || params["tool"] != "close_session" {
         return Ok(None);
     }
-    let close: CloseSession = serde_json::from_value(params["arguments"].clone())
-        .context("invalid Codex close_session arguments")?;
-    ensure!(
-        bounded_identity(&close.session_id),
-        "invalid Work Session ID"
-    );
+    // Fixed text: a parse error can quote what the model sent, and this reply is not redacted.
+    let refused = |mistake: &str| {
+        anyhow::Error::from(RetryableArgument(format!(
+            "{mistake}; nothing was closed. For an ordinary close, pass only sessionId"
+        )))
+    };
+    let Ok(close) = serde_json::from_value::<CloseSession>(params["arguments"].clone()) else {
+        return Err(refused("a field is missing, unknown, or wrongly typed"));
+    };
+    if !bounded_identity(&close.session_id) {
+        return Err(refused("sessionId is not a valid Work Session ID"));
+    }
     let replacing = !close.replacement_session_id.is_empty()
         || !close.expected_original_commit.is_empty()
         || !close.expected_replacement_commit.is_empty();
-    ensure!(
-        !replacing
-            || (close.discard
-                && bounded_identity(&close.replacement_session_id)
-                && close.replacement_session_id != close.session_id
-                && full_commit(&close.expected_original_commit)
-                && full_commit(&close.expected_replacement_commit)),
-        "replacement needs discard, another Session, and both full commits"
-    );
+    if replacing
+        && !(close.discard
+            && bounded_identity(&close.replacement_session_id)
+            && close.replacement_session_id != close.session_id
+            && full_commit(&close.expected_original_commit)
+            && full_commit(&close.expected_replacement_commit))
+    {
+        return Err(refused(
+            "a replacement needs discard true, another Session, and both full commits",
+        ));
+    }
     Ok(Some(close))
 }
 
@@ -2579,6 +2587,56 @@ mod tests {
                 .is_none()
         );
         assert_eq!(close_spec()["inputSchema"]["additionalProperties"], false);
+    }
+
+    #[test]
+    fn malformed_close_session_arguments_are_retryable() {
+        let call = |arguments: Value| {
+            close_arguments(
+                &json!({"namespace":"supertag","tool":"close_session","arguments":arguments}),
+            )
+        };
+        let original = "1".repeat(40);
+        let replacement = "2".repeat(40);
+        for arguments in [
+            json!(null),
+            json!({}),
+            json!({"sessionId":""}),
+            json!({"sessionId":7}),
+            json!({"sessionId":"work/1","private-field":"private-value"}),
+            json!({"sessionId":"work/1","discard":"private-value"}),
+            json!({"sessionId":"work/1","replacementSessionId":"work/2"}),
+            json!({"sessionId":"work/1","expectedOriginalCommit":original}),
+            json!({"sessionId":"work/1","discard":true,"replacementSessionId":"work/2"}),
+            json!({"sessionId":"work/1","replacementSessionId":"work/2",
+                "expectedOriginalCommit":original,"expectedReplacementCommit":replacement}),
+            json!({"sessionId":"work/1","discard":true,"replacementSessionId":"work/1",
+                "expectedOriginalCommit":original,"expectedReplacementCommit":replacement}),
+            json!({"sessionId":"work/1","discard":true,"replacementSessionId":"work/2",
+                "expectedOriginalCommit":"1111111","expectedReplacementCommit":replacement}),
+        ] {
+            let error = call(arguments.clone()).unwrap_err();
+            let mistake = retryable(&error)
+                .unwrap_or_else(|| panic!("{arguments} is not retryable: {error}"))
+                .to_string();
+            assert!(mistake.contains("only sessionId"), "{mistake}");
+            assert!(!mistake.contains("private"), "{mistake}");
+        }
+
+        let ordinary = call(json!({"sessionId":"work/1"})).unwrap().unwrap();
+        assert!(!ordinary.discard && ordinary.replacement_session_id.is_empty());
+        let replace = json!({"sessionId":"work/1","discard":true,"replacementSessionId":"work/2",
+            "expectedOriginalCommit":original,"expectedReplacementCommit":replacement});
+        assert_eq!(
+            call(replace).unwrap(),
+            Some(CloseSession {
+                session_id: "work/1".into(),
+                discard: true,
+                replacement_session_id: "work/2".into(),
+                expected_original_commit: original,
+                expected_replacement_commit: replacement,
+            })
+        );
     }
 
     #[test]
