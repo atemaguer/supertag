@@ -600,6 +600,30 @@ gets at most two replacements; after a third stop, the turn fails.
 | Workspace Credentials | The credential vault of the machine that runs the Control Plane. A Worklet holds one only in memory, for a read the Control Plane granted; never in a harness or sandbox |
 | Captured artifacts | The Worker Host that captured them; see [Artifacts](../reference/artifacts.md) |
 
+## Capture work in progress
+
+A Git Workspace can hold survey data, reports, and design documents as well as code.
+For example, a Work Session might finish a CSV before it starts a report. An external
+controller can ask the Worklet to capture both files while that Session is running.
+
+This opt-in interface requires a directly launched `supertag worklet` with a local
+checkout. `supertag up` does not forward the setting. Give each Worklet its own
+absolute, operator-owned directory (mode `0700`) outside the checkouts and set
+`SUPERTAG_WORKSPACE_CAPTURE_DIR` on the Worklet process. Keep the directory private
+from harnesses. Its files contain workspace data.
+
+The controller writes `<key>.request.json`, where the key is the lowercase SHA-256
+hex digest of the compact JSON array `[run_id,attempt_id]`. The request includes
+`version` (1), `run`, `session`, `attempt`, `base` (the checkout's starting commit)
+and `paths` (selected relative paths). The Worklet checks the assignment and replaces
+`<key>.snapshot.json` atomically. In its `files` map a string holds base64 bytes,
+`null` means absent, and a missing key means the file could not be captured safely.
+Never interpret a missing key as a deletion.
+
+The snapshot is temporary. The controller must verify it, persist it independently,
+and handle recovery. Edits made after the last durable snapshot can be lost.
+Normal Git delivery still happens when the harness finishes.
+
 ## Current limits
 
 - A local Workspace follows a branch only as far as each host's checkout: SuperTag never fetches,
