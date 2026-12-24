@@ -284,8 +284,7 @@ impl Capture {
                 return None;
             }
             let limit = remaining.min(MAX_FILE_BYTES);
-            let read =
-                supertag_workspaces::capture_artifact_file(&self.checkout.path, path, limit);
+            let read = supertag_workspaces::capture_artifact_file(&self.checkout.path, path, limit);
             let found = match read {
                 Ok(bytes) => {
                     remaining -= bytes.len();
