@@ -6,6 +6,7 @@
 pub(crate) mod artifact_direct;
 pub(crate) mod authority;
 pub(crate) mod background;
+pub(crate) mod capture;
 pub(crate) mod catalogs;
 pub(crate) mod checkpoints;
 pub(crate) mod claim;

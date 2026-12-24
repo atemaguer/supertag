@@ -42,7 +42,7 @@ use crate::worklet::recovery::{
     cleanup_terminal, purge_discarded, reclaim, recovery_notice, resolved,
 };
 use crate::worklet::{
-    HostSigner, HostStorage, background, catalogs, registration, state_format, workers,
+    HostSigner, HostStorage, background, capture, catalogs, registration, state_format, workers,
 };
 use crate::{
     ArtifactSourceConfig, HostCatalogs, HostHeaders, RegisteredHost, WorkerOptions, WorkletOptions,
@@ -1926,6 +1926,9 @@ async fn run_worker(
     };
     // The Attempt credential is the Worker's; the Worklet keeps none of it.
     attempt.attempt_credential.clear();
+    // Ends with the harness, or with this function however it ends.
+    let capture_stop = worklet.shutdown.child_token();
+    let _capturing = capture_stop.clone().drop_guard();
     let serving = Serving {
         worklet,
         slot,
@@ -1933,6 +1936,8 @@ async fn run_worker(
         workspace,
         file_scope,
         run: granted,
+        local_checkout: harness.worker.remote_provider.is_none(),
+        capture_stop,
     };
     let end = serve(
         process,
@@ -1969,6 +1974,10 @@ struct Serving<'a> {
     file_scope: Option<supertag_protocol::file_scope::Rules>,
     /// The assigned Run, when it holds an MCP grant: what its Worker's MCP requests may reach.
     run: Option<Arc<supertag_protocol::v2::Run>>,
+    /// Whether the harness works in the assigned checkout itself, not in a remote sandbox.
+    local_checkout: bool,
+    /// Ends the live capture of the checkout, once its harness is done or may no longer run.
+    capture_stop: CancellationToken,
 }
 
 impl Serving<'_> {
@@ -2043,6 +2052,9 @@ impl Serve for Serving<'_> {
                 })?;
                 supertag_protocol::crash_point("worker-host.execute", "journaled");
                 self.worklet.set(self.slot, readiness::State::Busy);
+                if let Some(workspace) = self.workspace.as_ref().filter(|_| self.local_checkout) {
+                    capture::start(&workspace.checkout, &self.capture_stop);
+                }
                 Ok(())
             }
             Milestone::Finalizing {
@@ -2052,6 +2064,7 @@ impl Serve for Serving<'_> {
                 outputs,
                 failure_detail,
             } => {
+                self.capture_stop.cancel();
                 self.save(&Entry::Finalizing {
                     attempt: self.attempt.clone(),
                     result: completion.result,
@@ -2076,6 +2089,7 @@ impl Serve for Serving<'_> {
     }
 
     fn outcome(&self, outcome: &Outcome) -> Result<(), Status> {
+        self.capture_stop.cancel();
         let current = self.current()?;
         let executing = matches!(current, Entry::Executing { .. });
         let starting = matches!(
@@ -2159,6 +2173,9 @@ impl Serve for Serving<'_> {
     }
 
     fn state(&self, state: WorkerState) {
+        if state == WorkerState::Finalizing {
+            self.capture_stop.cancel();
+        }
         // Starting and finalizing hold the slot as executing does; presence counts all three
         // as busy. `supertag ps` shows which.
         self.worklet.workers.state(&self.slot.name, state);
@@ -2172,6 +2189,7 @@ impl Serve for Serving<'_> {
         let transfers = self.worklet.transfers.clone();
         let mcp = self.worklet.mcp.clone();
         let run = self.run.clone();
+        let capture_stop = self.capture_stop.clone();
         Box::pin(async move {
             let encoded = |message: &dyn EncodeMessage| Bytes(message.encode());
             match call {
@@ -2201,6 +2219,9 @@ impl Serve for Serving<'_> {
                         }),
                         Err(_) => None,
                     };
+                    if matches!(change, Some(LeaseChange::Lost { .. })) {
+                        capture_stop.cancel();
+                    }
                     (result.map(|authority| encoded(&authority)), change)
                 }
                 HostCall::Inspect(Proto(attempt)) => {
