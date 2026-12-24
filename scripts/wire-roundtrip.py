@@ -23,6 +23,7 @@ def main() -> None:
 
     run = wire.Run(
         run_id="first-run",
+        provenance={"attempt_hosts": {"attempt": "host"}, "own_direct_input_id": "input"},
         tag_id="builder",
         session_id="workspace",
         prompt="Fix the café example",

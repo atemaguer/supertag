@@ -162,6 +162,21 @@ async fn exercise(url: &str) {
     // stored nothing has no trace.
     assert_eq!(store.trace_store().backend(), TraceBackend::Database);
     let first = turn(&store, &laptop, "local", "Start the change").await;
+    let delivered = store.read_run(OP, &first.run_id).await.unwrap();
+    let proof = delivered.provenance.unwrap();
+    assert_eq!(proof.attempt_hosts[&first.attempt_id], "laptop");
+    assert!(proof.own_direct_input_id.is_some());
+    // Even a principal with administrative read access cannot claim someone else's input.
+    if let Ok(other) = store.read_run("operator:other", &first.run_id).await {
+        assert!(other.provenance.unwrap().own_direct_input_id.is_none());
+    }
+    assert!(
+        store
+            .read_run("client:unrelated", &first.run_id)
+            .await
+            .is_err()
+    );
+
     assert_eq!(store.get_run(&first.run_id).await.unwrap().traces, vec![]);
 
     // The Worker ships segments as the turn runs. Each is stored once: the same bytes again are

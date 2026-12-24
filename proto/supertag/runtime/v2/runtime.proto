@@ -2783,6 +2783,8 @@ message Run {
   optional int64 finished_at_ms = 5703;
   // Each Attempt, oldest first: when it ran and what it reported it cost. Set only by GetRun.
   repeated Attempt attempts = 5704;
+  // Populated by operator GetRun only. Absence means unavailable.
+  RunProvenance provenance = 5705;
   // The Project context this turn reads. Set only on the Run a Worker Host is handed, for a
   // turn of a Project's conversation or of a Work Session beneath it; absent outside a Project.
   ProjectContextGrant project_context = 8300;
@@ -2802,6 +2804,13 @@ message ProjectContextGrant {
   // The Worker Host that holds the context, when it is not the one handed this Run: the turn
   // is told the context is not on its machine. Empty when this host holds it or no host does yet.
   string held_on_host_id = 3;
+}
+
+message RunProvenance {
+  // Each known execution principal, independent of trace storage.
+  map<string, string> attempt_hosts = 1;
+  // Set only for a message the caller sent directly to this Tag.
+  optional string own_direct_input_id = 2;
 }
 
 // One Attempt: when it was claimed, started and ended, and the cost its harness reported.

@@ -3117,7 +3117,7 @@ class ExecutionLimits(_message.Message):
     def __init__(self, max_reported_tokens: _Optional[int] = ..., max_reported_cost: _Optional[_Union[ReportedCostLimit, _Mapping]] = ..., max_native_agents: _Optional[int] = ...) -> None: ...
 
 class Run(_message.Message):
-    __slots__ = ("run_id", "tag_id", "session_id", "prompt", "instructions", "allowed_actions", "tag_revision", "state", "result", "attempt_id", "workspace", "workspace_delivery", "harness_kind", "approval_rules", "policy_snapshot", "execution_limits", "execution_selection", "attempt_execution", "artifacts", "output_policy", "input_artifacts", "quiet", "applied_execution_limits", "workspace_mount_writes", "execution_report", "network_logs", "waiting_for_holder", "revoked_actions", "traces", "accepted_at_ms", "claimed_at_ms", "started_at_ms", "finished_at_ms", "attempts", "project_context")
+    __slots__ = ("run_id", "tag_id", "session_id", "prompt", "instructions", "allowed_actions", "tag_revision", "state", "result", "attempt_id", "workspace", "workspace_delivery", "harness_kind", "approval_rules", "policy_snapshot", "execution_limits", "execution_selection", "attempt_execution", "artifacts", "output_policy", "input_artifacts", "quiet", "applied_execution_limits", "workspace_mount_writes", "execution_report", "network_logs", "waiting_for_holder", "revoked_actions", "traces", "accepted_at_ms", "claimed_at_ms", "started_at_ms", "finished_at_ms", "attempts", "provenance", "project_context")
     RUN_ID_FIELD_NUMBER: _ClassVar[int]
     TAG_ID_FIELD_NUMBER: _ClassVar[int]
     SESSION_ID_FIELD_NUMBER: _ClassVar[int]
@@ -3152,6 +3152,7 @@ class Run(_message.Message):
     STARTED_AT_MS_FIELD_NUMBER: _ClassVar[int]
     FINISHED_AT_MS_FIELD_NUMBER: _ClassVar[int]
     ATTEMPTS_FIELD_NUMBER: _ClassVar[int]
+    PROVENANCE_FIELD_NUMBER: _ClassVar[int]
     PROJECT_CONTEXT_FIELD_NUMBER: _ClassVar[int]
     run_id: str
     tag_id: str
@@ -3187,8 +3188,9 @@ class Run(_message.Message):
     started_at_ms: int
     finished_at_ms: int
     attempts: _containers.RepeatedCompositeFieldContainer[Attempt]
+    provenance: RunProvenance
     project_context: ProjectContextGrant
-    def __init__(self, run_id: _Optional[str] = ..., tag_id: _Optional[str] = ..., session_id: _Optional[str] = ..., prompt: _Optional[str] = ..., instructions: _Optional[str] = ..., allowed_actions: _Optional[_Iterable[str]] = ..., tag_revision: _Optional[int] = ..., state: _Optional[_Union[RunState, str]] = ..., result: _Optional[str] = ..., attempt_id: _Optional[str] = ..., workspace: _Optional[_Union[WorkspaceSpec, _Mapping]] = ..., workspace_delivery: _Optional[_Union[WorkspaceDeliveryReference, _Mapping]] = ..., harness_kind: _Optional[_Union[HarnessKind, str]] = ..., approval_rules: _Optional[_Iterable[_Union[ApprovalRule, _Mapping]]] = ..., policy_snapshot: _Optional[_Union[_policy_pb2.RunPolicySnapshot, _Mapping]] = ..., execution_limits: _Optional[_Union[ExecutionLimits, _Mapping]] = ..., execution_selection: _Optional[_Union[ExecutionSelection, _Mapping]] = ..., attempt_execution: _Optional[_Union[AttemptExecutionSelection, _Mapping]] = ..., artifacts: _Optional[_Iterable[_Union[ArtifactSelection, _Mapping]]] = ..., output_policy: _Optional[_Union[RunOutputPolicy, _Mapping]] = ..., input_artifacts: _Optional[_Iterable[_Union[AcceptedRunArtifactInput, _Mapping]]] = ..., quiet: _Optional[bool] = ..., applied_execution_limits: _Optional[_Union[AppliedExecutionLimits, _Mapping]] = ..., workspace_mount_writes: _Optional[_Iterable[_Union[AttemptWorkspaceMountWrites, _Mapping]]] = ..., execution_report: _Optional[_Union[RunExecutionReport, _Mapping]] = ..., network_logs: _Optional[_Iterable[_Union[AttemptNetworkLog, _Mapping]]] = ..., waiting_for_holder: _Optional[str] = ..., revoked_actions: _Optional[_Iterable[str]] = ..., traces: _Optional[_Iterable[_Union[RunTrace, _Mapping]]] = ..., accepted_at_ms: _Optional[int] = ..., claimed_at_ms: _Optional[int] = ..., started_at_ms: _Optional[int] = ..., finished_at_ms: _Optional[int] = ..., attempts: _Optional[_Iterable[_Union[Attempt, _Mapping]]] = ..., project_context: _Optional[_Union[ProjectContextGrant, _Mapping]] = ...) -> None: ...
+    def __init__(self, run_id: _Optional[str] = ..., tag_id: _Optional[str] = ..., session_id: _Optional[str] = ..., prompt: _Optional[str] = ..., instructions: _Optional[str] = ..., allowed_actions: _Optional[_Iterable[str]] = ..., tag_revision: _Optional[int] = ..., state: _Optional[_Union[RunState, str]] = ..., result: _Optional[str] = ..., attempt_id: _Optional[str] = ..., workspace: _Optional[_Union[WorkspaceSpec, _Mapping]] = ..., workspace_delivery: _Optional[_Union[WorkspaceDeliveryReference, _Mapping]] = ..., harness_kind: _Optional[_Union[HarnessKind, str]] = ..., approval_rules: _Optional[_Iterable[_Union[ApprovalRule, _Mapping]]] = ..., policy_snapshot: _Optional[_Union[_policy_pb2.RunPolicySnapshot, _Mapping]] = ..., execution_limits: _Optional[_Union[ExecutionLimits, _Mapping]] = ..., execution_selection: _Optional[_Union[ExecutionSelection, _Mapping]] = ..., attempt_execution: _Optional[_Union[AttemptExecutionSelection, _Mapping]] = ..., artifacts: _Optional[_Iterable[_Union[ArtifactSelection, _Mapping]]] = ..., output_policy: _Optional[_Union[RunOutputPolicy, _Mapping]] = ..., input_artifacts: _Optional[_Iterable[_Union[AcceptedRunArtifactInput, _Mapping]]] = ..., quiet: _Optional[bool] = ..., applied_execution_limits: _Optional[_Union[AppliedExecutionLimits, _Mapping]] = ..., workspace_mount_writes: _Optional[_Iterable[_Union[AttemptWorkspaceMountWrites, _Mapping]]] = ..., execution_report: _Optional[_Union[RunExecutionReport, _Mapping]] = ..., network_logs: _Optional[_Iterable[_Union[AttemptNetworkLog, _Mapping]]] = ..., waiting_for_holder: _Optional[str] = ..., revoked_actions: _Optional[_Iterable[str]] = ..., traces: _Optional[_Iterable[_Union[RunTrace, _Mapping]]] = ..., accepted_at_ms: _Optional[int] = ..., claimed_at_ms: _Optional[int] = ..., started_at_ms: _Optional[int] = ..., finished_at_ms: _Optional[int] = ..., attempts: _Optional[_Iterable[_Union[Attempt, _Mapping]]] = ..., provenance: _Optional[_Union[RunProvenance, _Mapping]] = ..., project_context: _Optional[_Union[ProjectContextGrant, _Mapping]] = ...) -> None: ...
 
 class ProjectContextGrant(_message.Message):
     __slots__ = ("project_id", "writable", "held_on_host_id")
@@ -3199,6 +3201,21 @@ class ProjectContextGrant(_message.Message):
     writable: bool
     held_on_host_id: str
     def __init__(self, project_id: _Optional[str] = ..., writable: _Optional[bool] = ..., held_on_host_id: _Optional[str] = ...) -> None: ...
+
+class RunProvenance(_message.Message):
+    __slots__ = ("attempt_hosts", "own_direct_input_id")
+    class AttemptHostsEntry(_message.Message):
+        __slots__ = ("key", "value")
+        KEY_FIELD_NUMBER: _ClassVar[int]
+        VALUE_FIELD_NUMBER: _ClassVar[int]
+        key: str
+        value: str
+        def __init__(self, key: _Optional[str] = ..., value: _Optional[str] = ...) -> None: ...
+    ATTEMPT_HOSTS_FIELD_NUMBER: _ClassVar[int]
+    OWN_DIRECT_INPUT_ID_FIELD_NUMBER: _ClassVar[int]
+    attempt_hosts: _containers.ScalarMap[str, str]
+    own_direct_input_id: str
+    def __init__(self, attempt_hosts: _Optional[_Mapping[str, str]] = ..., own_direct_input_id: _Optional[str] = ...) -> None: ...
 
 class Attempt(_message.Message):
     __slots__ = ("attempt_id", "claimed_at_ms", "started_at_ms", "finished_at_ms", "cost_amount_minor", "cost_currency", "cost_estimated")

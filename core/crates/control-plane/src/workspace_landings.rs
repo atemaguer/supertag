@@ -120,7 +120,11 @@ pub(crate) async fn author_in(
     }
     Ok((
         git_remote::author_name(tag_name.as_deref().unwrap_or(&run.tag_id)),
-        git_remote::tag_author_email(&run.tag_id),
+        delivery_author(
+            run.workspace.as_ref().map(|w| w.workspace_id.as_str()),
+            &run.tag_id,
+        )
+        .map_err(|_| invalid("invalid git-authors.json"))?,
         git_remote::requester_co_author(&owner),
     ))
 }
@@ -1647,3 +1651,32 @@ impl git_delivery_server::GitDelivery for ControlPlane {
 
 /// The principal git delivery calls the state owner with.
 pub const GIT_DELIVERY_PRINCIPAL: &str = DELIVERY;
+
+// Local operator policy. Only the Control Plane reads this file, outside any checkout.
+fn delivery_author(workspace: Option<&str>, tag: &str) -> anyhow::Result<String> {
+    let fallback = git_remote::tag_author_email(tag);
+    let (Some(root), Some(workspace)) = (std::env::var_os("SUPERTAG_STATE_DIR"), workspace) else {
+        return Ok(fallback);
+    };
+    let path = std::path::PathBuf::from(root).join("git-authors.json");
+    let content = match std::fs::read(path) {
+        Ok(v) => v,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(fallback),
+        Err(e) => return Err(e.into()),
+    };
+    let policy: std::collections::HashMap<String, std::collections::HashMap<String, String>> =
+        serde_json::from_slice(&content)?;
+    let Some(email) = policy.get(workspace).and_then(|tags| tags.get(tag)) else {
+        return Ok(fallback);
+    };
+    anyhow::ensure!(
+        email
+            .split_once('@')
+            .is_some_and(|(l, r)| !l.is_empty() && !r.is_empty() && !r.contains('@'))
+            && email
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"+._-@".contains(&c)),
+        "invalid delivery author"
+    );
+    Ok(email.clone())
+}

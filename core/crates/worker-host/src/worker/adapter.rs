@@ -706,6 +706,44 @@ async fn run(
         remote_workspace.is_some(),
     )
     .await;
+    let portable = if remote_workspace.is_none()
+        && supertag_protocol::harness::lane_has(
+            options.harness,
+            supertag_protocol::harness::WORKSPACE_MOUNTS,
+            &options.execution_profile,
+        )
+        && let (Some(root), Some(grant), Some(run)) = (
+            std::env::var_os(super::portable_memory::ROOT),
+            assignment.native_memory.clone(),
+            assignment.run.as_ref(),
+        ) {
+        let mut copy = run.clone();
+        let state = options.state_directory.clone();
+        let attempt = assignment.attempt_id.clone();
+        let (copy, prepared) = tokio::task::spawn_blocking(move || {
+            let prepared = super::portable_memory::attach(
+                std::path::Path::new(&root),
+                &state,
+                &attempt,
+                &grant,
+                &mut copy,
+            );
+            (copy, prepared)
+        })
+        .await?;
+        match prepared {
+            Ok(prepared) => {
+                assignment.run = Some(copy);
+                prepared
+            }
+            Err(error) => {
+                crate::failures::note("Portable memory unavailable", &error);
+                None
+            }
+        }
+    } else {
+        None
+    };
     let memory_watch = match &native_memory {
         Some(NativeMemory::Host(prepared)) => Some(Arc::new(crate::memory_stats::Watch::new(
             prepared.folder_names(),
@@ -835,6 +873,16 @@ async fn run(
     bridge.inputs.close();
     if let Some(prepared) = native_memory {
         finish_native_memory(&bridge, prepared, &shown_proposals).await;
+    }
+    if let Some(prepared) = portable {
+        let success = result.as_ref().is_ok_and(|reply| reply.succeeded);
+        match tokio::task::spawn_blocking(move || prepared.finish(success)).await {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => {
+                crate::failures::note("Portable memory changes were not kept", &error)
+            }
+            Err(error) => crate::failures::note("Portable memory changes were not kept", &error),
+        }
     }
     if let Some(prepared) = project_context {
         match tokio::task::spawn_blocking(move || prepared.finish()).await {

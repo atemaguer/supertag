@@ -164,7 +164,7 @@ pub const CAPABILITIES: &[&str] = &[
 /// The line the Control Plane writes to standard error as it starts migrating an existing database.
 pub const MIGRATING: &str = "Migrating the database schema from version";
 
-pub const SCHEMA_VERSION: i64 = 179;
+pub const SCHEMA_VERSION: i64 = 180;
 
 /// Connects to a database, and says how to listen to a PostgreSQL one and whether it is SQLite.
 async fn connect(
@@ -478,6 +478,7 @@ impl Store {
                 include_str!("../migrations/sqlite/0177_maintenance_failures.sql"),
                 include_str!("../migrations/sqlite/0178_message_deliveries.sql"),
                 include_str!("../migrations/sqlite/0179_credential_profiles.sql"),
+                include_str!("../migrations/sqlite/0180_reconcile_capacity.sql"),
             ]
         } else {
             [
@@ -662,6 +663,7 @@ impl Store {
                 include_str!("../migrations/postgresql/0177_maintenance_failures.sql"),
                 include_str!("../migrations/postgresql/0178_message_deliveries.sql"),
                 include_str!("../migrations/postgresql/0179_credential_profiles.sql"),
+                include_str!("../migrations/postgresql/0180_reconcile_capacity.sql"),
             ]
         };
         // A messaging service beside this process reads the schema of the release it is, so none
@@ -1302,9 +1304,15 @@ impl Store {
                 .parse()
                 .map_err(|_| invalid("invalid Run list cursor"))?
         };
+        // Direct equalities let SQLite seek into supertag_v2_runs_session_order.
+        let filters = if !input.tag_id.is_empty() && !input.session_id.is_empty() {
+            "t.tag_id=$1 AND t.session_id=$2"
+        } else {
+            "($1='' OR t.tag_id=$1) AND ($2='' OR t.session_id=$2)"
+        };
         let rows = sqlx::query(&format!(
             "SELECT t.* FROM supertag_v2_runs t
-             WHERE ($1='' OR t.tag_id=$1) AND ($2='' OR t.session_id=$2) AND t.accepted_order<$3
+             WHERE {filters} AND t.accepted_order<$3
                AND EXISTS (SELECT 1 FROM supertag_v2_run_audience a WHERE a.run_id=t.run_id AND {})
              ORDER BY t.accepted_order DESC LIMIT $5",
             sees_owner_sql("a.owner", "$4")
@@ -1362,6 +1370,9 @@ impl Store {
         )?;
         run.finished_at_ms = row.try_get("completed_at_ms")?;
         crate::run_times::set_attempts(&mut run, attempts);
+        if principal.starts_with("operator:") {
+            run.provenance = Some(crate::run_times::provenance(&self.pool, &run, principal).await?);
+        }
         run.execution_report = Some(self.run_row_execution_report(&row, &run, principal).await?);
         Ok(run)
     }
@@ -3366,6 +3377,7 @@ pub(crate) fn run_row(row: &AnyRow) -> Result<Run> {
         None
     };
     Ok(Run {
+        provenance: None,
         execution_limits: crate::budget_pool::from_row(row)?,
         run_id: row.try_get("run_id")?,
         tag_id: row.try_get("tag_id")?,

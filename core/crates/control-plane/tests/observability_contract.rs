@@ -270,3 +270,83 @@ async fn postgres_observability_contract() {
     admin.close().await.unwrap();
     outcome.expect("PostgreSQL observability contract failed");
 }
+
+#[tokio::test]
+async fn sqlite_release_regression() {
+    let dir = tempfile::tempdir().unwrap();
+    let url = format!("sqlite://{}?mode=rwc", dir.path().join("runs.db").display());
+    let store = Store::open(&url).await.unwrap();
+    for tag in ["reviewer", "writer"] {
+        store
+            .put_tag(tag, &"i".repeat(60_000), vec!["files:read".into()])
+            .await
+            .unwrap();
+    }
+
+    let reader = "user:alice";
+    let target = "user/alice/history";
+    let mut visible = Vec::new();
+    for index in 0..5 {
+        let (tag, session) = if index % 2 == 0 {
+            ("writer", target)
+        } else {
+            ("reviewer", "user/alice/other")
+        };
+        for (tag, session, size) in [(tag, session, 10), ("reviewer", target, 250_000)] {
+            let request = SubmitRunRequest {
+                tag_id: tag.into(),
+                session_id: session.into(),
+                ..submit(&format!("run-{}", visible.len()), "p".repeat(size))
+            };
+            visible.push(store.submit_run(reader, &request).await.unwrap());
+        }
+    }
+    // The newest Run matches both filters but belongs to a different audience.
+    let hidden = SubmitRunRequest {
+        session_id: target.into(),
+        ..submit("hidden", "Private".into())
+    };
+    store.submit_run(OPERATOR, &hidden).await.unwrap();
+
+    for (tag, session) in [
+        ("", ""),
+        ("reviewer", ""),
+        ("", target),
+        ("reviewer", target),
+    ] {
+        let expected: Vec<_> = visible
+            .iter()
+            .rev()
+            .filter(|run| tag.is_empty() || run.tag_id == tag)
+            .filter(|run| session.is_empty() || run.session_id == session)
+            .collect();
+        for limit in [2, 100] {
+            let mut request = ListRunsRequest {
+                tag_id: tag.into(),
+                session_id: session.into(),
+                limit,
+                ..Default::default()
+            };
+            let mut seen = 0;
+            loop {
+                let page = store.list_runs(reader, &request).await.unwrap();
+                assert!(page.encoded_len() <= supertag_protocol::MAX_MESSAGE_BYTES);
+                assert!(!page.runs.is_empty());
+                assert!(page.runs.len() <= limit as usize);
+                if seen == 0 {
+                    assert!(!page.next_cursor.is_empty());
+                }
+                for run in &page.runs {
+                    assert_eq!(run, expected[seen]);
+                    seen += 1;
+                }
+                assert_eq!(page.next_cursor.is_empty(), seen == expected.len());
+                if page.next_cursor.is_empty() {
+                    break;
+                }
+                request.cursor = page.next_cursor;
+            }
+        }
+    }
+    store.close().await;
+}

@@ -106,3 +106,43 @@ pub(crate) async fn fill(pool: &sqlx::Pool<Any>, runs: &mut [Run]) -> Result<()>
     }
     Ok(())
 }
+
+/// Read only committed claim records and the caller's original conversation input.
+pub(crate) async fn provenance(
+    pool: &sqlx::Pool<Any>,
+    run: &Run,
+    principal: &str,
+) -> Result<supertag_protocol::v2::RunProvenance> {
+    let mut proof = supertag_protocol::v2::RunProvenance::default();
+    let claims = sqlx::query("SELECT attempt_id,principal FROM supertag_v2_claims WHERE run_id=$1 AND attempt_id IS NOT NULL")
+        .bind(&run.run_id).fetch_all(pool).await?;
+    for claim in claims {
+        let actor: String = claim.try_get("principal")?;
+        if let Some(host) = actor.strip_prefix("host:").filter(|h| !h.is_empty()) {
+            proof
+                .attempt_hosts
+                .insert(claim.try_get::<String, _>("attempt_id")?, host.into());
+        }
+    }
+    let inputs = sqlx::query(
+        "SELECT i.input_id, i.source_key FROM supertag_v2_session_inputs i
+         JOIN supertag_v2_conversation_sessions c ON c.session_id=i.session_id AND c.tag_id=i.tag_id
+         JOIN supertag_v2_conversations d ON d.conversation_id=c.conversation_id
+         WHERE i.run_id=$1 AND i.admitted_run_id=$1 AND i.session_id=$2 AND i.tag_id=$3
+         AND i.kind=2 AND i.requester=$4 AND c.principal=$4 AND d.kind=1 AND d.direct_key=$5",
+    )
+    .bind(&run.run_id)
+    .bind(&run.session_id)
+    .bind(&run.tag_id)
+    .bind(principal)
+    .bind(format!("p:{principal}\nt:{}", run.tag_id))
+    .fetch_all(pool)
+    .await?;
+    if let [input] = inputs.as_slice() {
+        let source: String = input.try_get("source_key")?;
+        if source.starts_with(&format!("conversation\n{principal}\n")) {
+            proof.own_direct_input_id = Some(input.try_get("input_id")?);
+        }
+    }
+    Ok(proof)
+}

@@ -34,11 +34,23 @@ pub fn read_provider_credentials(path: &Path) -> Result<BTreeMap<String, String>
     Ok(credentials)
 }
 
+// Only a validated, per-Attempt assignment may specify a macOS Keychain namespace.
+// Keep the credentials file key/token-only and never mix the directory with a secret.
+fn valid_assignment(credentials: &BTreeMap<String, String>, assigned: Option<&str>) -> bool {
+    if let Some(path) = credentials.get("CLAUDE_SECURESTORAGE_CONFIG_DIR") {
+        return cfg!(target_os = "macos")
+            && credentials.len() == 1
+            && assigned.is_some_and(supertag_protocol::valid_credential_profile)
+            && std::path::Path::new(path).is_absolute();
+    }
+    credentials.keys().all(|name| is_provider_secret(name))
+}
+
 /// Installs the provider credentials a Worker's `Assign` carried, once per Worker process.
 pub(crate) fn set_provider_credentials(credentials: BTreeMap<String, String>) -> Result<()> {
     ensure!(
-        credentials.keys().all(|name| is_provider_secret(name)),
-        "provider credentials name a variable that is not a key or token"
+        valid_assignment(&credentials, profile()),
+        "invalid provider credential assignment"
     );
     ensure!(
         FILE_CREDENTIALS.set(credentials).is_ok(),
@@ -163,6 +175,21 @@ mod tests {
         );
         assert_eq!(provider_variable("FIXTURE_PROVIDER_UNSET_KEY"), None);
         assert!(set_provider_credentials(BTreeMap::new()).is_err());
+    }
+    #[test]
+    fn keychain_assignment_requires_a_single_scoped_directory() {
+        let key = "CLAUDE_SECURESTORAGE_CONFIG_DIR".to_string();
+        let mut values = BTreeMap::from([(key.clone(), "/Users/test/private".to_string())]);
+        assert_eq!(
+            valid_assignment(&values, Some("claude-2")),
+            cfg!(target_os = "macos")
+        );
+        assert!(!valid_assignment(&values, None));
+        values.insert("ANTHROPIC_API_KEY".into(), "secret".into());
+        assert!(!valid_assignment(&values, Some("claude-2")));
+        values.remove("ANTHROPIC_API_KEY");
+        values.insert(key, "relative".into());
+        assert!(!valid_assignment(&values, Some("claude-2")));
     }
     #[test]
     fn only_keys_and_tokens_are_secrets() {

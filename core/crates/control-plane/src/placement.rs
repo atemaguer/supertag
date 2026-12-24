@@ -998,6 +998,11 @@ pub(crate) async fn ready_for_in(
         return Ok(false);
     }
     let status = crate::store::host_status_in(tx, host_id, now).await?;
+    // A host excluded by current placement cannot resume this Run.
+    let required = required_labels_in(tx, &run.tag_id).await?;
+    if required.iter().any(|label| !status.labels.contains(label)) {
+        return Ok(false);
+    }
     let harness = run.harness_kind();
     // A Run without a harness runs on a lane whose harness can run it.
     let runs = |lane: HarnessKind| {
