@@ -714,6 +714,10 @@ fn opening_prompt(outcome: &str, ongoing: bool, deadline_set: Option<&str>) -> S
 /// must equal the whole opening with this notice, so no outcome can imitate one. The Run gets no
 /// row in `supertag_v2_project_notices`, which would make the opening an unprompted turn that may
 /// finish quietly (`crate::attention`).
+///
+/// An opening cancelled before any Attempt started told the owner nothing, so while the Project
+/// is working its notice gets a turn of its own. `project_started_in` records each started
+/// Attempt's usage row as it starts, and nothing deletes it.
 async fn opening_carries_in(
     tx: &mut Transaction<'_, Any>,
     record: &Record,
@@ -727,7 +731,10 @@ async fn opening_carries_in(
     }
     let project = &record.value;
     let carried: Option<String> = sqlx::query_scalar(
-        "SELECT run_id FROM supertag_v2_runs WHERE run_id=$1 AND tag_id=$2 AND session_id=$3 AND prompt=$4",
+        "SELECT r.run_id FROM supertag_v2_runs r
+         WHERE r.run_id=$1 AND r.tag_id=$2 AND r.session_id=$3 AND r.prompt=$4
+           AND ($5=0 OR r.state<>$6 OR EXISTS (
+               SELECT 1 FROM supertag_v2_attempt_usage u WHERE u.run_id=r.run_id))",
     )
     .bind(&project.starting_run_id)
     .bind(&project.owner_tag_id)
@@ -737,6 +744,8 @@ async fn opening_carries_in(
         project.ongoing,
         Some(&notice.message),
     ))
+    .bind(i32::from(project.status == ProjectStatus::Working as i32))
+    .bind(RunState::Cancelled as i64)
     .fetch_optional(&mut **tx)
     .await?;
     Ok(carried.is_some())

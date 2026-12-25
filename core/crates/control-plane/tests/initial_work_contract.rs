@@ -518,6 +518,65 @@ async fn deadline_contract(url: String) {
     store.close().await;
 }
 
+/// An opening cancelled before it started told the owner nothing, so its deadline-set notice gets
+/// one turn of its own. One that started already carried the notice.
+async fn cancelled_opening_contract(url: String) {
+    const HOUR: i64 = 60 * 60 * 1000;
+    let plans = Plans::new();
+    let store = Store::open(&url)
+        .await
+        .unwrap()
+        .with_execution_clock(|| NOW)
+        .with_initial_work_dir(&plans.directory);
+    let codex = host(&store, "codex-host", HarnessKind::Codex).await;
+    lead(&store).await;
+
+    // The started one goes first: it queues no notice for the next claim to take.
+    for (id, claimed, started) in [
+        ("started", true, true),
+        ("claimed", true, false),
+        ("queued", false, false),
+    ] {
+        let request = due(id, OUTCOME, NOW + 2 * HOUR);
+        let project = store.create_project(OP, &request).await.unwrap();
+        let mut attempt = None;
+        if claimed {
+            let claim = claim(&store, &codex, HarnessKind::Codex).await;
+            assert_eq!(claim.run_id, project.starting_run_id, "{id}");
+            if started {
+                store.start_run(&codex, &claim).await.unwrap();
+            }
+            attempt = Some(claim);
+        }
+
+        // A live opening carries the notice, whether or not it has started.
+        store.sweep_projects().await.unwrap();
+        let (prompts, notices) = owner_turns(&url, &project).await;
+        assert_eq!((prompts.len(), notices), (1, 0), "{id}: {prompts:?}");
+        assert_eq!(prompts[0].matches(DEADLINE_SET).count(), 1, "{id}");
+
+        let run = store.cancel_run(&project.starting_run_id).await.unwrap();
+        assert_eq!(run.state(), RunState::Cancelled, "{id}");
+        if let Some(attempt) = &attempt {
+            assert!(store.start_run(&codex, attempt).await.is_err(), "{id}");
+        }
+        let expected = i64::from(!started);
+        for _ in 0..3 {
+            store.sweep_projects().await.unwrap();
+            let (prompts, notices) = owner_turns(&url, &project).await;
+            assert_eq!(
+                (prompts.len() as i64, notices),
+                (1 + expected, expected),
+                "{id}: {prompts:?}"
+            );
+            if !started {
+                assert!(prompts[1].starts_with(DEADLINE_SET), "{id}");
+            }
+        }
+    }
+    store.close().await;
+}
+
 async fn created_by(url: &str, creator: &str) {
     let mut database = sqlx::AnyConnection::connect(url).await.unwrap();
     sqlx::query("UPDATE supertag_v2_projects SET created_by=$1 WHERE project_id='launch'")
@@ -573,6 +632,20 @@ fn sqlite_initial_work_deadline() {
         let directory = tempfile::tempdir().unwrap();
         deadline_contract(sqlite_url(&directory)).await;
     });
+}
+
+#[test]
+fn sqlite_cancelled_opening_deadline() {
+    on_large_stack(|| async {
+        let directory = tempfile::tempdir().unwrap();
+        cancelled_opening_contract(sqlite_url(&directory)).await;
+    });
+}
+
+#[test]
+#[ignore = "requires SUPERTAG_RUST_TEST_POSTGRES_URL_FILE for a dedicated PostgreSQL test server"]
+fn postgres_cancelled_opening_deadline() {
+    on_large_stack(|| support::with_postgres(cancelled_opening_contract));
 }
 
 #[test]
