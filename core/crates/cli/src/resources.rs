@@ -8,6 +8,8 @@
 //! `get` and `describe` read by ID, which `get` lists without one, which `delete` removes, and
 //! which `watch` follows. A test checks the command tree against it.
 
+use std::io::{BufRead, Read};
+
 use anyhow::{Result, bail};
 use clap::builder::{PossibleValue, PossibleValuesParser, TypedValueParser};
 use clap::{Args, Subcommand, ValueEnum};
@@ -106,6 +108,10 @@ pub enum Kind {
     Org,
     #[value(alias = "servers")]
     Server,
+    /// Not a resource: `get stream` answers reads of other kinds. It has a row because the
+    /// grammar gives every `get` subcommand one.
+    #[value(alias = "streams")]
+    Stream,
 }
 
 /// One row of the resource kind table. Outside `describe`'s title, the command tree carries these
@@ -298,6 +304,7 @@ pub(crate) const KINDS: &[KindSpec] = &[
     ),
     kind(Kind::Org, "org", "orgs", "Organization", LIST_ONLY),
     kind(Kind::Server, "server", "servers", "Server", LIST_ONLY),
+    kind(Kind::Stream, "stream", "streams", "Stream", LIST_ONLY),
 ];
 
 pub(crate) fn spec(kind: Kind) -> &'static KindSpec {
@@ -606,6 +613,13 @@ pub enum GetCommand {
     /// named capabilities it serves.
     #[command(visible_alias = "servers")]
     Server,
+    /// Answer reads from standard input over one connection until it ends, for programs that read
+    /// often. Each line is a JSON array, ["KIND","ID"], where KIND is tag, run, project, or host.
+    /// Each gets one line back, in order: {"value":RESOURCE} as `get KIND ID` prints it, or
+    /// {"error":true}.
+    // Hidden, so the generated CLI reference does not list it.
+    #[command(alias = "streams", hide = true)]
+    Stream,
 }
 
 /// `supertag delete KIND ID`.
@@ -868,6 +882,7 @@ pub async fn get(connection: Connection, command: GetCommand) -> Result<()> {
             }))?;
             return Ok(());
         }
+        GetCommand::Stream => return stream(connection).await,
         GetCommand::Memory { id: None, list } => {
             return print(memories::list(connection, list)).await;
         }
@@ -880,6 +895,86 @@ pub async fn get(connection: Connection, command: GetCommand) -> Result<()> {
     }
     crate::terminal::print_json(&value)?;
     Ok(())
+}
+
+/// The longest request line `get stream` accepts, without its line break.
+const MAX_STREAM_REQUEST_BYTES: usize = 4096;
+
+/// `supertag get stream`: answers each request line in turn over one connection. A request that is
+/// invalid or fails gets an error line without its cause, and the next one is still answered.
+/// Standard input, standard output, and local state are used on the blocking pool.
+async fn stream(connection: Connection) -> Result<()> {
+    let state = crate::local_state_of(&connection)?;
+    let (channel, token) = connect_operator(connection).await?;
+    // Standard input's buffer is shared by every lock of it, so nothing read ahead is lost
+    // between requests.
+    while let Some(line) =
+        tokio::task::spawn_blocking(|| read_stream_line(&mut std::io::stdin().lock())).await??
+    {
+        let answer = match stream_request(&line) {
+            Some((kind, id)) => fetch(channel.clone(), &token, kind, id)
+                .await
+                .ok()
+                .map(|value| (kind, value)),
+            None => None,
+        };
+        let state = state.clone();
+        tokio::task::spawn_blocking(move || {
+            let value = answer.map(|(kind, mut value)| {
+                if kind == Kind::Tag {
+                    workspace_path(&mut value, state.as_deref());
+                }
+                value
+            });
+            crate::terminal::print_json(&stream_answer(value))
+        })
+        .await??;
+    }
+    Ok(())
+}
+
+/// The next line, or `None` at the end of the input. A line over the limit is read to its end but
+/// kept only far enough for [`stream_request`] to refuse it.
+fn read_stream_line(input: &mut impl BufRead) -> std::io::Result<Option<Vec<u8>>> {
+    let limit = MAX_STREAM_REQUEST_BYTES as u64 + 1;
+    let mut line = Vec::new();
+    if input.by_ref().take(limit).read_until(b'\n', &mut line)? == 0 {
+        return Ok(None);
+    }
+    if line.ends_with(b"\n") {
+        line.pop();
+    } else if line.len() > MAX_STREAM_REQUEST_BYTES {
+        let mut rest = Vec::new();
+        while input.by_ref().take(limit).read_until(b'\n', &mut rest)? != 0
+            && !rest.ends_with(b"\n")
+        {
+            rest.clear();
+        }
+    }
+    Ok(Some(line))
+}
+
+/// The kind and ID a request line names, or `None` when it is not a valid request.
+fn stream_request(line: &[u8]) -> Option<(Kind, String)> {
+    if line.len() > MAX_STREAM_REQUEST_BYTES {
+        return None;
+    }
+    let (kind, id) = serde_json::from_slice::<(String, String)>(line).ok()?;
+    let kind = match kind.as_str() {
+        "tag" => Kind::Tag,
+        "run" => Kind::Run,
+        "project" => Kind::Project,
+        "host" => Kind::Host,
+        _ => return None,
+    };
+    (!id.trim().is_empty()).then_some((kind, id))
+}
+
+fn stream_answer(value: Option<Value>) -> Value {
+    match value {
+        Some(value) => serde_json::json!({ "value": value }),
+        None => serde_json::json!({ "error": true }),
+    }
 }
 
 /// Adds the folder of the Tag's Workspace on this machine, when the command reaches the local
@@ -939,6 +1034,7 @@ async fn fetch(channel: ProtocolChannel, token: &str, kind: Kind, id: String) ->
         | Kind::WorkstreamPost
         | Kind::Org
         | Kind::Server
+        | Kind::Stream
         | Kind::InboxItem => bail!("{} is listed, not read by ID", spec(kind).plural),
     }
 }
@@ -1068,4 +1164,86 @@ pub async fn delete(connection: Connection, command: DeleteCommand) -> Result<()
 /// What `delete --dry-run` prints: the line `diff` prints for a deletion.
 fn dry_run_line(label: &str) -> String {
     format!("delete {}", crate::terminal::text(label))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn get_stream_takes_no_arguments() {
+        let parse = |args: &[&str]| {
+            let command = GetCommand::augment_subcommands(clap::Command::new("get"));
+            command.try_get_matches_from(args)
+        };
+        let matches = parse(&["get", "stream"]).unwrap();
+        assert_eq!(matches.subcommand_name(), Some("stream"));
+        assert!(parse(&["get", "stream", "t-1"]).is_err());
+    }
+
+    #[test]
+    fn a_stream_request_names_one_of_four_kinds_and_an_id() {
+        for (name, kind) in [
+            ("tag", Kind::Tag),
+            ("run", Kind::Run),
+            ("project", Kind::Project),
+            ("host", Kind::Host),
+        ] {
+            let line = format!("[\"{name}\",\"x-1\"]\r");
+            assert_eq!(
+                stream_request(line.as_bytes()),
+                Some((kind, "x-1".to_owned()))
+            );
+        }
+        for line in [
+            "",
+            "not json",
+            r#"["tags","x"]"#,
+            r#"["Tag","x"]"#,
+            r#"[" tag","x"]"#,
+            r#"["team","x"]"#,
+            r#"["tag",""]"#,
+            r#"["tag"," "]"#,
+            r#"["tag"]"#,
+            r#"["tag",1]"#,
+            r#"["tag","x","y"]"#,
+            r#"["tag","x"] ["tag","y"]"#,
+            r#"{"kind":"tag","id":"x"}"#,
+        ] {
+            assert_eq!(stream_request(line.as_bytes()), None, "{line}");
+        }
+    }
+
+    #[test]
+    fn stream_lines_are_bounded_and_the_next_line_is_kept() {
+        let request = |length: usize| {
+            let frame = r#"["tag",""]"#.len();
+            format!(r#"["tag","{}"]"#, "x".repeat(length - frame))
+        };
+        let longest = request(MAX_STREAM_REQUEST_BYTES);
+        let over = request(MAX_STREAM_REQUEST_BYTES + 1);
+        let far_over = request(MAX_STREAM_REQUEST_BYTES * 3);
+        let input = format!("{longest}\n{over}\n{far_over}\n\n[\"run\",\"r-1\"]");
+        // A small buffer, as when a pipe delivers a line in pieces.
+        let mut input = std::io::BufReader::with_capacity(7, input.as_bytes());
+        let mut requests = Vec::new();
+        while let Some(line) = read_stream_line(&mut input).unwrap() {
+            assert!(line.len() <= MAX_STREAM_REQUEST_BYTES + 1);
+            requests.push(stream_request(&line).map(|(kind, _)| kind));
+        }
+        assert_eq!(
+            requests,
+            [Some(Kind::Tag), None, None, None, Some(Kind::Run)]
+        );
+    }
+
+    #[test]
+    fn a_stream_answer_is_one_compact_line() {
+        let line = |value| crate::terminal::json(&stream_answer(value)).unwrap();
+        assert_eq!(
+            line(Some(serde_json::json!({"id": "a\nb"}))),
+            r#"{"value":{"id":"a\nb"}}"#
+        );
+        assert_eq!(line(None), r#"{"error":true}"#);
+    }
 }
