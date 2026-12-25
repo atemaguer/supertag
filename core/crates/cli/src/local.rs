@@ -48,6 +48,9 @@ const CONTROL_PLANE_ADDRESS: &str = "control-plane-address";
 const GATEWAY_ADDRESS: &str = "gateway-address";
 /// Where the Control Plane tells Worker Hosts their Workers send Attempts' data calls.
 const DATA_ENDPOINT: &str = "SUPERTAG_DATA_ENDPOINT";
+/// The operator's opt-in bootstrap directory. Only the Control Plane gets it, and only from the
+/// environment `supertag up` was launched with, never from `env_file`.
+const INITIAL_WORK_DIR: &str = "SUPERTAG_INITIAL_WORK_DIR";
 /// Non-secret variables every local service inherits from the supervisor.
 const BASE_ENVIRONMENT: [&str; 8] = [
     "PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE",
@@ -275,6 +278,7 @@ impl Children {
                 &credentials.gateway,
             )
             .env("SUPERTAG_OPERATOR_TOKEN", &credentials.operator);
+        pass_initial_work_dir(&mut plane, std::env::var_os(INITIAL_WORK_DIR));
         // A test build's Control Plane clock may run ahead, so a daily review falls due at once.
         #[cfg(feature = "test-fixtures")]
         if let Some(value) = std::env::var_os("SUPERTAG_TEST_CLOCK_OFFSET_FILE") {
@@ -467,6 +471,13 @@ fn proxy_environment(environment: &Environment) -> Vec<(String, OsString)> {
         .selected(PROXY_ENVIRONMENT)
         .map(|(name, value)| (name.to_owned(), value))
         .collect()
+}
+
+/// Hands the Control Plane the process environment's [`INITIAL_WORK_DIR`]; empty counts as unset.
+fn pass_initial_work_dir(plane: &mut Command, directory: Option<OsString>) {
+    if let Some(directory) = directory.filter(|directory| !directory.is_empty()) {
+        plane.env(INITIAL_WORK_DIR, directory);
+    }
 }
 
 fn command(executable: &Path, mode: &str) -> Command {
@@ -2021,6 +2032,32 @@ mod tests {
                 crate::local_config::UNIT_VARIABLES.contains(&name),
                 "{name}"
             );
+        }
+    }
+
+    #[test]
+    fn the_initial_work_dir_reaches_only_a_control_plane_it_is_set_for() {
+        let passed = |directory: Option<&str>| {
+            let mut plane = command(Path::new("supertag"), "control-plane");
+            pass_initial_work_dir(&mut plane, directory.map(OsString::from));
+            plane
+                .as_std()
+                .get_envs()
+                .find(|(name, _)| *name == INITIAL_WORK_DIR)
+                .and_then(|(_, value)| value.map(OsString::from))
+        };
+        assert_eq!(passed(Some("/srv/work")), Some("/srv/work".into()));
+        assert_eq!(passed(Some("")), None);
+        assert_eq!(passed(None), None);
+        // Every service starts from a cleared environment, so the Gateway and Worker Hosts would
+        // see it only through one of these lists.
+        for names in [
+            &BASE_ENVIRONMENT[..],
+            &PROXY_ENVIRONMENT,
+            &CREDENTIAL_VAULT_ENVIRONMENT,
+            &HOST_TLS_ENVIRONMENT,
+        ] {
+            assert!(!names.contains(&INITIAL_WORK_DIR));
         }
     }
 
