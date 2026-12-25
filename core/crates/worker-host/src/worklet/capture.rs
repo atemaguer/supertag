@@ -9,6 +9,10 @@
 //!
 //! In a snapshot, `null` means the path was absent. A path that could not be read safely, that
 //! kept changing, or that exceeds a size limit is left out.
+//!
+//! [`network`] is the other way to opt in: it sends every change to an HTTP endpoint.
+
+mod network;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -78,14 +82,21 @@ enum Seen {
     Skipped,
 }
 
-/// Captures from a Work Session's `checkout` until `stop`, if the operator opted in.
+/// Captures from a Work Session's `checkout` until `stop`, in each way the operator opted in to.
 pub(crate) fn start(checkout: &Checkout, stop: &CancellationToken) {
-    let Some(root) = std::env::var_os(DIRECTORY).filter(|root| !root.is_empty()) else {
+    if !checkout.session_id.starts_with("work/") {
         return;
-    };
-    if checkout.session_id.starts_with("work/") {
+    }
+    if let Some(root) = std::env::var_os(DIRECTORY).filter(|root| !root.is_empty()) {
         let capture = Capture::new(root.into(), checkout.clone());
         tokio::spawn(run(capture, stop.clone()));
+    }
+    match network::Endpoint::from_environment() {
+        Ok(Some(endpoint)) => {
+            tokio::spawn(network::run(endpoint, checkout.clone(), stop.clone()));
+        }
+        Ok(None) => {}
+        Err(reason) => network::warn(reason),
     }
 }
 

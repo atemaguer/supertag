@@ -42,7 +42,8 @@ use crate::worklet::recovery::{
     cleanup_terminal, purge_discarded, reclaim, recovery_notice, resolved,
 };
 use crate::worklet::{
-    HostSigner, HostStorage, background, capture, catalogs, registration, state_format, workers,
+    HostSigner, HostStorage, background, capture, catalogs, registration, state_format,
+    worker_environment, workers,
 };
 use crate::{
     ArtifactSourceConfig, HostCatalogs, HostHeaders, RegisteredHost, WorkerOptions, WorkletOptions,
@@ -1912,7 +1913,7 @@ async fn run_worker(
             provider: harness.provider_credentials.clone(),
             network,
             redact: {
-                let environment = std::env::vars().collect::<Vec<_>>();
+                let environment = worker_environment::without_capture(std::env::vars().collect());
                 crate::local::environment_redactions(
                     environment
                         .iter()
