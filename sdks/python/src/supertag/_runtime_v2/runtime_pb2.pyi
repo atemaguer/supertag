@@ -1430,6 +1430,52 @@ class WakeSessionConflictResponse(_message.Message):
     run_id: str
     def __init__(self, outcome: _Optional[_Union[SessionConflictWake, str]] = ..., run_id: _Optional[str] = ...) -> None: ...
 
+class SubscribeMessagesRequest(_message.Message):
+    __slots__ = ("after_sequence",)
+    AFTER_SEQUENCE_FIELD_NUMBER: _ClassVar[int]
+    after_sequence: int
+    def __init__(self, after_sequence: _Optional[int] = ...) -> None: ...
+
+class SubscribeMessagesResponse(_message.Message):
+    __slots__ = ("messages", "through_sequence")
+    MESSAGES_FIELD_NUMBER: _ClassVar[int]
+    THROUGH_SEQUENCE_FIELD_NUMBER: _ClassVar[int]
+    messages: _containers.RepeatedCompositeFieldContainer[TagMessage]
+    through_sequence: int
+    def __init__(self, messages: _Optional[_Iterable[_Union[TagMessage, _Mapping]]] = ..., through_sequence: _Optional[int] = ...) -> None: ...
+
+class AcknowledgeMessagesRequest(_message.Message):
+    __slots__ = ("message_ids", "read")
+    MESSAGE_IDS_FIELD_NUMBER: _ClassVar[int]
+    READ_FIELD_NUMBER: _ClassVar[int]
+    message_ids: _containers.RepeatedScalarFieldContainer[str]
+    read: bool
+    def __init__(self, message_ids: _Optional[_Iterable[str]] = ..., read: _Optional[bool] = ...) -> None: ...
+
+class AcknowledgeMessagesResponse(_message.Message):
+    __slots__ = ("receipts",)
+    RECEIPTS_FIELD_NUMBER: _ClassVar[int]
+    receipts: _containers.RepeatedCompositeFieldContainer[MessageReceipt]
+    def __init__(self, receipts: _Optional[_Iterable[_Union[MessageReceipt, _Mapping]]] = ...) -> None: ...
+
+class MessageReceipt(_message.Message):
+    __slots__ = ("message_id", "delivered_at_ms", "read_at_ms", "delivered_now")
+    MESSAGE_ID_FIELD_NUMBER: _ClassVar[int]
+    DELIVERED_AT_MS_FIELD_NUMBER: _ClassVar[int]
+    READ_AT_MS_FIELD_NUMBER: _ClassVar[int]
+    DELIVERED_NOW_FIELD_NUMBER: _ClassVar[int]
+    message_id: str
+    delivered_at_ms: int
+    read_at_ms: int
+    delivered_now: bool
+    def __init__(self, message_id: _Optional[str] = ..., delivered_at_ms: _Optional[int] = ..., read_at_ms: _Optional[int] = ..., delivered_now: _Optional[bool] = ...) -> None: ...
+
+class GetTagMessageRequest(_message.Message):
+    __slots__ = ("message_id",)
+    MESSAGE_ID_FIELD_NUMBER: _ClassVar[int]
+    message_id: str
+    def __init__(self, message_id: _Optional[str] = ...) -> None: ...
+
 class ReportSessionConflictRequest(_message.Message):
     __slots__ = ("other_tag_id", "other_session_id", "warning_id", "path", "first_line", "last_line", "label")
     OTHER_TAG_ID_FIELD_NUMBER: _ClassVar[int]
@@ -1499,7 +1545,7 @@ class AskTagResponse(_message.Message):
     def __init__(self, message_id: _Optional[str] = ..., duplicate: _Optional[bool] = ..., wake_deferred: _Optional[str] = ...) -> None: ...
 
 class TagMessage(_message.Message):
-    __slots__ = ("message_id", "sender_tag_id", "recipient_tag_id", "source_run_id", "workstream_post_id", "project_id", "text", "hops", "run_id", "state", "created_at_ms", "origin", "review", "kind")
+    __slots__ = ("message_id", "sender_tag_id", "recipient_tag_id", "source_run_id", "workstream_post_id", "project_id", "text", "hops", "run_id", "state", "created_at_ms", "origin", "review", "kind", "delivery_sequence", "delivered_at_ms", "read_at_ms", "artifacts")
     MESSAGE_ID_FIELD_NUMBER: _ClassVar[int]
     SENDER_TAG_ID_FIELD_NUMBER: _ClassVar[int]
     RECIPIENT_TAG_ID_FIELD_NUMBER: _ClassVar[int]
@@ -1514,6 +1560,10 @@ class TagMessage(_message.Message):
     ORIGIN_FIELD_NUMBER: _ClassVar[int]
     REVIEW_FIELD_NUMBER: _ClassVar[int]
     KIND_FIELD_NUMBER: _ClassVar[int]
+    DELIVERY_SEQUENCE_FIELD_NUMBER: _ClassVar[int]
+    DELIVERED_AT_MS_FIELD_NUMBER: _ClassVar[int]
+    READ_AT_MS_FIELD_NUMBER: _ClassVar[int]
+    ARTIFACTS_FIELD_NUMBER: _ClassVar[int]
     message_id: str
     sender_tag_id: str
     recipient_tag_id: str
@@ -1528,7 +1578,27 @@ class TagMessage(_message.Message):
     origin: TagMessageOrigin
     review: CommitReview
     kind: MessageKind
-    def __init__(self, message_id: _Optional[str] = ..., sender_tag_id: _Optional[str] = ..., recipient_tag_id: _Optional[str] = ..., source_run_id: _Optional[str] = ..., workstream_post_id: _Optional[str] = ..., project_id: _Optional[str] = ..., text: _Optional[str] = ..., hops: _Optional[int] = ..., run_id: _Optional[str] = ..., state: _Optional[_Union[TagMessageState, str]] = ..., created_at_ms: _Optional[int] = ..., origin: _Optional[_Union[TagMessageOrigin, str]] = ..., review: _Optional[_Union[CommitReview, _Mapping]] = ..., kind: _Optional[_Union[MessageKind, str]] = ...) -> None: ...
+    delivery_sequence: int
+    delivered_at_ms: int
+    read_at_ms: int
+    artifacts: _containers.RepeatedCompositeFieldContainer[MessageArtifact]
+    def __init__(self, message_id: _Optional[str] = ..., sender_tag_id: _Optional[str] = ..., recipient_tag_id: _Optional[str] = ..., source_run_id: _Optional[str] = ..., workstream_post_id: _Optional[str] = ..., project_id: _Optional[str] = ..., text: _Optional[str] = ..., hops: _Optional[int] = ..., run_id: _Optional[str] = ..., state: _Optional[_Union[TagMessageState, str]] = ..., created_at_ms: _Optional[int] = ..., origin: _Optional[_Union[TagMessageOrigin, str]] = ..., review: _Optional[_Union[CommitReview, _Mapping]] = ..., kind: _Optional[_Union[MessageKind, str]] = ..., delivery_sequence: _Optional[int] = ..., delivered_at_ms: _Optional[int] = ..., read_at_ms: _Optional[int] = ..., artifacts: _Optional[_Iterable[_Union[MessageArtifact, _Mapping]]] = ...) -> None: ...
+
+class MessageArtifact(_message.Message):
+    __slots__ = ("artifact_id", "title", "kind", "file_count", "byte_length", "durable")
+    ARTIFACT_ID_FIELD_NUMBER: _ClassVar[int]
+    TITLE_FIELD_NUMBER: _ClassVar[int]
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    FILE_COUNT_FIELD_NUMBER: _ClassVar[int]
+    BYTE_LENGTH_FIELD_NUMBER: _ClassVar[int]
+    DURABLE_FIELD_NUMBER: _ClassVar[int]
+    artifact_id: str
+    title: str
+    kind: str
+    file_count: int
+    byte_length: int
+    durable: bool
+    def __init__(self, artifact_id: _Optional[str] = ..., title: _Optional[str] = ..., kind: _Optional[str] = ..., file_count: _Optional[int] = ..., byte_length: _Optional[int] = ..., durable: _Optional[bool] = ...) -> None: ...
 
 class CommitReviewSubmission(_message.Message):
     __slots__ = ("commit", "response")
@@ -1581,7 +1651,7 @@ class CommitReview(_message.Message):
     def __init__(self, request_id: _Optional[str] = ..., project_id: _Optional[str] = ..., commit: _Optional[str] = ..., workspace_id: _Optional[str] = ..., source_run_id: _Optional[str] = ..., requester_tag_id: _Optional[str] = ..., reviewer_tag_id: _Optional[str] = ..., requested_at_ms: _Optional[int] = ..., verdict: _Optional[_Union[CommitReviewVerdict, _Mapping]] = ...) -> None: ...
 
 class SendAttemptTagMessageRequest(_message.Message):
-    __slots__ = ("operation_id", "recipient_tag_id", "text", "review", "kind", "recipient_project_id", "reply_to")
+    __slots__ = ("operation_id", "recipient_tag_id", "text", "review", "kind", "recipient_project_id", "reply_to", "artifact_ids")
     OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
     RECIPIENT_TAG_ID_FIELD_NUMBER: _ClassVar[int]
     TEXT_FIELD_NUMBER: _ClassVar[int]
@@ -1589,6 +1659,7 @@ class SendAttemptTagMessageRequest(_message.Message):
     KIND_FIELD_NUMBER: _ClassVar[int]
     RECIPIENT_PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
     REPLY_TO_FIELD_NUMBER: _ClassVar[int]
+    ARTIFACT_IDS_FIELD_NUMBER: _ClassVar[int]
     operation_id: str
     recipient_tag_id: str
     text: str
@@ -1596,7 +1667,8 @@ class SendAttemptTagMessageRequest(_message.Message):
     kind: MessageKind
     recipient_project_id: str
     reply_to: str
-    def __init__(self, operation_id: _Optional[str] = ..., recipient_tag_id: _Optional[str] = ..., text: _Optional[str] = ..., review: _Optional[_Union[CommitReviewSubmission, _Mapping]] = ..., kind: _Optional[_Union[MessageKind, str]] = ..., recipient_project_id: _Optional[str] = ..., reply_to: _Optional[str] = ...) -> None: ...
+    artifact_ids: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, operation_id: _Optional[str] = ..., recipient_tag_id: _Optional[str] = ..., text: _Optional[str] = ..., review: _Optional[_Union[CommitReviewSubmission, _Mapping]] = ..., kind: _Optional[_Union[MessageKind, str]] = ..., recipient_project_id: _Optional[str] = ..., reply_to: _Optional[str] = ..., artifact_ids: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class SendTagMessageResponse(_message.Message):
     __slots__ = ("message", "duplicate", "approval", "review", "wake_deferred")
@@ -2358,7 +2430,7 @@ class HarnessStartWorkSessionRequest(_message.Message):
     def __init__(self, operation_id: _Optional[str] = ..., title: _Optional[str] = ..., instruction: _Optional[str] = ..., harness: _Optional[str] = ...) -> None: ...
 
 class HarnessSendTagMessageRequest(_message.Message):
-    __slots__ = ("operation_id", "recipient_tag_id", "text", "review", "kind", "recipient_project_id", "reply_to")
+    __slots__ = ("operation_id", "recipient_tag_id", "text", "review", "kind", "recipient_project_id", "reply_to", "artifact_ids")
     OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
     RECIPIENT_TAG_ID_FIELD_NUMBER: _ClassVar[int]
     TEXT_FIELD_NUMBER: _ClassVar[int]
@@ -2366,6 +2438,7 @@ class HarnessSendTagMessageRequest(_message.Message):
     KIND_FIELD_NUMBER: _ClassVar[int]
     RECIPIENT_PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
     REPLY_TO_FIELD_NUMBER: _ClassVar[int]
+    ARTIFACT_IDS_FIELD_NUMBER: _ClassVar[int]
     operation_id: str
     recipient_tag_id: str
     text: str
@@ -2373,7 +2446,16 @@ class HarnessSendTagMessageRequest(_message.Message):
     kind: MessageKind
     recipient_project_id: str
     reply_to: str
-    def __init__(self, operation_id: _Optional[str] = ..., recipient_tag_id: _Optional[str] = ..., text: _Optional[str] = ..., review: _Optional[_Union[CommitReviewSubmission, _Mapping]] = ..., kind: _Optional[_Union[MessageKind, str]] = ..., recipient_project_id: _Optional[str] = ..., reply_to: _Optional[str] = ...) -> None: ...
+    artifact_ids: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, operation_id: _Optional[str] = ..., recipient_tag_id: _Optional[str] = ..., text: _Optional[str] = ..., review: _Optional[_Union[CommitReviewSubmission, _Mapping]] = ..., kind: _Optional[_Union[MessageKind, str]] = ..., recipient_project_id: _Optional[str] = ..., reply_to: _Optional[str] = ..., artifact_ids: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class HarnessWaitForMessagesRequest(_message.Message):
+    __slots__ = ("after_sequence", "wait_ms")
+    AFTER_SEQUENCE_FIELD_NUMBER: _ClassVar[int]
+    WAIT_MS_FIELD_NUMBER: _ClassVar[int]
+    after_sequence: int
+    wait_ms: int
+    def __init__(self, after_sequence: _Optional[int] = ..., wait_ms: _Optional[int] = ...) -> None: ...
 
 class HarnessAskTagRequest(_message.Message):
     __slots__ = ("operation_id", "text")
@@ -2584,16 +2666,18 @@ class RegisterHostRequest(_message.Message):
     def __init__(self, incarnation_id: _Optional[str] = ...) -> None: ...
 
 class HostRecord(_message.Message):
-    __slots__ = ("host_id", "generation", "revoked", "data_endpoint")
+    __slots__ = ("host_id", "generation", "revoked", "data_endpoint", "messaging_endpoint")
     HOST_ID_FIELD_NUMBER: _ClassVar[int]
     GENERATION_FIELD_NUMBER: _ClassVar[int]
     REVOKED_FIELD_NUMBER: _ClassVar[int]
     DATA_ENDPOINT_FIELD_NUMBER: _ClassVar[int]
+    MESSAGING_ENDPOINT_FIELD_NUMBER: _ClassVar[int]
     host_id: str
     generation: int
     revoked: bool
     data_endpoint: str
-    def __init__(self, host_id: _Optional[str] = ..., generation: _Optional[int] = ..., revoked: _Optional[bool] = ..., data_endpoint: _Optional[str] = ...) -> None: ...
+    messaging_endpoint: str
+    def __init__(self, host_id: _Optional[str] = ..., generation: _Optional[int] = ..., revoked: _Optional[bool] = ..., data_endpoint: _Optional[str] = ..., messaging_endpoint: _Optional[str] = ...) -> None: ...
 
 class PutTagRequest(_message.Message):
     __slots__ = ("tag_id", "instructions", "allowed_actions", "workspace", "harness_kind", "approval_rules", "execution", "name", "expected_revision", "lead", "max_work_sessions", "work_session_harness", "memory", "start_rate", "volume", "sponsor", "home_team", "permission_sets", "context_sets", "resource_sets")
@@ -3117,7 +3201,7 @@ class ExecutionLimits(_message.Message):
     def __init__(self, max_reported_tokens: _Optional[int] = ..., max_reported_cost: _Optional[_Union[ReportedCostLimit, _Mapping]] = ..., max_native_agents: _Optional[int] = ...) -> None: ...
 
 class Run(_message.Message):
-    __slots__ = ("run_id", "tag_id", "session_id", "prompt", "instructions", "allowed_actions", "tag_revision", "state", "result", "attempt_id", "workspace", "workspace_delivery", "harness_kind", "approval_rules", "policy_snapshot", "execution_limits", "execution_selection", "attempt_execution", "artifacts", "output_policy", "input_artifacts", "quiet", "applied_execution_limits", "workspace_mount_writes", "execution_report", "network_logs", "waiting_for_holder", "revoked_actions", "traces", "accepted_at_ms", "claimed_at_ms", "started_at_ms", "finished_at_ms", "attempts", "provenance", "project_context")
+    __slots__ = ("run_id", "tag_id", "session_id", "prompt", "instructions", "allowed_actions", "tag_revision", "state", "result", "attempt_id", "workspace", "workspace_delivery", "harness_kind", "approval_rules", "policy_snapshot", "execution_limits", "execution_selection", "attempt_execution", "artifacts", "output_policy", "input_artifacts", "quiet", "applied_execution_limits", "workspace_mount_writes", "execution_report", "network_logs", "waiting_for_holder", "revoked_actions", "traces", "accepted_at_ms", "claimed_at_ms", "started_at_ms", "finished_at_ms", "attempts", "provenance", "project_context", "target_host")
     RUN_ID_FIELD_NUMBER: _ClassVar[int]
     TAG_ID_FIELD_NUMBER: _ClassVar[int]
     SESSION_ID_FIELD_NUMBER: _ClassVar[int]
@@ -3154,6 +3238,7 @@ class Run(_message.Message):
     ATTEMPTS_FIELD_NUMBER: _ClassVar[int]
     PROVENANCE_FIELD_NUMBER: _ClassVar[int]
     PROJECT_CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    TARGET_HOST_FIELD_NUMBER: _ClassVar[int]
     run_id: str
     tag_id: str
     session_id: str
@@ -3190,7 +3275,8 @@ class Run(_message.Message):
     attempts: _containers.RepeatedCompositeFieldContainer[Attempt]
     provenance: RunProvenance
     project_context: ProjectContextGrant
-    def __init__(self, run_id: _Optional[str] = ..., tag_id: _Optional[str] = ..., session_id: _Optional[str] = ..., prompt: _Optional[str] = ..., instructions: _Optional[str] = ..., allowed_actions: _Optional[_Iterable[str]] = ..., tag_revision: _Optional[int] = ..., state: _Optional[_Union[RunState, str]] = ..., result: _Optional[str] = ..., attempt_id: _Optional[str] = ..., workspace: _Optional[_Union[WorkspaceSpec, _Mapping]] = ..., workspace_delivery: _Optional[_Union[WorkspaceDeliveryReference, _Mapping]] = ..., harness_kind: _Optional[_Union[HarnessKind, str]] = ..., approval_rules: _Optional[_Iterable[_Union[ApprovalRule, _Mapping]]] = ..., policy_snapshot: _Optional[_Union[_policy_pb2.RunPolicySnapshot, _Mapping]] = ..., execution_limits: _Optional[_Union[ExecutionLimits, _Mapping]] = ..., execution_selection: _Optional[_Union[ExecutionSelection, _Mapping]] = ..., attempt_execution: _Optional[_Union[AttemptExecutionSelection, _Mapping]] = ..., artifacts: _Optional[_Iterable[_Union[ArtifactSelection, _Mapping]]] = ..., output_policy: _Optional[_Union[RunOutputPolicy, _Mapping]] = ..., input_artifacts: _Optional[_Iterable[_Union[AcceptedRunArtifactInput, _Mapping]]] = ..., quiet: _Optional[bool] = ..., applied_execution_limits: _Optional[_Union[AppliedExecutionLimits, _Mapping]] = ..., workspace_mount_writes: _Optional[_Iterable[_Union[AttemptWorkspaceMountWrites, _Mapping]]] = ..., execution_report: _Optional[_Union[RunExecutionReport, _Mapping]] = ..., network_logs: _Optional[_Iterable[_Union[AttemptNetworkLog, _Mapping]]] = ..., waiting_for_holder: _Optional[str] = ..., revoked_actions: _Optional[_Iterable[str]] = ..., traces: _Optional[_Iterable[_Union[RunTrace, _Mapping]]] = ..., accepted_at_ms: _Optional[int] = ..., claimed_at_ms: _Optional[int] = ..., started_at_ms: _Optional[int] = ..., finished_at_ms: _Optional[int] = ..., attempts: _Optional[_Iterable[_Union[Attempt, _Mapping]]] = ..., provenance: _Optional[_Union[RunProvenance, _Mapping]] = ..., project_context: _Optional[_Union[ProjectContextGrant, _Mapping]] = ...) -> None: ...
+    target_host: str
+    def __init__(self, run_id: _Optional[str] = ..., tag_id: _Optional[str] = ..., session_id: _Optional[str] = ..., prompt: _Optional[str] = ..., instructions: _Optional[str] = ..., allowed_actions: _Optional[_Iterable[str]] = ..., tag_revision: _Optional[int] = ..., state: _Optional[_Union[RunState, str]] = ..., result: _Optional[str] = ..., attempt_id: _Optional[str] = ..., workspace: _Optional[_Union[WorkspaceSpec, _Mapping]] = ..., workspace_delivery: _Optional[_Union[WorkspaceDeliveryReference, _Mapping]] = ..., harness_kind: _Optional[_Union[HarnessKind, str]] = ..., approval_rules: _Optional[_Iterable[_Union[ApprovalRule, _Mapping]]] = ..., policy_snapshot: _Optional[_Union[_policy_pb2.RunPolicySnapshot, _Mapping]] = ..., execution_limits: _Optional[_Union[ExecutionLimits, _Mapping]] = ..., execution_selection: _Optional[_Union[ExecutionSelection, _Mapping]] = ..., attempt_execution: _Optional[_Union[AttemptExecutionSelection, _Mapping]] = ..., artifacts: _Optional[_Iterable[_Union[ArtifactSelection, _Mapping]]] = ..., output_policy: _Optional[_Union[RunOutputPolicy, _Mapping]] = ..., input_artifacts: _Optional[_Iterable[_Union[AcceptedRunArtifactInput, _Mapping]]] = ..., quiet: _Optional[bool] = ..., applied_execution_limits: _Optional[_Union[AppliedExecutionLimits, _Mapping]] = ..., workspace_mount_writes: _Optional[_Iterable[_Union[AttemptWorkspaceMountWrites, _Mapping]]] = ..., execution_report: _Optional[_Union[RunExecutionReport, _Mapping]] = ..., network_logs: _Optional[_Iterable[_Union[AttemptNetworkLog, _Mapping]]] = ..., waiting_for_holder: _Optional[str] = ..., revoked_actions: _Optional[_Iterable[str]] = ..., traces: _Optional[_Iterable[_Union[RunTrace, _Mapping]]] = ..., accepted_at_ms: _Optional[int] = ..., claimed_at_ms: _Optional[int] = ..., started_at_ms: _Optional[int] = ..., finished_at_ms: _Optional[int] = ..., attempts: _Optional[_Iterable[_Union[Attempt, _Mapping]]] = ..., provenance: _Optional[_Union[RunProvenance, _Mapping]] = ..., project_context: _Optional[_Union[ProjectContextGrant, _Mapping]] = ..., target_host: _Optional[str] = ...) -> None: ...
 
 class ProjectContextGrant(_message.Message):
     __slots__ = ("project_id", "writable", "held_on_host_id")
@@ -4704,6 +4790,14 @@ class CreateProjectRequest(_message.Message):
     instructions: str
     workspace: WorkspaceSpec
     def __init__(self, operation_id: _Optional[str] = ..., project_id: _Optional[str] = ..., owner_tag_id: _Optional[str] = ..., outcome: _Optional[str] = ..., ongoing: _Optional[bool] = ..., deadline_ms: _Optional[int] = ..., budget_limit_minor: _Optional[int] = ..., budget_currency: _Optional[str] = ..., runtime_actions: _Optional[_Union[RuntimeActions, _Mapping]] = ..., notification_run_id: _Optional[str] = ..., instructions: _Optional[str] = ..., workspace: _Optional[_Union[WorkspaceSpec, _Mapping]] = ...) -> None: ...
+
+class RecoverProjectRequest(_message.Message):
+    __slots__ = ("source_project_id", "successor")
+    SOURCE_PROJECT_ID_FIELD_NUMBER: _ClassVar[int]
+    SUCCESSOR_FIELD_NUMBER: _ClassVar[int]
+    source_project_id: str
+    successor: CreateProjectRequest
+    def __init__(self, source_project_id: _Optional[str] = ..., successor: _Optional[_Union[CreateProjectRequest, _Mapping]] = ...) -> None: ...
 
 class RuntimeActions(_message.Message):
     __slots__ = ("actions",)

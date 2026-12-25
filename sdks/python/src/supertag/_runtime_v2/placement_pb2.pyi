@@ -1,11 +1,88 @@
 from . import runtime_pb2 as _runtime_pb2
 from google.protobuf.internal import containers as _containers
+from google.protobuf.internal import enum_type_wrapper as _enum_type_wrapper
 from google.protobuf import descriptor as _descriptor
 from google.protobuf import message as _message
 from collections.abc import Iterable as _Iterable, Mapping as _Mapping
 from typing import ClassVar as _ClassVar, Optional as _Optional, Union as _Union
 
 DESCRIPTOR: _descriptor.FileDescriptor
+
+class NativeConversation(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    NATIVE_CONVERSATION_UNSPECIFIED: _ClassVar[NativeConversation]
+    NATIVE_CONVERSATION_FRESH: _ClassVar[NativeConversation]
+
+class SessionRouteState(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    SESSION_ROUTE_STATE_UNSPECIFIED: _ClassVar[SessionRouteState]
+    SESSION_ROUTE_STATE_STARTED: _ClassVar[SessionRouteState]
+    SESSION_ROUTE_STATE_ABSENT: _ClassVar[SessionRouteState]
+    SESSION_ROUTE_STATE_UNKNOWN: _ClassVar[SessionRouteState]
+NATIVE_CONVERSATION_UNSPECIFIED: NativeConversation
+NATIVE_CONVERSATION_FRESH: NativeConversation
+SESSION_ROUTE_STATE_UNSPECIFIED: SessionRouteState
+SESSION_ROUTE_STATE_STARTED: SessionRouteState
+SESSION_ROUTE_STATE_ABSENT: SessionRouteState
+SESSION_ROUTE_STATE_UNKNOWN: SessionRouteState
+
+class StartSessionRouteRequest(_message.Message):
+    __slots__ = ("operation_id", "session_id", "expected_run_id", "target_host", "conversation", "prompt")
+    OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
+    SESSION_ID_FIELD_NUMBER: _ClassVar[int]
+    EXPECTED_RUN_ID_FIELD_NUMBER: _ClassVar[int]
+    TARGET_HOST_FIELD_NUMBER: _ClassVar[int]
+    CONVERSATION_FIELD_NUMBER: _ClassVar[int]
+    PROMPT_FIELD_NUMBER: _ClassVar[int]
+    operation_id: str
+    session_id: str
+    expected_run_id: str
+    target_host: str
+    conversation: NativeConversation
+    prompt: str
+    def __init__(self, operation_id: _Optional[str] = ..., session_id: _Optional[str] = ..., expected_run_id: _Optional[str] = ..., target_host: _Optional[str] = ..., conversation: _Optional[_Union[NativeConversation, str]] = ..., prompt: _Optional[str] = ...) -> None: ...
+
+class SessionRouteReceipt(_message.Message):
+    __slots__ = ("operation_id", "session_id", "target_host", "conversation", "run_id", "tag_id", "expected_run_id", "accepted_at_ms", "not_carried", "carried")
+    OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
+    SESSION_ID_FIELD_NUMBER: _ClassVar[int]
+    TARGET_HOST_FIELD_NUMBER: _ClassVar[int]
+    CONVERSATION_FIELD_NUMBER: _ClassVar[int]
+    RUN_ID_FIELD_NUMBER: _ClassVar[int]
+    TAG_ID_FIELD_NUMBER: _ClassVar[int]
+    EXPECTED_RUN_ID_FIELD_NUMBER: _ClassVar[int]
+    ACCEPTED_AT_MS_FIELD_NUMBER: _ClassVar[int]
+    NOT_CARRIED_FIELD_NUMBER: _ClassVar[int]
+    CARRIED_FIELD_NUMBER: _ClassVar[int]
+    operation_id: str
+    session_id: str
+    target_host: str
+    conversation: NativeConversation
+    run_id: str
+    tag_id: str
+    expected_run_id: str
+    accepted_at_ms: int
+    not_carried: _containers.RepeatedScalarFieldContainer[str]
+    carried: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, operation_id: _Optional[str] = ..., session_id: _Optional[str] = ..., target_host: _Optional[str] = ..., conversation: _Optional[_Union[NativeConversation, str]] = ..., run_id: _Optional[str] = ..., tag_id: _Optional[str] = ..., expected_run_id: _Optional[str] = ..., accepted_at_ms: _Optional[int] = ..., not_carried: _Optional[_Iterable[str]] = ..., carried: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class GetSessionRouteRequest(_message.Message):
+    __slots__ = ("operation_id", "fence")
+    OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
+    FENCE_FIELD_NUMBER: _ClassVar[int]
+    operation_id: str
+    fence: bool
+    def __init__(self, operation_id: _Optional[str] = ..., fence: _Optional[bool] = ...) -> None: ...
+
+class SessionRouteObservation(_message.Message):
+    __slots__ = ("operation_id", "state", "receipt")
+    OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    RECEIPT_FIELD_NUMBER: _ClassVar[int]
+    operation_id: str
+    state: SessionRouteState
+    receipt: SessionRouteReceipt
+    def __init__(self, operation_id: _Optional[str] = ..., state: _Optional[_Union[SessionRouteState, str]] = ..., receipt: _Optional[_Union[SessionRouteReceipt, _Mapping]] = ...) -> None: ...
 
 class RemoveUserRequest(_message.Message):
     __slots__ = ("name", "transfer_to")

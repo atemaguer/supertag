@@ -149,6 +149,133 @@ class Placement:
             _registered_method=True)
 
 
+class SessionRoutesStub:
+    """Continue an existing Session on an eligible Worker Host in a fresh native conversation.
+    Only operators may move a Session.
+    """
+
+    def __init__(self, channel):
+        """Constructor.
+
+        Args:
+            channel: A grpc.Channel.
+        """
+        self.Start = channel.unary_unary(
+                '/supertag.runtime.v2.SessionRoutes/Start',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_placement__pb2.StartSessionRouteRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_placement__pb2.SessionRouteReceipt.FromString,
+                _registered_method=True)
+        self.Get = channel.unary_unary(
+                '/supertag.runtime.v2.SessionRoutes/Get',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_placement__pb2.GetSessionRouteRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_placement__pb2.SessionRouteObservation.FromString,
+                _registered_method=True)
+
+
+class SessionRoutesServicer:
+    """Continue an existing Session on an eligible Worker Host in a fresh native conversation.
+    Only operators may move a Session.
+    """
+
+    def Start(self, request, context):
+        """Accepts one Run on the target host and binds the Session to it in one
+        transaction: only while `expected_run_id` is still the Session's latest Run, its latest Attempt
+        ended cleanly, and nothing it began is unresolved. At most once per operation ID: a repeat of
+        the same request returns the first receipt, and another request with the ID is refused.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def Get(self, request, context):
+        """What an operation ID did. With `fence`, an ID that started nothing is retired in the same
+        transaction, so a Start still on its way is refused and ABSENT stays true.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+
+def add_SessionRoutesServicer_to_server(servicer, server):
+    rpc_method_handlers = {
+            'Start': grpc.unary_unary_rpc_method_handler(
+                    servicer.Start,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_placement__pb2.StartSessionRouteRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_placement__pb2.SessionRouteReceipt.SerializeToString,
+            ),
+            'Get': grpc.unary_unary_rpc_method_handler(
+                    servicer.Get,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_placement__pb2.GetSessionRouteRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_placement__pb2.SessionRouteObservation.SerializeToString,
+            ),
+    }
+    generic_handler = grpc.method_handlers_generic_handler(
+            'supertag.runtime.v2.SessionRoutes', rpc_method_handlers)
+    server.add_generic_rpc_handlers((generic_handler,))
+    server.add_registered_method_handlers('supertag.runtime.v2.SessionRoutes', rpc_method_handlers)
+
+
+ # This class is part of an EXPERIMENTAL API.
+class SessionRoutes:
+    """Continue an existing Session on an eligible Worker Host in a fresh native conversation.
+    Only operators may move a Session.
+    """
+
+    @staticmethod
+    def Start(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.SessionRoutes/Start',
+            supertag_dot_runtime_dot_v2_dot_placement__pb2.StartSessionRouteRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_placement__pb2.SessionRouteReceipt.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def Get(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.SessionRoutes/Get',
+            supertag_dot_runtime_dot_v2_dot_placement__pb2.GetSessionRouteRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_placement__pb2.SessionRouteObservation.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+
 class AuthKeysStub:
     """Auth Key lifecycle beyond creation. Keys are named by the operator, and a
     name is never reused. Revocation blocks new joins, including replays of

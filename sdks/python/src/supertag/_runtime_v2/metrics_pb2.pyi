@@ -13,7 +13,7 @@ class GetMetricsRequest(_message.Message):
     def __init__(self) -> None: ...
 
 class MetricSnapshot(_message.Message):
-    __slots__ = ("captured_at_ms", "resources", "runs", "usage", "scheduling", "mailbox", "reply_delivery", "recovery", "admission")
+    __slots__ = ("captured_at_ms", "resources", "runs", "usage", "scheduling", "mailbox", "reply_delivery", "recovery", "admission", "maintenance")
     CAPTURED_AT_MS_FIELD_NUMBER: _ClassVar[int]
     RESOURCES_FIELD_NUMBER: _ClassVar[int]
     RUNS_FIELD_NUMBER: _ClassVar[int]
@@ -23,6 +23,7 @@ class MetricSnapshot(_message.Message):
     REPLY_DELIVERY_FIELD_NUMBER: _ClassVar[int]
     RECOVERY_FIELD_NUMBER: _ClassVar[int]
     ADMISSION_FIELD_NUMBER: _ClassVar[int]
+    MAINTENANCE_FIELD_NUMBER: _ClassVar[int]
     captured_at_ms: int
     resources: MetricResources
     runs: MetricRunCounts
@@ -32,7 +33,16 @@ class MetricSnapshot(_message.Message):
     reply_delivery: MetricReplyDelivery
     recovery: MetricRecovery
     admission: MetricAdmission
-    def __init__(self, captured_at_ms: _Optional[int] = ..., resources: _Optional[_Union[MetricResources, _Mapping]] = ..., runs: _Optional[_Union[MetricRunCounts, _Mapping]] = ..., usage: _Optional[_Union[MetricUsage, _Mapping]] = ..., scheduling: _Optional[_Union[MetricScheduling, _Mapping]] = ..., mailbox: _Optional[_Union[MetricBacklog, _Mapping]] = ..., reply_delivery: _Optional[_Union[MetricReplyDelivery, _Mapping]] = ..., recovery: _Optional[_Union[MetricRecovery, _Mapping]] = ..., admission: _Optional[_Union[MetricAdmission, _Mapping]] = ...) -> None: ...
+    maintenance: MetricMaintenance
+    def __init__(self, captured_at_ms: _Optional[int] = ..., resources: _Optional[_Union[MetricResources, _Mapping]] = ..., runs: _Optional[_Union[MetricRunCounts, _Mapping]] = ..., usage: _Optional[_Union[MetricUsage, _Mapping]] = ..., scheduling: _Optional[_Union[MetricScheduling, _Mapping]] = ..., mailbox: _Optional[_Union[MetricBacklog, _Mapping]] = ..., reply_delivery: _Optional[_Union[MetricReplyDelivery, _Mapping]] = ..., recovery: _Optional[_Union[MetricRecovery, _Mapping]] = ..., admission: _Optional[_Union[MetricAdmission, _Mapping]] = ..., maintenance: _Optional[_Union[MetricMaintenance, _Mapping]] = ...) -> None: ...
+
+class MetricMaintenance(_message.Message):
+    __slots__ = ("failing", "oldest_failing_since_ms")
+    FAILING_FIELD_NUMBER: _ClassVar[int]
+    OLDEST_FAILING_SINCE_MS_FIELD_NUMBER: _ClassVar[int]
+    failing: int
+    oldest_failing_since_ms: int
+    def __init__(self, failing: _Optional[int] = ..., oldest_failing_since_ms: _Optional[int] = ...) -> None: ...
 
 class MetricAdmission(_message.Message):
     __slots__ = ("since_ms", "surfaces")

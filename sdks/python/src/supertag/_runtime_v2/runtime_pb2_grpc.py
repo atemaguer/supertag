@@ -1761,6 +1761,11 @@ class ProjectsStub:
                 request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.UpdateProjectTaskRequest.SerializeToString,
                 response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.UpdateProjectTaskResponse.FromString,
                 _registered_method=True)
+        self.RecoverProject = channel.unary_unary(
+                '/supertag.runtime.v2.Projects/RecoverProject',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.RecoverProjectRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Project.FromString,
+                _registered_method=True)
 
 
 class ProjectsServicer:
@@ -1889,6 +1894,14 @@ class ProjectsServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def RecoverProject(self, request, context):
+        """Operator-only. Creates the successor of a Project already cancelled for this recovery. It
+        never cancels the source. A repeated identical request returns the same successor.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_ProjectsServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -1991,6 +2004,11 @@ def add_ProjectsServicer_to_server(servicer, server):
                     servicer.UpdateTask,
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.UpdateProjectTaskRequest.FromString,
                     response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.UpdateProjectTaskResponse.SerializeToString,
+            ),
+            'RecoverProject': grpc.unary_unary_rpc_method_handler(
+                    servicer.RecoverProject,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.RecoverProjectRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Project.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -2533,6 +2551,33 @@ class Projects:
             '/supertag.runtime.v2.Projects/UpdateTask',
             supertag_dot_runtime_dot_v2_dot_runtime__pb2.UpdateProjectTaskRequest.SerializeToString,
             supertag_dot_runtime_dot_v2_dot_runtime__pb2.UpdateProjectTaskResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def RecoverProject(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.Projects/RecoverProject',
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.RecoverProjectRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.Project.FromString,
             options,
             channel_credentials,
             insecure,
@@ -4082,6 +4127,188 @@ class AttemptMailbox:
             '/supertag.runtime.v2.AttemptMailbox/MessageSession',
             supertag_dot_runtime_dot_v2_dot_runtime__pb2.MessageSessionRequest.SerializeToString,
             supertag_dot_runtime_dot_v2_dot_runtime__pb2.MessageSessionResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+
+class AttemptMessagingStub:
+    """Messages between Tags, for one running Attempt: what its Tag was sent and has not been given,
+    as it arrives, and what became of the messages it sent. The Control Plane serves it, and so
+    does a separate messaging service (`supertag messaging-service`) where a deployment runs one.
+    The Attempt credential names the Tag, and every call and open stream ends with the Attempt's
+    lease, so no request names who asks. Only a turn that may read its Tag's Mailbox may call it.
+    Sending is AttemptMailbox.SendMessage. Since protocol 0.4.1.
+    """
+
+    def __init__(self, channel):
+        """Constructor.
+
+        Args:
+            channel: A grpc.Channel.
+        """
+        self.Subscribe = channel.unary_stream(
+                '/supertag.runtime.v2.AttemptMessaging/Subscribe',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.SubscribeMessagesRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.SubscribeMessagesResponse.FromString,
+                _registered_method=True)
+        self.Acknowledge = channel.unary_unary(
+                '/supertag.runtime.v2.AttemptMessaging/Acknowledge',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.AcknowledgeMessagesRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.AcknowledgeMessagesResponse.FromString,
+                _registered_method=True)
+        self.GetMessage = channel.unary_unary(
+                '/supertag.runtime.v2.AttemptMessaging/GetMessage',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.GetTagMessageRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.TagMessage.FromString,
+                _registered_method=True)
+
+
+class AttemptMessagingServicer:
+    """Messages between Tags, for one running Attempt: what its Tag was sent and has not been given,
+    as it arrives, and what became of the messages it sent. The Control Plane serves it, and so
+    does a separate messaging service (`supertag messaging-service`) where a deployment runs one.
+    The Attempt credential names the Tag, and every call and open stream ends with the Attempt's
+    lease, so no request names who asks. Only a turn that may read its Tag's Mailbox may call it.
+    Sending is AttemptMailbox.SendMessage. Since protocol 0.4.1.
+    """
+
+    def Subscribe(self, request, context):
+        """Streams the direct messages the Tag was sent and has not been given, oldest first, then each
+        as it is accepted. Delivery is at least once: a message comes again on a later stream until
+        it is acknowledged or a turn of the Tag is given it, always with the same `message_id`.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def Acknowledge(self, request, context):
+        """Records that the Tag has these messages, so no later stream or inbox turn brings them, and
+        no turn starts only for them. Repeating it changes nothing.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetMessage(self, request, context):
+        """One message the Tag sent or was sent.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+
+def add_AttemptMessagingServicer_to_server(servicer, server):
+    rpc_method_handlers = {
+            'Subscribe': grpc.unary_stream_rpc_method_handler(
+                    servicer.Subscribe,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.SubscribeMessagesRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.SubscribeMessagesResponse.SerializeToString,
+            ),
+            'Acknowledge': grpc.unary_unary_rpc_method_handler(
+                    servicer.Acknowledge,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.AcknowledgeMessagesRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.AcknowledgeMessagesResponse.SerializeToString,
+            ),
+            'GetMessage': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetMessage,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.GetTagMessageRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.TagMessage.SerializeToString,
+            ),
+    }
+    generic_handler = grpc.method_handlers_generic_handler(
+            'supertag.runtime.v2.AttemptMessaging', rpc_method_handlers)
+    server.add_generic_rpc_handlers((generic_handler,))
+    server.add_registered_method_handlers('supertag.runtime.v2.AttemptMessaging', rpc_method_handlers)
+
+
+ # This class is part of an EXPERIMENTAL API.
+class AttemptMessaging:
+    """Messages between Tags, for one running Attempt: what its Tag was sent and has not been given,
+    as it arrives, and what became of the messages it sent. The Control Plane serves it, and so
+    does a separate messaging service (`supertag messaging-service`) where a deployment runs one.
+    The Attempt credential names the Tag, and every call and open stream ends with the Attempt's
+    lease, so no request names who asks. Only a turn that may read its Tag's Mailbox may call it.
+    Sending is AttemptMailbox.SendMessage. Since protocol 0.4.1.
+    """
+
+    @staticmethod
+    def Subscribe(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_stream(
+            request,
+            target,
+            '/supertag.runtime.v2.AttemptMessaging/Subscribe',
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.SubscribeMessagesRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.SubscribeMessagesResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def Acknowledge(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.AttemptMessaging/Acknowledge',
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.AcknowledgeMessagesRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.AcknowledgeMessagesResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetMessage(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.AttemptMessaging/GetMessage',
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.GetTagMessageRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.TagMessage.FromString,
             options,
             channel_credentials,
             insecure,
@@ -8011,6 +8238,21 @@ class HarnessMailboxStub:
                 request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.MessageSessionRequest.SerializeToString,
                 response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.MessageSessionResponse.FromString,
                 _registered_method=True)
+        self.WaitForMessages = channel.unary_unary(
+                '/supertag.runtime.v2.HarnessMailbox/WaitForMessages',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.HarnessWaitForMessagesRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.SubscribeMessagesResponse.FromString,
+                _registered_method=True)
+        self.AcknowledgeMessages = channel.unary_unary(
+                '/supertag.runtime.v2.HarnessMailbox/AcknowledgeMessages',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.AcknowledgeMessagesRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.AcknowledgeMessagesResponse.FromString,
+                _registered_method=True)
+        self.GetMessage = channel.unary_unary(
+                '/supertag.runtime.v2.HarnessMailbox/GetMessage',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.GetTagMessageRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.TagMessage.FromString,
+                _registered_method=True)
 
 
 class HarnessMailboxServicer:
@@ -8066,6 +8308,26 @@ class HarnessMailboxServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def WaitForMessages(self, request, context):
+        """The messages an AttemptMessaging subscription holds from a position, or the next to arrive.
+        Since protocol 0.4.1, as are the two below.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def AcknowledgeMessages(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetMessage(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_HarnessMailboxServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -8108,6 +8370,21 @@ def add_HarnessMailboxServicer_to_server(servicer, server):
                     servicer.MessageSession,
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.MessageSessionRequest.FromString,
                     response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.MessageSessionResponse.SerializeToString,
+            ),
+            'WaitForMessages': grpc.unary_unary_rpc_method_handler(
+                    servicer.WaitForMessages,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.HarnessWaitForMessagesRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.SubscribeMessagesResponse.SerializeToString,
+            ),
+            'AcknowledgeMessages': grpc.unary_unary_rpc_method_handler(
+                    servicer.AcknowledgeMessages,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.AcknowledgeMessagesRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.AcknowledgeMessagesResponse.SerializeToString,
+            ),
+            'GetMessage': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetMessage,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.GetTagMessageRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.TagMessage.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -8326,6 +8603,87 @@ class HarnessMailbox:
             '/supertag.runtime.v2.HarnessMailbox/MessageSession',
             supertag_dot_runtime_dot_v2_dot_runtime__pb2.MessageSessionRequest.SerializeToString,
             supertag_dot_runtime_dot_v2_dot_runtime__pb2.MessageSessionResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def WaitForMessages(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.HarnessMailbox/WaitForMessages',
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.HarnessWaitForMessagesRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.SubscribeMessagesResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def AcknowledgeMessages(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.HarnessMailbox/AcknowledgeMessages',
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.AcknowledgeMessagesRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.AcknowledgeMessagesResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetMessage(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.HarnessMailbox/GetMessage',
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.GetTagMessageRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.TagMessage.FromString,
             options,
             channel_credentials,
             insecure,
