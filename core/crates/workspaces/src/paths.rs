@@ -110,7 +110,7 @@ pub(crate) fn read_regular(path: &Path, maximum: usize) -> Result<Vec<u8>> {
     read_file(file, maximum)
 }
 
-fn read_file(file: File, maximum: usize) -> Result<Vec<u8>> {
+pub(crate) fn read_file(file: File, maximum: usize) -> Result<Vec<u8>> {
     let before = file.metadata()?;
     ensure!(
         before.is_file() && before.nlink() == 1,
@@ -187,7 +187,7 @@ fn open_dir_at(parent: &File, name: impl AsRef<OsStr>) -> Result<File> {
     Ok(unsafe { File::from_raw_fd(descriptor) })
 }
 
-fn open_root(path: &Path) -> Result<File> {
+pub(crate) fn open_root(path: &Path) -> Result<File> {
     ensure!(
         !path.as_os_str().is_empty(),
         "workspace directory is required"
@@ -207,7 +207,7 @@ fn open_root(path: &Path) -> Result<File> {
     Ok(directory)
 }
 
-fn open_file_at(parent: &File, name: &str) -> Result<File> {
+pub(crate) fn open_file_at(parent: &File, name: &str) -> Result<File> {
     let name = CString::new(name)?;
     let descriptor = unsafe {
         libc::openat(
@@ -222,7 +222,7 @@ fn open_file_at(parent: &File, name: &str) -> Result<File> {
     Ok(unsafe { File::from_raw_fd(descriptor) })
 }
 
-fn checkout_parent(root: &Path, path: &str) -> Result<File> {
+pub(crate) fn checkout_parent(root: &Path, path: &str) -> Result<File> {
     let mut directory = open_root(root)?;
     if let Some((parents, _)) = path.rsplit_once('/') {
         for name in parents.split('/') {
@@ -578,7 +578,7 @@ fn names(directory: &File) -> Result<Vec<String>> {
     bounded_names(directory, usize::MAX)
 }
 
-fn bounded_names(directory: &File, maximum: usize) -> Result<Vec<String>> {
+pub(crate) fn bounded_names(directory: &File, maximum: usize) -> Result<Vec<String>> {
     let descriptor = unsafe { libc::dup(directory.as_raw_fd()) };
     if descriptor < 0 {
         return Err(std::io::Error::last_os_error().into());

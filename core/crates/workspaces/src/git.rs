@@ -15,7 +15,7 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-use crate::{GitOutputFiles, check_cancelled, failure::Refusal, paths};
+use crate::{GitOutputFiles, check_cancelled, failure::Refusal, paths, prepared};
 
 pub(crate) const COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
 const REMOTE_TIMEOUT: Duration = Duration::from_secs(15);
@@ -981,36 +981,74 @@ impl Repository {
         entries: &Tree,
         cancel: &CancellationToken,
     ) -> Result<()> {
+        let cache = prepared::configured();
+        self.checkout_from(
+            directory,
+            (base, start),
+            index_tree,
+            entries,
+            cache.as_deref(),
+            cancel,
+        )
+        .await
+    }
+
+    /// As [`Self::checkout`], taking the files from the prepared trees in `cache` when it holds
+    /// exactly `start`'s tree. Only the writing of the files differs: the Git metadata and every
+    /// check are the same either way.
+    pub(crate) async fn checkout_from(
+        &self,
+        directory: &Path,
+        (base, start): (&str, &str),
+        index_tree: Option<&str>,
+        entries: &Tree,
+        cache: Option<&Path>,
+        cancel: &CancellationToken,
+    ) -> Result<()> {
         self.validate_links(&entries.files, cancel).await?;
         let checkout = self
             .checkout_metadata_with(directory, base, start, index_tree, None, cancel)
             .await?;
-        // Git writes the files on several workers.
-        let workers = format!("checkout.workers={}", parallelism());
-        checkout
-            .command_within(
-                &[
-                    "-c",
-                    &workers,
-                    "-c",
-                    "checkout.thresholdForParallelism=64",
-                    "checkout-index",
-                    "--all",
-                    "--force",
-                ],
-                &[],
-                &[],
-                CHECKOUT_TIMEOUT,
-                cancel,
-            )
-            .await?;
+        // A merge's files are not those of `start`, so nothing prepared can serve it.
+        let mut used = None;
+        if let Some(cache) = cache.filter(|_| index_tree.is_none()) {
+            let tree = self.tree_oid(start, cancel).await?;
+            if prepared::materialize(cache, &tree, directory, entries, cancel).await? {
+                used = Some((cache, tree));
+            }
+        }
+        if used.is_none() {
+            // Git writes the files on several workers.
+            let workers = format!("checkout.workers={}", parallelism());
+            checkout
+                .command_within(
+                    &[
+                        "-c",
+                        &workers,
+                        "-c",
+                        "checkout.thresholdForParallelism=64",
+                        "checkout-index",
+                        "--all",
+                        "--force",
+                    ],
+                    &[],
+                    &[],
+                    CHECKOUT_TIMEOUT,
+                    cancel,
+                )
+                .await?;
+        }
         // Git makes a directory for each submodule; made here too, so none depends on that.
         for path in entries.submodules.keys() {
             paths::create_directories(directory, path)?;
         }
         // Verify bytes and modes after checkout rather than trusting config, name
         // normalization, or a successful Git exit to imply the exact pinned tree.
-        self.verify_files(directory, entries, &[], cancel).await
+        self.verify_files(directory, entries, &[], cancel).await?;
+        if let Some((cache, tree)) = used {
+            prepared::record_use(cache, &tree);
+        }
+        Ok(())
     }
 
     /// Moves a Session's previous checkout, whose files are its delivered head `start`, to the

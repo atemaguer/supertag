@@ -14,6 +14,7 @@ mod lock;
 pub mod mascc;
 pub mod packages;
 mod paths;
+mod prepared;
 pub mod reference;
 pub mod repository_skills;
 pub mod session_branch;
