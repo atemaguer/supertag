@@ -9,9 +9,10 @@ use supertag_protocol::{
         CommitReview, CommitReviewDecision, CompleteProjectRequest, CreateProjectRequest,
         CreateProjectTaskRequest, GetProjectRequest, ListProjectCommitReviewsRequest,
         ListProjectTasksRequest, ListProjectsRequest, Project, ProjectActionRequest, ProjectTask,
-        ProjectTaskState, ReviewProjectRequest, RuntimeActions, SetProjectInstructionsRequest,
-        SetProjectLimitsRequest, SetProjectRuntimeActionsRequest, UpdateProjectTaskRequest,
-        WorkspaceReference, WorkspaceSpec, projects_client::ProjectsClient,
+        ProjectTaskState, RecoverProjectRequest, ReviewProjectRequest, RuntimeActions,
+        SetProjectInstructionsRequest, SetProjectLimitsRequest, SetProjectRuntimeActionsRequest,
+        UpdateProjectTaskRequest, WorkspaceReference, WorkspaceSpec,
+        projects_client::ProjectsClient,
     },
 };
 use uuid::Uuid;
@@ -389,6 +390,14 @@ pub struct CreateArgs {
         requires = "workspace"
     )]
     workspace_references: Vec<String>,
+    /// Create this Project as the successor of SOURCE, which must already be cancelled with
+    /// the reason "Recovering to PROJECT_ID". Keep its owner and deadline.
+    #[arg(
+        long,
+        value_name = "SOURCE",
+        requires_all = ["operation_id", "workspace_base"]
+    )]
+    recover_from: Option<String>,
     outcome: String,
 }
 
@@ -619,6 +628,7 @@ pub async fn run(connection: Connection, command: ProjectCommand) -> Result<()> 
                 workspace_base,
                 workspace_ref,
                 workspace_references,
+                recover_from,
             } = *args;
             if no_runtime_actions || !runtime_actions.is_empty() {
                 requested_actions = Some(runtime_actions);
@@ -636,27 +646,38 @@ pub async fn run(connection: Connection, command: ProjectCommand) -> Result<()> 
                     .collect(),
                 ..Default::default()
             });
-            client
-                .create_project(request(
-                    CreateProjectRequest {
-                        project_id,
-                        owner_tag_id: owner,
-                        outcome,
-                        ongoing,
-                        deadline_ms: deadline,
-                        budget_limit_minor: budget_minor,
-                        budget_currency: currency,
-                        operation_id: operation_id(id),
-                        runtime_actions: requested_actions
-                            .clone()
-                            .map(|actions| RuntimeActions { actions }),
-                        notification_run_id: notification_run,
-                        instructions: instructions(text, instructions_file)?.unwrap_or_default(),
-                        workspace,
-                    },
-                    &token,
-                )?)
-                .await?
+            let project = CreateProjectRequest {
+                project_id,
+                owner_tag_id: owner,
+                outcome,
+                ongoing,
+                deadline_ms: deadline,
+                budget_limit_minor: budget_minor,
+                budget_currency: currency,
+                operation_id: operation_id(id),
+                runtime_actions: requested_actions
+                    .clone()
+                    .map(|actions| RuntimeActions { actions }),
+                notification_run_id: notification_run,
+                instructions: instructions(text, instructions_file)?.unwrap_or_default(),
+                workspace,
+            };
+            match recover_from {
+                // A Control Plane that cannot recover refuses the call. Never create instead:
+                // that would skip every check on the source.
+                Some(source_project_id) => {
+                    client
+                        .recover_project(request(
+                            RecoverProjectRequest {
+                                source_project_id,
+                                successor: Some(project),
+                            },
+                            &token,
+                        )?)
+                        .await?
+                }
+                None => client.create_project(request(project, &token)?).await?,
+            }
         }
         ProjectCommand::SetInstructions {
             project_id,
@@ -886,6 +907,51 @@ pub(crate) fn output(project: Project) -> Value {
         "updated_at_ms": project.updated_at_ms,
         "closed_at_ms": project.closed_at_ms,
     })
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::*;
+    use clap::Parser;
+
+    #[derive(Parser)]
+    struct Projects {
+        #[command(subcommand)]
+        command: ProjectCommand,
+    }
+
+    #[test]
+    fn recovery_requires_a_stable_operation_and_a_pinned_base() {
+        let parse = |flags: &[&str]| {
+            let base = ["project", "create", "next", "Ship it", "--owner", "lead"];
+            Projects::try_parse_from(base.iter().chain(flags).copied())
+        };
+        let source = ["--recover-from", "first"];
+        let operation = ["--operation-id", "recover-first"];
+        let commit = "1111111111111111111111111111111111111111";
+        let pinned = ["--workspace", "repo", "--workspace-base", commit];
+        let branch = ["--workspace", "repo", "--workspace-ref", "main"];
+        assert!(parse(&source).is_err());
+        assert!(parse(&[&source[..], &operation[..]].concat()).is_err());
+        assert!(parse(&[&source[..], &pinned[..]].concat()).is_err());
+        assert!(parse(&[&source[..], &operation[..], &branch[..]].concat()).is_err());
+
+        let parsed = parse(&[&source[..], &operation[..], &pinned[..]].concat())
+            .unwrap_or_else(|error| panic!("{error}"));
+        let ProjectCommand::Create(args) = parsed.command else {
+            panic!("expected Project create")
+        };
+        assert_eq!(args.recover_from.as_deref(), Some("first"));
+        assert_eq!(args.project_id, "next");
+        assert_eq!(args.outcome, "Ship it");
+
+        // Ordinary creation needs none of them.
+        let parsed = parse(&[]).unwrap_or_else(|error| panic!("{error}"));
+        let ProjectCommand::Create(args) = parsed.command else {
+            panic!("expected Project create")
+        };
+        assert_eq!(args.recover_from, None);
+    }
 }
 
 #[cfg(test)]

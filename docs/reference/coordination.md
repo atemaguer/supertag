@@ -205,6 +205,29 @@ supertag project create handbook --owner writer --workspace docs --workspace-ref
   the Project.
 - A remote Workspace cannot be deleted while an open Project works in it or reads it.
 
+### Recover a cancelled Project
+
+An operator can replace a Project that cannot continue with a new one, its successor. Cancel the
+source first, with a reason that names the successor, then create the successor from it:
+
+```sh
+supertag project cancel handbook --reason "Recovering to handbook-2"
+supertag project create handbook-2 --recover-from handbook --owner writer \
+  --operation-id recover-handbook --workspace docs \
+  --workspace-base 1111111111111111111111111111111111111111 "Publish the handbook."
+```
+
+- `--recover-from` never cancels anything. It is refused unless the source is cancelled with
+  exactly the reason `Recovering to` and the successor's ID.
+- The successor keeps the source's owner Tag and deadline. Pass the same `--deadline`, or none
+  when the source has none.
+- The successor names the source's Workspace and pins a full commit, so recovery needs a local
+  Workspace. It cannot gain a runtime action or a Workspace reference the source lacked. When
+  the owner Tag's grants have grown, narrow the successor with `--runtime-action`.
+- `--operation-id` is required. Repeating the same command returns the same successor. A changed
+  request, or another source, with that ID is refused.
+- Everything else, such as the budget and instructions, comes from the command, not the source.
+
 ### The home thread
 
 The Project's **home thread** is where its conversation runs and replies. The Control Plane

@@ -784,7 +784,33 @@ pub(crate) async fn create_project_in(
     }
     name("operation ID", &input.operation_id)?;
     let fingerprint = digest("create", &*input);
-    if let Some(prior) = replay_in(tx, principal, &input.operation_id, &fingerprint).await? {
+    Box::pin(create_fingerprinted_in(
+        tx,
+        order,
+        now_ms,
+        principal,
+        &input,
+        home_run,
+        deadline_in_opening,
+        &fingerprint,
+    ))
+    .await
+}
+
+/// The body of [`create_project_in`], for a validated request whose operation is recorded under
+/// `fingerprint`. A recovery's fingerprint also covers its source Project.
+#[allow(clippy::too_many_arguments)]
+async fn create_fingerprinted_in(
+    tx: &mut Transaction<'_, Any>,
+    order: i64,
+    now_ms: i64,
+    principal: &str,
+    input: &CreateProjectRequest,
+    home_run: Option<&str>,
+    deadline_in_opening: bool,
+    fingerprint: &str,
+) -> Result<Project> {
+    if let Some(prior) = replay_in(tx, principal, &input.operation_id, fingerprint).await? {
         return Ok(prior);
     }
     let exists: Option<String> =
@@ -815,7 +841,7 @@ pub(crate) async fn create_project_in(
             "notification Run must be a surface Run whose Tag is active and whose Surface Account is enabled",
         ));
     }
-    let workspace = named_workspace_in(tx, principal, &input, now_ms).await?;
+    let workspace = named_workspace_in(tx, principal, input, now_ms).await?;
     let session_id = Uuid::new_v4().to_string();
     let mut state = limits::LimitState::default();
     if let Some(deadline) = input.deadline_ms {
@@ -871,7 +897,7 @@ pub(crate) async fn create_project_in(
         tx,
         principal,
         &input.operation_id,
-        &fingerprint,
+        fingerprint,
         &record.value,
     )
     .await?;
@@ -879,7 +905,142 @@ pub(crate) async fn create_project_in(
     Ok(record.value)
 }
 
+/// Whether `successor` may follow `source`: what an operator's cancellation for this recovery
+/// left, and the terms the successor must keep.
+fn check_recovery(source: &Project, successor: &CreateProjectRequest) -> Result<()> {
+    if source.status != ProjectStatus::Cancelled as i32 {
+        return Err(refused(
+            "the source Project is not cancelled; recovery never cancels it",
+        ));
+    }
+    let reason = format!("Recovering to {}", successor.project_id);
+    if source.cancellation_reason.as_deref() != Some(reason.as_str()) {
+        return Err(refused(&format!(
+            "the source Project was not cancelled with the reason {reason:?}"
+        )));
+    }
+    if source.owner_tag_id != successor.owner_tag_id {
+        return Err(refused(
+            "the successor must have the source Project's owner Tag",
+        ));
+    }
+    if source.deadline_ms != successor.deadline_ms {
+        return Err(refused(
+            "the successor must have the source Project's deadline",
+        ));
+    }
+    Ok(())
+}
+
+/// Refuses a created successor that can do more than its source could: a runtime action, a
+/// Workspace, or a Workspace reference the source lacked. It reads what creation resolved, since
+/// an omitted selection takes the owner Tag's current grants. The Workspaces are the ones each
+/// starting Run was accepted with, because a Project may work in its owner Tag's.
+async fn check_successor_scope_in(
+    tx: &mut Transaction<'_, Any>,
+    source: &Project,
+    successor: &Project,
+) -> Result<()> {
+    let actions = |project: &Project| -> BTreeSet<String> {
+        project
+            .runtime_actions
+            .iter()
+            .flat_map(|scope| scope.actions.iter().cloned())
+            .collect()
+    };
+    let allowed = actions(source);
+    let added: Vec<String> = actions(successor).difference(&allowed).cloned().collect();
+    if !added.is_empty() {
+        return Err(refused(&format!(
+            "the successor would gain runtime actions the source Project lacked: {}",
+            added.join(", ")
+        )));
+    }
+    let before = crate::store::run_in(tx, &source.starting_run_id)
+        .await?
+        .workspace;
+    let after = crate::store::run_in(tx, &successor.starting_run_id)
+        .await?
+        .workspace;
+    let kept = match (&before, &after) {
+        (_, None) => true,
+        (None, Some(_)) => false,
+        (Some(before), Some(after)) => {
+            before.workspace_id == after.workspace_id
+                && after.references.iter().all(|wanted| {
+                    before
+                        .references
+                        .iter()
+                        .any(|held| held.workspace_id == wanted.workspace_id)
+                })
+        }
+    };
+    if !kept {
+        return Err(refused(
+            "the successor must work in the source Project's Workspace, with no reference the source lacked",
+        ));
+    }
+    Ok(())
+}
+
 impl Store {
+    /// Creates the successor of a Project an operator already cancelled for this recovery. It
+    /// never cancels the source. The checks and the creation share one write transaction, so a
+    /// refusal leaves nothing behind.
+    pub async fn recover_project(
+        &self,
+        principal: &str,
+        input: &RecoverProjectRequest,
+    ) -> Result<Project> {
+        operator(principal)?;
+        name("source Project ID", &input.source_project_id)?;
+        let successor = input
+            .successor
+            .as_ref()
+            .ok_or_else(|| invalid("a successor Project is required"))?;
+        name("operation ID", &successor.operation_id)?;
+        validate_manifest_project(successor)?;
+        if successor.project_id == input.source_project_id {
+            return Err(invalid("a Project cannot recover to itself"));
+        }
+        // A commit given here is a full one, and excludes a branch: the binding was validated.
+        if successor
+            .workspace
+            .as_ref()
+            .is_none_or(|spec| spec.base_commit.is_empty())
+        {
+            return Err(invalid(
+                "the successor must name a Workspace and pin its full Git base commit",
+            ));
+        }
+        let fingerprint = digest("recover", input);
+        let (mut tx, order) = self.write().await?;
+        // The successor may have changed since, so a replay repeats no check.
+        if let Some(prior) =
+            replay_in(&mut tx, principal, &successor.operation_id, &fingerprint).await?
+        {
+            tx.commit().await?;
+            return Ok(prior);
+        }
+        let source = get_in(&mut tx, &input.source_project_id).await?.value;
+        check_recovery(&source, successor)?;
+        let now_ms = self.execution_now_ms();
+        let project = Box::pin(create_fingerprinted_in(
+            &mut tx,
+            order,
+            now_ms,
+            principal,
+            successor,
+            None,
+            self.opens_with_deadline(principal, successor, None),
+            &fingerprint,
+        ))
+        .await?;
+        check_successor_scope_in(&mut tx, &source, &project).await?;
+        tx.commit().await?;
+        Ok(project)
+    }
+
     pub async fn get_project(&self, principal: &str, project_id: &str) -> Result<Project> {
         actor(principal)?;
         name("Project ID", project_id)?;
@@ -2749,6 +2910,17 @@ impl projects_server::Projects for ControlPlane {
         Ok(Response::new(
             self.store
                 .create_project(&principal, &request.into_inner())
+                .await?,
+        ))
+    }
+    async fn recover_project(
+        &self,
+        request: Request<RecoverProjectRequest>,
+    ) -> std::result::Result<Response<Project>, Status> {
+        let principal = self.principal(&request, "operator:")?;
+        Ok(Response::new(
+            self.store
+                .recover_project(&principal, request.get_ref())
                 .await?,
         ))
     }
