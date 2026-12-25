@@ -210,7 +210,9 @@ struct Acknowledged {
 enum Sent<'a> {
     Whole(&'a Captured),
     /// The same as in the acknowledged frame of this number.
-    Same { reuse: u64 },
+    Same {
+        reuse: u64,
+    },
 }
 
 /// The last frame made, until it is acknowledged.
