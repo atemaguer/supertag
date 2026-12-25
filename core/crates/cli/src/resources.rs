@@ -16,7 +16,9 @@ use clap::{Args, Subcommand, ValueEnum};
 use serde_json::Value;
 use supertag_protocol::v2::project_overviews_client::ProjectOverviewsClient;
 use supertag_protocol::v2::{
-    GetProjectOverviewRequest, GetServerInfoRequest, GetTagRequest, PrincipalRole, TagSettlement,
+    GetProjectOverviewRequest, GetServerInfoRequest, GetTagRequest, ListHostsRequest,
+    ListRunsRequest, ListWorkSessionsRequest, PrincipalRole, TagSettlement,
+    work_sessions_client::WorkSessionsClient,
 };
 use supertag_protocol::v2::{
     operator_client::OperatorClient, policy_catalog_client::PolicyCatalogClient,
@@ -627,9 +629,11 @@ pub enum GetCommand {
     #[command(visible_alias = "servers")]
     Server,
     /// Answer reads from standard input over one connection until it ends, for programs that read
-    /// often. Each line is a JSON array, ["KIND","ID"], where KIND is tag, run, project, or host.
-    /// Each gets one line back, in order: {"value":RESOURCE} as `get KIND ID` prints it, or
-    /// {"error":true}.
+    /// often. Each line is a JSON array of `get` arguments: ["KIND","ID"], where KIND is tag, run,
+    /// project, host, or session; ["host"]; ["run","--tag",TAG,"--limit","100"]; or
+    /// ["session","--parent-tag",TAG,"--parent-session",SESSION], optionally with "--limit",NUMBER.
+    /// The run and session lists may end with "--cursor",CURSOR. Each line gets one line back, in
+    /// order: {"value":RESULT} as `get` prints it, or {"error":true}.
     // Hidden, so the generated CLI reference does not list it.
     #[command(alias = "streams", hide = true)]
     Stream,
@@ -949,16 +953,19 @@ async fn stream(connection: Connection) -> Result<()> {
         tokio::task::spawn_blocking(|| read_stream_line(&mut std::io::stdin().lock())).await??
     {
         let answer = match stream_request(&line) {
-            Some((kind, id)) => fetch(channel.clone(), &token, kind, id)
-                .await
-                .ok()
-                .map(|value| (kind, value)),
+            Some(request) => {
+                let is_tag = matches!(request, StreamRequest::Read(Kind::Tag, _));
+                stream_read(channel.clone(), &token, request)
+                    .await
+                    .ok()
+                    .map(|value| (is_tag, value))
+            }
             None => None,
         };
         let state = state.clone();
         tokio::task::spawn_blocking(move || {
-            let value = answer.map(|(kind, mut value)| {
-                if kind == Kind::Tag {
+            let value = answer.map(|(is_tag, mut value)| {
+                if is_tag {
                     workspace_path(&mut value, state.as_deref());
                 }
                 value
@@ -991,20 +998,134 @@ fn read_stream_line(input: &mut impl BufRead) -> std::io::Result<Option<Vec<u8>>
     Ok(Some(line))
 }
 
-/// The kind and ID a request line names, or `None` when it is not a valid request.
-fn stream_request(line: &[u8]) -> Option<(Kind, String)> {
+/// A read `get stream` makes: one resource by ID, or one page of a list.
+#[derive(Debug, PartialEq)]
+enum StreamRequest {
+    Read(Kind, String),
+    Hosts(ListHostsRequest),
+    Runs(ListRunsRequest),
+    WorkSessions(ListWorkSessionsRequest),
+}
+
+/// The read a request line names, or `None` when it is not a valid request. Only these argument
+/// lists are accepted, in this order; nothing else of the `get` grammar is.
+fn stream_request(line: &[u8]) -> Option<StreamRequest> {
     if line.len() > MAX_STREAM_REQUEST_BYTES {
         return None;
     }
-    let (kind, id) = serde_json::from_slice::<(String, String)>(line).ok()?;
-    let kind = match kind.as_str() {
-        "tag" => Kind::Tag,
-        "run" => Kind::Run,
-        "project" => Kind::Project,
-        "host" => Kind::Host,
+    let args = serde_json::from_slice::<Vec<String>>(line).ok()?;
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let (kind, id) = match args.as_slice() {
+        // The page size `get host` defaults to.
+        ["host"] => {
+            return Some(StreamRequest::Hosts(ListHostsRequest {
+                limit: 32,
+                cursor: String::new(),
+            }));
+        }
+        ["run", "--tag", tag, "--limit", "100", rest @ ..] => {
+            return Some(StreamRequest::Runs(ListRunsRequest {
+                tag_id: stream_value(tag)?,
+                limit: 100,
+                cursor: stream_cursor(rest)?,
+                ..Default::default()
+            }));
+        }
+        [
+            "session",
+            "--parent-tag",
+            tag,
+            "--parent-session",
+            session,
+            rest @ ..,
+        ] => {
+            // The page sizes `get session` accepts, and its default.
+            let (limit, rest) = match rest {
+                ["--limit", limit, rest @ ..] => (limit.parse::<u32>().ok()?, rest),
+                _ => (32, rest),
+            };
+            if !(1..=100).contains(&limit) {
+                return None;
+            }
+            return Some(StreamRequest::WorkSessions(ListWorkSessionsRequest {
+                parent_tag_id: stream_value(tag)?,
+                parent_session_id: stream_value(session)?,
+                limit,
+                cursor: stream_cursor(rest)?,
+                ..Default::default()
+            }));
+        }
+        ["session", id] => return Some(StreamRequest::Read(Kind::Session, stream_value(id)?)),
+        ["tag", id] => (Kind::Tag, id),
+        ["run", id] => (Kind::Run, id),
+        ["project", id] => (Kind::Project, id),
+        ["host", id] => (Kind::Host, id),
         _ => return None,
     };
-    (!id.trim().is_empty()).then_some((kind, id))
+    (!id.trim().is_empty()).then(|| StreamRequest::Read(kind, (*id).to_owned()))
+}
+
+/// An argument's value. A blank one could widen a list, and the CLI reads one that starts with a
+/// dash as an option, so both are refused.
+fn stream_value(value: &str) -> Option<String> {
+    (!value.trim().is_empty() && !value.starts_with('-')).then(|| value.to_owned())
+}
+
+/// The cursor that may end a list request; empty for the first page when there is none.
+fn stream_cursor(args: &[&str]) -> Option<String> {
+    match args {
+        [] => Some(String::new()),
+        ["--cursor", cursor] => stream_value(cursor),
+        _ => None,
+    }
+}
+
+/// What the equivalent `get` command prints, read over the stream's own connection.
+async fn stream_read(channel: ProtocolChannel, token: &str, read: StreamRequest) -> Result<Value> {
+    let operator = |channel: ProtocolChannel| {
+        OperatorClient::new(channel)
+            .max_decoding_message_size(MAX_MESSAGE_BYTES)
+            .max_encoding_message_size(MAX_MESSAGE_BYTES)
+    };
+    Ok(match read {
+        StreamRequest::Read(kind, id) => fetch(channel, token, kind, id).await?,
+        StreamRequest::Hosts(input) => {
+            let page = operator(channel)
+                .list_hosts(request(input, token)?)
+                .await?
+                .into_inner();
+            let hosts = page.hosts.into_iter().map(host_status::status_json);
+            serde_json::json!({
+                "hosts": hosts.collect::<Vec<_>>(),
+                "next_cursor": page.next_cursor,
+            })
+        }
+        StreamRequest::Runs(input) => {
+            let page = operator(channel)
+                .list_runs(request(input, token)?)
+                .await?
+                .into_inner();
+            serde_json::json!({
+                "runs": page.runs.iter().map(crate::run_json).collect::<Vec<_>>(),
+                "next_cursor": page.next_cursor,
+            })
+        }
+        StreamRequest::WorkSessions(input) => {
+            let page = WorkSessionsClient::new(channel)
+                .max_decoding_message_size(MAX_MESSAGE_BYTES)
+                .max_encoding_message_size(MAX_MESSAGE_BYTES)
+                .list(request(input, token)?)
+                .await?
+                .into_inner();
+            let sessions = page.work_sessions.iter().map(work_sessions::view);
+            serde_json::json!({
+                "work_sessions": sessions.collect::<Vec<_>>(),
+                "next_cursor": page.next_cursor,
+                "open_work_sessions": page.open_work_sessions,
+                "max_work_sessions": page.max_work_sessions,
+            })
+        }
+    })
 }
 
 fn stream_answer(value: Option<Value>) -> Value {
@@ -1250,17 +1371,105 @@ mod tests {
     }
 
     #[test]
-    fn a_stream_request_names_one_of_four_kinds_and_an_id() {
+    fn a_stream_request_lists_hosts_runs_and_work_sessions() {
+        let hosts = StreamRequest::Hosts(ListHostsRequest {
+            limit: 32,
+            cursor: String::new(),
+        });
+        let runs = |cursor: &str| {
+            StreamRequest::Runs(ListRunsRequest {
+                tag_id: "t".into(),
+                limit: 100,
+                cursor: cursor.into(),
+                ..Default::default()
+            })
+        };
+        let sessions = |limit, cursor: &str| {
+            StreamRequest::WorkSessions(ListWorkSessionsRequest {
+                parent_tag_id: "t".into(),
+                parent_session_id: "s".into(),
+                limit,
+                cursor: cursor.into(),
+                ..Default::default()
+            })
+        };
+        let parent = r#""session","--parent-tag","t","--parent-session","s""#;
+        for (line, expected) in [
+            (r#"["host"]"#.to_owned(), hosts),
+            (r#"["run","--tag","t","--limit","100"]"#.into(), runs("")),
+            (
+                r#"["run","--tag","t","--limit","100","--cursor","7"]"#.into(),
+                runs("7"),
+            ),
+            (format!("[{parent}]"), sessions(32, "")),
+            (format!(r#"[{parent},"--limit","1"]"#), sessions(1, "")),
+            (format!(r#"[{parent},"--cursor","c"]"#), sessions(32, "c")),
+            (
+                format!(r#"[{parent},"--limit","100","--cursor","c"]"#),
+                sessions(100, "c"),
+            ),
+        ] {
+            assert_eq!(stream_request(line.as_bytes()), Some(expected), "{line}");
+            // The equivalent command parses too.
+            let args: Vec<String> = serde_json::from_str(&line).unwrap();
+            let command = GetCommand::augment_subcommands(clap::Command::new("get"));
+            let args = std::iter::once("get".to_owned()).chain(args);
+            assert!(command.try_get_matches_from(args).is_ok(), "{line}");
+        }
+    }
+
+    #[test]
+    fn a_malformed_stream_list_is_refused() {
+        for line in [
+            "[]",
+            r#"["hosts"]"#,
+            r#"["host","--limit","5"]"#,
+            r#"["run"]"#,
+            r#"["tag"]"#,
+            r#"["project"]"#,
+            r#"["run","--tag","t"]"#,
+            r#"["run","--tag","","--limit","100"]"#,
+            r#"["run","--tag"," ","--limit","100"]"#,
+            r#"["run","--tag","--session","--limit","100"]"#,
+            r#"["run","--tag","t","--limit","20"]"#,
+            r#"["run","--tag","t","--limit",100]"#,
+            r#"["run","--limit","100","--tag","t"]"#,
+            r#"["run","--tag","t","--limit","100","--cursor"]"#,
+            r#"["run","--tag","t","--limit","100","--cursor",""]"#,
+            r#"["run","--tag","t","--limit","100","--cursor","7","x"]"#,
+            r#"["run","--tag","t","--limit","100","--session","s"]"#,
+            r#"["session"]"#,
+            r#"["session",""]"#,
+            r#"["session","--help"]"#,
+            r#"["session","x","--report-run","r"]"#,
+            r#"["session","--parent-tag","t"]"#,
+            r#"["session","--parent-session","s","--parent-tag","t"]"#,
+            r#"["session","--parent-tag","","--parent-session","s"]"#,
+            r#"["session","--parent-tag","t","--parent-session",""]"#,
+            r#"["session","--parent-tag","t","--parent-session","s","--limit"]"#,
+            r#"["session","--parent-tag","t","--parent-session","s","--limit","0"]"#,
+            r#"["session","--parent-tag","t","--parent-session","s","--limit","101"]"#,
+            r#"["session","--parent-tag","t","--parent-session","s","--limit","x"]"#,
+            r#"["session","--parent-tag","t","--parent-session","s","--starter-run","r"]"#,
+            r#"["session","--parent-tag","t","--parent-session","s","--cursor","c","--limit","5"]"#,
+        ] {
+            assert_eq!(stream_request(line.as_bytes()), None, "{line}");
+        }
+    }
+
+    #[test]
+    fn a_stream_request_names_one_of_five_kinds_and_an_id() {
         for (name, kind) in [
             ("tag", Kind::Tag),
             ("run", Kind::Run),
             ("project", Kind::Project),
             ("host", Kind::Host),
+            ("session", Kind::Session),
         ] {
             let line = format!("[\"{name}\",\"x-1\"]\r");
             assert_eq!(
                 stream_request(line.as_bytes()),
-                Some((kind, "x-1".to_owned()))
+                Some(StreamRequest::Read(kind, "x-1".to_owned()))
             );
         }
         for line in [
@@ -1297,7 +1506,10 @@ mod tests {
         let mut requests = Vec::new();
         while let Some(line) = read_stream_line(&mut input).unwrap() {
             assert!(line.len() <= MAX_STREAM_REQUEST_BYTES + 1);
-            requests.push(stream_request(&line).map(|(kind, _)| kind));
+            requests.push(stream_request(&line).map(|request| match request {
+                StreamRequest::Read(kind, _) => kind,
+                list => panic!("{list:?} is not a read by ID"),
+            }));
         }
         assert_eq!(
             requests,
