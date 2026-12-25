@@ -607,7 +607,42 @@ For example, a Work Session might finish a CSV before it starts a report. An ext
 controller can ask the Worklet to capture both files while that Session is running.
 
 This opt-in interface requires a directly launched `supertag worklet` with a local
-checkout. `supertag up` does not forward the setting. Give each Worklet its own
+checkout. `supertag up` does not forward these settings. Choose a transport according
+to the scope you want to capture.
+
+### Send the Git changes over the network
+
+For a dedicated Worker Host, set `SUPERTAG_CAPTURE_URL` to the receiver's exact
+HTTPS endpoint and inject a private, random per-host `SUPERTAG_CAPTURE_TOKEN`
+(at least 32 printable ASCII characters without spaces). Only literal
+`http://127.0.0.1` is permitted for plaintext tests. The Worklet bypasses proxies
+and refuses redirects. Keep the token out of the repository and the harness.
+
+This opts **all eligible Work Sessions on that Worklet** into sending their
+changes to that receiver. Use it only for workspaces the receiver is authorized
+to store. Newly created, unignored files may contain secrets. Use the selected
+file interface below if you need narrower collection.
+
+Each authenticated POST carries a complete difference from the checkout's
+starting commit. The JSON fields are `version` (2), `run`, `session`, `attempt`,
+`base`, `seq`, and `files`. Each changed path maps to a Git mode (`100644` or
+`100755`) and base64 `data`, or to `null` for deletion. Renaming a file deletes
+the old path and adds the new one. An empty difference can supersede earlier
+edits. The snapshot captures the current file contents. It does not preserve
+a separate Git staging area or a running process.
+
+The receiver should validate host and Attempt identity, persist the latest
+sequence atomically, tolerate identical retries, and respond with HTTP 204
+only after persistence. Recovery must freeze the chosen snapshot and verify
+the original base before using it. A later edit may still be lost.
+
+The Worklet limits a difference to 256 paths, 1 MiB per file and 4 MiB in
+total. It skips an unsafe or oversized capture as a whole. Use regular files
+and directories. Links and submodules are unsupported.
+
+### Request selected files through a directory
+
+Give each Worklet its own
 absolute, operator-owned directory (mode `0700`) outside the checkouts and set
 `SUPERTAG_WORKSPACE_CAPTURE_DIR` on the Worklet process. Keep the directory private
 from harnesses. Its files contain workspace data.

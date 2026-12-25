@@ -1150,7 +1150,9 @@ mod tests {
 
     /// An endpoint that answers with `statuses` in turn, then 204, and reports each request.
     async fn server(statuses: &[u16]) -> (String, Received) {
-        let statuses = Arc::new(Mutex::new(statuses.iter().copied().collect::<VecDeque<_>>()));
+        let statuses = Arc::new(Mutex::new(
+            statuses.iter().copied().collect::<VecDeque<_>>(),
+        ));
         let (sender, receiver) = mpsc::unbounded_channel();
         let app = Router::new().route(
             "/frames",
