@@ -636,9 +636,23 @@ sequence atomically, tolerate identical retries, and respond with HTTP 204
 only after persistence. Recovery must freeze the chosen snapshot and verify
 the original base before using it. A later edit may still be lost.
 
-The Worklet limits a difference to 256 paths, 1 MiB per file and 4 MiB in
-total. It skips an unsafe or oversized capture as a whole. Use regular files
+By default, the Worklet limits a difference to 256 paths, 1 MiB per file and
+4 MiB in total. It skips an unsafe or oversized capture as a whole. Use regular files
 and directories. Links and submodules are unsupported.
+
+#### Incremental transfer
+
+Set `SUPERTAG_CAPTURE_INCREMENTAL=1` only after enabling support on the
+receiver. This raises the limits to 2,048 paths, 16 MiB per file, 32 MiB
+of raw content and 56 MiB per encoded frame. Size checks apply to the
+full snapshot even when most files can be reused.
+
+The path list stays complete. For an unchanged file, the Worklet can send
+`{"reuse":7}` in place of its mode and bytes when sequence 7 was acknowledged.
+Resolve this entry from the same path in the previous durable snapshot of the
+same host, Run, Attempt, Session and base. Reject missing or stale references.
+If the acknowledgement is lost, accept a full retry of the same sequence
+when its resolved contents match. Keep deletion entries explicit.
 
 ### Request selected files through a directory
 
