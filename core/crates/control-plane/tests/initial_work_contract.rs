@@ -5,6 +5,10 @@ mod support;
 use std::{
     os::unix::fs::{PermissionsExt, symlink},
     path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicI64, Ordering},
+    },
 };
 
 use serde_json::{Value, json};
@@ -325,6 +329,195 @@ async fn refused_contract(url: String) {
     store.close().await;
 }
 
+const DEADLINE_SET: &str = "An operator set the Project deadline to ";
+
+/// The Session's Run prompts in order, and how many deadline-set notices got a Run of their own.
+async fn owner_turns(url: &str, project: &Project) -> (Vec<String>, i64) {
+    let mut database = sqlx::AnyConnection::connect(url).await.unwrap();
+    let prompts = sqlx::query_scalar(
+        "SELECT prompt FROM supertag_v2_runs WHERE session_id=$1 ORDER BY accepted_order",
+    )
+    .bind(&project.session_id)
+    .fetch_all(&mut database)
+    .await
+    .unwrap();
+    let notices = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM supertag_v2_project_notices WHERE project_id=$1 AND notice_key LIKE 'deadline-set-%'",
+    )
+    .bind(&project.project_id)
+    .fetch_one(&mut database)
+    .await
+    .unwrap();
+    database.close().await.unwrap();
+    (prompts, notices)
+}
+
+fn due(id: &str, outcome: &str, deadline_ms: i64) -> CreateProjectRequest {
+    CreateProjectRequest {
+        operation_id: id.into(),
+        project_id: id.into(),
+        owner_tag_id: "lead".into(),
+        outcome: outcome.into(),
+        deadline_ms: Some(deadline_ms),
+        ..Default::default()
+    }
+}
+
+/// Commits the delivery a successful finish of `attempt` names.
+async fn deliver(
+    store: &Store,
+    host: &HostAuthority,
+    attempt: &StartRunRequest,
+) -> WorkspaceDeliveryReference {
+    let blob = BlobReference {
+        sha256: "a".repeat(64),
+        byte_length: 10,
+    };
+    let reference = WorkspaceDeliveryReference {
+        workspace_id: "repo".into(),
+        delivery_id: format!(
+            "{:x}",
+            Sha256::digest(serde_json::to_vec(&(&attempt.run_id, &attempt.attempt_id)).unwrap())
+        ),
+        base_commit: BASE.into(),
+        start_commit: BASE.into(),
+        head_commit: "2".repeat(40),
+        committed: true,
+        changed_files: 1,
+        patch: Some(blob.clone()),
+        bundle: Some(blob),
+    };
+    let request = WorkspaceDeliveryRequest {
+        attempt: Some(InspectAttemptRequest {
+            run_id: attempt.run_id.clone(),
+            attempt_id: attempt.attempt_id.clone(),
+            lease_token: attempt.lease_token.clone(),
+        }),
+        delivery: Some(reference.clone()),
+    };
+    store
+        .reserve_workspace_delivery(host, &request)
+        .await
+        .unwrap();
+    store
+        .commit_workspace_delivery(host, &request)
+        .await
+        .unwrap();
+    reference
+}
+
+/// With a plan directory, the opening turn carries the deadline-set notice, so no owner turn
+/// queues behind the one that started the work. Every other deadline notice keeps its own turn.
+async fn deadline_contract(url: String) {
+    const HOUR: i64 = 60 * 60 * 1000;
+    let clock = Arc::new(AtomicI64::new(NOW));
+    let time = clock.clone();
+    let plain = Store::open(&url)
+        .await
+        .unwrap()
+        .with_execution_clock(move || time.load(Ordering::SeqCst));
+    let codex = host(&plain, "codex-host", HarnessKind::Codex).await;
+    host(&plain, "claude-host", HarnessKind::ClaudeCode).await;
+    lead(&plain).await;
+    let plans = Plans::new();
+    let store = plain.clone().with_initial_work_dir(&plans.directory);
+    plans.write("launch", &plan("launch"));
+
+    let request = due("launch", OUTCOME, NOW + 2 * HOUR);
+    let launch = store.create_project(OP, &request).await.unwrap();
+    assert_eq!(launch.outcome, OUTCOME);
+    assert_eq!(
+        store.create_project(OP, &request).await.unwrap(),
+        launch,
+        "a repeated request finds the same Project"
+    );
+    let owner = claim(&store, &codex, HarnessKind::Codex).await;
+    assert_eq!(owner.run_id, launch.starting_run_id);
+    let started = store.start_run(&codex, &owner).await.unwrap().run.unwrap();
+    assert_eq!(started.prompt.matches(DEADLINE_SET).count(), 1);
+    assert_eq!(beneath(&store, &launch.session_id).await.len(), 1);
+
+    // The proof is durable: neither sweeps nor a Store without the directory queue it again.
+    store.start_run(&codex, &owner).await.unwrap();
+    store.sweep_projects().await.unwrap();
+    plain.sweep_projects().await.unwrap();
+    let (prompts, notices) = owner_turns(&url, &launch).await;
+    assert_eq!((prompts.len(), notices), (1, 0), "{prompts:?}");
+
+    // The opening stays a turn a person asked for, which cannot finish quietly.
+    let finished = store
+        .finish_run(
+            &codex,
+            &FinishRunRequest {
+                run_id: owner.run_id.clone(),
+                attempt_id: owner.attempt_id.clone(),
+                lease_token: owner.lease_token.clone(),
+                succeeded: true,
+                result: "The work started.".into(),
+                project_signal: ProjectSignal::Progress as i32,
+                quiet: true,
+                workspace_delivery: Some(deliver(&store, &codex, &owner).await),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(finished.state(), RunState::Succeeded);
+    assert!(!finished.quiet);
+    assert_eq!(owner_turns(&url, &launch).await.0.len(), 1);
+
+    // A changed deadline is a new notice, even when it returns to the first one.
+    for (step, deadline) in [(1, NOW + 3 * HOUR), (2, NOW + 2 * HOUR)] {
+        clock.store(NOW + step * 1000, Ordering::SeqCst);
+        store
+            .set_project_limits(
+                OP,
+                &SetProjectLimitsRequest {
+                    project_id: "launch".into(),
+                    operation_id: format!("deadline-{step}"),
+                    deadline_ms: Some(deadline),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        store.sweep_projects().await.unwrap();
+        let (prompts, notices) = owner_turns(&url, &launch).await;
+        assert_eq!((prompts.len() as i64, notices), (step + 1, step));
+        assert!(prompts.last().unwrap().starts_with(DEADLINE_SET));
+    }
+
+    // Without the directory the notice has its own turn, whatever the outcome says.
+    let now = clock.load(Ordering::SeqCst);
+    let ordinary = due("ordinary", OUTCOME, now + 2 * HOUR);
+    let ordinary = plain.create_project(OP, &ordinary).await.unwrap();
+    store.sweep_projects().await.unwrap();
+    let (prompts, notices) = owner_turns(&url, &ordinary).await;
+    assert_eq!((prompts.len(), notices), (2, 1), "{prompts:?}");
+    assert!(!prompts[0].contains(DEADLINE_SET));
+    let imitation = due(
+        "imitation",
+        &format!("{OUTCOME}\n\n{}", prompts[1]),
+        now + 2 * HOUR,
+    );
+    let imitation = plain.create_project(OP, &imitation).await.unwrap();
+    store.sweep_projects().await.unwrap();
+    assert_eq!(owner_turns(&url, &imitation).await.1, 1);
+
+    // So it does with the directory for a delegated Project, and for a deadline already passed,
+    // whose opening turn cannot run.
+    let delegated = due("delegated", OUTCOME, now + 2 * HOUR);
+    let passed = due("passed", OUTCOME, now - 1);
+    for (principal, request) in [("operator:delegation", delegated), (OP, passed)] {
+        let project = store.create_project(principal, &request).await.unwrap();
+        store.sweep_projects().await.unwrap();
+        let (prompts, notices) = owner_turns(&url, &project).await;
+        assert!(!prompts[0].contains(DEADLINE_SET), "{principal}");
+        assert_eq!(notices, 1, "{principal}");
+    }
+    store.close().await;
+}
+
 async fn created_by(url: &str, creator: &str) {
     let mut database = sqlx::AnyConnection::connect(url).await.unwrap();
     sqlx::query("UPDATE supertag_v2_projects SET created_by=$1 WHERE project_id='launch'")
@@ -372,6 +565,20 @@ fn sqlite_refused_initial_work() {
         let directory = tempfile::tempdir().unwrap();
         refused_contract(sqlite_url(&directory)).await;
     });
+}
+
+#[test]
+fn sqlite_initial_work_deadline() {
+    on_large_stack(|| async {
+        let directory = tempfile::tempdir().unwrap();
+        deadline_contract(sqlite_url(&directory)).await;
+    });
+}
+
+#[test]
+#[ignore = "requires SUPERTAG_RUST_TEST_POSTGRES_URL_FILE for a dedicated PostgreSQL test server"]
+fn postgres_initial_work_deadline() {
+    on_large_stack(|| support::with_postgres(deadline_contract));
 }
 
 #[test]

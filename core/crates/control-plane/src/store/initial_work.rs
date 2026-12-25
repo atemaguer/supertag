@@ -3,7 +3,9 @@
 //! An operator who already knows a Project's first piece of work may leave a plan for it on the
 //! Control Plane's machine. When the Project's first owner Run starts, the Control Plane starts
 //! that Work Session on the Run's behalf before it answers `StartRun`. The owner's turn is
-//! otherwise unchanged.
+//! otherwise unchanged, except that the opening prompt of a Project an operator creates with a
+//! deadline also carries the deadline-set notice. As a turn of its own, that notice would queue in
+//! the owner's Session behind the turn that started the work.
 //!
 //! Off unless the Control Plane's environment sets `SUPERTAG_INITIAL_WORK_DIR` to an absolute path
 //! with no symbolic links, naming a directory of mode 0700 that the Control Plane's user owns. A
@@ -51,7 +53,7 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use sqlx::Row;
 use supertag_protocol::{
-    v2::{Run, StartRunResponse, StartWorkSessionRequest},
+    v2::{CreateProjectRequest, Run, StartRunResponse, StartWorkSessionRequest},
     valid_git_commit,
 };
 
@@ -189,6 +191,15 @@ fn check(
     Ok(())
 }
 
+/// Whether an operator makes this Project directly: not by delegation, and with no conversation
+/// or surface thread as its home.
+fn directly_created(principal: &str, input: &CreateProjectRequest, home_run: Option<&str>) -> bool {
+    principal.starts_with("operator:")
+        && principal != "operator:delegation"
+        && home_run.is_none()
+        && input.notification_run_id.is_none()
+}
+
 /// Store errors can name other Sessions, so only their kind is logged.
 fn refusal(error: StoreError) -> Refusal {
     match error {
@@ -217,6 +228,18 @@ impl Store {
             Some(directory) => self.with_initial_work_dir(directory),
             None => self,
         }
+    }
+
+    /// Whether a new Project's opening turn carries its deadline-set notice instead of a second
+    /// owner turn queued behind it: when this Store has a plan directory and an operator makes
+    /// the Project directly, with no conversation or surface thread as its home.
+    pub(crate) fn opens_with_deadline(
+        &self,
+        principal: &str,
+        input: &CreateProjectRequest,
+        home_run: Option<&str>,
+    ) -> bool {
+        self.initial_work_dir.is_some() && directly_created(principal, input, home_run)
     }
 
     /// Starts the initial Work Session `started`'s Run is due, if any. Call it after the start
@@ -405,6 +428,21 @@ mod tests {
             let other = parse(&changed(key, json!("other"))).unwrap();
             assert!(check(&other, project, "local", &run("")).is_err(), "{key}");
         }
+    }
+
+    #[test]
+    fn only_an_operators_own_request_creates_a_project_directly() {
+        let plain = CreateProjectRequest::default();
+        assert!(directly_created("operator:alice", &plain, None));
+        for principal in ["client:alice", "user:alice", "operator:delegation"] {
+            assert!(!directly_created(principal, &plain, None), "{principal}");
+        }
+        assert!(!directly_created("operator:alice", &plain, Some("run")));
+        let threaded = CreateProjectRequest {
+            notification_run_id: Some("run".into()),
+            ..Default::default()
+        };
+        assert!(!directly_created("operator:alice", &threaded, None));
     }
 
     #[test]

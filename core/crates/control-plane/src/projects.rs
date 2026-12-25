@@ -675,17 +675,80 @@ impl Store {
             .await?;
         let (mut tx, order) = self.write().await?;
         let now_ms = self.execution_now_ms();
-        let project = create_project_in(&mut tx, order, now_ms, principal, input, home_run).await?;
+        let deadline_in_opening = self.opens_with_deadline(principal, input, home_run);
+        let project = create_project_in(
+            &mut tx,
+            order,
+            now_ms,
+            principal,
+            input,
+            home_run,
+            deadline_in_opening,
+        )
+        .await?;
         tx.commit().await?;
         Ok(project)
     }
+}
+
+/// The prompt of a Project's starting Run. `deadline_set` is the deadline-set notice it carries,
+/// when it carries one.
+fn opening_prompt(outcome: &str, ongoing: bool, deadline_set: Option<&str>) -> String {
+    let mut prompt = format!(
+        "The Project just started.\n\n{outcome}\n\n{}",
+        if ongoing {
+            "This responsibility is ongoing. An operator must end it; completing an assessment does not complete the Project."
+        } else {
+            "When the outcome is met, call report_project with ready_for_review or completed and a summary of the result."
+        }
+    );
+    if let Some(notice) = deadline_set {
+        prompt.push_str("\n\n");
+        prompt.push_str(notice);
+    }
+    prompt
+}
+
+/// Whether the Project's starting Run already carries `notice`, the deadline-set notice of the
+/// deadline it was created with. The proof is that Run's stored prompt, which never changes: it
+/// must equal the whole opening with this notice, so no outcome can imitate one. The Run gets no
+/// row in `supertag_v2_project_notices`, which would make the opening an unprompted turn that may
+/// finish quietly (`crate::attention`).
+async fn opening_carries_in(
+    tx: &mut Transaction<'_, Any>,
+    record: &Record,
+    notice: &limits::Notice,
+) -> Result<bool> {
+    // A deadline set later, even the same one again, is another notice.
+    if notice.kind != limits::NoticeKind::ProjectDeadlineSet
+        || Some(notice.at) != record.limits.created_at
+    {
+        return Ok(false);
+    }
+    let project = &record.value;
+    let carried: Option<String> = sqlx::query_scalar(
+        "SELECT run_id FROM supertag_v2_runs WHERE run_id=$1 AND tag_id=$2 AND session_id=$3 AND prompt=$4",
+    )
+    .bind(&project.starting_run_id)
+    .bind(&project.owner_tag_id)
+    .bind(&project.session_id)
+    .bind(opening_prompt(
+        &project.outcome,
+        project.ongoing,
+        Some(&notice.message),
+    ))
+    .fetch_optional(&mut **tx)
+    .await?;
+    Ok(carried.is_some())
 }
 
 /// Creates a Project in the caller's transaction, its starting Run at `order`. Only a
 /// conversation's `/project` command passes `home_run`: the conversation Run the Project is made
 /// from, whose audience it has (TS `Project.surfaceRunId`); no public request sets it. A Run
 /// makes one Project, whose ID is then its operation ID, so a retry replays it and a changed
-/// request conflicts. The caller checks the principal may address the owner Tag.
+/// request conflicts. The caller checks the principal may address the owner Tag. With
+/// `deadline_in_opening`, the starting Run's prompt carries the deadline-set notice, which then
+/// gets no turn of its own.
 pub(crate) async fn create_project_in(
     tx: &mut Transaction<'_, Any>,
     order: i64,
@@ -693,6 +756,7 @@ pub(crate) async fn create_project_in(
     principal: &str,
     input: &CreateProjectRequest,
     home_run: Option<&str>,
+    deadline_in_opening: bool,
 ) -> Result<Project> {
     actor(principal)?;
     validate_manifest_project(input)?;
@@ -763,15 +827,13 @@ pub(crate) async fn create_project_in(
     .bind(&input.project_id)
     .execute(&mut **tx)
     .await?;
-    let prompt = format!(
-        "The Project just started.\n\n{}\n\n{}",
-        input.outcome,
-        if input.ongoing {
-            "This responsibility is ongoing. An operator must end it; completing an assessment does not complete the Project."
-        } else {
-            "When the outcome is met, call report_project with ready_for_review or completed and a summary of the result."
-        }
-    );
+    // A deadline that has already passed stops the starting Run, so its notice needs its own turn.
+    let deadline_set = state
+        .deadline_set_at
+        .as_ref()
+        .filter(|entry| deadline_in_opening && entry.deadline > entry.at)
+        .map(|entry| limits::deadline_set_message(entry.deadline, entry.at, None));
+    let prompt = opening_prompt(&input.outcome, input.ongoing, deadline_set.as_deref());
     let run = Box::pin(insert_run(
         tx,
         order,
@@ -2487,7 +2549,10 @@ pub(crate) async fn reconcile_in(
         Some(Failures::load_in(tx, maintenance::PROJECT_NOTICES).await?)
     };
     for notice in notices {
-        let failures = failures.as_mut().expect("read for the notices");
+        if opening_carries_in(tx, &record, &notice).await? {
+            continue;
+        }
+        let failures =failures.as_mut().expect("read for the notices");
         let resource = format!("{project_id}/{}", notice.key);
         if !failures.waiting(&resource, now_ms) {
             settle!(failures, tx, &resource, now_ms, |step| internal_turn_in(

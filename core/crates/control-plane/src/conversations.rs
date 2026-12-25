@@ -67,6 +67,7 @@ async fn answer_project_command(
         principal,
         &request,
         Some(&run.run_id),
+        false,
     ))
     .await;
     match created {
