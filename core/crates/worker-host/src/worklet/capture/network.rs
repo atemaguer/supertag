@@ -6,6 +6,11 @@
 //! and its start commit, so a frame replaces every earlier one. A checkout with a change that
 //! cannot be captured safely and whole sends nothing until that change is gone.
 //!
+//! With `SUPERTAG_CAPTURE_INCREMENTAL=1` the limits are larger, and a frame still names every
+//! changed path, but a file that is the same as in the last acknowledged frame is sent as
+//! `{"reuse":<that frame's seq>}`. Such a frame is sent once: unless it is acknowledged, the same
+//! `seq` is sent again with every file whole, as is each later frame until one is acknowledged.
+//!
 //! The harness can write the checkout's `.git`, so Git runs with a private Git directory of its
 //! own and borrows only the checkout's objects: the checkout's configuration, hooks, and index are
 //! never read or written. No path, content, URL, or token is ever logged.
@@ -21,6 +26,7 @@ use std::{
     },
     path::{Path, PathBuf},
     process::Stdio,
+    sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -40,9 +46,8 @@ use super::{COMPARISONS, MAX_FILE_BYTES, MAX_TOTAL_BYTES, POLL, Refusal, safe_pa
 
 const URL: &str = "SUPERTAG_CAPTURE_URL";
 const TOKEN: &str = "SUPERTAG_CAPTURE_TOKEN";
+const INCREMENTAL: &str = "SUPERTAG_CAPTURE_INCREMENTAL";
 const VERSION: u32 = 2;
-const MAX_CHANGES: usize = 256;
-const MAX_FRAME_BYTES: usize = 8 << 20;
 const TOKEN_LENGTHS: std::ops::RangeInclusive<usize> = 32..=4096;
 /// How much a listing of the checkout may hold: about a million paths.
 const MAX_LISTING_BYTES: usize = 64 << 20;
@@ -65,15 +70,50 @@ const UNREADABLE: Refusal = "a file of the checkout is not readable";
 const UNSAFE_CHANGE: Refusal =
     "a change has an unsafe path, or is a link, a submodule, or a special file";
 const TOO_MANY: Refusal = "more than 256 paths changed";
+const TOO_MANY_INCREMENTAL: Refusal = "more than 2048 paths changed";
 const TOO_LARGE: Refusal = "the changed files exceed the size limits";
 const INTERRUPTED: Refusal = "a pass stopped unexpectedly";
 const UNACKNOWLEDGED: Refusal = "its endpoint did not accept a frame, which is sent again";
+
+/// How much one capture may hold.
+#[derive(Clone, Copy)]
+struct Limits {
+    file_bytes: usize,
+    total_bytes: usize,
+    changes: usize,
+    /// Of a frame with every file whole, so that any frame can be sent again that way.
+    frame_bytes: usize,
+    too_many: Refusal,
+}
+
+const DEFAULT_LIMITS: Limits = Limits {
+    file_bytes: MAX_FILE_BYTES,
+    total_bytes: MAX_TOTAL_BYTES,
+    changes: 256,
+    frame_bytes: 8 << 20,
+    too_many: TOO_MANY,
+};
+
+const INCREMENTAL_LIMITS: Limits = Limits {
+    file_bytes: 16 << 20,
+    total_bytes: 32 << 20,
+    changes: 2048,
+    frame_bytes: 56 << 20,
+    too_many: TOO_MANY_INCREMENTAL,
+};
+
+/// Whether `value` of `SUPERTAG_CAPTURE_INCREMENTAL` opts in: only exactly `1` does.
+fn opts_in(value: Option<&OsStr>) -> bool {
+    value.is_some_and(|value| value == "1")
+}
 
 /// Where frames go. It has no `Debug`, since it holds the token.
 pub(super) struct Endpoint {
     client: reqwest::Client,
     url: Url,
     authorization: HeaderValue,
+    /// Whether the operator says that the endpoint resolves reused files.
+    incremental: bool,
 }
 
 /// `text` as an endpoint, unless it could send the token in the clear off this machine.
@@ -103,11 +143,12 @@ impl Endpoint {
             return Ok(None);
         };
         let token = std::env::var_os(TOKEN).unwrap_or_default();
-        Self::new(
+        let mut endpoint = Self::new(
             url.to_str().ok_or(INVALID_URL)?,
             token.to_str().ok_or(INVALID_TOKEN)?,
-        )
-        .map(Some)
+        )?;
+        endpoint.incremental = opts_in(std::env::var_os(INCREMENTAL).as_deref());
+        Ok(Some(endpoint))
     }
 
     fn new(url: &str, token: &str) -> Result<Self, Refusal> {
@@ -131,6 +172,7 @@ impl Endpoint {
             client,
             url,
             authorization,
+            incremental: false,
         })
     }
 
@@ -156,6 +198,29 @@ struct Captured {
 /// Every changed path: its file now, or `None` when it is deleted.
 type Files = BTreeMap<String, Option<Captured>>;
 
+/// The files of an acknowledged frame, and its number.
+struct Acknowledged {
+    seq: u64,
+    files: Arc<Files>,
+}
+
+/// A file as a frame carries it.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Sent<'a> {
+    Whole(&'a Captured),
+    /// The same as in the acknowledged frame of this number.
+    Same { reuse: u64 },
+}
+
+/// The last frame made, until it is acknowledged.
+struct Pending {
+    /// The frame with every file whole.
+    whole: Bytes,
+    /// The same frame with files reused, until it was sent once.
+    reduced: Option<Bytes>,
+}
+
 #[derive(Serialize)]
 struct Frame<'a> {
     version: u32,
@@ -164,7 +229,7 @@ struct Frame<'a> {
     session: &'a str,
     base: &'a str,
     seq: u64,
-    files: &'a Files,
+    files: BTreeMap<&'a str, Option<Sent<'a>>>,
 }
 
 /// Sends from `checkout` until `stop`. Whatever fails changes nothing about the Attempt.
@@ -199,9 +264,13 @@ struct Capture {
     /// The number of the last frame made.
     seq: u64,
     /// The files of the last frame made, acknowledged or not.
-    latest: Option<Files>,
+    latest: Option<Arc<Files>>,
     /// The last frame, until it is acknowledged. A newer frame replaces it, being complete.
-    pending: Option<Bytes>,
+    pending: Option<Pending>,
+    /// What the next frame may reuse: the last frame sent, if it was acknowledged. After a
+    /// failure the endpoint may or may not hold the frame, so nothing is reused.
+    acknowledged: Option<Acknowledged>,
+    limits: Limits,
     retry_at: Instant,
     backoff: Duration,
 }
@@ -209,6 +278,12 @@ struct Capture {
 impl Capture {
     fn new(endpoint: Endpoint, checkout: Checkout) -> Self {
         Self {
+            acknowledged: None,
+            limits: if endpoint.incremental {
+                INCREMENTAL_LIMITS
+            } else {
+                DEFAULT_LIMITS
+            },
             endpoint,
             checkout,
             git: None,
@@ -234,32 +309,65 @@ impl Capture {
 
     fn frame(&mut self, files: Files) -> Result<(), Refusal> {
         let seq = self.seq + 1;
-        let frame = serde_json::to_vec(&Frame {
+        let whole = self.encode(seq, &files, None)?;
+        if whole.len() > self.limits.frame_bytes {
+            return Err(TOO_LARGE);
+        }
+        let reduced = match &self.acknowledged {
+            Some(acknowledged) => Some(self.encode(seq, &files, Some(acknowledged))?),
+            None => None,
+        };
+        self.seq = seq;
+        self.latest = Some(Arc::new(files));
+        self.pending = Some(Pending { whole, reduced });
+        Ok(())
+    }
+
+    /// The frame that holds `files`, reusing those that are the same in `acknowledged`.
+    fn encode(
+        &self,
+        seq: u64,
+        files: &Files,
+        acknowledged: Option<&Acknowledged>,
+    ) -> Result<Bytes, Refusal> {
+        let files = files
+            .iter()
+            .map(|(path, file)| {
+                let sent = file.as_ref().map(|file| match acknowledged {
+                    Some(Acknowledged { seq, files })
+                        if files.get(path).and_then(Option::as_ref) == Some(file) =>
+                    {
+                        Sent::Same { reuse: *seq }
+                    }
+                    _ => Sent::Whole(file),
+                });
+                (path.as_str(), sent)
+            })
+            .collect();
+        serde_json::to_vec(&Frame {
             version: VERSION,
             run: &self.checkout.run_id,
             attempt: &self.checkout.attempt_id,
             session: &self.checkout.session_id,
             base: &self.checkout.start_commit,
             seq,
-            files: &files,
+            files,
         })
-        .map_err(|_| INTERRUPTED)?;
-        if frame.len() > MAX_FRAME_BYTES {
-            return Err(TOO_LARGE);
-        }
-        self.seq = seq;
-        self.latest = Some(files);
-        self.pending = Some(frame.into());
-        Ok(())
+        .map(Bytes::from)
+        .map_err(|_| INTERRUPTED)
     }
 
     async fn deliver(&mut self, stop: &CancellationToken) -> Result<(), Refusal> {
-        let Some(frame) = self.pending.clone() else {
+        let Some(pending) = &mut self.pending else {
             return Ok(());
         };
         if stop.is_cancelled() || Instant::now() < self.retry_at {
             return Ok(());
         }
+        let frame = match pending.reduced.take() {
+            Some(reduced) => reduced,
+            None => pending.whole.clone(),
+        };
         let acknowledged = tokio::select! {
             () = stop.cancelled() => return Ok(()),
             acknowledged = self.endpoint.send(frame) => acknowledged,
@@ -267,8 +375,16 @@ impl Capture {
         if acknowledged {
             self.pending = None;
             self.backoff = POLL;
+            if self.endpoint.incremental {
+                // The pending frame is always the latest one made.
+                self.acknowledged = self.latest.clone().map(|files| Acknowledged {
+                    seq: self.seq,
+                    files,
+                });
+            }
             return Ok(());
         }
+        self.acknowledged = None;
         self.retry_at = Instant::now() + self.backoff;
         self.backoff = (self.backoff * 2).min(MAX_BACKOFF);
         Err(UNACKNOWLEDGED)
@@ -281,7 +397,7 @@ impl Capture {
         for _ in 0..=COMPARISONS {
             let current = self.scan(stop).await?;
             if current.is_some() {
-                if current == self.latest {
+                if current.as_ref() == self.latest.as_deref() {
                     return Ok(None);
                 }
                 if current == previous {
@@ -313,6 +429,7 @@ impl Capture {
                     root: self.checkout.path.clone(),
                     start: start_entries(&tree).ok_or(INVALID_START)?,
                     unchanged: HashMap::new(),
+                    limits: self.limits,
                 }
             }
         };
@@ -654,12 +771,13 @@ impl Directories {
 struct Changes {
     files: Files,
     remaining: usize,
+    limits: Limits,
 }
 
 impl Changes {
     fn add(&mut self, path: &str, file: Option<Captured>) -> Result<(), Refusal> {
-        if self.files.len() == MAX_CHANGES {
-            return Err(TOO_MANY);
+        if self.files.len() == self.limits.changes {
+            return Err(self.limits.too_many);
         }
         self.files.insert(path.to_owned(), file);
         Ok(())
@@ -667,13 +785,13 @@ impl Changes {
 
     /// Adds the file at `path`, last seen with `metadata`. False when it moved meanwhile.
     fn read(&mut self, root: &Path, path: &str, metadata: &Metadata) -> Result<bool, Refusal> {
-        if self.files.len() == MAX_CHANGES {
-            return Err(TOO_MANY);
+        if self.files.len() == self.limits.changes {
+            return Err(self.limits.too_many);
         }
         if !metadata.is_file() || metadata.nlink() != 1 {
             return Err(UNSAFE_CHANGE);
         }
-        let limit = self.remaining.min(MAX_FILE_BYTES);
+        let limit = self.remaining.min(self.limits.file_bytes);
         if metadata.len() > limit as u64 {
             return Err(TOO_LARGE);
         }
@@ -714,6 +832,7 @@ struct Scanner {
     /// The files that held their start content when last read, which are not read again until
     /// their metadata changes.
     unchanged: HashMap<String, Identity>,
+    limits: Limits,
 }
 
 impl Scanner {
@@ -728,11 +847,13 @@ impl Scanner {
             root,
             start,
             unchanged,
+            limits,
         } = self;
         let mut directories = Directories::default();
         let mut changes = Changes {
             files: Files::new(),
-            remaining: MAX_TOTAL_BYTES,
+            remaining: limits.total_bytes,
+            limits: *limits,
         };
         for (path, entry) in start.iter() {
             if stop.is_cancelled() {
@@ -820,7 +941,7 @@ mod tests {
     use std::{
         collections::VecDeque,
         os::unix::fs::{PermissionsExt as _, symlink},
-        sync::{Arc, Mutex},
+        sync::Mutex,
     };
     use tokio::{net::TcpListener, sync::mpsc};
 
@@ -1035,6 +1156,7 @@ mod tests {
             root: root.clone(),
             start: start_entries(tree.as_bytes()).unwrap(),
             unchanged: HashMap::new(),
+            limits: DEFAULT_LIMITS,
         };
         let stop = CancellationToken::new();
         let none = BTreeSet::new();
@@ -1097,13 +1219,83 @@ mod tests {
             fs::remove_file(fixture.path(name)).unwrap();
         }
 
-        for index in 0..MAX_CHANGES {
+        for index in 0..256 {
             fixture.write(&format!("many-{index}"), b"");
         }
         let changed = fixture.changed().await.unwrap();
-        assert_eq!(changed.as_object().unwrap().len(), MAX_CHANGES);
+        assert_eq!(changed.as_object().unwrap().len(), 256);
         fs::remove_file(fixture.path("kept")).unwrap();
         assert_eq!(fixture.changed().await, Err(TOO_MANY));
+    }
+
+    /// A capture that opted in to reuse, sending to `url`.
+    fn incremental(fixture: &Fixture, url: &str) -> Capture {
+        let mut endpoint = Endpoint::new(url, SECRET).unwrap();
+        endpoint.incremental = true;
+        Capture::new(endpoint, fixture.checkout.clone())
+    }
+
+    #[test]
+    fn only_exactly_one_opts_in_to_reuse() {
+        assert!(opts_in(Some(OsStr::new("1"))));
+        for value in ["", "0", "true", "11", " 1"] {
+            assert!(!opts_in(Some(OsStr::new(value))), "{value:?}");
+        }
+        assert!(!opts_in(None));
+        let endpoint = Endpoint::new("https://capture.example/", SECRET).unwrap();
+        assert!(!endpoint.incremental);
+    }
+
+    #[tokio::test]
+    async fn an_incremental_capture_has_larger_limits() {
+        let fixture = Fixture::new();
+        let mut capture = incremental(&fixture, "http://127.0.0.1:9/");
+        fixture.write("a", &vec![0; (16 << 20) + 1]);
+        assert_eq!(capture.changed(&fixture.stop).await, Err(TOO_LARGE));
+        fixture.write("a", &vec![0; 16 << 20]);
+        fixture.write("b", &vec![0; 16 << 20]);
+        let files = capture.changed(&fixture.stop).await.unwrap().unwrap();
+        assert_eq!(files.len(), 2);
+        // The largest files allowed fit in a frame that holds them whole.
+        capture.frame(files).unwrap();
+        fixture.write("c", b"x");
+        assert_eq!(capture.changed(&fixture.stop).await, Err(TOO_LARGE));
+        for name in ["a", "b", "c"] {
+            fs::remove_file(fixture.path(name)).unwrap();
+        }
+
+        for index in 0..2048 {
+            fixture.write(&format!("many-{index}"), b"");
+        }
+        let files = capture.changed(&fixture.stop).await.unwrap().unwrap();
+        assert_eq!(files.len(), 2048);
+        fs::remove_file(fixture.path("kept")).unwrap();
+        assert_eq!(
+            capture.changed(&fixture.stop).await,
+            Err(TOO_MANY_INCREMENTAL)
+        );
+    }
+
+    #[test]
+    fn a_frame_past_its_limit_is_refused_even_if_reuse_would_shrink_it() {
+        let fixture = Fixture::new();
+        let mut capture = incremental(&fixture, "http://127.0.0.1:9/");
+        let files = Files::from([(
+            "large".to_owned(),
+            Some(Captured {
+                mode: "100644",
+                data: "A".repeat(1024),
+            }),
+        )]);
+        capture.acknowledged = Some(Acknowledged {
+            seq: 1,
+            files: Arc::new(files.clone()),
+        });
+        capture.seq = 1;
+        capture.limits.frame_bytes = 1024;
+        assert_eq!(capture.frame(files), Err(TOO_LARGE));
+        assert_eq!(capture.seq, 1);
+        assert!(capture.pending.is_none());
     }
 
     #[tokio::test]
@@ -1252,6 +1444,126 @@ mod tests {
         let frames = [next(&mut received).await.1, next(&mut received).await.1]
             .map(|frame| serde_json::from_slice::<Value>(&frame).unwrap()["seq"].take());
         assert_eq!(frames, [json!(1), json!(2)]);
+    }
+
+    async fn next_frame(received: &mut Received) -> Value {
+        serde_json::from_slice(&next(received).await.1).unwrap()
+    }
+
+    #[tokio::test]
+    async fn an_incremental_frame_reuses_only_what_the_last_acknowledged_one_held() {
+        let fixture = Fixture::with(|path| fs::write(path.join("script"), "run").unwrap());
+        let (url, mut received) = server(&[]).await;
+        let mut capture = incremental(&fixture, &url);
+        let one = json!({"mode": "100644", "data": "b25l"});
+        let two = json!({"mode": "100644", "data": "dHdv"});
+
+        // The first frame of a capture has nothing to reuse.
+        fixture.write("edited", b"one");
+        fixture.write("script", b"one");
+        fs::remove_file(fixture.path("kept")).unwrap();
+        capture.pass(&fixture.stop).await.unwrap();
+        let frame = next_frame(&mut received).await;
+        assert_eq!(frame["seq"], 1);
+        assert_eq!(
+            frame["files"],
+            json!({"edited": one, "kept": null, "script": one})
+        );
+
+        // A new mode alone is a change, as is a new path with old content.
+        fs::set_permissions(fixture.path("script"), fs::Permissions::from_mode(0o755)).unwrap();
+        fixture.write("added", b"one");
+        capture.pass(&fixture.stop).await.unwrap();
+        let frame = next_frame(&mut received).await;
+        assert_eq!(frame["version"], 2);
+        assert_eq!(frame["seq"], 2);
+        assert_eq!(
+            frame["files"],
+            json!({
+                "added": one,
+                "edited": {"reuse": 1},
+                "kept": null,
+                "script": {"mode": "100755", "data": "b25l"},
+            })
+        );
+
+        // What was itself reused is reused from the newer frame. A path that left is not named.
+        fs::remove_file(fixture.path("added")).unwrap();
+        fixture.write("script", b"two");
+        fixture.write("kept", b"two");
+        capture.pass(&fixture.stop).await.unwrap();
+        let frame = next_frame(&mut received).await;
+        assert_eq!(frame["seq"], 3);
+        assert_eq!(
+            frame["files"],
+            json!({
+                "edited": {"reuse": 2},
+                "kept": two,
+                "script": {"mode": "100755", "data": "dHdv"},
+            })
+        );
+
+        // Another capture, even of the same checkout, starts whole.
+        let mut other = incremental(&fixture, &url);
+        other.pass(&fixture.stop).await.unwrap();
+        let frame = next_frame(&mut received).await;
+        assert_eq!(frame["seq"], 1);
+        assert_eq!(frame["files"]["edited"], one);
+    }
+
+    #[tokio::test]
+    async fn an_incremental_frame_not_acknowledged_is_sent_again_whole() {
+        let fixture = Fixture::new();
+        let (url, mut received) = server(&[204, 409, 500, 204, 500]).await;
+        let mut capture = incremental(&fixture, &url);
+        let one = json!({"mode": "100644", "data": "b25l"});
+        fixture.write("a", b"one");
+        capture.pass(&fixture.stop).await.unwrap();
+        next(&mut received).await;
+
+        fixture.write("b", b"one");
+        assert_eq!(capture.pass(&fixture.stop).await, Err(UNACKNOWLEDGED));
+        let frame = next_frame(&mut received).await;
+        assert_eq!(frame["seq"], 2);
+        assert_eq!(frame["files"], json!({"a": {"reuse": 1}, "b": one}));
+        capture.retry_at = Instant::now();
+        assert_eq!(capture.pass(&fixture.stop).await, Err(UNACKNOWLEDGED));
+        capture.retry_at = Instant::now();
+        assert_eq!(capture.pass(&fixture.stop).await, Ok(()));
+        for _ in 0..2 {
+            let frame = next_frame(&mut received).await;
+            assert_eq!(frame["seq"], 2);
+            assert_eq!(frame["files"], json!({"a": one, "b": one}));
+        }
+
+        // A change made while a frame is unacknowledged is sent whole as well.
+        fixture.write("c", b"one");
+        assert_eq!(capture.pass(&fixture.stop).await, Err(UNACKNOWLEDGED));
+        let frame = next_frame(&mut received).await;
+        assert_eq!(frame["seq"], 3);
+        assert_eq!(
+            frame["files"],
+            json!({"a": {"reuse": 2}, "b": {"reuse": 2}, "c": one})
+        );
+        fixture.write("d", b"one");
+        capture.retry_at = Instant::now();
+        assert_eq!(capture.pass(&fixture.stop).await, Ok(()));
+        let frame = next_frame(&mut received).await;
+        assert_eq!(frame["seq"], 4);
+        assert_eq!(
+            frame["files"],
+            json!({"a": one, "b": one, "c": one, "d": one})
+        );
+
+        // Reuse resumes from the frame that was acknowledged.
+        fs::remove_file(fixture.path("d")).unwrap();
+        assert_eq!(capture.pass(&fixture.stop).await, Ok(()));
+        let frame = next_frame(&mut received).await;
+        assert_eq!(frame["seq"], 5);
+        assert_eq!(
+            frame["files"],
+            json!({"a": {"reuse": 4}, "b": {"reuse": 4}, "c": {"reuse": 4}})
+        );
     }
 
     #[tokio::test]
