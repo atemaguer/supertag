@@ -2980,6 +2980,12 @@ class GetTagRequest(_message.Message):
     tag_id: str
     def __init__(self, tag_id: _Optional[str] = ...) -> None: ...
 
+class TagSettlement(_message.Message):
+    __slots__ = ("pending",)
+    PENDING_FIELD_NUMBER: _ClassVar[int]
+    pending: int
+    def __init__(self, pending: _Optional[int] = ...) -> None: ...
+
 class RetireTagRequest(_message.Message):
     __slots__ = ("tag_id", "dry_run")
     TAG_ID_FIELD_NUMBER: _ClassVar[int]

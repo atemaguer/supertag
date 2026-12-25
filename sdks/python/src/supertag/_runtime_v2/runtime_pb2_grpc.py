@@ -122,6 +122,11 @@ class OperatorStub:
                 request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.GetTagRequest.SerializeToString,
                 response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Tag.FromString,
                 _registered_method=True)
+        self.GetTagSettlement = channel.unary_unary(
+                '/supertag.runtime.v2.Operator/GetTagSettlement',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.GetTagRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.TagSettlement.FromString,
+                _registered_method=True)
         self.RetireTag = channel.unary_unary(
                 '/supertag.runtime.v2.Operator/RetireTag',
                 request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.RetireTagRequest.SerializeToString,
@@ -271,6 +276,14 @@ class OperatorServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def GetTagSettlement(self, request, context):
+        """How much of a Tag's work has not ended, whoever started it. Operators only. Unlike ListRuns
+        it also counts what the caller may not see, so it returns a count and nothing else.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def RetireTag(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
@@ -401,6 +414,11 @@ def add_OperatorServicer_to_server(servicer, server):
                     servicer.GetTag,
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.GetTagRequest.FromString,
                     response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.Tag.SerializeToString,
+            ),
+            'GetTagSettlement': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetTagSettlement,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.GetTagRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.TagSettlement.SerializeToString,
             ),
             'RetireTag': grpc.unary_unary_rpc_method_handler(
                     servicer.RetireTag,
@@ -895,6 +913,33 @@ class Operator:
             '/supertag.runtime.v2.Operator/GetTag',
             supertag_dot_runtime_dot_v2_dot_runtime__pb2.GetTagRequest.SerializeToString,
             supertag_dot_runtime_dot_v2_dot_runtime__pb2.Tag.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetTagSettlement(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.Operator/GetTagSettlement',
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.GetTagRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.TagSettlement.FromString,
             options,
             channel_credentials,
             insecure,
