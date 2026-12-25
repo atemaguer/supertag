@@ -3172,13 +3172,21 @@ mod tests {
         assert!(!keeps_workspace(None, Some(&source), &group));
 
         assert!(keeps(&source, &pinned("repo-b", &["docs"]), &group));
-        assert!(keeps(&pinned("repo-b", &[]), &pinned("repo-a", &[]), &group));
+        assert!(keeps(
+            &pinned("repo-b", &[]),
+            &pinned("repo-a", &[]),
+            &group
+        ));
         // Both IDs must be in the group, exactly.
         assert!(!keeps(&source, &pinned("repo-c", &[]), &group));
         assert!(!keeps(&pinned("repo-c", &[]), &source, &group));
         assert!(!keeps(&source, &pinned("repo-B", &[]), &group));
         // A Workspace outside the group still recovers to itself.
-        assert!(keeps(&pinned("repo-c", &[]), &pinned("repo-c", &[]), &group));
+        assert!(keeps(
+            &pinned("repo-c", &[]),
+            &pinned("repo-c", &[]),
+            &group
+        ));
 
         // References keep their own IDs, aliased or not.
         assert!(!keeps(&source, &pinned("repo-b", &["secrets"]), &group));
