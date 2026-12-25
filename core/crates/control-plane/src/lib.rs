@@ -149,11 +149,12 @@ impl ControlPlane {
             "the admin operator principal must be operator:ID"
         );
         Ok(Self {
-            store: Store::open(database_url).await?.with_partition_grace(
-                std::time::Duration::from_millis(
+            store: Store::open(database_url)
+                .await?
+                .with_partition_grace(std::time::Duration::from_millis(
                     store::authority::DEFAULT_PARTITION_GRACE_MS as u64,
-                ),
-            ),
+                ))
+                .with_initial_work_from_environment(),
             internal_token: Arc::new(internal_token),
             admin_operator: Arc::new(admin_operator),
             slow_sweep: Arc::default(),

@@ -11,6 +11,7 @@ mod execution;
 #[path = "github_events.rs"]
 mod github_events;
 mod hosts;
+mod initial_work;
 #[path = "lark_events.rs"]
 mod lark_events;
 #[path = "linear_events.rs"]
@@ -135,6 +136,9 @@ pub struct Store {
     pub(crate) time_zone: chrono_tz::Tz,
     /// Where the organization keeps traces; see [`crate::traces`].
     pub(crate) trace_store: supertag_protocol::v2::TraceStore,
+    /// Where an operator leaves plans for Projects' initial Work Sessions; see
+    /// `store/initial_work.rs`.
+    initial_work_dir: Option<std::path::PathBuf>,
 }
 
 /// The named capabilities `GetServerInfo` reports, in name order: what clients may rely on
@@ -811,6 +815,7 @@ impl Store {
             ephemeral_watch_since: Arc::default(),
             _process_lock: process_lock,
             audit_sink: None,
+            initial_work_dir: None,
             migrated: None,
             live: Arc::new(crate::conversations::Live::new(crate::bus::Bus::new(
                 listen,
@@ -1946,10 +1951,14 @@ impl Store {
         )
         .await?;
         transaction.commit().await?;
-        Ok(StartRunResponse {
+        let started = StartRunResponse {
             run: Some(run),
             attempt_credential,
-        })
+        };
+        if let Some(directory) = &self.initial_work_dir {
+            Box::pin(self.start_initial_work(directory, host, &started)).await;
+        }
+        Ok(started)
     }
 
     /// Stamps when the running Attempt reached `milestone`, by this Control Plane's clock. The first
