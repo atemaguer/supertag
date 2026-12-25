@@ -264,6 +264,13 @@ fn rule(path: &str) -> Option<Rule> {
                 named("Project", &value.project_id)
             })
         }
+        // The Project a recovery creates; it never changes its source.
+        ("Projects", "RecoverProject") => rule!(
+            "project.recover",
+            "Project",
+            RecoverProjectRequest,
+            |value| named("Project", &value.successor.unwrap_or_default().project_id)
+        ),
         ("Projects", "SetLimits") => rule!(
             "project.limits",
             "Project",
@@ -1035,5 +1042,33 @@ where
             }
             Ok(response)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_recovery_is_recorded_as_the_successor_it_creates() {
+        let rule = rule("/supertag.runtime.v2.Projects/RecoverProject").unwrap();
+        assert_eq!((rule.action, rule.kind), ("project.recover", "Project"));
+        assert!(matches!(rule.caller, Caller::Principal));
+        let mut request = RecoverProjectRequest {
+            source_project_id: "handbook".into(),
+            successor: Some(CreateProjectRequest {
+                project_id: "handbook-2".into(),
+                ..Default::default()
+            }),
+        };
+        assert!(matches!(
+            (rule.decode)(&request.encode_to_vec()),
+            Some(Target::Named(target)) if target == "Project/handbook-2"
+        ));
+        request.successor = None;
+        assert!(matches!(
+            (rule.decode)(&request.encode_to_vec()),
+            Some(Target::Kind)
+        ));
     }
 }

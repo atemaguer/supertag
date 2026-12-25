@@ -51,6 +51,9 @@ const DATA_ENDPOINT: &str = "SUPERTAG_DATA_ENDPOINT";
 /// The operator's opt-in bootstrap directory. Only the Control Plane gets it, and only from the
 /// environment `supertag up` was launched with, never from `env_file`.
 const INITIAL_WORK_DIR: &str = "SUPERTAG_INITIAL_WORK_DIR";
+/// The Workspace IDs the operator says name one local repository, for Project recovery. It goes
+/// where [`INITIAL_WORK_DIR`] does, from the same place.
+const RECOVERY_WORKSPACE_ALIASES: &str = "SUPERTAG_RECOVERY_WORKSPACE_ALIASES";
 /// Non-secret variables every local service inherits from the supervisor.
 const BASE_ENVIRONMENT: [&str; 8] = [
     "PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE",
@@ -279,6 +282,7 @@ impl Children {
             )
             .env("SUPERTAG_OPERATOR_TOKEN", &credentials.operator);
         pass_initial_work_dir(&mut plane, std::env::var_os(INITIAL_WORK_DIR));
+        pass_recovery_aliases(&mut plane, std::env::var_os(RECOVERY_WORKSPACE_ALIASES));
         // A test build's Control Plane clock may run ahead, so a daily review falls due at once.
         #[cfg(feature = "test-fixtures")]
         if let Some(value) = std::env::var_os("SUPERTAG_TEST_CLOCK_OFFSET_FILE") {
@@ -477,6 +481,14 @@ fn proxy_environment(environment: &Environment) -> Vec<(String, OsString)> {
 fn pass_initial_work_dir(plane: &mut Command, directory: Option<OsString>) {
     if let Some(directory) = directory.filter(|directory| !directory.is_empty()) {
         plane.env(INITIAL_WORK_DIR, directory);
+    }
+}
+
+/// Hands the Control Plane the process environment's [`RECOVERY_WORKSPACE_ALIASES`] as it is, for
+/// the Control Plane to check; empty counts as unset.
+fn pass_recovery_aliases(plane: &mut Command, aliases: Option<OsString>) {
+    if let Some(aliases) = aliases.filter(|aliases| !aliases.is_empty()) {
+        plane.env(RECOVERY_WORKSPACE_ALIASES, aliases);
     }
 }
 
@@ -2058,6 +2070,32 @@ mod tests {
             &HOST_TLS_ENVIRONMENT,
         ] {
             assert!(!names.contains(&INITIAL_WORK_DIR));
+        }
+    }
+
+    #[test]
+    fn recovery_aliases_reach_only_a_control_plane_they_are_set_for() {
+        let passed = |aliases: Option<&str>| {
+            let mut plane = command(Path::new("supertag"), "control-plane");
+            pass_recovery_aliases(&mut plane, aliases.map(OsString::from));
+            plane
+                .as_std()
+                .get_envs()
+                .find(|(name, _)| *name == RECOVERY_WORKSPACE_ALIASES)
+                .and_then(|(_, value)| value.map(OsString::from))
+        };
+        let group = r#"["repo-a","repo-b"]"#;
+        assert_eq!(passed(Some(group)), Some(group.into()));
+        assert_eq!(passed(Some("")), None);
+        assert_eq!(passed(None), None);
+        // The lists other services take their environment from.
+        for names in [
+            &BASE_ENVIRONMENT[..],
+            &PROXY_ENVIRONMENT,
+            &CREDENTIAL_VAULT_ENVIRONMENT,
+            &HOST_TLS_ENVIRONMENT,
+        ] {
+            assert!(!names.contains(&RECOVERY_WORKSPACE_ALIASES));
         }
     }
 

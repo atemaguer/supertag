@@ -932,10 +932,64 @@ fn check_recovery(source: &Project, successor: &CreateProjectRequest) -> Result<
     Ok(())
 }
 
+/// The operator's word that several Workspace IDs name one local repository: a JSON array of
+/// distinct, nonempty IDs. Worker Hosts may map a repository under an ID each, to fix placement,
+/// and a recovery may then move between those IDs. Unset or empty, there are no aliases.
+const RECOVERY_WORKSPACE_ALIASES: &str = "SUPERTAG_RECOVERY_WORKSPACE_ALIASES";
+
+/// The one alias group in `value`, the content of [`RECOVERY_WORKSPACE_ALIASES`].
+fn recovery_aliases(value: Option<std::ffi::OsString>) -> Result<Vec<String>> {
+    let Some(value) = value.filter(|value| !value.is_empty()) else {
+        return Ok(Vec::new());
+    };
+    value
+        .to_str()
+        .and_then(|value| serde_json::from_str::<Vec<String>>(value).ok())
+        .filter(|ids| {
+            ids.len() > 1
+                && ids.iter().all(|id| !id.trim().is_empty())
+                && ids.iter().collect::<BTreeSet<_>>().len() == ids.len()
+        })
+        .ok_or_else(|| {
+            refused(&format!(
+                "{RECOVERY_WORKSPACE_ALIASES} must be a JSON array of at least two distinct, nonempty Workspace IDs"
+            ))
+        })
+}
+
+/// Whether a successor working in `after` stays within its source's `before`: the same Workspace,
+/// or another of `aliases` when both are local and pin a commit, and no reference `before` lacked.
+/// Aliases never apply to references.
+fn keeps_workspace(
+    before: Option<&WorkspaceSpec>,
+    after: Option<&WorkspaceSpec>,
+    aliases: &[String],
+) -> bool {
+    let (before, after) = match (before, after) {
+        (_, None) => return true,
+        (None, Some(_)) => return false,
+        (Some(before), Some(after)) => (before, after),
+    };
+    let aliased = |spec: &WorkspaceSpec| {
+        spec.remote.is_none()
+            && spec.base_ref.is_empty()
+            && supertag_protocol::valid_git_commit(&spec.base_commit)
+            && aliases.contains(&spec.workspace_id)
+    };
+    (before.workspace_id == after.workspace_id || (aliased(before) && aliased(after)))
+        && after.references.iter().all(|wanted| {
+            before
+                .references
+                .iter()
+                .any(|held| held.workspace_id == wanted.workspace_id)
+        })
+}
+
 /// Refuses a created successor that can do more than its source could: a runtime action, a
 /// Workspace, or a Workspace reference the source lacked. It reads what creation resolved, since
 /// an omitted selection takes the owner Tag's current grants. The Workspaces are the ones each
-/// starting Run was accepted with, because a Project may work in its owner Tag's.
+/// starting Run was accepted with, because a Project may work in its owner Tag's. The operator's
+/// [`RECOVERY_WORKSPACE_ALIASES`] may let the successor's own Workspace have another ID.
 async fn check_successor_scope_in(
     tx: &mut Transaction<'_, Any>,
     source: &Project,
@@ -962,20 +1016,14 @@ async fn check_successor_scope_in(
     let after = crate::store::run_in(tx, &successor.starting_run_id)
         .await?
         .workspace;
-    let kept = match (&before, &after) {
-        (_, None) => true,
-        (None, Some(_)) => false,
-        (Some(before), Some(after)) => {
-            before.workspace_id == after.workspace_id
-                && after.references.iter().all(|wanted| {
-                    before
-                        .references
-                        .iter()
-                        .any(|held| held.workspace_id == wanted.workspace_id)
-                })
+    // Only a changed Workspace ID needs the aliases, so only then can a malformed group refuse.
+    let aliases = match (&before, &after) {
+        (Some(before), Some(after)) if before.workspace_id != after.workspace_id => {
+            recovery_aliases(std::env::var_os(RECOVERY_WORKSPACE_ALIASES))?
         }
+        _ => Vec::new(),
     };
-    if !kept {
+    if !keeps_workspace(before.as_ref(), after.as_ref(), &aliases) {
         return Err(refused(
             "the successor must work in the source Project's Workspace, with no reference the source lacked",
         ));
@@ -3058,6 +3106,101 @@ mod tests {
             context_host_id: None,
             conversation,
             first: !conversation,
+        }
+    }
+
+    fn pinned(id: &str, references: &[&str]) -> WorkspaceSpec {
+        WorkspaceSpec {
+            workspace_id: id.into(),
+            base_commit: "1".repeat(40),
+            references: references
+                .iter()
+                .map(|id| WorkspaceReference {
+                    workspace_id: (*id).into(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn recovery_aliases_are_one_group_of_distinct_ids() {
+        assert!(recovery_aliases(None).unwrap().is_empty());
+        assert!(recovery_aliases(Some("".into())).unwrap().is_empty());
+        assert_eq!(
+            recovery_aliases(Some(r#"["repo-a","repo-b"]"#.into())).unwrap(),
+            ["repo-a", "repo-b"]
+        );
+        for malformed in [
+            " ",
+            "repo-a,repo-b",
+            "null",
+            "[]",
+            r#""repo-a""#,
+            r#"["repo-a"]"#,
+            r#"["repo-a",""]"#,
+            r#"["repo-a"," "]"#,
+            r#"["repo-a",1]"#,
+            r#"["repo-a","repo-b","repo-a"]"#,
+            r#"[["repo-a","repo-b"]]"#,
+            r#"{"repo-a":"repo-b"}"#,
+            r#"["repo-a","repo-b"] x"#,
+        ] {
+            assert!(
+                matches!(
+                    recovery_aliases(Some(malformed.into())),
+                    Err(StoreError::FailedPrecondition(_))
+                ),
+                "{malformed}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_successor_changes_workspace_only_within_the_alias_group() {
+        let group = ["repo-a".to_owned(), "repo-b".to_owned()];
+        let keeps = |before: &WorkspaceSpec, after: &WorkspaceSpec, aliases: &[String]| {
+            keeps_workspace(Some(before), Some(after), aliases)
+        };
+        let source = pinned("repo-a", &["docs"]);
+
+        // Without a group, only the same ID will do, however alike the names are.
+        assert!(keeps(&source, &pinned("repo-a", &["docs"]), &[]));
+        assert!(!keeps(&source, &pinned("repo-b", &[]), &[]));
+        assert!(keeps_workspace(Some(&source), None, &[]));
+        assert!(!keeps_workspace(None, Some(&source), &group));
+
+        assert!(keeps(&source, &pinned("repo-b", &["docs"]), &group));
+        assert!(keeps(&pinned("repo-b", &[]), &pinned("repo-a", &[]), &group));
+        // Both IDs must be in the group, exactly.
+        assert!(!keeps(&source, &pinned("repo-c", &[]), &group));
+        assert!(!keeps(&pinned("repo-c", &[]), &source, &group));
+        assert!(!keeps(&source, &pinned("repo-B", &[]), &group));
+        // A Workspace outside the group still recovers to itself.
+        assert!(keeps(&pinned("repo-c", &[]), &pinned("repo-c", &[]), &group));
+
+        // References keep their own IDs, aliased or not.
+        assert!(!keeps(&source, &pinned("repo-b", &["secrets"]), &group));
+        assert!(!keeps(
+            &pinned("main", &["repo-a"]),
+            &pinned("main", &["repo-b"]),
+            &group
+        ));
+
+        // Either side being remote, unpinned or on a branch leaves the group unused.
+        let other = pinned("repo-b", &[]);
+        let changes: [fn(&mut WorkspaceSpec); 3] = [
+            |spec| spec.remote = Some(Default::default()),
+            |spec| spec.base_commit.clear(),
+            |spec| spec.base_ref = "main".into(),
+        ];
+        for change in changes {
+            let (mut before, mut after) = (source.clone(), other.clone());
+            change(&mut before);
+            change(&mut after);
+            assert!(!keeps(&before, &other, &group));
+            assert!(!keeps(&source, &after, &group));
         }
     }
 

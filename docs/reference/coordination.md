@@ -227,6 +227,26 @@ supertag project create handbook-2 --recover-from handbook --owner writer \
 - `--operation-id` is required. Repeating the same command returns the same successor. A changed
   request, or another source, with that ID is refused.
 - Everything else, such as the budget and instructions, comes from the command, not the source.
+- The audit log records the call as `project.recover`, with the successor as its target.
+
+Worker Hosts may map the same local repository under a different Workspace ID each, so that the ID
+decides which host runs the work. To let a successor move between those IDs, name them all in
+`SUPERTAG_RECOVERY_WORKSPACE_ALIASES` in the Control Plane's environment:
+
+```sh
+export SUPERTAG_RECOVERY_WORKSPACE_ALIASES='["docs-host-a","docs-host-b"]'
+supertag up
+```
+
+- The value is one JSON array of at least two distinct, nonempty Workspace IDs. SuperTag trusts it
+  and does not check that the repositories match. It never infers aliases from similar names.
+- `supertag up` passes the variable from its own environment to the Control Plane only, not from
+  `env_file`. Restart SuperTag to change it. A Control Plane you run yourself reads it directly.
+- It applies only when the source and the successor both use local Workspaces with a pinned commit,
+  not a branch, and both IDs are in the array. Every other recovery check still applies.
+- It does not apply to references: the successor can only read Workspace IDs the source referenced.
+- With a malformed value, a recovery that changes the Workspace ID is refused. When the variable is
+  unset or empty, the successor must use the source's Workspace ID.
 
 ### The home thread
 
