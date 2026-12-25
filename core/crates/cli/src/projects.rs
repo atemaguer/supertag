@@ -395,7 +395,10 @@ pub struct CreateArgs {
     #[arg(
         long,
         value_name = "SOURCE",
-        requires_all = ["operation_id", "workspace_base"]
+        requires_all = ["operation_id", "workspace_base"],
+        // Clap waives a requirement that conflicts with a flag already given, so
+        // --workspace-ref would otherwise stand in for the pinned base.
+        conflicts_with = "workspace_ref"
     )]
     recover_from: Option<String>,
     outcome: String,
