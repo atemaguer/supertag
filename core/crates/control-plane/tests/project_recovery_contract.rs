@@ -233,7 +233,10 @@ async fn contract(url: String) {
     assert_eq!(next.status(), ProjectStatus::Working);
     assert_eq!(next.deadline_ms, Some(DEADLINE));
     assert_eq!(next.created_by, OP);
-    assert_eq!(next.runtime_actions.as_ref().unwrap().actions, ["files:read"]);
+    assert_eq!(
+        next.runtime_actions.as_ref().unwrap().actions,
+        ["files:read"]
+    );
     let run = store.get_run(&next.starting_run_id).await.unwrap();
     assert_eq!(run.state(), RunState::Queued);
     assert_eq!(run.workspace.unwrap().base_commit, PINNED);
