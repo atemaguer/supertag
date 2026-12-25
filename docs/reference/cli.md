@@ -5803,6 +5803,8 @@ Options:
           Local Git branch whose current commit each new Session starts from, such as main
       --workspace-reference <WORKSPACE>
           Another Workspace the Project's Runs read, checked out read-only beside its own and never delivered. May be repeated
+      --recover-from <SOURCE>
+          Create this Project as the successor of SOURCE, which must already be cancelled with the reason "Recovering to PROJECT_ID". Keep its owner and deadline
   -h, --help
           Print help
 ```
