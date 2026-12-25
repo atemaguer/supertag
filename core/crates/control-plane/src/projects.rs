@@ -2552,7 +2552,7 @@ pub(crate) async fn reconcile_in(
         if opening_carries_in(tx, &record, &notice).await? {
             continue;
         }
-        let failures =failures.as_mut().expect("read for the notices");
+        let failures = failures.as_mut().expect("read for the notices");
         let resource = format!("{project_id}/{}", notice.key);
         if !failures.waiting(&resource, now_ms) {
             settle!(failures, tx, &resource, now_ms, |step| internal_turn_in(
