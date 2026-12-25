@@ -577,6 +577,18 @@ impl operator_server::Operator for ControlPlane {
         Ok(Response::new(tag))
     }
 
+    async fn get_tag_settlement(
+        &self,
+        request: Request<GetTagRequest>,
+    ) -> Result<Response<TagSettlement>, Status> {
+        self.principal(&request, "operator:")?;
+        Ok(Response::new(
+            self.store
+                .tag_settlement(&request.into_inner().tag_id)
+                .await?,
+        ))
+    }
+
     async fn retire_tag(
         &self,
         request: Request<RetireTagRequest>,
@@ -1429,6 +1441,95 @@ mod tests {
             .code(),
             tonic::Code::PermissionDenied
         );
+    }
+
+    /// A Tag's settlement counts another operator's private work, so only operators read it, and
+    /// each reads the same count.
+    #[tokio::test]
+    async fn only_operators_read_a_tags_settlement_and_it_covers_each_others_work() {
+        let cp = ControlPlane::open(
+            "sqlite::memory:",
+            "private-key".into(),
+            "operator:local".into(),
+        )
+        .await
+        .unwrap();
+        cp.store.put_tag("tag", "Work", vec![]).await.unwrap();
+        cp.store
+            .send_message(
+                "operator:alice",
+                &SendMessageRequest {
+                    tag_id: "tag".into(),
+                    operation_id: "private".into(),
+                    text: "Look into this".into(),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let read = |key: &str, principal: &str, tag: &str| {
+            let message = GetTagRequest { tag_id: tag.into() };
+            let mut request = authenticated_request(message, key, Some(principal)).unwrap();
+            if principal.starts_with("client:") {
+                request.metadata_mut().insert(
+                    supertag_protocol::INTERNAL_USER_HEADER,
+                    "alice".parse().unwrap(),
+                );
+            }
+            request
+        };
+        for operator in ["operator:alice", "operator:token:bob"] {
+            let settlement = cp
+                .get_tag_settlement(read("private-key", operator, "tag"))
+                .await
+                .unwrap()
+                .into_inner();
+            assert_eq!(settlement.pending, Some(1), "{operator}");
+        }
+        for (key, principal, tag, code) in [
+            (
+                "wrong",
+                "operator:alice",
+                "tag",
+                tonic::Code::Unauthenticated,
+            ),
+            (
+                "private-key",
+                "client:phone",
+                "tag",
+                tonic::Code::PermissionDenied,
+            ),
+            (
+                "private-key",
+                "host:worker",
+                "tag",
+                tonic::Code::PermissionDenied,
+            ),
+            (
+                "private-key",
+                "gateway:edge",
+                "tag",
+                tonic::Code::PermissionDenied,
+            ),
+            (
+                "private-key",
+                "operator:",
+                "tag",
+                tonic::Code::PermissionDenied,
+            ),
+            (
+                "private-key",
+                "operator:alice",
+                "typo",
+                tonic::Code::NotFound,
+            ),
+        ] {
+            let refused = cp
+                .get_tag_settlement(read(key, principal, tag))
+                .await
+                .unwrap_err();
+            assert_eq!(refused.code(), code, "{principal} reads {tag}");
+        }
     }
 
     #[tokio::test]

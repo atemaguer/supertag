@@ -266,6 +266,12 @@ async fn the_authorization_layer_admits_each_role_only_where_the_table_allows() 
         ("Operator", "BindHostTags", CLIENT, false),
         ("Operator", "BindHostTags", HOST, false),
         ("Operator", "UnbindHostTags", CLIENT, false),
+        // It counts every principal's work, so no User's device reads it.
+        ("Operator", "GetTagSettlement", "operator-test-token", true),
+        ("Operator", "GetTagSettlement", TOKEN, true),
+        ("Operator", "GetTagSettlement", CLIENT, false),
+        ("Operator", "GetTagSettlement", HOST, false),
+        ("Operator", "GetTagSettlement", GATEWAY, false),
         ("Conversations", "SendMessage", CLIENT, true),
         ("Conversations", "SendMessage", HOST, false),
         ("Conversations", "SendMessage", GATEWAY, false),

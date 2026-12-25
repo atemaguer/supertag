@@ -36,6 +36,9 @@ service Operator {
   // a client only for its own conversation's turn once the host confirmed execution stopped.
   rpc ResolveAttempt(ResolveAttemptRequest) returns (AttemptResolution);
   rpc GetTag(GetTagRequest) returns (Tag);
+  // How much of a Tag's work has not ended, whoever started it. Operators only. Unlike ListRuns
+  // it also counts what the caller may not see, so it returns a count and nothing else.
+  rpc GetTagSettlement(GetTagRequest) returns (TagSettlement);
   rpc RetireTag(RetireTagRequest) returns (RetireTagResponse);
   rpc GetReplyDelivery(GetReplyDeliveryRequest) returns (ReplyDelivery);
   rpc ListReplyDeliveries(ListReplyDeliveriesRequest) returns (ListReplyDeliveriesResponse);
@@ -2543,6 +2546,13 @@ message ListTagsResponse {
 
 message GetTagRequest {
   string tag_id = 1;
+}
+
+message TagSettlement {
+  // The Tag's Runs that are queued, claimed, running or uncertain, its ended Runs whose execution
+  // is not confirmed stopped, and its open Work Sessions, read together. Always set, so a reader
+  // never takes a missing count for zero.
+  optional uint64 pending = 1;
 }
 
 message RetireTagRequest {

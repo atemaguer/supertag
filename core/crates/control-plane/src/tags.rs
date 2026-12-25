@@ -1,7 +1,7 @@
 use sqlx::{Any, Row, Transaction, any::AnyRow};
 use supertag_protocol::v2::{
     PermissionSet, ProjectStatus, PutTagRequest, RetireTagResponse, RoleAssignmentStatus, RunState,
-    Tag,
+    Tag, TagSettlement,
 };
 use tokio_stream::StreamExt;
 
@@ -461,6 +461,35 @@ impl Store {
         tag.starts_in_window = crate::start_rates::in_window_in(&mut tx, tag_id, now).await?;
         tx.commit().await?;
         Ok(tag)
+    }
+
+    /// How much of a Tag's work has not ended, across every principal: no audience filter applies,
+    /// so callers must be operators, and only the count leaves here. Work Sessions count for the
+    /// Tag that started them; their Runs, always on that same Tag, count as its Runs do.
+    pub async fn tag_settlement(&self, tag_id: &str) -> Result<TagSettlement> {
+        name("Tag ID", tag_id)?;
+        let mut tx = self.pool.begin().await?;
+        // One statement, so PostgreSQL also reads the Tag, its Runs and its Work Sessions from
+        // one snapshot: work moving from one to the other is never missed. Any state that is not
+        // an ended one is pending.
+        let pending: i64 = sqlx::query_scalar(
+            "SELECT (SELECT COUNT(*) FROM supertag_v2_runs r WHERE r.tag_id=t.tag_id
+                      AND (r.state NOT IN ($2,$3,$4) OR r.cleanup_pending<>0))
+                  + (SELECT COUNT(*) FROM supertag_v2_work_sessions w
+                      WHERE w.parent_tag_id=t.tag_id AND w.closed_at_ms IS NULL)
+             FROM supertag_v2_tags t WHERE t.tag_id=$1",
+        )
+        .bind(tag_id)
+        .bind(RunState::Succeeded as i64)
+        .bind(RunState::Failed as i64)
+        .bind(RunState::Cancelled as i64)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| missing(tag_id))?;
+        tx.commit().await?;
+        Ok(TagSettlement {
+            pending: Some(pending as u64),
+        })
     }
 
     /// What `tag`'s harness supports and which of its settings it cannot honor.

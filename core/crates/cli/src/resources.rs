@@ -8,22 +8,18 @@
 //! `get` and `describe` read by ID, which `get` lists without one, which `delete` removes, and
 //! which `watch` follows. A test checks the command tree against it.
 
-use std::collections::{BTreeMap, HashSet};
 use std::io::{BufRead, Read};
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, bail};
 use clap::builder::{PossibleValue, PossibleValuesParser, TypedValueParser};
 use clap::{Args, Subcommand, ValueEnum};
 use serde_json::Value;
 use supertag_protocol::v2::project_overviews_client::ProjectOverviewsClient;
 use supertag_protocol::v2::{
-    AttemptCleanup, GetRunRequest, GetTagRequest, ListRunsRequest, ListRunsResponse,
-    ListWorkSessionsRequest, ListWorkSessionsResponse, Run, RunState,
+    GetProjectOverviewRequest, GetServerInfoRequest, GetTagRequest, PrincipalRole, TagSettlement,
 };
-use supertag_protocol::v2::{GetProjectOverviewRequest, GetServerInfoRequest, PrincipalRole};
 use supertag_protocol::v2::{
     operator_client::OperatorClient, policy_catalog_client::PolicyCatalogClient,
-    work_sessions_client::WorkSessionsClient,
 };
 use supertag_protocol::{MAX_MESSAGE_BYTES, negotiation::ProtocolChannel};
 
@@ -638,10 +634,10 @@ pub enum GetCommand {
     #[command(alias = "streams", hide = true)]
     Stream,
     /// Print whether a Tag's work has ended, as {"settled":BOOL,"pending":NUMBER}, for programs
-    /// that drain a Tag. Pending counts its Runs that are queued, claimed, running or uncertain,
-    /// its ended Runs whose execution is not proven stopped, its open Work Sessions, and Runs that
-    /// changed during the check. Changes nothing, and fails rather than guess. New work can still
-    /// arrive afterwards: wait for consecutive settled answers.
+    /// that drain a Tag. Pending counts, whoever started them, its Runs that are queued, claimed,
+    /// running or uncertain, its ended Runs whose execution is not proven stopped, and its open
+    /// Work Sessions. Changes nothing, and fails rather than guess. New work can still arrive
+    /// afterwards: wait for consecutive settled answers.
     // Hidden, so the generated CLI reference does not list it. The argument is not named `id`
     // because this reads no resource of its own, so `describe` does not offer it.
     #[command(alias = "settlements", hide = true)]
@@ -914,8 +910,14 @@ pub async fn get(connection: Connection, command: GetCommand) -> Result<()> {
         GetCommand::Stream => return stream(connection).await,
         GetCommand::Settled { tag_id } => {
             let (channel, token) = connect_operator(connection).await?;
-            let pending = unsettled(&ControlPlaneWork { channel, token }, &tag_id).await?;
-            crate::terminal::print_json(&settled_answer(pending))?;
+            // One count over every principal's work: this operator's lists leave some of it out,
+            // so a Control Plane that cannot answer is an error, with no fallback to them.
+            let settlement = OperatorClient::new(channel)
+                .max_decoding_message_size(MAX_MESSAGE_BYTES)
+                .get_tag_settlement(request(GetTagRequest { tag_id }, &token)?)
+                .await?
+                .into_inner();
+            crate::terminal::print_json(&settled_answer(&settlement)?)?;
             return Ok(());
         }
         GetCommand::Memory { id: None, list } => {
@@ -1012,197 +1014,12 @@ fn stream_answer(value: Option<Value>) -> Value {
     }
 }
 
-/// How many ended Runs `get settled` reads at once.
-const SETTLED_READS: usize = 8;
-
-/// The reads `get settled` makes, so tests can answer them.
-trait WorkReads {
-    /// The ID of the Tag `tag_id` names; an error when there is none.
-    async fn tag(&self, tag_id: &str) -> Result<String>;
-    async fn runs(&self, tag_id: &str, cursor: String) -> Result<ListRunsResponse>;
-    async fn run(&self, run_id: &str) -> Result<Run>;
-    async fn work_sessions(&self, tag_id: &str) -> Result<ListWorkSessionsResponse>;
-}
-
-struct ControlPlaneWork {
-    channel: ProtocolChannel,
-    token: String,
-}
-
-impl ControlPlaneWork {
-    fn operator(&self) -> OperatorClient<ProtocolChannel> {
-        OperatorClient::new(self.channel.clone())
-            .max_decoding_message_size(MAX_MESSAGE_BYTES)
-            .max_encoding_message_size(MAX_MESSAGE_BYTES)
-    }
-}
-
-impl WorkReads for ControlPlaneWork {
-    async fn tag(&self, tag_id: &str) -> Result<String> {
-        let message = GetTagRequest {
-            tag_id: tag_id.to_owned(),
-        };
-        let tag = self
-            .operator()
-            .get_tag(request(message, &self.token)?)
-            .await?;
-        Ok(tag.into_inner().tag_id)
-    }
-
-    async fn runs(&self, tag_id: &str, cursor: String) -> Result<ListRunsResponse> {
-        let input = ListRunsRequest {
-            tag_id: tag_id.to_owned(),
-            limit: 100,
-            cursor,
-            ..Default::default()
-        };
-        let page = self
-            .operator()
-            .list_runs(request(input, &self.token)?)
-            .await?;
-        Ok(page.into_inner())
-    }
-
-    async fn run(&self, run_id: &str) -> Result<Run> {
-        let message = GetRunRequest {
-            run_id: run_id.to_owned(),
-        };
-        let run = self
-            .operator()
-            .get_run(request(message, &self.token)?)
-            .await?;
-        Ok(run.into_inner())
-    }
-
-    async fn work_sessions(&self, tag_id: &str) -> Result<ListWorkSessionsResponse> {
-        // Without a parent Session, this lists the open ones and is refused to non-operators.
-        // Its count covers every open Work Session of the Tag, so one page is enough.
-        let input = ListWorkSessionsRequest {
-            parent_tag_id: tag_id.to_owned(),
-            limit: 1,
-            ..Default::default()
-        };
-        let page = WorkSessionsClient::new(self.channel.clone())
-            .max_decoding_message_size(MAX_MESSAGE_BYTES)
-            .max_encoding_message_size(MAX_MESSAGE_BYTES)
-            .list(request(input, &self.token)?)
-            .await?;
-        Ok(page.into_inner())
-    }
-}
-
-/// What a Run list says of one Run. An ended Run whose entry is unchanged stays as settled as it
-/// was, because only a new Attempt can start execution again.
-type RunEntry = (RunState, Option<String>);
-
-/// Every Run of the Tag by ID, from every page. A listing that does not make sense is an error.
-async fn run_entries(reads: &impl WorkReads, tag_id: &str) -> Result<BTreeMap<String, RunEntry>> {
-    let mut entries = BTreeMap::new();
-    let mut cursors = HashSet::new();
-    let mut cursor = String::new();
-    loop {
-        let page = reads.runs(tag_id, cursor).await?;
-        ensure!(
-            !page.runs.is_empty() || page.next_cursor.is_empty(),
-            "the Run list returned an empty page before its end"
-        );
-        for run in page.runs {
-            ensure!(
-                run.tag_id == tag_id,
-                "the Run list returned a Run of another Tag"
-            );
-            let state = run.state();
-            ensure!(
-                state != RunState::Unspecified,
-                "Run {} is in a state this CLI does not know",
-                run.run_id
-            );
-            ensure!(
-                entries
-                    .insert(run.run_id.clone(), (state, run.attempt_id))
-                    .is_none(),
-                "the Run list returned Run {} twice",
-                run.run_id
-            );
-        }
-        if page.next_cursor.is_empty() {
-            return Ok(entries);
-        }
-        ensure!(
-            cursors.insert(page.next_cursor.clone()),
-            "the Run list repeated a page"
-        );
-        cursor = page.next_cursor;
-    }
-}
-
-fn ended(state: RunState) -> bool {
-    matches!(
-        state,
-        RunState::Succeeded | RunState::Failed | RunState::Cancelled
-    )
-}
-
-/// Whether a Run the list showed as ended still is, with its execution proven stopped or never
-/// started. Only `GetRun` reports this: a cancelled Run may still be running on its host.
-async fn stopped(reads: &impl WorkReads, run_id: &str, entry: &RunEntry) -> Result<bool> {
-    let run = reads.run(run_id).await?;
-    ensure!(run.run_id == run_id, "GetRun returned another Run");
-    let cleanup = run
-        .execution_report
-        .as_ref()
-        .map(|report| report.cleanup())
-        .filter(|cleanup| *cleanup != AttemptCleanup::Unspecified)
-        .with_context(|| format!("Run {run_id} does not say whether its execution stopped"))?;
-    Ok((run.state(), run.attempt_id) == *entry
-        && matches!(
-            cleanup,
-            AttemptCleanup::Confirmed | AttemptCleanup::NotStarted
-        ))
-}
-
-async fn open_work_sessions(reads: &impl WorkReads, tag_id: &str) -> Result<usize> {
-    let page = reads.work_sessions(tag_id).await?;
-    Ok((page.open_work_sessions as usize).max(page.work_sessions.len()))
-}
-
-/// How much of the Tag's work has not ended; zero only when a second look finds the same Runs
-/// and still no open Work Session.
-async fn unsettled(reads: &impl WorkReads, tag_id: &str) -> Result<usize> {
-    // An unknown Tag has no Runs, and an empty Tag ID lists every Tag's.
-    ensure!(
-        !tag_id.is_empty() && reads.tag(tag_id).await? == tag_id,
-        "Tag was not found"
-    );
-    let before = run_entries(reads, tag_id).await?;
-    let finished: Vec<_> = before.iter().filter(|(_, entry)| ended(entry.0)).collect();
-    let mut pending = before.len() - finished.len();
-    for chunk in finished.chunks(SETTLED_READS) {
-        let checks = chunk
-            .iter()
-            .map(|(run_id, entry)| stopped(reads, run_id, entry));
-        for stopped in futures_util::future::join_all(checks).await {
-            pending += usize::from(!stopped?);
-        }
-    }
-    pending += open_work_sessions(reads, tag_id).await?;
-    if pending > 0 {
-        return Ok(pending);
-    }
-    let after = run_entries(reads, tag_id).await?;
-    let changed = after
-        .iter()
-        .filter(|(run_id, entry)| before.get(*run_id) != Some(*entry))
-        .count();
-    let missing = before
-        .keys()
-        .filter(|run_id| !after.contains_key(*run_id))
-        .count();
-    Ok(changed + missing + open_work_sessions(reads, tag_id).await?)
-}
-
-fn settled_answer(pending: usize) -> Value {
-    serde_json::json!({ "settled": pending == 0, "pending": pending })
+/// What `get settled` prints. An answer without a count is an error, never settled.
+fn settled_answer(settlement: &TagSettlement) -> Result<Value> {
+    let pending = settlement
+        .pending
+        .context("the Control Plane did not say how much work is pending")?;
+    Ok(serde_json::json!({ "settled": pending == 0, "pending": pending }))
 }
 
 /// Adds the folder of the Tag's Workspace on this machine, when the command reaches the local
@@ -1397,96 +1214,7 @@ fn dry_run_line(label: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::{Cell, RefCell};
-
-    use supertag_protocol::v2::RunExecutionReport;
-
     use super::*;
-
-    /// Lists `listings` in turn, repeating the last, two Runs to a page.
-    #[derive(Default)]
-    struct FakeWork {
-        listings: Vec<Vec<Run>>,
-        listing: Cell<usize>,
-        /// Answers to the Work Session reads, in turn, then none open.
-        open: RefCell<Vec<u32>>,
-        /// Pages never end.
-        looping: bool,
-        /// `GetRun` fails.
-        unreadable: bool,
-    }
-
-    impl WorkReads for FakeWork {
-        async fn tag(&self, tag_id: &str) -> Result<String> {
-            ensure!(tag_id == "t", "Tag was not found");
-            Ok(tag_id.to_owned())
-        }
-
-        async fn runs(&self, _: &str, cursor: String) -> Result<ListRunsResponse> {
-            let empty = vec![];
-            let index = self.listing.get().min(self.listings.len().max(1) - 1);
-            let runs = self.listings.get(index).unwrap_or(&empty);
-            let start: usize = cursor.parse().unwrap_or(0);
-            let end = (start + 2).min(runs.len());
-            let mut next_cursor = String::new();
-            if self.looping {
-                next_cursor = "0".into();
-            } else if end < runs.len() {
-                next_cursor = end.to_string();
-            } else {
-                self.listing.set(self.listing.get() + 1);
-            }
-            // As the Control Plane does, a listing leaves the execution report out.
-            let runs = runs[start..end].iter().cloned().map(|run| Run {
-                execution_report: None,
-                ..run
-            });
-            Ok(ListRunsResponse {
-                runs: runs.collect(),
-                next_cursor,
-            })
-        }
-
-        async fn run(&self, run_id: &str) -> Result<Run> {
-            ensure!(!self.unreadable, "unavailable");
-            let mut runs = self.listings.iter().flatten();
-            let run = runs.find(|run| run.run_id == run_id);
-            run.cloned().context("Run was not found")
-        }
-
-        async fn work_sessions(&self, _: &str) -> Result<ListWorkSessionsResponse> {
-            let mut open = self.open.borrow_mut();
-            Ok(ListWorkSessionsResponse {
-                open_work_sessions: if open.is_empty() { 0 } else { open.remove(0) },
-                ..Default::default()
-            })
-        }
-    }
-
-    fn work_run(run_id: &str, state: RunState, cleanup: AttemptCleanup) -> Run {
-        Run {
-            run_id: run_id.into(),
-            tag_id: "t".into(),
-            state: state as i32,
-            attempt_id: Some(format!("{run_id}-attempt")),
-            execution_report: Some(RunExecutionReport {
-                cleanup: cleanup as i32,
-                ..Default::default()
-            }),
-            ..Default::default()
-        }
-    }
-
-    fn done(run_id: &str) -> Run {
-        work_run(run_id, RunState::Succeeded, AttemptCleanup::Confirmed)
-    }
-
-    fn listing(listings: Vec<Vec<Run>>) -> FakeWork {
-        FakeWork {
-            listings,
-            ..Default::default()
-        }
-    }
 
     #[test]
     fn get_settled_takes_one_tag_and_answers_in_compact_json() {
@@ -1497,119 +1225,17 @@ mod tests {
         assert!(parse(&["get", "settled"]).is_err());
         assert!(parse(&["get", "settled", "t", "u"]).is_err());
         for (pending, settled) in [(0, true), (3, false)] {
-            let line = crate::terminal::json(&settled_answer(pending)).unwrap();
+            let settlement = TagSettlement {
+                pending: Some(pending),
+            };
+            let line = crate::terminal::json(&settled_answer(&settlement).unwrap()).unwrap();
             assert!(!line.contains([' ', '\n']), "{line}");
             assert_eq!(
                 serde_json::from_str::<Value>(&line).unwrap(),
                 serde_json::json!({"settled": settled, "pending": pending})
             );
         }
-    }
-
-    #[tokio::test]
-    async fn a_tag_whose_every_run_stopped_is_settled() {
-        assert_eq!(unsettled(&listing(vec![]), "t").await.unwrap(), 0);
-        let mut never_claimed = work_run("c", RunState::Cancelled, AttemptCleanup::NotStarted);
-        never_claimed.attempt_id = None;
-        let failed = work_run("b", RunState::Failed, AttemptCleanup::Confirmed);
-        let reads = listing(vec![vec![done("a"), failed, never_claimed]]);
-        assert_eq!(unsettled(&reads, "t").await.unwrap(), 0);
-        assert_eq!(reads.listing.get(), 2, "the Runs are listed again");
-    }
-
-    #[tokio::test]
-    async fn unfinished_runs_on_any_page_are_pending() {
-        for state in [
-            RunState::Queued,
-            RunState::Claimed,
-            RunState::Running,
-            RunState::Uncertain,
-        ] {
-            // Even when cleanup was observed: an uncertain Run still waits for a decision.
-            let mut run = work_run("z", state, AttemptCleanup::Confirmed);
-            if state == RunState::Queued {
-                run.attempt_id = None;
-            }
-            let runs = vec![done("a"), done("b"), done("c"), done("d"), run];
-            let pending = unsettled(&listing(vec![runs]), "t").await.unwrap();
-            assert_eq!(pending, 1, "{state:?}");
-        }
-    }
-
-    #[tokio::test]
-    async fn ended_runs_not_proven_stopped_are_pending() {
-        let reads = listing(vec![vec![
-            work_run("a", RunState::Cancelled, AttemptCleanup::Pending),
-            work_run("b", RunState::Cancelled, AttemptCleanup::Unknown),
-            work_run("c", RunState::Failed, AttemptCleanup::Unknown),
-            work_run("d", RunState::Cancelled, AttemptCleanup::Confirmed),
-        ]]);
-        assert_eq!(unsettled(&reads, "t").await.unwrap(), 3);
-    }
-
-    #[tokio::test]
-    async fn open_work_sessions_are_pending_on_either_look() {
-        for (open, expected) in [(vec![2], 2), (vec![0, 1], 1)] {
-            let reads = FakeWork {
-                open: RefCell::new(open),
-                ..listing(vec![vec![done("a")]])
-            };
-            assert_eq!(unsettled(&reads, "t").await.unwrap(), expected);
-        }
-    }
-
-    #[tokio::test]
-    async fn a_change_during_the_check_is_pending() {
-        let mut retried = done("a");
-        retried.attempt_id = Some("later".into());
-        let queued = work_run("a", RunState::Queued, AttemptCleanup::NotStarted);
-        for after in [
-            vec![done("a"), done("b")],
-            vec![retried],
-            vec![queued],
-            vec![],
-        ] {
-            let reads = listing(vec![vec![done("a")], after]);
-            assert_eq!(unsettled(&reads, "t").await.unwrap(), 1);
-        }
-    }
-
-    #[tokio::test]
-    async fn errors_and_ambiguous_answers_are_never_settled() {
-        let fails = async |reads: FakeWork, tag: &str| unsettled(&reads, tag).await.is_err();
-        assert!(fails(listing(vec![]), "typo").await);
-        assert!(fails(listing(vec![]), "").await);
-        assert!(fails(listing(vec![vec![done("a"), done("a")]]), "t").await);
-
-        let unknown_state = Run {
-            state: 99,
-            ..done("a")
-        };
-        let other_tag = Run {
-            tag_id: "u".into(),
-            ..done("a")
-        };
-        let no_report = Run {
-            execution_report: None,
-            ..done("a")
-        };
-        let unspecified = work_run("a", RunState::Cancelled, AttemptCleanup::Unspecified);
-        for run in [unknown_state, other_tag, no_report, unspecified] {
-            assert!(fails(listing(vec![vec![run]]), "t").await);
-        }
-
-        let unreadable = FakeWork {
-            unreadable: true,
-            ..listing(vec![vec![done("a")]])
-        };
-        assert!(fails(unreadable, "t").await);
-        for runs in [vec![], vec![done("a")]] {
-            let looping = FakeWork {
-                looping: true,
-                ..listing(vec![runs])
-            };
-            assert!(fails(looping, "t").await);
-        }
+        assert!(settled_answer(&TagSettlement { pending: None }).is_err());
     }
 
     #[test]

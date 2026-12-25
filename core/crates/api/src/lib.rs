@@ -864,6 +864,16 @@ impl Operator for Api {
         .await
     }
 
+    async fn get_tag_settlement(
+        &self,
+        request: Request<GetTagRequest>,
+    ) -> Result<Response<TagSettlement>, Status> {
+        self.forward(request, |channel, request| async {
+            operator_client(channel).get_tag_settlement(request).await
+        })
+        .await
+    }
+
     async fn retire_tag(
         &self,
         request: Request<RetireTagRequest>,

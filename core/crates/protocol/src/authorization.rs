@@ -317,6 +317,7 @@ mod tests {
         assert_eq!(roles("Operator/SubmitRun"), ["operator", "client"]);
         assert_eq!(roles("Operator/ListHosts"), ["operator"]);
         assert_eq!(roles("Operator/GetTag"), ["operator", "client"]);
+        assert_eq!(roles("Operator/GetTagSettlement"), ["operator"]);
         assert_eq!(roles("Conversations/SendMessage"), ["operator", "client"]);
         assert_eq!(roles("Projects/CreateProject"), ["operator", "client"]);
         assert_eq!(roles("Projects/SetLimits"), ["operator"]);
