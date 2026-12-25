@@ -605,6 +605,16 @@ impl Projects for Api {
         .await
     }
 
+    async fn recover_project(
+        &self,
+        request: Request<RecoverProjectRequest>,
+    ) -> Result<Response<Project>, Status> {
+        self.forward(request, |channel, request| async {
+            projects_client(channel).recover_project(request).await
+        })
+        .await
+    }
+
     async fn get_project(
         &self,
         request: Request<GetProjectRequest>,
