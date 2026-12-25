@@ -117,12 +117,7 @@ async fn project(store: &Store, id: &str) -> Project {
 
 async fn claim(store: &Store, host: &HostAuthority, harness: HarnessKind) -> StartRunRequest {
     let assignment = store
-        .claim_run_for_host(
-            host,
-            &Uuid::new_v4().to_string(),
-            &["repo".into()],
-            harness,
-        )
+        .claim_run_for_host(host, &Uuid::new_v4().to_string(), &["repo".into()], harness)
         .await
         .unwrap()
         .expect("a queued Run");
