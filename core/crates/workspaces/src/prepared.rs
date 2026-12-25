@@ -174,7 +174,10 @@ fn copy(
     cancel: &CancellationToken,
 ) -> Result<()> {
     // In path order, so a parent comes before its children.
-    for path in directories(files).into_keys().filter(|path| !path.is_empty()) {
+    for path in directories(files)
+        .into_keys()
+        .filter(|path| !path.is_empty())
+    {
         check_cancelled(cancel)?;
         fs::create_dir(directory.join(path))?;
     }
@@ -383,7 +386,11 @@ mod tests {
         assert!(fixture.checkout("hit", Some(&fixture.cache), None).await?);
         // The checkout holds copies: writing one leaves the cache good for the next checkout.
         fs::write(fixture.root.join("hit/README"), "changed\n")?;
-        assert!(fixture.checkout("again", Some(&fixture.cache), None).await?);
+        assert!(
+            fixture
+                .checkout("again", Some(&fixture.cache), None)
+                .await?
+        );
         Ok(())
     }
 
@@ -440,7 +447,11 @@ mod tests {
                 .await?
         );
         fs::set_permissions(&fixture.cache, fs::Permissions::from_mode(0o755))?;
-        assert!(!fixture.checkout("shared", Some(&fixture.cache), None).await?);
+        assert!(
+            !fixture
+                .checkout("shared", Some(&fixture.cache), None)
+                .await?
+        );
         Ok(())
     }
 
