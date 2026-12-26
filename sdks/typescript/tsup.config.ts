@@ -2,6 +2,7 @@ import { defineConfig } from "tsup";
 
 export default defineConfig({
   entry: {
+    connectors: "src/connectors.ts",
     "gateway-client": "src/gateway-client.ts",
     harness: "src/harness.ts",
   },

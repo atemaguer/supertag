@@ -1,6 +1,29 @@
 # Connector contract
 
-A **Connector** links one collaboration surface account to SuperTag. It turns surface events into
+A **Connector** integrates an external system with SuperTag. An **installation** binds it
+to an owner and a resource. Each grant selects a Tag, capability and execution host.
+For example, a repository can offer all three capabilities below.
+
+| Capability | When to use it | GitHub example |
+| --- | --- | --- |
+| [collaboration surface](../surfaces/README.md) | Someone addresses a Tag in a conversation | Reply to a mention in that issue |
+| [Event Source](../guides/triggers.md) | An external change can wake a subscriber through a Trigger | Follow new comments |
+| [MCP tool](../surfaces/worker-tools.md) | The Tag chooses to read or act | Look up an issue or post a new comment |
+
+The TypeScript SDK exports `bindConnector` from `supertag-ai/connectors`. Bind an operator-approved
+configuration and supply a principal from the authenticated execution context. Use `sources()`
+to enroll each signed stream for its eligible Tag. The Tag chooses its subscription.
+Use `route()` after verifying the provider signature, resource and actor. An addressed event
+uses the collaboration surface for that Tag. Missing collaboration surface permission rejects it. Other eligible Tags can
+receive a separate, minimized observation. Strip private fields before calling the SDK.
+Use `tools()` for discovery and `tool()` before dispatch. The adapter must enforce the
+bound resource on provider arguments, and the Worker still enforces its Permission Sets.
+Rebind after a grant changes. Installing a Connector alone gives no Tag access.
+
+## Collaboration surface adapter protocol
+
+The existing gRPC service named `Connector` handles the collaboration surface capability.
+A collaboration surface adapter links one collaboration surface account to SuperTag. It turns surface events into
 [Runs](glossary.md#run) and delivers each Run's reply back to the surface. The built-in
 connectors for Slack, GitHub, Linear, Lark, Microsoft Teams, and email run inside a
 [Gateway](glossary.md#gateway). A connector you write runs as its own process and uses the same

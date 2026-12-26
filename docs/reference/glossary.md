@@ -124,6 +124,8 @@ small as one person and a single Tag.
   schedules work, applies policy, recovers interrupted work, and preserves audit history. Worklets and
   Gateways connect to its API, and clients reach it through a Gateway. See
   [Control Plane API](control-plane-api.md).
+- <a id="connector"></a>**[Connector](connector-contract.md)** — an integration that offers a collaboration surface,
+  Event Sources, MCP tools or a combination. A Tag needs a grant for each capability it uses.
 - <a id="collaboration-surface"></a>**collaboration surface** — how SuperTag meets people in an external work tool such as Slack, GitHub, Linear,
   Lark, or Teams. It receives events at a Tag's locations and replies there.
 - <a id="location"></a>**location** — a place on a collaboration surface, such as a channel or repository, where a Tag
