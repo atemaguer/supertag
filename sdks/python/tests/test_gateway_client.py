@@ -716,12 +716,17 @@ def test_direct_input_reconnect_replay_and_forged_approval(deployment, tmp_path)
     with GatewayClientSync(deployment.gateway, TOKEN) as client:
         replay = client.conversations.SendMessage(request, timeout=5)
         assert accepted.run.run_id and accepted.run.run_id == replay.run.run_id
-        pending = client.operator.GetRun(runtime.GetRunRequest(run_id=accepted.run.run_id), timeout=5)
+        pending = client.operator.GetRun(
+            runtime.GetRunRequest(run_id=accepted.run.run_id), timeout=5
+        )
         assert not pending.provenance.own_direct_input_id
         run_installed_worker(deployment, tmp_path)
         spoof = client.operator.SubmitRun(
             runtime.SubmitRunRequest(
-                tag_id="approver", session_id="other", operation_id=str(uuid4()), prompt=request.text
+                tag_id="approver",
+                session_id="other",
+                operation_id=str(uuid4()),
+                prompt=request.text,
             ),
             timeout=5,
         )

@@ -578,7 +578,9 @@ class GatewayClient(_Services):
         seen: set[str] = set()
         while True:
             page = await self.operator.ListRuns(
-                runtime.ListRunsRequest(tag_id=tag_id, session_id=session_id, limit=100, cursor=cursor),
+                runtime.ListRunsRequest(
+                    tag_id=tag_id, session_id=session_id, limit=100, cursor=cursor
+                ),
                 timeout=timeout,
             )
             for run in page.runs:
@@ -638,7 +640,9 @@ class GatewayClientSync(_Services):
         seen: set[str] = set()
         while True:
             page = self.operator.ListRuns(
-                runtime.ListRunsRequest(tag_id=tag_id, session_id=session_id, limit=100, cursor=cursor),
+                runtime.ListRunsRequest(
+                    tag_id=tag_id, session_id=session_id, limit=100, cursor=cursor
+                ),
                 timeout=timeout,
             )
             for run in page.runs:
