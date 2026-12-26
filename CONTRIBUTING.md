@@ -312,6 +312,12 @@ For an unpinned local Linux build, set `SUPERTAG_E2E_MASCC_BINARY` to the execut
 That run starts Worklets directly with `--workspace-mascc` and mounts the executable read-only.
 Leave this override unset when verifying a release.
 
+Run `SUPERTAG_E2E_PROVIDER=multi-host python3 scripts/test_idle_coordination.py -v`
+to check idle reads on private HTTPS remotes. The same mascc binary options apply.
+Separate fixtures exercise two idle Tags sharing a store, a Worker Host restart, unbinding
+a Tag, and expiry followed by rotation of the Workspace Credential. Allow several minutes
+for the Worklets to poll at the normal 45-second interval.
+
 ### Scale benchmark
 
 When you change how Runs are claimed, started, or finished, or how Work Sessions start, run the

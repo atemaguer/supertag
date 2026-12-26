@@ -1570,6 +1570,8 @@ service WorkspaceDirectory {
   // The remote Workspace and the commit a live Attempt may download: its base commit, or with
   // `merge` its merge follow-up's target commit. The bundle is left empty.
   rpc GetSource(DownloadWorkspaceSourceRequest) returns (WorkspaceSourceBundle);
+  // Current holder of a Session's unlanded delivery. No live lease or push authority.
+  rpc GetCoordinationSource(InspectAttemptRequest) returns (WorkspaceSourceBundle);
   rpc GetContinuation(InspectAttemptRequest) returns (WorkspaceContinuation);
   rpc ReserveDelivery(WorkspaceDeliveryRequest) returns (WorkspaceDeliveryReference);
   rpc CommitDelivery(WorkspaceDeliveryRequest) returns (WorkspaceDeliveryReference);
@@ -3879,6 +3881,9 @@ enum WorkspaceGitPermission {
   // Fetch and push mascc's coordination refs, `refs/mascc/*`, for a live Attempt of a Workspace
   // with `mascc`: only with `attempt`. The Worker Host pushes only its own refs.
   WORKSPACE_GIT_PERMISSION_COORDINATION = 3;
+  // One idle fetch for a Session's current delivery. Supply the delivering Run and
+  // Attempt IDs in attempt, with an empty lease token. The host is authenticated independently.
+  WORKSPACE_GIT_PERMISSION_COORDINATION_READ = 4;
 }
 
 message MintWorkspaceGitAccessRequest {

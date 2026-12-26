@@ -571,6 +571,36 @@ pub enum Synced {
 const MAX_REFS: usize = 4096;
 
 /// One exchange of the store's records with the other hosts', with this host moving the refs:
+/// Open attached tasks, including held work. No warnings are consumed.
+pub async fn open_tasks(
+    executable: &Path,
+    store: &Store,
+    repository: &Path,
+) -> Result<std::collections::BTreeSet<String>> {
+    let mut command = Command::new(executable);
+    command.args(["workspace", "list", "--json"]);
+    let result = output(command, repository, TIMEOUT, &store.environment()).await?;
+    succeeded(&result)?;
+    let rows: Vec<serde_json::Value> = serde_json::from_slice(&result.stdout)?;
+    Ok(rows
+        .into_iter()
+        .filter(|r| {
+            r["kind"] == "attached" && r["machine"] == store.machine && r["txn"].is_number()
+        })
+        .filter_map(|r| r["task"].as_str().map(String::from))
+        .collect())
+}
+
+/// Import the host's mirror. Never request an export or an acknowledgement.
+pub async fn receive(
+    executable: &Path,
+    store: &Store,
+    repository: &Path,
+    refs_in: &Path,
+) -> Result<Synced> {
+    sync_within(SYNC_TIMEOUT, executable, store, repository, refs_in, None).await
+}
+
 /// `mascc sync --once --refs-in <refs_in> --refs-out <refs_out> --repo <repository> --json`.
 /// `refs_in` is a git directory whose `refs/mascc/hosts/*`, `refs/mascc/wip/*` and
 /// `refs/heads/*` are the remote's as this host fetched them. mascc writes what to push into `refs_out`, which counts as pushed only after
@@ -588,7 +618,7 @@ pub async fn sync(
         store,
         repository,
         refs_in,
-        refs_out,
+        Some(refs_out),
     )
     .await
 }
@@ -599,17 +629,14 @@ async fn sync_within(
     store: &Store,
     repository: &Path,
     refs_in: &Path,
-    refs_out: &Path,
+    refs_out: Option<&Path>,
 ) -> Result<Synced> {
     let mut command = Command::new(executable);
-    command
-        .args(["sync", "--once", "--refs-in"])
-        .arg(refs_in)
-        .arg("--refs-out")
-        .arg(refs_out)
-        .arg("--repo")
-        .arg(repository)
-        .arg("--json");
+    command.args(["sync", "--once", "--refs-in"]).arg(refs_in);
+    if let Some(out) = refs_out {
+        command.arg("--refs-out").arg(out);
+    }
+    command.arg("--repo").arg(repository).arg("--json");
     let output = output(command, repository, limit, &store.environment()).await?;
     if output.status.code() == Some(BUSY) {
         return Ok(Synced::Busy);
@@ -631,6 +658,13 @@ async fn sync_within(
         .filter_map(|error| error.as_str().and_then(one_line))
         .take(16)
         .collect();
+    let Some(refs_out) = refs_out else {
+        return Ok(Synced::Done(SyncReport {
+            applied,
+            errors,
+            push: Vec::new(),
+        }));
+    };
     let push = match std::fs::read(refs_out.join("refs.json")) {
         Ok(bytes) => {
             let updates: Vec<RefUpdate> = serde_json::from_slice(&bytes)
@@ -1476,7 +1510,7 @@ mod tests {
                 &remote,
                 &root,
                 &refs_in,
-                &refs_out
+                Some(&refs_out)
             )
             .await
             .is_err()

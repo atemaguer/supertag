@@ -625,6 +625,18 @@ impl workspace_directory_server::WorkspaceDirectory for ControlPlane {
         ))
     }
 
+    async fn get_coordination_source(
+        &self,
+        request: Request<InspectAttemptRequest>,
+    ) -> std::result::Result<Response<WorkspaceSourceBundle>, Status> {
+        let host = self.host_authority(&request)?;
+        Ok(Response::new(
+            self.store
+                .coordination_source(&host, request.get_ref())
+                .await?,
+        ))
+    }
+
     async fn get_review_artifact(
         &self,
         request: Request<GetReviewArtifactRequest>,

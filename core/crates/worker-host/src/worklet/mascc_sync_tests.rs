@@ -40,11 +40,13 @@ export GIT_AUTHOR_NAME=mascc GIT_AUTHOR_EMAIL=mascc@localhost GIT_COMMITTER_NAME
 case "$1 $2" in
 "version --json") printf '{{"version": "0.1.0", "git": {{"ok": true}}, "features": ["land-record-unknown-commit", "sync-refs-in-git-dir", "sync-remote-id"]}}'; exit 0 ;;
 "sync remote-id") echo "$3" | sed -e 's|^file://||' -e 's|\.git$||'; exit 0 ;;
+"workspace list") printf '[{{"kind":"attached","task":"one","machine":"%s","txn":1}},{{"kind":"attached","task":"two","machine":"%s","txn":2}}]' "$MASCC_MACHINE" "$MASCC_MACHINE"; exit 0 ;;
 sync*) ;;
 *) exit 2 ;;
 esac
 if [ "$3" = "--ack" ]; then printf '{{"updated": [], "already": [], "moved": []}}'; exit 0; fi
 [ -f "$MASCC_STORE.busy" ] && {{ echo 'another sync of this store is running' >&2; exit 75; }}
+if [ "$5" = "--repo" ]; then printf '{{"applied": [], "errors": []}}'; exit 0; fi
 refs_in="$4"; out="$6"
 mkdir -p "$MASCC_STORE"; db="$MASCC_STORE/db.git"
 [ -d "$db" ] || git init --bare --quiet "$db"
@@ -81,6 +83,18 @@ struct Granting {
 
 #[tonic::async_trait]
 impl Grants for Granting {
+    async fn read(&self, run: &str, attempt: &str) -> Result<WorkspaceGitGrant, Status> {
+        assert_eq!(run, format!("task-{attempt}"));
+        let n = self.calls.fetch_add(1, Ordering::SeqCst);
+        if n >= 2 {
+            return Err(Status::permission_denied("no delivery"));
+        }
+        Ok(WorkspaceGitGrant {
+            workspace: Some(self.workspace.clone()),
+            expires_at_ms: if n == 0 { 1 } else { now_ms() + 60_000 },
+            ..Default::default()
+        })
+    }
     async fn coordination(&self, attempt: &Attempt) -> Result<WorkspaceGitGrant, Status> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         if attempt.attempt_id == "finished" {
@@ -396,4 +410,47 @@ async fn an_attempt_the_control_plane_no_longer_grants_for_pushes_nothing() {
                 .unwrap()
                 .contains("sync --once")
     );
+}
+
+#[tokio::test]
+async fn idle_reads_reject_expired_grants_share_a_fetch_and_stop_on_revocation() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let remote = root.join("remote.git");
+    git(
+        &root,
+        &["init", "--bare", "--quiet", remote.to_str().unwrap()],
+    );
+    let mascc = stub(&root);
+    let workspace = Workspace {
+        workspace_id: "app".into(),
+        remote: format!("file://{}", remote.display()),
+        mascc: Some(Default::default()),
+        ..Default::default()
+    };
+    let a = host("st-aaaaaaaa.0000000000000001", &mascc, &workspace).await;
+    std::fs::create_dir_all(&a.store.directory).unwrap();
+    let state = a.sync.state(&mascc, &a.store, &workspace);
+    for task in ["one", "two"] {
+        a.sync.watch(
+            state.clone(),
+            idle::Watch::new(&attempt(task), task, &a.repository, &workspace),
+        );
+    }
+    for file in std::fs::read_dir(&a.store.directory).unwrap() {
+        let marker = std::fs::read_to_string(file.unwrap().path()).unwrap();
+        assert!(!marker.contains("lease") && !marker.contains("stat_worker"));
+    }
+    let err = a.sync.exchange_once(&state).await.unwrap_err();
+    assert!(err.to_string().contains("expired"));
+    assert!(!state.exchange_path().exists());
+    a.sync.exchange_once(&state).await.unwrap();
+    assert_eq!(a.grants.calls.load(Ordering::SeqCst), 2);
+    assert!(state.exchange_path().is_dir());
+    a.sync.exchange_once(&state).await.unwrap();
+    assert!(state.watches.lock().unwrap().is_empty());
+    assert_eq!(std::fs::read_dir(&a.store.directory).unwrap().count(), 0);
+    let calls = std::fs::read_to_string(root.join("calls")).unwrap();
+    assert_eq!(calls.matches("sync --once --refs-in").count(), 1);
+    assert!(!calls.contains("--refs-out") && !calls.contains("--ack"));
 }

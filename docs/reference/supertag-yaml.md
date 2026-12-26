@@ -630,11 +630,25 @@ harnesses never do:
 - Every 45 seconds while an Attempt attached to the store runs on the host.
 - Once when an Attempt finishes, for up to 30 seconds, before the host reports it.
 
-A host with no running Attempt on that remote exchanges nothing. A Session hears of another
-host's work at its next tool call after its own host's exchange, about 90 seconds at most. An
-idle Session on another host is not woken.
+When the last Attempt finishes, the Worklet keeps checking for changes every 45 seconds
+while it holds a current delivery with open work in mascc. Sessions on the same remote share
+one poll per Worker Host. The Worklet fetches into its local mirror and runs
+`mascc sync --once --refs-in DIR`. The idle poll pushes nothing and wakes no Session.
+The next agent hook can deliver a warning that mascc queued while the Session was idle.
 
-Each exchange fetches the remote's `refs/mascc/hosts/*` and `refs/mascc/wip/*` with a credential
+For each idle poll the Control Plane checks that the Worker Host still holds the Session's
+latest accepted changes, still serves the Tag and still has access to the same Workspace
+revision. It grants a read using the existing Workspace Credential. A token or SSH key may
+have wider permissions. The Worklet uses it only to fetch. There is no additional Git setup
+on the Worker Host.
+
+The Worklet saves delivery identifiers and repository locations beside the store so it can
+resume polling after restart. It saves no credential there. A lost binding, a superseding
+delivery on another host or a completed merge ends that delivery's authorization. A failed
+fetch leaves the previous view in place until a later exchange succeeds. After a binding is
+restored, a new successful turn can start watching the Session again.
+
+Each active exchange fetches the remote's `refs/mascc/hosts/*` and `refs/mascc/wip/*` with a credential
 the Control Plane grants for a running Attempt of the Workspace. The host keeps that
 credential in memory and reuses it until shortly before it expires. It then hands the refs to
 mascc (`mascc sync --once --refs-in DIR --refs-out DIR`) and pushes what mascc wrote in one

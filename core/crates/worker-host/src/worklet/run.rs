@@ -497,6 +497,9 @@ pub(crate) async fn run(
             None
         })
     };
+    if let Some(sync) = &mascc_sync {
+        sync.restore(&options.workspaces).await;
+    }
     // This host lands the Workspace deliveries it holds: right after each one, and queued ones
     // (retries, merges after their Work Session closed) in the background. A `--once` host lands
     // only what it may claim before it exits.
@@ -902,6 +905,8 @@ async fn slot_loop(worklet: &Worklet, slot: &Slot) -> Result<()> {
     let transfers = &worklet.transfers;
     let mut host = worklet.host.clone();
     let mut announced_recovery: Option<String> = None;
+    // A transient Finish failure retries the same delivery after its final exchange.
+    let mut pending_watch = None;
     let retire = &slot.retire;
     // How often a Worker of the Attempt now Starting died before it launched the harness.
     let mut deaths: (String, u32) = (String::new(), 0);
@@ -1564,8 +1569,10 @@ async fn slot_loop(worklet: &Worklet, slot: &Slot) -> Result<()> {
                 }
                 // This Attempt's last events and work in progress reach the other Worker Hosts
                 // before it is reported; it exchanges no more after.
-                if let Some(sync) = &worklet.mascc_sync {
-                    sync.finish(&attempt.attempt_id).await;
+                if let Some(sync) = &worklet.mascc_sync
+                    && let Some(watch) = sync.finish(&attempt.attempt_id).await
+                {
+                    pending_watch = Some((attempt.attempt_id.clone(), watch));
                 }
                 let outcome = host
                     .finish_run(lifecycle_request(
@@ -1632,6 +1639,12 @@ async fn slot_loop(worklet: &Worklet, slot: &Slot) -> Result<()> {
                             ),
                             "Finish returned a nonterminal Run"
                         );
+                        if response.get_ref().state() == RunState::Succeeded
+                            && let Some((id, watch)) = pending_watch.take()
+                            && id == attempt.attempt_id
+                        {
+                            watch();
+                        }
                         supertag_protocol::crash_point("worker-host.finish", "answered");
                     }
                     Err(error) if retryable(&error) => {
