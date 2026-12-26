@@ -1,11 +1,13 @@
 use sqlx::{Any, Row, Transaction, any::AnyRow};
 use supertag_protocol::v2::{
-    BindHostTagsRequest, HostRecord, RunState, UnbindHostTagsRequest, WorkerHostStatus,
+    BindHostTagsRequest, HostRecord, InspectAttemptRequest, RunState, UnbindHostTagsRequest,
+    WorkerHostStatus, WorkspaceDeliveryReference, WorkspaceLanding, WorkspaceLandingMode,
+    WorkspaceLandingState, WorkspaceSourceBundle,
 };
 
 use super::{
     Result, Store, StoreError,
-    authority::{AUTOMATIC_PRINCIPAL, settle_lost_attempt_in},
+    authority::{self, AUTOMATIC_PRINCIPAL, settle_lost_attempt_in},
     enrollments::{Role, enrollee_name, revoke_enrollment_in},
     name, run_row,
 };
@@ -541,4 +543,95 @@ fn next_generation(generation: i64) -> Result<i64> {
 
 fn host_id(id: &str) -> Result<()> {
     enrollee_name(id)
+}
+
+impl Store {
+    /// An idle reader proves current custody, not possession of an old lease.
+    /// Resolve the Workspace from the accepted delivery and current catalog only.
+    pub(crate) async fn coordination_source(
+        &self,
+        host: &HostAuthority,
+        input: &InspectAttemptRequest,
+    ) -> Result<WorkspaceSourceBundle> {
+        name("Run ID", &input.run_id)?;
+        name("Attempt ID", &input.attempt_id)?;
+        if !input.lease_token.is_empty() {
+            return Err(super::invalid("an idle read has no lease"));
+        }
+        let mut tx = self.pool.begin().await?;
+        let scope = current_scope_in(&mut tx, host).await?;
+        let row = sqlx::query(
+          "SELECT r.*, d.reference AS delivered, t.workspace_id AS current_workspace FROM supertag_v2_runs r
+          JOIN supertag_v2_workspace_heads h ON h.tag_id=r.tag_id AND h.session_id=r.session_id AND h.attempt_id=r.attempt_id
+          JOIN supertag_v2_workspace_deliveries d ON d.attempt_id=h.attempt_id AND d.run_id=r.run_id
+          JOIN supertag_v2_tags t ON t.tag_id=r.tag_id AND t.retired_at_ms IS NULL
+          WHERE r.run_id=$1 AND r.attempt_id=$2 AND r.host_principal=$3 AND r.host_generation=$4
+          AND d.holder_host_id=$5 AND d.committed_at_ms IS NOT NULL AND r.state=$6
+          AND NOT EXISTS (
+            SELECT 1 FROM supertag_v2_work_session_runs k
+            JOIN supertag_v2_work_sessions w ON w.work_session_id=k.work_session_id
+            WHERE k.run_id=r.run_id AND w.closed_at_ms IS NOT NULL
+          )",
+        )
+        .bind(&input.run_id)
+        .bind(&input.attempt_id)
+        .bind(&host.principal)
+        .bind(host.generation)
+        .bind(host.id())
+        .bind(RunState::Succeeded as i64)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(StoreError::PermissionDenied)?;
+        let run = run_row(&row)?;
+        let delivery: WorkspaceDeliveryReference =
+            crate::policy::decode(&row.try_get::<Vec<u8>, _>("delivered")?)?;
+        if delivery.head_commit == delivery.base_commit
+            || !authority::serves_tag(&mut tx, scope, host.id(), &run).await?
+        {
+            return Err(StoreError::PermissionDenied);
+        }
+        let pinned = run
+            .workspace
+            .and_then(|spec| spec.remote)
+            .filter(|w| w.mascc.is_some())
+            .ok_or(StoreError::PermissionDenied)?;
+        if row
+            .try_get::<Option<String>, _>("current_workspace")?
+            .as_ref()
+            != Some(&pinned.workspace_id)
+        {
+            return Err(StoreError::PermissionDenied);
+        }
+        let current = crate::remote_workspaces::catalog_in(&mut tx, &pinned.workspace_id)
+            .await?
+            .filter(|w| {
+                w.mascc.is_some() && w.revision == pinned.revision && w.remote == pinned.remote
+            })
+            .ok_or(StoreError::PermissionDenied)?;
+        let landings: Vec<Vec<u8>> = sqlx::query_scalar(
+            "SELECT payload FROM supertag_v2_workspace_landings
+             WHERE tag_id=$1 AND session_id=$2 AND state=$3",
+        )
+        .bind(&run.tag_id)
+        .bind(&run.session_id)
+        .bind(WorkspaceLandingState::Landed as i64)
+        .fetch_all(&mut *tx)
+        .await?;
+        for bytes in landings {
+            let landed: WorkspaceLanding = crate::policy::decode(&bytes)?;
+            if landed.mode() == WorkspaceLandingMode::Merge
+                && landed
+                    .delivery
+                    .is_some_and(|d| d.head_commit == delivery.head_commit)
+            {
+                return Err(StoreError::PermissionDenied);
+            }
+        }
+        tx.commit().await?;
+        Ok(WorkspaceSourceBundle {
+            workspace: Some(current),
+            minted_credentials_only: self.minted_credentials_only(host, &input.run_id).await?,
+            ..Default::default()
+        })
+    }
 }

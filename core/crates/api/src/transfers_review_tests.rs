@@ -53,6 +53,23 @@ impl CredentialDirectory for Directory {
 
 #[tonic::async_trait]
 impl WorkspaceDirectory for Directory {
+    async fn get_coordination_source(
+        &self,
+        request: Request<InspectAttemptRequest>,
+    ) -> Result<Response<WorkspaceSourceBundle>, Status> {
+        let id = request.into_inner();
+        if id.run_id != "reviewer-run"
+            || id.attempt_id != "reviewer-attempt"
+            || !id.lease_token.is_empty()
+        {
+            return Err(Status::permission_denied("wrong holder"));
+        }
+        Ok(Response::new(WorkspaceSourceBundle {
+            workspace: self.workspace.clone(),
+            minted_credentials_only: self.minted_credentials_only,
+            ..Default::default()
+        }))
+    }
     async fn get_source(
         &self,
         request: Request<DownloadWorkspaceSourceRequest>,
@@ -516,6 +533,30 @@ async fn coordination_is_granted_only_to_a_live_attempt_of_an_opted_in_workspace
     let granted = state(opted_in.clone(), false);
     let (_private, channel) = private(&granted).await?;
     let (_server, _, mut git) = api(channel, 42).await?;
+    let idle = |r: &mut MintWorkspaceGitAccessRequest| {
+        r.permission = WorkspaceGitPermission::CoordinationRead.into();
+        r.attempt.as_mut().unwrap().lease_token.clear();
+    };
+    let read = git.mint(coordination(idle)).await?.into_inner();
+    assert!(
+        matches!(read.credential,Some(workspace_git_grant::Credential::Https(HttpsGitCredential{token,..})) if token=="read-token")
+    );
+    assert!(
+        git.mint(coordination(|r| {
+            idle(r);
+            r.merge = true
+        }))
+        .await
+        .is_err()
+    );
+    assert!(
+        git.mint(coordination(|r| {
+            idle(r);
+            r.attempt.as_mut().unwrap().attempt_id = "other".into()
+        }))
+        .await
+        .is_err()
+    );
     let grant = git.mint(coordination(|_| {})).await?.into_inner();
     assert_eq!(grant.workspace.as_ref(), Some(&opted_in));
     assert_eq!(grant.commit, "");

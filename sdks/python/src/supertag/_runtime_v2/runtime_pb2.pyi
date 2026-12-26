@@ -307,6 +307,7 @@ class WorkspaceGitPermission(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     WORKSPACE_GIT_PERMISSION_READ: _ClassVar[WorkspaceGitPermission]
     WORKSPACE_GIT_PERMISSION_PUSH: _ClassVar[WorkspaceGitPermission]
     WORKSPACE_GIT_PERMISSION_COORDINATION: _ClassVar[WorkspaceGitPermission]
+    WORKSPACE_GIT_PERMISSION_COORDINATION_READ: _ClassVar[WorkspaceGitPermission]
 
 class WorkspaceArtifactKind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
@@ -576,6 +577,7 @@ WORKSPACE_GIT_PERMISSION_UNSPECIFIED: WorkspaceGitPermission
 WORKSPACE_GIT_PERMISSION_READ: WorkspaceGitPermission
 WORKSPACE_GIT_PERMISSION_PUSH: WorkspaceGitPermission
 WORKSPACE_GIT_PERMISSION_COORDINATION: WorkspaceGitPermission
+WORKSPACE_GIT_PERMISSION_COORDINATION_READ: WorkspaceGitPermission
 WORKSPACE_ARTIFACT_KIND_UNSPECIFIED: WorkspaceArtifactKind
 WORKSPACE_ARTIFACT_KIND_PATCH: WorkspaceArtifactKind
 WORKSPACE_ARTIFACT_KIND_BUNDLE: WorkspaceArtifactKind

@@ -26,7 +26,7 @@ mod review_tests;
 /// Git delivery as the API tier uses it: grants Worker Hosts a credential to read a remote
 /// Workspace themselves, and checks Workspaces. The process that runs this tier supplies it,
 /// with the Workspace Credentials it holds. A Worker Host gets a credential only for one
-/// operation of a live Attempt, and keeps it in memory.
+/// authorized operation, and keeps it in memory.
 #[tonic::async_trait]
 pub trait WorkspaceGit: Send + Sync + 'static {
     /// The credential a Worker Host presents to read `workspace`'s remote, with its expiry in
@@ -274,7 +274,7 @@ impl Transfers for ApiTransfers {
 impl workspace_git_access_server::WorkspaceGitAccess for ApiTransfers {
     /// Grants a live Attempt's Worker Host the credential to read its Workspace's source, or one
     /// of its Workspace references, itself, or the Worker Host holding a landing's lease the
-    /// credential to push it.
+    /// credential to push it. A delivery holder can request an idle coordination read.
     async fn mint(
         &self,
         request: Request<MintWorkspaceGitAccessRequest>,
@@ -299,6 +299,9 @@ impl workspace_git_access_server::WorkspaceGitAccess for ApiTransfers {
             }
             (WorkspaceGitPermission::Read, true) if !request.get_ref().review_id.is_empty() => {
                 return self.mint_review(request).await;
+            }
+            (WorkspaceGitPermission::CoordinationRead, true) => {
+                return self.mint_idle(request).await;
             }
             (WorkspaceGitPermission::Coordination, true) => {
                 return self.mint_coordination(request).await;
@@ -345,6 +348,59 @@ impl workspace_git_access_server::WorkspaceGitAccess for ApiTransfers {
 }
 
 impl ApiTransfers {
+    /// One operation only. Never reuse the active exchange's push grant.
+    async fn mint_idle(
+        &self,
+        request: Request<MintWorkspaceGitAccessRequest>,
+    ) -> Result<Response<WorkspaceGitGrant>, Status> {
+        let (metadata, _, input) = request.into_parts();
+        let attempt = input
+            .attempt
+            .filter(|a| a.lease_token.is_empty())
+            .ok_or_else(|| {
+                Status::invalid_argument("idle coordination requires a delivery without a lease")
+            })?;
+        if input.merge
+            || !input.review_id.is_empty()
+            || !input.reference.is_empty()
+            || !input.landing_lease_token.is_empty()
+        {
+            return Err(Status::invalid_argument(
+                "idle coordination reads only the delivered Workspace",
+            ));
+        }
+        let source = || {
+            let mut req = Request::new(attempt.clone());
+            *req.metadata_mut() = metadata.clone();
+            self.api.forward_host(req, true, |channel, request| async {
+                workspace_client(channel)
+                    .get_coordination_source(request)
+                    .await
+            })
+        };
+        let before = source().await?.into_inner();
+        let workspace = before
+            .workspace
+            .as_ref()
+            .filter(|w| w.mascc.is_some())
+            .ok_or_else(|| Status::permission_denied("coordination disabled"))?;
+        let (credential, expires_at_ms) =
+            timeout(Duration::from_secs(30), self.git()?.grant(workspace, false))
+                .await
+                .map_err(|_| Status::deadline_exceeded("Workspace read credential timed out"))?
+                .map_err(|_| Status::unavailable("Workspace read credential unavailable"))?;
+        Self::enforce_minted_only(before.minted_credentials_only, &credential, expires_at_ms)?;
+        if source().await?.into_inner() != before {
+            return Err(Status::permission_denied("Workspace authorization changed"));
+        }
+        Ok(Response::new(WorkspaceGitGrant {
+            workspace: before.workspace,
+            credential,
+            expires_at_ms,
+            ..Default::default()
+        }))
+    }
+
     /// The credential that fetches and pushes mascc's coordination refs, `refs/mascc/*`, for a
     /// live Attempt of a remote Workspace that opted in with `mascc`. The same authoritative
     /// source check as a read names the Attempt's Workspace. The credential can push anything

@@ -6641,6 +6641,11 @@ class WorkspaceDirectoryStub:
                 request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.DownloadWorkspaceSourceRequest.SerializeToString,
                 response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.WorkspaceSourceBundle.FromString,
                 _registered_method=True)
+        self.GetCoordinationSource = channel.unary_unary(
+                '/supertag.runtime.v2.WorkspaceDirectory/GetCoordinationSource',
+                request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.InspectAttemptRequest.SerializeToString,
+                response_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.WorkspaceSourceBundle.FromString,
+                _registered_method=True)
         self.GetContinuation = channel.unary_unary(
                 '/supertag.runtime.v2.WorkspaceDirectory/GetContinuation',
                 request_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.InspectAttemptRequest.SerializeToString,
@@ -6670,6 +6675,13 @@ class WorkspaceDirectoryServicer:
     def GetSource(self, request, context):
         """The remote Workspace and the commit a live Attempt may download: its base commit, or with
         `merge` its merge follow-up's target commit. The bundle is left empty.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetCoordinationSource(self, request, context):
+        """Current holder of a Session's unlanded delivery. No live lease or push authority.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -6705,6 +6717,11 @@ def add_WorkspaceDirectoryServicer_to_server(servicer, server):
             'GetSource': grpc.unary_unary_rpc_method_handler(
                     servicer.GetSource,
                     request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.DownloadWorkspaceSourceRequest.FromString,
+                    response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.WorkspaceSourceBundle.SerializeToString,
+            ),
+            'GetCoordinationSource': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetCoordinationSource,
+                    request_deserializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.InspectAttemptRequest.FromString,
                     response_serializer=supertag_dot_runtime_dot_v2_dot_runtime__pb2.WorkspaceSourceBundle.SerializeToString,
             ),
             'GetContinuation': grpc.unary_unary_rpc_method_handler(
@@ -6755,6 +6772,33 @@ class WorkspaceDirectory:
             target,
             '/supertag.runtime.v2.WorkspaceDirectory/GetSource',
             supertag_dot_runtime_dot_v2_dot_runtime__pb2.DownloadWorkspaceSourceRequest.SerializeToString,
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.WorkspaceSourceBundle.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetCoordinationSource(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/supertag.runtime.v2.WorkspaceDirectory/GetCoordinationSource',
+            supertag_dot_runtime_dot_v2_dot_runtime__pb2.InspectAttemptRequest.SerializeToString,
             supertag_dot_runtime_dot_v2_dot_runtime__pb2.WorkspaceSourceBundle.FromString,
             options,
             channel_credentials,

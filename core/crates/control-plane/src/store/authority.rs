@@ -585,6 +585,32 @@ struct Placement {
     runs_on: crate::placement::RunsOnCache,
 }
 
+pub(crate) async fn serves_tag(
+    transaction: &mut Transaction<'_, Any>,
+    all_tags: i64,
+    host_id: &str,
+    run: &Run,
+) -> Result<bool> {
+    // A host for every Tag runs shared Tags; a personal Tag runs only where it is bound. A
+    // host bound for a Tag's Work Sessions runs only Runs in them.
+    if all_tags == 1
+        && crate::store::users::owner_in(transaction, &run.tag_id)
+            .await?
+            .is_none()
+    {
+        return Ok(true);
+    }
+    Ok(sqlx::query_scalar::<_, i64>(
+            "SELECT CAST(1 AS BIGINT) FROM supertag_v2_host_tags WHERE host_id=$1 AND tag_id=$2 AND (work_sessions_only=0 OR $3 LIKE 'work/%')",
+        )
+        .bind(host_id)
+        .bind(&run.tag_id)
+        .bind(&run.session_id)
+        .fetch_optional(&mut **transaction)
+        .await?
+        .is_some())
+}
+
 impl ClaimScope {
     fn contracts(&self) -> &[supertag_protocol::v2::ContextContract] {
         // A harness without `skills.required` claims with none.
@@ -617,24 +643,7 @@ impl ClaimScope {
     }
 
     async fn serves(&self, transaction: &mut Transaction<'_, Any>, run: &Run) -> Result<bool> {
-        // A host for every Tag runs shared Tags; a personal Tag runs only where it is bound. A
-        // host bound for a Tag's Work Sessions runs only Runs in them.
-        if self.all_tags == 1
-            && crate::store::users::owner_in(transaction, &run.tag_id)
-                .await?
-                .is_none()
-        {
-            return Ok(true);
-        }
-        Ok(sqlx::query_scalar::<_, i64>(
-            "SELECT CAST(1 AS BIGINT) FROM supertag_v2_host_tags WHERE host_id=$1 AND tag_id=$2 AND (work_sessions_only=0 OR $3 LIKE 'work/%')",
-        )
-        .bind(&self.host_id)
-        .bind(&run.tag_id)
-        .bind(&run.session_id)
-        .fetch_optional(&mut **transaction)
-        .await?
-        .is_some())
+        serves_tag(transaction, self.all_tags, &self.host_id, run).await
     }
 
     /// How this host would run `run`, if it may: placement, path scope, Workspace, harness,

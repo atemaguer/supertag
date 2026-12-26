@@ -5,10 +5,13 @@
 //! The Worklet syncs, never a Worker or an adapter: once after a checkout is attached (in the
 //! background, so the turn's first tool calls see the other hosts' work), every
 //! [`INTERVAL`] while an Attempt attached to the store is live on this host, and once when an
-//! Attempt finishes, before the Worklet reports it. Each exchange fetches the remote's mascc refs
+//! Attempt finishes, before the Worklet reports it. Idle stores receive only, with a fresh read
+//! grant for a current delivery. Each active exchange fetches the remote's mascc refs
 //! with a credential the Control Plane grants for a live Attempt (`COORDINATION`), hands them to
 //! mascc, and pushes back only this host's own log and work in progress. mascc never sees a
 //! credential and never reaches the network.
+mod idle;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
@@ -51,6 +54,7 @@ const MAX_NOTES: usize = 64;
 #[tonic::async_trait]
 pub(crate) trait Grants: Send + Sync + 'static {
     async fn coordination(&self, attempt: &Attempt) -> Result<WorkspaceGitGrant, Status>;
+    async fn read(&self, run: &str, attempt: &str) -> Result<WorkspaceGitGrant, Status>;
 }
 
 /// [`Grants`] from the Control Plane's `WorkspaceGitAccess`.
@@ -61,6 +65,23 @@ pub(crate) struct ControlPlaneGrants {
 
 #[tonic::async_trait]
 impl Grants for ControlPlaneGrants {
+    async fn read(&self, run: &str, attempt: &str) -> Result<WorkspaceGitGrant, Status> {
+        let mut request = crate::request(
+            MintWorkspaceGitAccessRequest {
+                attempt: Some(InspectAttemptRequest {
+                    run_id: run.into(),
+                    attempt_id: attempt.into(),
+                    lease_token: String::new(),
+                }),
+                permission: WorkspaceGitPermission::CoordinationRead as i32,
+                ..Default::default()
+            },
+            &self.token,
+        )
+        .map_err(|e| Status::internal(e.to_string()))?;
+        request.set_timeout(Duration::from_secs(35));
+        Ok(self.access.clone().mint(request).await?.into_inner())
+    }
     async fn coordination(&self, attempt: &Attempt) -> Result<WorkspaceGitGrant, Status> {
         let mut request = crate::request(
             MintWorkspaceGitAccessRequest {
@@ -100,6 +121,7 @@ pub(crate) fn content(workspace: &Workspace) -> Content {
 /// One live Attempt whose checkout is attached to a store.
 #[derive(Clone)]
 struct Live {
+    watch: idle::Watch,
     attempt: Attempt,
     /// The Workspace state repository the checkout was attached with.
     repository: PathBuf,
@@ -121,6 +143,7 @@ struct StoreState {
     /// The remote Workspace, from the latest Run copy that attached to the store.
     remote: std::sync::Mutex<Workspace>,
     live: std::sync::Mutex<BTreeMap<String, Live>>,
+    watches: std::sync::Mutex<BTreeMap<String, idle::Watch>>,
     grant: tokio::sync::Mutex<Option<WorkspaceGitGrant>>,
     /// Held by the exchange in progress: a second one in this process is skipped.
     running: tokio::sync::Mutex<()>,
@@ -270,6 +293,7 @@ impl MasccSync {
                     store: store.clone(),
                     remote: std::sync::Mutex::new(remote.clone()),
                     live: std::sync::Mutex::default(),
+                    watches: Default::default(),
                     grant: tokio::sync::Mutex::default(),
                     running: tokio::sync::Mutex::default(),
                     looping: AtomicBool::new(false),
@@ -305,6 +329,7 @@ impl MasccSync {
             .insert(
                 attempt.attempt_id.clone(),
                 Live {
+                    watch: idle::Watch::new(attempt, task, repository, remote),
                     attempt: Attempt {
                         attempt_credential: String::new(),
                         ..attempt.clone()
@@ -334,13 +359,17 @@ impl MasccSync {
         let sync = self.clone();
         let once = state.clone();
         tokio::spawn(async move { sync.exchange(&once, false).await });
+        self.schedule(state);
+    }
+
+    fn schedule(&self, state: Arc<StoreState>) {
         if !state.looping.swap(true, Ordering::AcqRel) {
             let sync = self.clone();
             tokio::spawn(async move { sync.keep_exchanging(state).await });
         }
     }
 
-    /// Exchanges every [`INTERVAL`] while an Attempt attached to the store is live.
+    /// One timer per store for both active publication and idle reads.
     async fn keep_exchanging(&self, state: Arc<StoreState>) {
         let idle = || {
             state
@@ -348,6 +377,11 @@ impl MasccSync {
                 .lock()
                 .unwrap_or_else(|error| error.into_inner())
                 .is_empty()
+                && state
+                    .watches
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .is_empty()
         };
         loop {
             tokio::select! {
@@ -375,12 +409,29 @@ impl MasccSync {
 
     /// The Attempt finished: one last exchange, so its last events and its work in progress
     /// reach the other hosts, within [`FINISH_LIMIT`]; then the store stops exchanging for it.
-    pub(crate) async fn finish(&self, attempt_id: &str) {
-        let Some(state) = self.attached_store(attempt_id) else {
-            return;
-        };
+    pub(crate) async fn finish(&self, attempt_id: &str) -> Option<impl FnOnce() + use<>> {
+        let state = self.attached_store(attempt_id)?;
         let _ = tokio::time::timeout(FINISH_LIMIT, self.exchange(&state, true)).await;
+        let watch = state
+            .live
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(attempt_id)?
+            .watch
+            .clone();
         self.forget(attempt_id);
+        // No cross-idle reuse of a live Attempt's push credential.
+        if let Ok(mut grant) = state.grant.try_lock()
+            && state
+                .live
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_empty()
+        {
+            grant.take();
+        }
+        let sync = self.clone();
+        Some(move || sync.watch(state, watch))
     }
 
     /// The Attempt ended without a finish this host reports: the store no longer exchanges for
@@ -490,6 +541,10 @@ impl MasccSync {
             .values()
             .cloned()
             .collect();
+        if live.is_empty() {
+            state.grant.lock().await.take();
+            return self.receive_idle(state).await;
+        }
         // mascc reads one of the store's repositories; the exchange repository borrows all of
         // their objects.
         let Some(first) = live.iter().find(|live| live.repository.is_dir()) else {
