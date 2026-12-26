@@ -1166,6 +1166,37 @@ its stores (`memory_reviewed_at_ms`).
 A Tag with `memory: false` (`supertag tag put TAG --memory false`, or `spec.memory` in a Tag
 manifest) keeps no memory and never reviews.
 
+### Portable Tag memory
+
+To carry Markdown notes between Codex and Claude Code, start each participating Worklet
+with `SUPERTAG_PORTABLE_MEMORY_ROOT` set to the same shared directory. For two local
+Worker Hosts running as the same user, set this in both launch environments:
+
+```sh
+export SUPERTAG_PORTABLE_MEMORY_ROOT="$HOME/.local/share/supertag-team/portable"
+mkdir -p -m 700 "$SUPERTAG_PORTABLE_MEMORY_ROOT"
+```
+
+Use a dedicated directory per Control Plane, outside all checkouts and native memory
+directories. It must be absolute, owned by the Worker user and private to that user.
+Only share it among mutually trusted hosts. The filesystem must support shared file
+locks and atomic renames. Separate local disks with the same path do not share data.
+
+A turn with a memory grant, a local Workspace, Workspace copy support and `files:read`
+gets a private copy. Its instructions point to `MEMORY.md`. Ask the Tag to save durable
+decisions there. A successful harness turn can publish changes only with `files:write`
+and a trusted memory grant. Work Sessions can read the notes. Their edits are discarded.
+Concurrent updates use the native store's file merge rules. Keep the folder to 64 UTF-8
+Markdown files and 128 KiB total. Avoid secrets. The notes grant no permissions.
+
+The key is the Tag and its audience. When a Role supplies the harness, change that
+Role and start a fresh Session with the same Tag and audience to use the notes on
+another harness. Directly pinned Tags and existing Sessions retain their harness.
+No native files are imported, exported or rewritten by this feature. Native memory
+inspection lists only the harness's own stores. After a memory reset, each portable
+scope clears on its next access with the new generation. A missing or inaccessible
+root leaves native memory available. Without the environment variable the feature is off.
+
 ### Where memory lives
 
 - **On the Worker Host.** On the Worker Host that ran the turn, in its artifact storage
@@ -1308,8 +1339,7 @@ on this machine (`memory` in `--output json`), and `supertag describe tag TAG` a
 
 A Project's context is a folder of plain files that every Session of the
 [Project](#projects) reads: notes, plans, decisions, and handoffs. It belongs to the Project, not
-to a harness. [Memory](#memory) is each harness's own, so it stays behind when a Tag changes
-harness, and a work Session on another harness never sees it. The context is there for both.
+to a harness. [Native memory](#memory) stays with each harness. [Portable Tag memory](#portable-tag-memory) follows one Tag and audience across Projects. Project context is shared by the Project's Sessions.
 
 It is not a memory system. Nothing reviews, summarizes, or indexes it: it holds what the
 Project's conversation writes there, in Markdown or any plain text, with one index,

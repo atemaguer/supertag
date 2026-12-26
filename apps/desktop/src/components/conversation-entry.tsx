@@ -136,16 +136,23 @@ export function ConversationEntry({
         </div>
       )}
       <article className="exchange">
-        {own && (
-          <Message from="user" className="user-turn">
-            <span className="visually-hidden">You</span>
-            <Bubble text={prompt ?? ""} className="prompt-text" tail />
-            {delivery && (
-              <div className="delivery" data-delivery={delivery}>
-                {delivery}
-              </div>
-            )}
-          </Message>
+        {own && prompt?.startsWith("[Delivery receipt] ") ? (
+          <details className="past-receipt">
+            <summary>Delivery receipt · archived</summary>
+            {prompt}
+          </details>
+        ) : (
+          own && (
+            <Message from="user" className="user-turn">
+              <span className="visually-hidden">You</span>
+              <Bubble text={prompt ?? ""} className="prompt-text" tail />
+              {delivery && (
+                <div className="delivery" data-delivery={delivery}>
+                  {delivery}
+                </div>
+              )}
+            </Message>
+          )
         )}
         {!replyLater && (
           <Message from="assistant" className="tag-turn">

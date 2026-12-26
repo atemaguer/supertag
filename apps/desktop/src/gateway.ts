@@ -23,6 +23,7 @@ export function gatewaySession(connectionId: string, scope: string, principal?: 
     deleteHarnessMemory: (memoryId) => api.deleteHarnessMemory({ connectionId, memoryId }),
     ...(principal?.startsWith("operator:")
       ? {
+          organizationActivity: () => api.organizationActivity({ connectionId }),
           openWorkSessions: (tagId: string) =>
             api.listWorkSessions({ connectionId, tagId, sessionId: "" }),
           networkLogs: (tagId: string) => api.listNetworkLogs({ connectionId, tagId }),

@@ -35,7 +35,7 @@ import type {
   WorkstreamPost,
 } from "../model/coordination";
 import { canContinueWorkSession, resolutionEvidence } from "../model/coordination";
-import type { AttemptDecisionName } from "../model/gateway";
+import type { AttemptDecisionName, OrganizationEvent } from "../model/gateway";
 import { closeReason, compact, enumName, num, optionalNum } from "./convert";
 import { rpc, rpcError, statusOf } from "./errors";
 import { Code, type GatewayClient } from "./sdk";
@@ -631,4 +631,58 @@ export async function runActivity(client: GatewayClient, runId: string): Promise
     if (listed.length < 32) break;
   }
   return lines;
+}
+
+/** Expose activity, never raw Run prompts, replies, instructions or direct messages. */
+export async function organizationActivity(client: GatewayClient): Promise<OrganizationEvent[]> {
+  const [projects, page] = await Promise.all([
+    listProjects(client),
+    rpc(() => client.operator.listRuns({ limit: 100 }, CALL)),
+  ]);
+  const rows: OrganizationEvent[] = projects.map((p) => ({
+    id: `project-${p.projectId}`,
+    tagId: p.ownerTagId,
+    kind: "Project",
+    state: p.status,
+    at: 0,
+    detail: p.projectId,
+  }));
+  for (const run of page.runs) {
+    const session = run.sessionId;
+    if (session.startsWith("conversation/")) continue;
+    const project = projects.find((p) => p.sessionId === session && p.ownerTagId === run.tagId);
+    const delivery = run.workspaceDelivery;
+    let kind = "Run";
+    if (project) kind = "Project update";
+    else if (session.startsWith("work/")) kind = "Work Session";
+    else if (session.startsWith("inbox:")) kind = "Internal message";
+    else if (session.startsWith("memory:")) kind = "Memory review";
+    else if (session.startsWith("system-")) kind = "System update";
+    else if (session.startsWith("discover-")) kind = "Discovery";
+    else if (session.startsWith("staffing-")) kind = "Team selection";
+    else if (session.startsWith("delegate-")) kind = "Delegation";
+    else if (session.startsWith("evaluation-")) kind = "Retrospective";
+    else if (session.startsWith("publish-")) kind = "Publication decision";
+    else if (session.startsWith("merge-")) kind = "Merge decision";
+    else if (session.startsWith("ci-")) kind = "CI review";
+    const link =
+      kind === "System update"
+        ? run.result?.match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/)?.[0]
+        : undefined;
+    rows.push({
+      id: run.runId,
+      tagId: run.tagId,
+      kind,
+      state: enumName(RunState, run.state),
+      at: Number(run.finishedAtMs ?? run.startedAtMs ?? run.acceptedAtMs ?? 0),
+      detail: [
+        project?.projectId ?? run.workspace?.workspaceId,
+        delivery?.committed ? delivery.headCommit.slice(0, 8) : undefined,
+        link,
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    });
+  }
+  return rows.sort((a, b) => b.at - a.at);
 }

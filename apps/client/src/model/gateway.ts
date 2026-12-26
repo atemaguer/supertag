@@ -144,6 +144,8 @@ export interface Gateway {
   /** Removes one memory, or a proposed change to it, from its harness's files at once. */
   deleteHarnessMemory?(memoryId: string): Promise<HarnessMemory>;
   /** How the Tag's unprompted messages landed lately, and its start rate. */
+  /** Operator-only metadata across Tags. Never includes conversation or mailbox bodies. */
+  organizationActivity?(): Promise<OrganizationEvent[]>;
   tagActivity?(tagId: string): Promise<TagActivity>;
   /** Where a Run's files are; a running Run's checkout on this machine is read here. */
   locateRunFiles?(runId: string): Promise<RunFilesPlace>;
@@ -467,4 +469,13 @@ export function hostLine(phases: HostPhases): string {
     .sort(([a], [b]) => order.indexOf(a) - order.indexOf(b))
     .map(([phase, count]) => `${count} ${phase}`);
   return parts.length ? parts.join(", ") : "no Worker Hosts";
+}
+
+export interface OrganizationEvent {
+  id: string;
+  tagId: string;
+  kind: string;
+  state: string;
+  at: number;
+  detail: string;
 }

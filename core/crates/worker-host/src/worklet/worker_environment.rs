@@ -22,7 +22,7 @@ const TRANSPORT: [&str; 7] = [
 ];
 /// The SuperTag variables every Worker reads: where this machine's SuperTag state is, for the
 /// MCP logins it reads. None is a credential.
-const SUPERTAG: [&str; 1] = ["SUPERTAG_STATE_DIR"];
+const SUPERTAG: [&str; 2] = ["SUPERTAG_STATE_DIR", crate::worker::portable_memory::ROOT];
 /// Test hooks, such as crash points, which only test builds read.
 #[cfg(feature = "test-fixtures")]
 const TEST_PREFIX: &str = "SUPERTAG_TEST_";
