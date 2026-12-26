@@ -466,11 +466,13 @@ impl HostMcp {
         mcp::authorize(run, name, tool, mapping, &arguments).map_err(|_| Failure::Denied)?;
         let running = server.ready(Instant::now() + CALL_WAIT, false).await?;
         let mut params = json!({"name":tool, "arguments":arguments});
-        // Only the host catalog can opt in. Never accept identity from tool arguments.
         if server.config.include_run_identity {
-            params["_meta"] = json!({"supertag": {
-                "tag":run.tag_id, "session":run.session_id, "run":run.run_id, "attempt":run.attempt_id
-            }});
+            let attempt = run
+                .attempt_id
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .ok_or(Failure::Denied)?;
+            params["_meta"] = json!({"supertag":{"tag":run.tag_id,"session":run.session_id,"run":run.run_id,"attempt":attempt}});
         }
         let result = running.session.rpc("tools/call", params).await?;
         let secrets = self.read().secrets.clone();

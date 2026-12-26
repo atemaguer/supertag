@@ -739,8 +739,9 @@ impl Store {
         if !may_start_in(&mut tx, &parent).await? {
             return Err(StoreError::PermissionDenied);
         }
-        let mut harness = work_session_harness(&parent, input.harness.as_deref())?;
-        if input.harness.is_none() {
+        let (requested, environment) = crate::environments::selector(input.harness.as_deref())?;
+        let mut harness = work_session_harness(&parent, requested)?;
+        if requested.is_none() {
             let setting: String = sqlx::query_scalar(
                 "SELECT work_session_harness FROM supertag_v2_tags WHERE tag_id=$1",
             )
@@ -814,6 +815,10 @@ impl Store {
                 crate::placement::harness_name(harness)
             )));
         }
+        let environment_host = match environment {
+            Some(e) => Some(crate::environments::resolve(&mut tx, &parent.tag_id, e).await?),
+            None => None,
+        };
         let id = format!("{SESSION_PREFIX}{}", Uuid::new_v4());
         let prompt = format!("Work Session: {title}\n\n{instruction}");
         let mut child = insert_child_in(&mut tx, order, &parent, &id, &prompt).await?;
@@ -837,10 +842,10 @@ impl Store {
                 "{reason}. Start the Work Session without a harness, or on one that can run its accepted permissions"
             )));
         }
-        sqlx::query("INSERT INTO supertag_v2_work_sessions (work_session_id,title,parent_tag_id,parent_session_id,starter_run_id,tag_id,latest_run_id,project_id,created_order) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)")
+        sqlx::query("INSERT INTO supertag_v2_work_sessions (work_session_id,title,parent_tag_id,parent_session_id,starter_run_id,tag_id,latest_run_id,project_id,created_order,environment,environment_host) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)")
             .bind(&id).bind(&title).bind(&parent.tag_id).bind(&parent.session_id)
             .bind(&parent.run_id).bind(&child.tag_id).bind(&child.run_id).bind(&project_id)
-            .bind(order).execute(&mut *tx).await?;
+            .bind(order).bind(environment).bind(environment_host).execute(&mut *tx).await?;
         sqlx::query("INSERT INTO supertag_v2_work_session_runs (run_id,work_session_id,kind,starter_run_id) VALUES ($1,$2,$3,$4)")
             .bind(&child.run_id).bind(&id).bind(CHILD).bind(&parent.run_id).execute(&mut *tx).await?;
         sqlx::query("INSERT INTO supertag_v2_work_session_starts (starter_run_id,operation_id,request_digest,work_session_id,child_run_id) VALUES ($1,$2,$3,$4,$5)")

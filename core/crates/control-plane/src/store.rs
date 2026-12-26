@@ -168,7 +168,7 @@ pub const CAPABILITIES: &[&str] = &[
 /// The line the Control Plane writes to standard error as it starts migrating an existing database.
 pub const MIGRATING: &str = "Migrating the database schema from version";
 
-pub const SCHEMA_VERSION: i64 = 181;
+pub const SCHEMA_VERSION: i64 = 182;
 
 /// Connects to a database, and says how to listen to a PostgreSQL one and whether it is SQLite.
 async fn connect(
@@ -484,6 +484,7 @@ impl Store {
                 include_str!("../migrations/sqlite/0179_credential_profiles.sql"),
                 include_str!("../migrations/sqlite/0180_reconcile_capacity.sql"),
                 include_str!("../migrations/sqlite/0181_session_targets.sql"),
+                include_str!("../migrations/sqlite/0182_session_environment.sql"),
             ]
         } else {
             [
@@ -670,6 +671,7 @@ impl Store {
                 include_str!("../migrations/postgresql/0179_credential_profiles.sql"),
                 include_str!("../migrations/postgresql/0180_reconcile_capacity.sql"),
                 include_str!("../migrations/postgresql/0181_session_targets.sql"),
+                include_str!("../migrations/postgresql/0182_session_environment.sql"),
             ]
         };
         // A messaging service beside this process reads the schema of the release it is, so none

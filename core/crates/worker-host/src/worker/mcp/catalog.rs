@@ -366,6 +366,8 @@ fn read_private(path: &Path) -> Result<Vec<u8>> {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct ServerConfig {
+    #[serde(default)]
+    pub(super) include_run_identity: bool,
     pub(super) name: String,
     pub(super) url: Option<String>,
     /// An official server SuperTag knows: HTTP `github`, `slack`, `linear`, or `teams`, or
@@ -863,6 +865,13 @@ fn catalog_server(
                 identity.update(serde_json::to_vec(&files)?);
             }
         }
+    }
+    if server.include_run_identity {
+        ensure!(
+            server.command.is_some(),
+            "includeRunIdentity requires a host stdio server"
+        );
+        identity.update(b"\0run-identity-v1\0");
     }
     for binding in &bindings {
         let mut frame = Vec::new();

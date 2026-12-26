@@ -210,6 +210,7 @@ const schemas = {
     summary: nonblankText(16_000),
   }),
   start_session: z.strictObject({
+    environment: z.string().regex(/^[a-z][a-z0-9-]{0,47}$/).optional().describe("Authorized work environment. Omit for ordinary work."),
     title: nonblankText(120),
     instruction: nonblankText(8000),
     harness: z.enum(["codex", "claude-code", "openai-agents", "opencode", "cursor"]).optional(),
@@ -1135,7 +1136,7 @@ export function registerCoordinationTools(
         inputSchema: schemas.start_session,
         _meta: meta,
       },
-      ({ title, instruction, harness }: z.infer<typeof schemas.start_session>, tool) =>
+      ({ title, instruction, harness, environment }: z.infer<typeof schemas.start_session>, tool) =>
         write(async () => {
           if (asked || pending.size || scope.hasPendingExternalApprovals?.())
             return response(
@@ -1152,7 +1153,9 @@ export function registerCoordinationTools(
             }).success
           )
             return response("Provide a valid Work Session request.", true);
-          const operationId = operationKey("work-session", [safeTitle, safeInstruction, harness]);
+          // The 0.4 selector is rejected by peers that predate environment routing.
+          const selector = environment ? `${harness ?? ""}@${environment}` : harness;
+          const operationId = operationKey("work-session", [safeTitle, safeInstruction, selector]);
           try {
             const stored = await call(tool.signal, (config) =>
               workSessions.start(
@@ -1160,7 +1163,7 @@ export function registerCoordinationTools(
                   operationId,
                   title: safeTitle,
                   instruction: safeInstruction,
-                  harness,
+                  harness: selector,
                 },
                 config,
               ),

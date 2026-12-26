@@ -30,7 +30,17 @@ fn key_request(name: &str, tags: &[&str], work: &[&str]) -> CreateAuthKeyRequest
 /// Enrolls and registers `host` with a new key, and reports it ready for one Codex Run.
 async fn host(store: &Store, name: &str, tags: &[&str], work: &[&str]) -> HostAuthority {
     let key = store
-        .create_auth_key(OPERATOR, &key_request(&format!("{name}-key"), tags, work))
+        .create_auth_key(
+            OPERATOR,
+            &CreateAuthKeyRequest {
+                labels: if name == "dedicated" {
+                    vec!["environment:research".to_string()]
+                } else {
+                    vec![]
+                },
+                ..key_request(&format!("{name}-key"), tags, work)
+            },
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -175,8 +185,52 @@ async fn contract(url: &str) {
         )
         .await
         .unwrap();
+    let dedicated = host(&store, "dedicated", &[], &["lead"]).await;
+    assert!(
+        claim(&store, &dedicated).await.is_none(),
+        "ordinary work leaked to dedicated host"
+    );
+    let start = StartWorkSessionRequest {
+        title: "Desktop".into(),
+        instruction: "Research".into(),
+        operation_id: "desktop".into(),
+        harness: Some("@research".into()),
+    };
+    let access = AttemptAccess::new(&lead, &turn);
+    assert!(
+        store
+            .start_work_session(
+                &access,
+                &StartWorkSessionRequest {
+                    harness: Some("@unbound".into()),
+                    ..start.clone()
+                }
+            )
+            .await
+            .is_err()
+    );
+    let desktop = store.start_work_session(&access, &start).await.unwrap();
+    assert!(matches!(
+        store
+            .start_work_session(
+                &access,
+                &StartWorkSessionRequest {
+                    harness: None,
+                    ..start.clone()
+                }
+            )
+            .await,
+        Err(StoreError::Conflict(_))
+    ));
     let helping = claim(&store, &helper).await.expect("the helper runs it");
     assert_eq!(helping.run_id, work.latest_run_id);
+    let ordinary = host(&store, "ordinary", &["lead"], &[]).await;
+    assert!(
+        claim(&store, &ordinary).await.is_none(),
+        "dedicated work leaked to ordinary host"
+    );
+    let placed = claim(&store, &dedicated).await.unwrap();
+    assert_eq!(placed.run_id, desktop.latest_run_id);
     assert!(
         store
             .minted_credentials_only(&helper, &helping.run_id)
