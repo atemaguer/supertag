@@ -664,29 +664,32 @@ impl ClaimScope {
         else {
             return Ok(None);
         };
-        let admitted = has_workspace
-            && placement
-                .runs_on
-                .admits(transaction, &run.tag_id, &placement.labels)
-                .await?
-            && crate::workspace_mounts::current_in(transaction, run).await?
-            && run.workspace.as_ref().is_none_or(|spec| {
-                supertag_protocol::valid_git_commit(&spec.base_commit)
+        let target = crate::environments::binding(transaction, run).await?;
+        let admitted =
+            crate::environments::matches(target.as_ref(), &self.host_id, &placement.labels)
+                && has_workspace
+                && placement
+                    .runs_on
+                    .admits(transaction, &run.tag_id, &placement.labels)
+                    .await?
+                && crate::workspace_mounts::current_in(transaction, run).await?
+                && run.workspace.as_ref().is_none_or(|spec| {
+                    supertag_protocol::valid_git_commit(&spec.base_commit)
                         // A followed branch is resolved by the host that runs the Attempt.
                         || (spec.base_commit.is_empty()
                             && !spec.base_ref.is_empty()
                             && spec.remote.is_none())
-            })
-            && supports_execution_limits(self.harness, run)
-            && supports_runtime_actions(self.harness, run)
-            && crate::placement::unsupported_by_lane(run, self.harness).is_none()
-            && crate::context::run_supported(run, self.contracts())
-            && crate::inputs::can_claim_in(transaction, run, accepted_order).await?
-            && crate::projects::project_run_can_start_in(transaction, run, now).await?
-            && crate::teams::halted_team_in(transaction, &run.tag_id)
-                .await?
-                .is_none()
-            && crate::start_rates::can_start_in(transaction, run, now).await?;
+                })
+                && supports_execution_limits(self.harness, run)
+                && supports_runtime_actions(self.harness, run)
+                && crate::placement::unsupported_by_lane(run, self.harness).is_none()
+                && crate::context::run_supported(run, self.contracts())
+                && crate::inputs::can_claim_in(transaction, run, accepted_order).await?
+                && crate::projects::project_run_can_start_in(transaction, run, now).await?
+                && crate::teams::halted_team_in(transaction, &run.tag_id)
+                    .await?
+                    .is_none()
+                && crate::start_rates::can_start_in(transaction, run, now).await?;
         Ok(admitted.then_some(attempt_execution))
     }
 }

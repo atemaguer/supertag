@@ -22,6 +22,7 @@ mod duty_events;
 mod duty_limits;
 mod effect_receipts;
 mod enrollments;
+mod environments;
 mod execution_report;
 mod harness_support;
 mod history;

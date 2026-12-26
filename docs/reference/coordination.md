@@ -283,15 +283,22 @@ under the same duty and requires the same Tag to remain eligible.
 
 ### Work Sessions
 
-A Project's turn starts work with `start_session {title, instruction, harness?}`:
+A Project's turn starts work with `start_session {title, instruction, harness?, environment?}`:
 
 - The instruction must be self-contained. A work Session sees only its own work, never the
   Project's conversation or the Tag's other Sessions.
 - The work Session always runs on the owner Tag, with the Project's conversation as its parent
   Session. Another Tag's work is that Tag's to take: [ask the Tag](#asking-the-tag), and its
   inbox turn messages the other Tag.
-- It runs on any Worker Host bound to the Tag, including hosts enrolled with a host Auth Key's
+- By default it runs on an eligible general Worker Host bound to the Tag, including hosts enrolled with a host Auth Key's
   `--work-sessions-of TAG`, which run the Tag's work Sessions and nothing else of it.
+- Optional `environment` selects a host enrolled with `--work-sessions-of TAG` and
+  granted the label `environment:NAME`. The name starts with a lowercase ASCII letter and
+  can contain lowercase letters, digits and hyphens up to 48 characters. A missing or
+  ambiguous grant rejects the start. A selected Session stays bound to the original host
+  across continuations. A disconnected host leaves work queued. A host dedicated to an
+  environment cannot claim ordinary work. Each `environment-mcp:SERVER` grant additionally
+  requires the corresponding live `mcp:SERVER` capability.
 - The work Session works in the Workspace of the Run that started it. Edits go to that
   Session's one branch, and each later Run of the Session commits on top of them.
 - `harness` names a built-in harness for the work Session: `codex`, `claude-code`,

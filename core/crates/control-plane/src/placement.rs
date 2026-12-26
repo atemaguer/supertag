@@ -64,7 +64,11 @@ pub(crate) fn parse_labels(values: &[String], field: LabelField) -> Result<Vec<S
         labels.insert(parse_label(value)?);
     }
     for label in &labels {
-        let reserved = if field != LabelField::RunsOn && label.starts_with("mcp:") {
+        let reserved = if field != LabelField::AuthKey
+            && (label.starts_with("environment:") || label.starts_with("environment-mcp:"))
+        {
+            Some("environment labels are assigned at enrollment")
+        } else if field != LabelField::RunsOn && label.starts_with("mcp:") {
             Some("mcp: labels come from host service configuration")
         } else if label.starts_with("volume-credential:") || label.starts_with("volume:") {
             Some("Volume labels come from host service configuration")
@@ -666,7 +670,11 @@ impl Store {
         name("Run ID", run_id)?;
         let mut transaction = self.pool.begin().await?;
         let run = crate::store::run_in(&mut transaction, run_id).await?;
+        let target = crate::environments::binding(&mut transaction, &run).await?;
         let mut required = required_labels_in(&mut transaction, &run.tag_id).await?;
+        if let Some((env, _)) = &target {
+            required.push(format!("environment:{env}"));
+        }
         // Its Workspace and each Workspace it references: a host maps or reads every one.
         for id in run.workspace.iter().flat_map(|workspace| {
             std::iter::once(&workspace.workspace_id).chain(
@@ -734,11 +742,18 @@ impl Store {
             };
             lanes.extend(host_lanes);
             let labels: BTreeSet<String> = status.labels.iter().cloned().collect();
-            let missing: Vec<String> = required
+            let mut missing: Vec<String> = required
                 .iter()
                 .filter(|label| !labels.contains(*label))
                 .cloned()
                 .collect();
+            if !crate::environments::matches(target.as_ref(), &id, &labels) {
+                missing.push(match &target {
+                    None => "default environment".into(),
+                    Some((_, h)) if h != &id => format!("host:{h}"),
+                    _ => "environment MCP service".into(),
+                });
+            }
             if missing.is_empty() {
                 eligible.push(status.clone());
             }

@@ -59,6 +59,7 @@ pub(crate) struct McpSource {
 
 #[derive(Clone)]
 pub(super) struct Server {
+    pub(super) include_run_identity: bool,
     pub(super) transport: Transport,
     pub(super) resources: BTreeMap<String, Vec<McpResourceRule>>,
     pub(super) capability: McpServerCapability,
@@ -358,6 +359,8 @@ fn read_private(path: &Path) -> Result<Vec<u8>> {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct ServerConfig {
+    #[serde(default)]
+    pub(super) include_run_identity: bool,
     pub(super) name: String,
     pub(super) url: Option<String>,
     /// An official server SuperTag knows: HTTP `github`, `slack`, `linear`, or `teams`, or
@@ -850,6 +853,13 @@ fn catalog_server(
             }
         }
     }
+    if server.include_run_identity {
+        ensure!(
+            server.command.is_some(),
+            "includeRunIdentity requires a host stdio server"
+        );
+        identity.update(b"\0run-identity-v1\0");
+    }
     for binding in &bindings {
         let mut frame = Vec::new();
         binding.encode_length_delimited(&mut frame)?;
@@ -862,6 +872,7 @@ fn catalog_server(
         resource_bindings: bindings,
     };
     Ok(Server {
+        include_run_identity: server.include_run_identity,
         transport,
         resources,
         capability,

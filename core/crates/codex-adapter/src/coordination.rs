@@ -107,6 +107,7 @@ fn bounded_identity(value: &str) -> bool {
 #[derive(Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct StartSession {
+    environment: Option<String>,
     title: String,
     instruction: String,
     harness: Option<String>,
@@ -128,6 +129,13 @@ impl StartSession {
 
     fn validate(&self) -> Result<()> {
         let title = self.normalized_title();
+        ensure!(
+            self.environment.as_deref().is_none_or(|e| e.len() <= 48
+                && e.starts_with(|c: char| c.is_ascii_lowercase())
+                && e.bytes()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')),
+            "invalid environment"
+        );
         ensure!(
             !title.is_empty()
                 && title.encode_utf16().count() <= 120
@@ -385,7 +393,8 @@ pub(crate) fn arguments(params: &Value, inventory: Inventory, reach: Reach) -> R
         }
         Some("start_session") if inventory >= Inventory::WorkSessions => {
             ensure!(
-                input.get("harness").is_none_or(Value::is_string),
+                input.get("harness").is_none_or(Value::is_string)
+                    && input.get("environment").is_none_or(Value::is_string),
                 "invalid Codex Work Session arguments"
             );
             let start: StartSession = serde_json::from_value(input.clone())
@@ -597,7 +606,7 @@ pub(crate) fn tool_specs(inventory: Inventory, reach: Reach) -> Vec<Value> {
             "inputSchema":{"type":"object","properties":{
                 "title":{"type":"string","minLength":1,"maxLength":120},
                 "instruction":{"type":"string","minLength":1,"maxLength":8000},
-                "harness":{"type":"string","enum":HARNESSES}
+                "environment":{"type":"string","pattern":"^[a-z][a-z0-9-]{0,47}$","description":"Authorized work environment. Omit for ordinary work."},"harness":{"type":"string","enum":HARNESSES}
             },"required":["title","instruction"],"additionalProperties":false}
         }));
     }
@@ -738,6 +747,7 @@ impl Client {
         secrets: &[String],
     ) -> Result<Value> {
         let start = StartSession {
+            environment: start.environment.clone(),
             title: crate::auth::redact(start.normalized_title(), secrets),
             instruction: crate::auth::redact(start.instruction.trim().to_owned(), secrets),
             harness: start.harness.clone(),
@@ -750,7 +760,10 @@ impl Client {
             operation_id,
             title: title.clone(),
             instruction: start.instruction,
-            harness: start.harness,
+            harness: match start.environment {
+                Some(e) => Some(format!("{}@{e}", start.harness.unwrap_or_default())),
+                None => start.harness,
+            },
         };
         let receipt = confirm(self.budget, async || {
             self.work_sessions
@@ -2071,6 +2084,7 @@ mod tests {
             ),
         ] {
             let start = StartSession {
+                environment: None,
                 title: title.into(),
                 instruction: "Build it".into(),
                 harness: None,
@@ -2107,6 +2121,7 @@ mod tests {
         let host = WorkerHost::default();
         let mut client = client(host.clone()).await?;
         let start = StartSession {
+            environment: None,
             title: "Build it".into(),
             instruction: "Build the thing".into(),
             harness: None,

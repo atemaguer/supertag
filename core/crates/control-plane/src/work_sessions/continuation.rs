@@ -231,6 +231,14 @@ impl Store {
                 "Work Session was not found on this Tag".into(),
             ));
         }
+        if let Some(env) = session.try_get::<Option<String>, _>("environment")? {
+            let host = crate::environments::resolve(&mut tx, &parent.tag_id, &env).await?;
+            if host != session.try_get::<String, _>("environment_host")? {
+                return Err(StoreError::FailedPrecondition(
+                    "original environment host unavailable".into(),
+                ));
+            }
+        }
         super::reopen_in(&mut tx, &parent, &input.work_session_id).await?;
         let previous_id: String = session.try_get("latest_run_id")?;
         let target: String = session.try_get("tag_id")?;
