@@ -26,6 +26,7 @@ import type {
   MessagePage,
   NetworkLog,
   NewTag,
+  OrganizationEvent,
   Project,
   ProjectOverview,
   ReadMessages,
@@ -110,6 +111,7 @@ export interface Commands {
   cancelRun: Call<Connected & { runId: string }, void>;
   closeWorkSession: Call<Connected & { workSessionId: string; discard: boolean }, WorkSession>;
   runResult: Call<Connected & { runId: string }, { state: string; result: string }>;
+  organizationActivity: Call<Connected, OrganizationEvent[]>;
   tagActivity: Call<Connected & { tagId: string }, TagActivity>;
   listTagOptions: Call<Connected, TagOptions>;
   /** How many Worker Hosts are in each phase; refused for a connection that is not an operator. */
@@ -216,6 +218,7 @@ export const CHANNELS = {
   cancelRun: "call",
   closeWorkSession: "call",
   runResult: "call",
+  organizationActivity: "call",
   tagActivity: "call",
   listTagOptions: "call",
   hostPhases: "call",

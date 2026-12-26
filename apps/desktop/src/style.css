@@ -2859,3 +2859,78 @@ button.sidebar-update:not(:disabled):hover {
 .work-events {
   white-space: pre-wrap;
 }
+
+.org-open,
+.org-feed header,
+.org-feed article {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+.org-open {
+  color: var(--text-2);
+  padding: var(--space-2) var(--space-3);
+  margin: 0 var(--space-2);
+  border-radius: var(--radius-md);
+}
+.org-open strong {
+  margin-left: auto;
+  font-size: var(--font-sm);
+}
+.org-open:hover {
+  background: var(--hover);
+}
+.org-feed {
+  color: var(--text);
+  background: var(--panel);
+  width: min(660px, 90vw);
+  max-height: 75vh;
+  margin: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  padding: 0 var(--space-5) var(--space-5);
+  overflow: auto;
+}
+.org-feed::backdrop {
+  background: rgb(0 0 0 / 45%);
+}
+.org-feed header {
+  position: sticky;
+  top: 0;
+  background: var(--panel);
+  padding: var(--space-4) 0;
+}
+.org-feed h2 {
+  margin: 0 auto 0 0;
+  font: var(--weight-bold) var(--font-xl) var(--display);
+}
+.org-feed h3,
+.org-feed small,
+.past-receipt {
+  color: var(--text-2);
+  font-size: var(--font-sm);
+}
+.org-feed article {
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--line);
+  justify-content: space-between;
+  overflow-wrap: anywhere;
+}
+.org-feed article > div:last-child {
+  text-align: right;
+  flex-shrink: 0;
+}
+.org-feed article[data-active="true"] b {
+  color: #f3b391;
+}
+.org-feed small {
+  display: block;
+  margin-top: var(--space-1);
+}
+.past-receipt {
+  margin: var(--space-3) 0;
+  overflow-wrap: anywhere;
+}
+.past-receipt summary {
+  cursor: pointer;
+}

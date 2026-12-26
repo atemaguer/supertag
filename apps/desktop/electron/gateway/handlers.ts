@@ -99,6 +99,7 @@ type GatewayChannels =
   | "cancelRun"
   | "closeWorkSession"
   | "runResult"
+  | "organizationActivity"
   | "tagActivity"
   | "listTagOptions"
   | "hostPhases"
@@ -209,6 +210,7 @@ export function gatewayHandlers(
       );
     },
     runResult: (args) => state.runResult(text(args.connectionId), text(args.runId)),
+    organizationActivity: (args) => state.organizationActivity(text(args.connectionId)),
     tagActivity: (args) => state.tagActivity(text(args.connectionId), text(args.tagId)),
     listTagOptions: (args) => state.tagOptions(text(args.connectionId)),
     hostPhases: (args) => state.hostPhases(text(args.connectionId)),

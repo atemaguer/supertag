@@ -37,6 +37,7 @@ import { CommandPalette, commandKeyLabel, type PaletteAction } from "./command-p
 import { ConversationPane, type Draft } from "./conversation";
 import { type PendingApproval, tagApprovals } from "./needs-you";
 import { NewTagDialog } from "./new-tag";
+import { ActivityFeed, useOrganization, withActivity } from "./organization";
 import { Sidebar, type SidebarMode, useSidebarShortcut, useSidebarWidth } from "./sidebar";
 import { TagAvatar } from "./tag-avatar";
 import { Button } from "./ui/button";
@@ -45,6 +46,7 @@ const rosterInterval = 15_000;
 
 export type SettingsAction = (event: MouseEvent<HTMLButtonElement>) => void;
 interface ShellProps {
+  activity?: ReactNode;
   tags: Tag[];
   tag?: Tag;
   connected: boolean;
@@ -80,6 +82,7 @@ const noActions: readonly PaletteAction[] = [];
  * person has one conversation with each Tag here, so selecting a Tag opens it.
  */
 export function WorkspaceShell({
+  activity,
   tags,
   tag,
   connected,
@@ -159,6 +162,7 @@ export function WorkspaceShell({
       style={{ "--sidebar-current": `${width}px` } as CSSProperties}
     >
       <Sidebar
+        activity={activity}
         mode={mode}
         tags={tags}
         tag={tag}
@@ -392,24 +396,29 @@ export function Workspace({
     [gateway],
   );
 
+  const events = useOrganization(gateway);
   const shell = {
+    activity: gateway.organizationActivity && <ActivityFeed tags={tags} events={events} />,
     tags,
     selector,
     sidebarFooter,
     switching,
     connected: true,
     onSelectTag: selectTag,
-    summaries: Object.fromEntries(
-      conversations.map((conversation) => [
-        conversation.tagId,
-        {
-          ...rowSummary(conversation),
-          ...(conversation.tagId === tag?.tagId ? summaries[conversation.tagId] : {}),
-          // The open conversation is read as it is shown.
-          unread: conversation.tagId !== tag?.tagId && conversation.unreadCount > 0,
-          ...(waiting.has(conversation.tagId) ? { asking: true } : {}),
-        },
-      ]),
+    summaries: withActivity(
+      events.rows,
+      Object.fromEntries(
+        conversations.map((conversation) => [
+          conversation.tagId,
+          {
+            ...rowSummary(conversation),
+            ...(conversation.tagId === tag?.tagId ? summaries[conversation.tagId] : {}),
+            // The open conversation is read as it is shown.
+            unread: conversation.tagId !== tag?.tagId && conversation.unreadCount > 0,
+            ...(waiting.has(conversation.tagId) ? { asking: true } : {}),
+          },
+        ]),
+      ),
     ),
     onNewTag: tagAdmin ? () => setCreatingTag(true) : undefined,
     newTagRefusal,

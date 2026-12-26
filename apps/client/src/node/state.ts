@@ -462,6 +462,10 @@ export class GatewayState {
     });
   }
 
+  organizationActivity(connectionId: string) {
+    return this.call(connectionId, (session) => coordination.organizationActivity(session.client));
+  }
+
   // Tags
 
   /** The Tag's activity, read fresh each time the panel asks. */

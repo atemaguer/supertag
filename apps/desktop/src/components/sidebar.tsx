@@ -104,6 +104,7 @@ export function tagShortcut(
 const tagName = (tag: Tag) => tag.name ?? tag.tagId;
 
 export function Sidebar({
+  activity,
   mode,
   tags,
   tag,
@@ -120,6 +121,7 @@ export function Sidebar({
   tags: Tag[];
   tag?: Tag;
   connected: boolean;
+  activity?: ReactNode;
   summaries?: Record<string, TagSummary>;
   selector: ReactNode;
   footer?: ReactNode;
@@ -221,6 +223,7 @@ export function Sidebar({
         </span>
       </div>
       {expanded && search}
+      {expanded && activity}
       {expanded && (
         <div className="sidebar-heading">
           <h2>Tags</h2>
