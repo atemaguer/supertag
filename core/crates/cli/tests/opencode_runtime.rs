@@ -1371,7 +1371,11 @@ async fn put_tag_cli_preserves_model_and_effort_order_at_admission(database: Str
     let selection = next.execution_selection.context("Run default missing")?;
     assert!(selection.model.is_none());
     assert_eq!(selection.effort.as_deref(), Some("low"));
-    assert_eq!(runtime.run(&first.run_id).await?, first);
+    // Only operator GetRun supplies provenance. No Attempt has started yet.
+    assert!(first.provenance.is_none());
+    let mut fetched = runtime.run(&first.run_id).await?;
+    assert_eq!(fetched.provenance.take(), Some(Default::default()));
+    assert_eq!(fetched, first);
     Ok(())
 }
 
