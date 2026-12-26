@@ -366,6 +366,23 @@ fn worker(
     Process::spawn(command, directory, "worklet", false)
 }
 
+// Submit and connector replays must not expose the operator-only proof from GetRun.
+fn replay_view(fetched: &Run) -> Run {
+    let mut expected = fetched.clone();
+    let proof = expected
+        .provenance
+        .take()
+        .expect("operator GetRun provenance");
+    assert!(proof.own_direct_input_id.is_none());
+    if fetched.state() == RunState::Succeeded {
+        assert_eq!(proof.attempt_hosts.len(), 1);
+        assert!(proof.attempt_hosts.values().any(|host| host == "local"));
+    } else {
+        assert!(proof.attempt_hosts.is_empty());
+    }
+    expected
+}
+
 async fn run(
     client: &mut OperatorClient<ProtocolChannel>,
     credentials: &Credentials,
@@ -507,7 +524,8 @@ async fn exercise_split_runtime(database: &str, directory: &Path) -> Result<()> 
         .await?
         .into_inner();
     assert_eq!(
-        retried, accepted,
+        retried,
+        replay_view(&accepted),
         "a retry must recover accepted policy, even after a Tag edit"
     );
     let conflict = client
@@ -549,7 +567,7 @@ async fn exercise_split_runtime(database: &str, directory: &Path) -> Result<()> 
             .submit_run(credentials.request(submit)?)
             .await?
             .into_inner(),
-        completed
+        replay_view(&completed)
     );
     assert_eq!(events(&mut client, &credentials, &id, 0).await?, recorded);
     assert_eq!(
@@ -1990,7 +2008,7 @@ async fn signed_slack_event_and_reply_receipt_survive_gateway_restart_without_re
         .into_inner()
         .run
         .context("signed Slack replay lost its accepted Run")?;
-    assert_eq!(replayed, completed);
+    assert_eq!(replayed, replay_view(&completed));
     // A replay of the recorded settlement must agree with the stored outcome;
     // settling as failed or uncertain during restart would conflict here.
     let delivered = connector
