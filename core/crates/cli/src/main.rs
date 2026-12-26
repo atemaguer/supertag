@@ -3352,7 +3352,7 @@ mod tests {
     /// resource kind. `connect` and `update` are the two verbs: `connect` saves a Control Plane on
     /// this machine, and `update` installs another SuperTag release. `export` and `import` copy a
     /// whole database.
-    const OPERATIONS: [&str; 22] = [
+    const OPERATIONS: [&str; 23] = [
         "message",
         "health",
         "init",
@@ -3368,6 +3368,7 @@ mod tests {
         "import",
         "config",
         "control-plane",
+        "messaging-service",
         "tui",
         "worklet",
         "connect",
