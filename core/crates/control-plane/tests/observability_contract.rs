@@ -168,7 +168,7 @@ async fn contract(url: String) {
     assert_eq!(failed.finished_at_ms, Some(failed_at));
     assert_eq!(failed.attempts[0].cost_amount_minor, None);
 
-    // Listings carry the same times, without the Attempts.
+    // Listings carry the same times without Attempts, reports or operator-only provenance.
     let listed = store
         .list_runs(OPERATOR, &ListRunsRequest::default())
         .await
@@ -186,6 +186,7 @@ async fn contract(url: String) {
         Run {
             attempts: vec![],
             execution_report: None,
+            provenance: None,
             ..done
         }
     );

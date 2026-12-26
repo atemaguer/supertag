@@ -820,6 +820,9 @@ async fn upgrades_existing_messages(url: String) {
     sqlx::any::install_default_drivers();
     let pool = sqlx::AnyPool::connect(&deployment.url).await.unwrap();
     for statement in [
+        "DROP INDEX supertag_v2_environment_sessions",
+        "ALTER TABLE supertag_v2_work_sessions DROP COLUMN environment_host",
+        "ALTER TABLE supertag_v2_work_sessions DROP COLUMN environment",
         "DROP TABLE supertag_v2_session_routes",
         "DROP TABLE supertag_v2_session_targets",
         "ALTER TABLE supertag_v2_runs DROP COLUMN target_host",

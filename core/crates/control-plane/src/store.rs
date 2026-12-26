@@ -691,8 +691,24 @@ impl Store {
             // Development builds of event subscriptions left the schema marker at
             // 171. Each migration ran transactionally, so its table identifies
             // the last complete step. Never replay ALTER TABLE on existing data.
+            // The environment preview applied today's 182 directly after 170, marked
+            // it 171 and never created the replacement table. Verify both columns
+            // before filling in 171. Keep the existing placement data and index.
+            let preview = version == 171
+                && !tables
+                    .iter()
+                    .any(|name| name == "supertag_v2_work_session_replacements");
             let mut applied = version;
-            if version == 171 {
+            if preview {
+                sqlx::query(
+                    "SELECT environment, environment_host FROM supertag_v2_work_sessions LIMIT 0",
+                )
+                .execute(&mut *transaction)
+                .await?;
+                sqlx::raw_sql(migrations[170])
+                    .execute(&mut *transaction)
+                    .await?;
+            } else if version == 171 {
                 for table in [
                     "supertag_v2_event_sources",
                     "supertag_v2_event_examples",
@@ -710,8 +726,14 @@ impl Store {
                         .await?;
                 }
             }
-            for migration in &migrations[applied as usize..] {
-                sqlx::raw_sql(migration).execute(&mut *transaction).await?;
+            for (index, migration) in migrations.iter().enumerate().skip(applied as usize) {
+                if preview && index + 1 == 182 {
+                    sqlx::query("UPDATE supertag_v2_schema SET version=182 WHERE version=181")
+                        .execute(&mut *transaction)
+                        .await?;
+                } else {
+                    sqlx::raw_sql(migration).execute(&mut *transaction).await?;
+                }
             }
             if version < 166 {
                 Box::pin(crate::standing_projects::migrate_in(&mut transaction)).await?;
@@ -3737,6 +3759,32 @@ mod schema_upgrade_tests {
             .collect()
     }
 
+    async fn environment_preview(url: &str, dialect: &str) {
+        sqlx::any::install_default_drivers();
+        let migrations = migrations(dialect);
+        let mut db = AnyConnection::connect(url).await.unwrap();
+        for migration in &migrations[..170] {
+            sqlx::raw_sql(migration).execute(&mut db).await.unwrap();
+        }
+        let preview = migrations[181].replace(
+            "version=182 WHERE version=181",
+            "version=171 WHERE version=170",
+        );
+        sqlx::raw_sql(&preview).execute(&mut db).await.unwrap();
+        let store = Store::open(url).await.unwrap();
+        assert_eq!(store.migrated(), Some((171, super::SCHEMA_VERSION)));
+        store.close().await;
+        db.execute("SELECT environment, environment_host FROM supertag_v2_work_sessions LIMIT 0")
+            .await
+            .unwrap();
+        db.execute("SELECT original_session_id FROM supertag_v2_work_session_replacements LIMIT 0")
+            .await
+            .unwrap();
+        let reopened = Store::open(url).await.unwrap();
+        assert_eq!(reopened.migrated(), None);
+        reopened.close().await;
+    }
+
     /// An upgrade migrates the database a previous release left and says so once; an older
     /// release refuses a database a newer one migrated, naming why.
     async fn contract(url: &str, dialect: &str, legacy_events: bool) {
@@ -3810,6 +3858,7 @@ mod schema_upgrade_tests {
             "sqlite://{}?mode=rwc",
             directory.path().join("state.db").display()
         );
+        environment_preview(&url.replace("state.db", "preview.db"), "sqlite").await;
         contract(&url, "sqlite", false).await;
         contract(&url.replace("state.db", "events.db"), "sqlite", true).await;
     }
@@ -3821,7 +3870,7 @@ mod schema_upgrade_tests {
             .expect("PostgreSQL test URL file required");
         let admin_url = std::fs::read_to_string(path).unwrap();
         let mut admin = sqlx::PgConnection::connect(admin_url.trim()).await.unwrap();
-        for legacy in [false, true] {
+        for legacy in [Some(false), Some(true), None] {
             let name = format!("supertag_rust_upgrade_{}", uuid::Uuid::new_v4().simple());
             admin
                 .execute(format!("CREATE DATABASE {name}").as_str())
@@ -3833,7 +3882,11 @@ mod schema_upgrade_tests {
             let result = local
                 .run_until(async move {
                     tokio::task::spawn_local(async move {
-                        contract(url.as_str(), "postgresql", legacy).await
+                        if let Some(events) = legacy {
+                            contract(url.as_str(), "postgresql", events).await
+                        } else {
+                            environment_preview(url.as_str(), "postgresql").await
+                        }
                     })
                     .await
                 })

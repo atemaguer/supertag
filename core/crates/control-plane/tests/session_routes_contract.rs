@@ -463,6 +463,9 @@ async fn exercise(url: &str) {
     // Upgrading must never translate it into permission to run on that host.
     let mut raw = sqlx::AnyConnection::connect(url).await.unwrap();
     for sql in [
+        "DROP INDEX supertag_v2_environment_sessions",
+        "ALTER TABLE supertag_v2_work_sessions DROP COLUMN environment_host",
+        "ALTER TABLE supertag_v2_work_sessions DROP COLUMN environment",
         "ALTER TABLE supertag_v2_session_targets RENAME TO supertag_v2_session_credential_profiles",
         "ALTER TABLE supertag_v2_session_credential_profiles RENAME COLUMN target_host TO profile",
         "ALTER TABLE supertag_v2_session_routes RENAME COLUMN target_host TO profile",
