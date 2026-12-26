@@ -210,7 +210,11 @@ const schemas = {
     summary: nonblankText(16_000),
   }),
   start_session: z.strictObject({
-    environment: z.string().regex(/^[a-z][a-z0-9-]{0,47}$/).optional().describe("Authorized work environment. Omit for ordinary work."),
+    environment: z
+      .string()
+      .regex(/^[a-z][a-z0-9-]{0,47}$/)
+      .optional()
+      .describe("Authorized work environment. Omit for ordinary work."),
     title: nonblankText(120),
     instruction: nonblankText(8000),
     harness: z.enum(["codex", "claude-code", "openai-agents", "opencode", "cursor"]).optional(),

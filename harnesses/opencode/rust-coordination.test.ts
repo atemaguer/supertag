@@ -1072,6 +1072,7 @@ it("shows the open Work Sessions, passes the limit's refusal to the model, and c
     // A conversation's turn can't delegate, so it isn't offered tag, nor ever a Workspace; it
     // hears which harness it keeps.
     expect(Object.keys(listed?.inputSchema.properties ?? {}).sort()).toEqual([
+      "environment",
       "harness",
       "instruction",
       "title",
