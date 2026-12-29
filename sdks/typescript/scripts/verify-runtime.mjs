@@ -275,3 +275,21 @@ test("deployment keys isolate Tag identities and retry native binding after inte
     status: 403,
   });
 });
+
+test("placement is sent only on explicit Tag creation", async (t) => {
+  const app = createClient({
+    baseURL: url,
+    apiKey: "stdep_" + "a".repeat(64) + "_" + "b".repeat(48),
+  });
+  const seen = [];
+  t.mock.method(globalThis, "fetch", async (input, init) => {
+    assert.equal(String(input), url + "/api/runtime/v1/tags/create");
+    seen.push(JSON.parse(init.body));
+    return Response.json({ tagId: "tag-" + "1".repeat(48) });
+  });
+  const plain = { instructions: "Review", requestId: "review" };
+  const grouped = { ...plain, requestId: "group", placement: { group: "team" } };
+  await app.tags.create(plain);
+  await app.tags.create(grouped);
+  assert.deepEqual(seen, [plain, grouped]);
+});

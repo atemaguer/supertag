@@ -85,8 +85,13 @@ function buildClient(origin: string, key: string, user?: string, bound?: string)
     post<Run>("messages/send", message, signal);
   return {
     tags: {
-      create: (input: TagSettings & { instructions: string; requestId: string }) =>
-        post<TagView>("tags/create", input),
+      create: (
+        input: TagSettings & {
+          instructions: string;
+          requestId: string;
+          placement?: { isolation?: "shared" | "grouped" | "dedicated"; group?: string };
+        },
+      ) => post<TagView>("tags/create", input),
       get: (tagId: string) => post<TagView>("tags/get", { tagId }),
       update: (tagId: string, input: TagSettings & { expectedRevision: string }) =>
         post<TagView>("tags/update", { ...input, tagId }),

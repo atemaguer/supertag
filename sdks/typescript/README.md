@@ -51,6 +51,8 @@ Use an opaque, durable provisioning request ID. A retry with the same settings r
 
 A deployment key can address every Tag in its grant. Authorize access in your backend and look up the Tag ID there on every request. Never use a client-supplied ID as proof of ownership. Use separate grants or deployments for mutually untrusted services. A Tag does not imply a dedicated machine.
 
+With a managed host pool, pass `placement: { group: opaqueAccountId }` on Tag creation to keep different groups on separate Worker Hosts, or `placement: { isolation: "dedicated" }` to reserve a host for one Tag. Derive the group on your server. Reuse the same placement and request ID on retry. Omit placement for single-host deployments. The SDK forwards the request and the deployment enforces its policy.
+
 ### Self-hosting
 
 The optional Node adapter in `scripts/runtime-http.mjs` runs beside the native Gateway. From this directory build with `pnpm build`, then run `node scripts/runtime-http.mjs /private/runtime.json`. It listens on loopback. For a remote service use TLS ingress, request limits and a private upstream. Never publish the operator configuration or the native administrative endpoint.
