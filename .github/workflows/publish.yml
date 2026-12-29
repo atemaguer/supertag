@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Existing published release tag whose version should be published
+        description: Existing published release tag or sdk-runtime for a standalone SDK prerelease
         required: true
         type: string
 
@@ -22,7 +22,7 @@ concurrency:
 
 jobs:
   publish:
-    if: github.repository == 'atemaguer/supertag'
+    if: github.repository == 'atemaguer/supertag' && inputs.release_tag != 'sdk-runtime'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -62,3 +62,32 @@ jobs:
           # Every published release is the one users should get by default.
           # npm adds provenance automatically when the source repository is public.
           npm publish --access public --tag latest
+
+  runtime-sdk:
+    if: github.repository == 'atemaguer/supertag' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.release_tag == 'sdk-runtime'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.18.0
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: npm install --global npm@11
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter supertag-ai typecheck
+      - name: Verify and publish only the TypeScript runtime SDK
+        working-directory: sdks/typescript
+        run: |
+          npm version 0.4.1-sdk.0 --no-git-tag-version --workspaces=false
+          pnpm build
+          node --test scripts/verify-runtime.mjs
+          npm publish --access public --tag runtime
