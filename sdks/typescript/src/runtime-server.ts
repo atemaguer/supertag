@@ -86,6 +86,8 @@ async function dispatch(
 ) {
   if (!input || typeof input !== "object" || Array.isArray(input))
     throw new RuntimeError(400, "Expected JSON object.");
+  if (["tags/create", "tags/get", "tags/update"].includes(action))
+    throw new RuntimeError(403, "Deployment grant required.");
   const { user, ...body } = input as Input;
   // Older grants keep the same namespace even after clients omit the redundant assertion.
   if (user !== undefined && (!validUser(user) || hash(user) !== scope.userHash)) hidden();
@@ -280,7 +282,185 @@ async function dispatch(
     : checked;
 }
 
+type DeploymentGrant = {
+  id: string;
+  permissions: string[];
+  hostId?: string;
+  harnesses: number[];
+  projectFileRead?: boolean;
+};
+const permissions = new Map(
+  Object.entries({
+    "tags/create": "tags:create",
+    "tags/update": "tags:update",
+    "tags/get": "tags:read",
+    "tags/list": "tags:read",
+    "sessions/create": "sessions:create",
+    "messages/send": "messages:send",
+    messages: "messages:send",
+    projects: "projects:create",
+    "projects/get": "projects:read",
+    "projects/messages": "projects:send",
+    "runs/get": "runs:read",
+    "events/list": "runs:read",
+    "artifacts/list": "artifacts:read",
+    "messages/get": "runs:read",
+    "projects/messages/get": "runs:read",
+    "messages/cancel": "runs:cancel",
+    "runs/cancel": "runs:cancel",
+    "projects/messages/cancel": "runs:cancel",
+  }),
+);
+const kinds = ["", "codex", "claude_code", "openai_agents", "opencode", "cursor"];
+// The grant id is stable across key rotation. Never derive resource identity from a bearer.
+export async function invokeDeployment(
+  client: GatewayClient,
+  grant: DeploymentGrant,
+  action: string,
+  input: unknown,
+) {
+  const permission = permissions.get(action);
+  if (!permission || !grant.permissions.includes(permission))
+    throw new RuntimeError(403, "Operation not granted.");
+  const invalid = (): never => {
+    throw new RuntimeError(400, "Invalid Tag request.");
+  };
+  const conflict = (): never => {
+    throw new RuntimeError(409, "Tag revision or request conflict.");
+  };
+  if (!input || typeof input !== "object" || Array.isArray(input) || "user" in input)
+    return invalid();
+  const { tagId, ...body } = input as Input;
+  const identity = (nonce: string) =>
+    "tag-" + nonce + hash("ownership", grant.id, nonce).slice(0, 24);
+  const owns = (id: unknown): id is string =>
+    typeof id === "string" && id === identity(id.slice(4, 28)) && /^tag-[0-9a-f]{48}$/.test(id);
+  const create = action === "tags/create";
+  if (action === "tags/list") {
+    shape(input as Input, []);
+    let cursor = "";
+    const tags: { tagId: string }[] = [];
+    do {
+      const page = await client.operator.listTags({ limit: 100, cursor });
+      for (const t of page.tags) if (owns(t.tagId)) tags.push({ tagId: t.tagId });
+      cursor = page.nextCursor;
+    } while (cursor);
+    return { tags };
+  }
+  if (
+    create &&
+    (tagId !== undefined ||
+      typeof body["requestId"] !== "string" ||
+      !/^[a-zA-Z0-9_.:-]{1,128}$/.test(body["requestId"]))
+  )
+    return invalid();
+  const id = create
+    ? identity(hash("create", grant.id, body["requestId"] as string).slice(0, 24))
+    : tagId;
+  if (!owns(id)) hidden();
+  const get = async () => {
+    try {
+      const t = await client.operator.getTag({ tagId: id });
+      if (t.tagId !== id || t.retiredAtMs !== undefined) hidden();
+      return t;
+    } catch (e) {
+      if ((e as { code?: number }).code === 5) return undefined;
+      throw e;
+    }
+  };
+  let tag = await get();
+  if (!create && !tag) hidden();
+  if (!action.startsWith("tags/"))
+    return invoke(
+      client,
+      hash(grant.id, id).slice(0, 32),
+      { ...scopeFor({ tag: id }), projectFileRead: grant.projectFileRead === true },
+      action,
+      body,
+    );
+  if (action === "tags/get") shape(body, []);
+  else {
+    const fields = create
+      ? ["requestId", "instructions", "name", "harness"]
+      : ["expectedRevision", "instructions", "name", "harness"];
+    if (
+      Object.keys(body).some(
+        (k) => !fields.includes(k) || typeof body[k] !== "string" || !body[k].trim(),
+      )
+    )
+      return invalid();
+    const name = body["name"] ?? (create ? id : tag?.name);
+    const instructions = body["instructions"] ?? (create ? undefined : tag?.instructions);
+    const harnessKind =
+      body["harness"] === undefined
+        ? create
+          ? grant.harnesses[0]
+          : tag?.harnessKind
+        : kinds.indexOf(String(body["harness"]));
+    if (
+      typeof name !== "string" ||
+      typeof instructions !== "string" ||
+      !harnessKind ||
+      !grant.harnesses.includes(harnessKind)
+    )
+      return invalid();
+    if (!create && (typeof body["expectedRevision"] !== "string" || Object.keys(body).length < 2))
+      return invalid();
+    if (!create && tag?.revision.toString() !== body["expectedRevision"]) return conflict();
+    if (!create || !tag) {
+      try {
+        tag = await client.operator.putTag({
+          tagId: id,
+          name,
+          instructions,
+          harnessKind,
+          expectedRevision: create ? 0n : tag?.revision,
+          ...(create || !tag
+            ? { allowedActions: grant.projectFileRead ? ["files:read"] : [] }
+            : {
+                allowedActions: tag?.allowedActions,
+                ...(tag.workspace ? {workspace: tag.workspace} : {}),
+                approvalRules: tag?.approvalRules,
+                ...(tag.execution ? {execution: tag.execution} : {}),
+                runsOn: tag?.runsOn,
+              }),
+        });
+      } catch (e) {
+        const code = (e as { code?: number }).code;
+        if (code === 3) return invalid();
+        if (![6, 9, 10].includes(code ?? 0)) throw e;
+        if (!create) return conflict();
+        tag = await get();
+      }
+    }
+    if (
+      !tag ||
+      tag.name !== name ||
+      tag.instructions !== instructions ||
+      tag.harnessKind !== harnessKind
+    )
+      return conflict();
+    // Replay the binding too, so an interrupted create converges on the original Tag.
+    if (create && grant.hostId)
+      await client.operator.bindHostTags({
+        hostId: grant.hostId,
+        tagIds: [id],
+        operationId: hash("bind", grant.id, id, grant.hostId),
+      });
+  }
+  if (!tag) hidden();
+  return {
+    tagId: id,
+    name: tag.name,
+    revision: tag.revision.toString(),
+    harness: kinds[tag.harnessKind],
+  };
+}
+
 const paths = new Set([
+  "tags/create",
+  "tags/get",
+  "tags/update",
   "tags/list",
   "teams/list",
   "sessions/create",
@@ -308,7 +488,7 @@ export async function handleRuntime(req: Request, execute: Execute): Promise<Res
     Response.json(value, { status, headers: { "cache-control": "private, no-store" } });
   if (req.method !== "POST" || !path.startsWith(prefix) || !paths.has(action))
     return json(404, { error: "Unknown route." });
-  const key = /^Bearer (stapp_[a-zA-Z0-9_.-]{24,512})$/.exec(
+  const key = /^Bearer ((?:stapp|stdep)_[a-zA-Z0-9_.-]{24,512})$/.exec(
     req.headers.get("authorization") ?? "",
   )?.[1];
   if (!key) return json(401, { error: "Application key required." });

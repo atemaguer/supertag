@@ -69,15 +69,27 @@ export function runtimeClient(options: RuntimeOptions | string, key?: string, us
   return buildClient(options, key, user);
 }
 
-function buildClient(origin: string, key: string, user?: string) {
-  const call = transport(origin, key, "stapp_");
+type TagSettings = {
+  name?: string;
+  instructions?: string;
+  harness?: "codex" | "claude_code" | "openai_agents" | "opencode" | "cursor";
+};
+type TagView = { tagId: string; name: string; revision: string; harness: TagSettings["harness"] };
+function buildClient(origin: string, key: string, user?: string, bound?: string) {
+  const call = transport(origin, key, key.startsWith("stdep_") ? "stdep_" : "stapp_");
   const base = "/api/runtime/v1/";
+  const target = bound === undefined ? {} : { tagId: bound };
   const post = <T>(action: string, payload: object, signal?: AbortSignal) =>
-    call<T>(base + action, { ...payload, user }, signal);
+    call<T>(base + action, { ...payload, user, ...target }, signal);
   const send = (message: Message & { sessionId?: string; tagId?: string }, signal?: AbortSignal) =>
     post<Run>("messages/send", message, signal);
   return {
     tags: {
+      create: (input: TagSettings & { instructions: string; requestId: string }) =>
+        post<TagView>("tags/create", input),
+      get: (tagId: string) => post<TagView>("tags/get", { tagId }),
+      update: (tagId: string, input: TagSettings & { expectedRevision: string }) =>
+        post<TagView>("tags/update", { ...input, tagId }),
       list: () => post<{ tags: { tagId: string }[] }>("tags/list", {}),
       sendMessage: (tagId: string, message: Message, signal?: AbortSignal) =>
         send({ ...message, tagId }, signal),
@@ -117,16 +129,22 @@ function buildClient(origin: string, key: string, user?: string) {
     teams: {
       list: () => post<{ teams: { teamId: string; memberTagIds: string[] }[] }>("teams/list", {}),
     },
-    cancel: (taskId: string) => call<Task>(base + "messages/cancel", { user, taskId }),
+    cancel: (taskId: string) => call<Task>(base + "messages/cancel", { ...target, user, taskId }),
     cancelProjectTask: (projectRequestId: string, taskId: string) =>
-      call<Project>(base + "projects/messages/cancel", { user, projectRequestId, taskId }),
-    follow: (taskId: string, signal?: AbortSignal) => follow(origin, key, { user, taskId }, signal),
+      call<Project>(base + "projects/messages/cancel", {
+        ...target,
+        user,
+        projectRequestId,
+        taskId,
+      }),
+    follow: (taskId: string, signal?: AbortSignal) =>
+      follow(origin, key, { ...target, user, taskId }, signal),
     send: (requestId: string, text: string, signal?: AbortSignal) =>
-      call<Task>(base + "messages", { user, requestId, text }, signal),
+      call<Task>(base + "messages", { ...target, user, requestId, text }, signal),
     task: (taskId: string, signal?: AbortSignal) =>
-      call<Task>(base + "messages/get", { user, taskId }, signal),
+      call<Task>(base + "messages/get", { ...target, user, taskId }, signal),
     createProject: (requestId: string, outcome: string, signal?: AbortSignal) =>
-      call<Project>(base + "projects", { user, requestId, outcome }, signal),
+      call<Project>(base + "projects", { ...target, user, requestId, outcome }, signal),
     sendProjectMessage: (
       projectRequestId: string,
       requestId: string,
@@ -135,13 +153,17 @@ function buildClient(origin: string, key: string, user?: string) {
     ) =>
       call<Project>(
         base + "projects/messages",
-        { user, projectRequestId, requestId, text },
+        { ...target, user, projectRequestId, requestId, text },
         signal,
       ),
     projectTask: (projectRequestId: string, taskId: string, signal?: AbortSignal) =>
-      call<Project>(base + "projects/messages/get", { user, projectRequestId, taskId }, signal),
+      call<Project>(
+        base + "projects/messages/get",
+        { ...target, user, projectRequestId, taskId },
+        signal,
+      ),
     project: (requestId: string, signal?: AbortSignal) =>
-      call<Project>(base + "projects/get", { user, requestId }, signal),
+      call<Project>(base + "projects/get", { ...target, user, requestId }, signal),
   };
 }
 
@@ -160,7 +182,10 @@ function endpoint(options: Endpoint) {
 }
 
 export function createClient(options: RuntimeOptions) {
-  return runtimeClient(options);
+  return {
+    ...runtimeClient(options),
+    forTag: (tagId: string) => buildClient(endpoint(options), options.apiKey, options.user, tagId),
+  };
 }
 // Resolve a credential only after the application authenticates its own user.
 // Each server rechecks the selected subject on every operation.
@@ -187,7 +212,7 @@ async function* follow(
   signal?: AbortSignal,
 ): AsyncGenerator<Task> {
   if (new URL(origin).origin === "https://supertag.sh") {
-    const read = transport(origin, key, "stapp_");
+    const read = transport(origin, key, key.startsWith("stdep_") ? "stdep_" : "stapp_");
     for (;;) {
       const task = await read<Task>("/api/runtime/v1/messages/get", body, signal);
       yield task;

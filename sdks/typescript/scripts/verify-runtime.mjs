@@ -201,3 +201,77 @@ test("key alone is enough for every resource group", async (t) => {
     "artifacts/list",
   ]);
 });
+
+test("deployment keys isolate Tag identities and retry native binding after interrupted creation", async (t) => {
+  const { invokeDeployment } = await import("supertag-ai/runtime-server");
+  const tags = new Map(),
+    bindings = new Set();
+  let interrupt = true;
+  const gateway = {
+    operator: {
+      async getTag({ tagId }) {
+        if (!tags.has(tagId)) throw { code: 5 };
+        return tags.get(tagId);
+      },
+      async listTags() {
+        return { tags: [...tags.values(), { tagId: "founder" }] };
+      },
+      async putTag(input) {
+        assert.equal(input.expectedRevision, tags.get(input.tagId)?.revision ?? 0n);
+        const tag = { ...input, revision: input.expectedRevision + 1n };
+        tags.set(tag.tagId, tag);
+        return tag;
+      },
+      async bindHostTags({ operationId }) {
+        bindings.add(operationId);
+        if (interrupt) {
+          interrupt = false;
+          throw Error("lost response");
+        }
+      },
+    },
+  };
+  const grant = {
+    id: "a".repeat(32),
+    permissions: ["tags:create", "tags:read", "tags:update", "sessions:create", "runs:read"],
+    harnesses: [1],
+    hostId: "host-a",
+  };
+  const dep = "stdep_" + "a".repeat(48);
+  t.mock.method(globalThis, "fetch", (url, init) =>
+    handleRuntime(new Request(url, init), async (key, action, body) =>
+      invokeDeployment(
+        gateway,
+        key === dep ? grant : { ...grant, id: "b".repeat(32) },
+        action,
+        body,
+      ),
+    ),
+  );
+  const app = createClient({ apiKey: dep });
+  const input = { requestId: "req", instructions: "Review releases" };
+  await assert.rejects(app.tags.create(input));
+  const a = await app.tags.create(input);
+  assert.equal(bindings.size, 1);
+  assert.deepEqual(a, await app.tags.create(input));
+  await assert.rejects(app.tags.create({ ...input, instructions: "changed" }), { status: 409 });
+  const b = await app.tags.create({ ...input, requestId: "other" });
+  assert.notEqual(a.tagId, b.tagId);
+  assert.equal((await app.tags.list()).tags.length, 2);
+  await assert.rejects(app.tags.get("founder"), { status: 404 });
+  await assert.rejects(createClient({ apiKey: dep + "b" }).tags.get(a.tagId), { status: 404 });
+  const params = { expectedRevision: a.revision, name: "reviewer" };
+  assert.equal((await app.tags.update(a.tagId, params)).tagId, a.tagId);
+  await assert.rejects(app.tags.update(a.tagId, params), { status: 409 });
+  const s = await app.forTag(a.tagId).sessions.create({ requestId: "same" });
+  assert.notEqual(
+    (await app.forTag(b.tagId).sessions.create({ requestId: "same" })).sessionId,
+    s.sessionId,
+  );
+  await assert.rejects(app.forTag(b.tagId).runs.get({ runId: "foreign", sessionId: s.sessionId }), {
+    status: 404,
+  });
+  await assert.rejects(app.forTag(a.tagId).messages.send({ text: "no", requestId: "1" }), {
+    status: 403,
+  });
+});

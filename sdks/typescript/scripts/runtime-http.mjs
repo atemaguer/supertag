@@ -5,7 +5,13 @@ import { readFileSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import { Readable } from "node:stream";
 import { createGatewayClient } from "supertag-ai/gateway-client";
-import { handleRuntime, invoke, RuntimeError, scopeFor } from "supertag-ai/runtime-server";
+import {
+  handleRuntime,
+  invoke,
+  invokeDeployment,
+  RuntimeError,
+  scopeFor,
+} from "supertag-ai/runtime-server";
 
 const [configFile] = process.argv.slice(2);
 function load() {
@@ -33,14 +39,19 @@ const server = createServer(async (req, res) => {
       const { grants, operatorToken } = load();
       const digest = createHash("sha256").update(key).digest("hex");
       const grant = grants.find((g) => g.digest === digest);
-      if (!grant) throw new RuntimeError(401, "Invalid app key.");
+      if (!grant || (grant.deployment === true) !== key.startsWith("stdep_"))
+        throw new RuntimeError(401, "Invalid app key.");
       if (!/^[a-f0-9]{12,64}$/.test(grant.id)) throw new RuntimeError(503, "Invalid grant.");
       const client = createGatewayClient({ url: gateway, token: operatorToken });
       try {
+        if (grant.deployment) return await invokeDeployment(client, grant, action, input);
         return await invoke(
           client,
           grant.id,
-          { ...scopeFor({ ...grant, tag: grant.tag ?? grant.personalTag }), projectFileRead: grant.projectFileRead === true },
+          {
+            ...scopeFor({ ...grant, tag: grant.tag ?? grant.personalTag }),
+            projectFileRead: grant.projectFileRead === true,
+          },
           action,
           input,
         );

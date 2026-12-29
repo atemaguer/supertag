@@ -29,6 +29,28 @@ Use the same Run reference for `runs.cancel`, `events.list` and `artifacts.list`
 
 `createApplication({ keyFor }).asUser(subject)` resolves a key on your server. The subject stays in the application. Use a distinct key for each isolation boundary. Existing `url`, `user`, `taskId` and positional client calls remain compatible. A supplied legacy user must still match its grant.
 
+### Provisioning Tags from a backend
+
+Use a server-only deployment key for multiple actors. Your application owns its identity and authorization model. A queue, a department, a customer account or a process can all hold a reference to a Tag.
+
+```ts
+const app = createClient({ apiKey: process.env.SUPERTAG_DEPLOYMENT_KEY! })
+const tag = await app.tags.create({
+  requestId: durableProvisioningId,
+  instructions: "Review each release candidate and report regressions."
+})
+// Persist tag.tagId against the authorized record in your own database.
+const actor = app.forTag(tag.tagId)
+const session = await actor.sessions.create({ requestId: releaseId })
+const run = await actor.sessions.sendMessage(session.sessionId, {
+  requestId: reviewId, text: releaseNotes
+})
+```
+
+Use an opaque, durable provisioning request ID. A retry with the same settings resolves the original Tag and retries host binding. Different settings conflict. Read the current revision with `app.tags.get(tagId)` and use `app.tags.update(tagId, { expectedRevision: tag.revision, instructions })` for intentional changes. IDs survive renaming. The optional name must be unique among active Tags. Use the scoped client for subsequent Project and Run operations.
+
+A deployment key can address every Tag in its grant. Authorize access in your backend and look up the Tag ID there on every request. Never use a client-supplied ID as proof of ownership. Use separate grants or deployments for mutually untrusted services. A Tag does not imply a dedicated machine.
+
 ### Self-hosting
 
 The optional Node adapter in `scripts/runtime-http.mjs` runs beside the native Gateway. From this directory build with `pnpm build`, then run `node scripts/runtime-http.mjs /private/runtime.json`. It listens on loopback. For a remote service use TLS ingress, request limits and a private upstream. Never publish the operator configuration or the native administrative endpoint.
@@ -126,3 +148,6 @@ const streams = repo.sources();
 Enroll the streams through the Gateway and sign each routed source body with its own
 secret. Derive the principal and address from authenticated context. Keep credentials
 outside the installation. See the [Connector contract](https://github.com/atemaguer/supertag/blob/main/docs/reference/connector-contract.md).
+
+
+For dynamic provisioning, add a separate grant with `deployment: true`, a stable random 32-byte hex `id`, the SHA-256 `digest` of a new `stdep_` key, `harnesses` (allowed native harness enum numbers, default first), an optional enrolled `hostId` for binding at creation, and explicit `permissions`. A minimal example uses `[1]` for Codex and `["tags:create","tags:read","sessions:create","messages:send","runs:read"]`. Optional operations include `tags:update`, `runs:cancel`, `projects:create`, `projects:read`, `projects:send` and `artifacts:read`. Grant only the required subset. Keep the grant ID private and unchanged across rotation and migration, together with the control plane database. Rebind existing Tags separately when replacing a host. The deployment namespace excludes unrelated declarative Tags.
