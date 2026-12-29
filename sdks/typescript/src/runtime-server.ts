@@ -419,9 +419,9 @@ export async function invokeDeployment(
             ? { allowedActions: grant.projectFileRead ? ["files:read"] : [] }
             : {
                 allowedActions: tag?.allowedActions,
-                ...(tag.workspace ? {workspace: tag.workspace} : {}),
+                ...(tag.workspace ? { workspace: tag.workspace } : {}),
                 approvalRules: tag?.approvalRules,
-                ...(tag.execution ? {execution: tag.execution} : {}),
+                ...(tag.execution ? { execution: tag.execution } : {}),
                 runsOn: tag?.runsOn,
               }),
         });
