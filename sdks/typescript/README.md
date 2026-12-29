@@ -9,28 +9,31 @@ connects each Worker Host are native programs; see the
 
 ## Application Runtime API
 
-The package root is a fetch client for an application's trusted backend. It uses https://supertag.sh by default. For self-hosting, pass `baseURL` with your HTTPS origin or loopback development URL. The legacy `url` option still works. Use a scoped application key. Keep the user identity stable across migrations.
+Create a client on your backend with a scoped application key. SuperTag Cloud uses `https://supertag.sh`. Set `baseURL` to a self-hosted HTTPS origin or loopback development URL. The key determines which resources the caller can use. Authenticate your own users before choosing their keys.
 
 ```ts
 import { createClient } from "supertag-ai"
 
-const app = createClient({
-  apiKey: process.env.SUPERTAG_API_KEY!,
-  user: authenticatedSubject,
+const client = createClient({ apiKey: process.env.SUPERTAG_API_KEY! })
+const { tags } = await client.tags.list()
+const { sessionId } = await client.sessions.create({ requestId: sessionRequestId })
+const turn = await client.sessions.sendMessage(sessionId, {
+  requestId: messageRequestId, text: "Plan the next release"
 })
-const turn = await app.send(requestId, "Plan my week")
-for await (const status of app.follow(turn.taskId)) console.log(status.state)
+const run = await client.runs.get({ sessionId, runId: turn.runId })
 ```
 
-For multiple users, `createApplication({ keyFor, baseURL }).asUser(subject)` resolves a scoped credential through your server's asynchronous lookup. Derive the subject from a verified session. Each key maps to a subject and a Tag. Applications may select a different Tag for Projects when issuing the grant. Give different users separate Tags and isolated execution state for private data.
+Generate each request ID once and reuse it across retries. A new Session gets a stable address and materializes on the first Run. `messages.send({ requestId, text })` uses the existing default Session. `tags.sendMessage(tagId, { requestId, text })` targets the grant’s conversation Tag. `projects.create({ requestId, outcome })` uses the Project Tag. Keep that request ID for `projects.get(requestId)`, `projects.sendMessage(requestId, message)` and `runs.get({ projectRequestId, runId })`.
 
-The HTTP contract under `/api/runtime/v1/` uses JSON POSTs. Use stable request IDs for retries. Use `task`, `cancel`, `createProject`, `project`, `sendProjectMessage`, `projectTask` and `cancelProjectTask` on the same client. Keep the first Project request ID for subsequent messages. A completed turn does not close its Project. The hosted client follows tasks by polling. Self-hosted clients use SSE with reconnects. Both return task status updates. Cancellation requires a deployment that exposes cancellation routes.
+Use the same Run reference for `runs.cancel`, `events.list` and `artifacts.list`. Events return sequence numbers and kinds. Artifacts return IDs and sizes. `teams.list()` returns Teams made up entirely of granted Tags. These calls do not grant operator access. Use a distinct Tag and isolated storage when private memory must be separate.
+
+`createApplication({ keyFor }).asUser(subject)` resolves a key on your server. The subject stays in the application. Use a distinct key for each isolation boundary. Existing `url`, `user`, `taskId` and positional client calls remain compatible. A supplied legacy user must still match its grant.
 
 ### Self-hosting
 
 The optional Node adapter in `scripts/runtime-http.mjs` runs beside the native Gateway. From this directory build with `pnpm build`, then run `node scripts/runtime-http.mjs /private/runtime.json`. It listens on loopback. For a remote service use TLS ingress, request limits and a private upstream. Never publish the operator configuration or the native administrative endpoint.
 
-Store a mode-0600 JSON object with `port`, `gateway` (the native Gateway URL including its tunnel path), `operatorToken` and `grants`. Each grant has a stable random hexadecimal `id` (32 hex characters recommended), `user`, `tag`, optional `projectTag` and `digest` (lowercase SHA-256 hex of a random stapp_ key with 32 random bytes encoded as hex). Generate independent keys and IDs. Provision the referenced Tags and execution capacity before use. The server rereads grants on every operation. Remove a grant to revoke it, or replace only its digest to rotate its key. Restart for endpoint or port changes.
+Store a mode-0600 JSON object with `port`, `gateway` (the native Gateway URL including its tunnel path), `operatorToken` and `grants`. Each grant has a stable random hexadecimal `id` (32 hex characters recommended), optional legacy `user` (retain it for existing grants), `tag`, optional `projectTag` and `digest` (lowercase SHA-256 hex of a random stapp_ key with 32 random bytes encoded as hex). Generate independent keys and IDs. Provision the referenced Tags and execution capacity before use. The server rereads grants on every operation. Remove a grant to revoke it, or replace only its digest to rotate its key. Restart for endpoint or port changes.
 
 `supertag-ai/runtime-server` exports the shared handler for trusted server integrations. Keep it out of browser bundles. Run `node --test scripts/verify-runtime.mjs` after building.
 

@@ -2,8 +2,14 @@ import { createHash } from "node:crypto";
 import type { GatewayClient } from "./gateway-client.js";
 
 import type { Binding } from "./runtime.js";
+
 export type { Binding } from "./runtime.js";
-export type Scope = { tag: string; projectTag: string; userHash: string; projectFileRead?: boolean };
+export type Scope = {
+  tag: string;
+  projectTag: string;
+  userHash: string;
+  projectFileRead?: boolean;
+};
 export class RuntimeError extends Error {
   status: number;
   constructor(status: number, message: string) {
@@ -18,11 +24,15 @@ const validUser = (user: unknown): user is string =>
 export function scopeFor(binding: Binding): Scope {
   const { user, tag, projectTag = tag } = binding;
   if (
-    !validUser(user) ||
+    (user !== undefined && !validUser(user)) ||
     ![tag, projectTag].every((tag) => typeof tag === "string" && /^[a-z][a-z0-9-]{0,62}$/.test(tag))
   )
-    throw new RuntimeError(400, "Provide a user and a valid Tag ID.");
-  return { userHash: hash(user), tag, projectTag };
+    throw new RuntimeError(400, "Invalid grant binding.");
+  return {
+    userHash: user === undefined ? hash("runtime", "key-scope") : hash(user),
+    tag,
+    projectTag,
+  };
 }
 
 type Input = Record<string, unknown>;
@@ -76,17 +86,126 @@ async function dispatch(
 ) {
   if (!input || typeof input !== "object" || Array.isArray(input))
     throw new RuntimeError(400, "Expected JSON object.");
-  const body = input as Input;
-  if (!validUser(body["user"]) || hash(body["user"]) !== scope.userHash) hidden();
-  const sessionId = "runtime/" + appId + "/" + scope.userHash.slice(0, 24);
+  const { user, ...body } = input as Input;
+  // Older grants keep the same namespace even after clients omit the redundant assertion.
+  if (user !== undefined && (!validUser(user) || hash(user) !== scope.userHash)) hidden();
+  const root = "runtime/" + appId + "/" + scope.userHash.slice(0, 24);
   const { tag, projectTag } = scope;
-  const reply = (run: { runId: string; state: number; result?: string | undefined }) => ({
+  const sessionId = body["sessionId"] ?? root;
+  if (
+    typeof sessionId !== "string" ||
+    (sessionId !== root &&
+      !(
+        sessionId.startsWith(root + "/") && /^[a-f0-9]{32}$/.test(sessionId.slice(root.length + 1))
+      ))
+  )
+    hidden();
+  const checkTag = (allowed: string) => {
+    if ("tagId" in body && body["tagId"] !== allowed) hidden();
+    delete body["tagId"];
+  };
+  if (action === "tags/list" || action === "teams/list") {
+    shape(body, []);
+    const allowed = new Set([tag, projectTag]);
+    if (action === "tags/list") return { tags: [...allowed].map((tagId) => ({ tagId })) };
+    const teams = new Map<string, { teamId: string; memberTagIds: string[] }>();
+    for (const t of allowed) {
+      const list = await client.teams.listTeams({ memberTagId: t, limit: 100 });
+      for (const team of list.teams)
+        if (team.memberTagIds.includes(t) && team.memberTagIds.every((id) => allowed.has(id)))
+          teams.set(team.teamId, { teamId: team.teamId, memberTagIds: team.memberTagIds });
+    }
+    return { teams: [...teams.values()] };
+  }
+  if (action === "sessions/create") {
+    checkTag(tag);
+    shape(body, ["requestId"]);
+    const id = body["requestId"] as string;
+    if (!/^[a-zA-Z0-9_.:-]{1,128}$/.test(id)) throw new RuntimeError(400, "Invalid request ID");
+    // The Gateway materializes a conversation on the first Run.
+    return {
+      tagId: tag,
+      sessionId: root + "/" + hash(appId, scope.userHash, action, id).slice(0, 32),
+    };
+  }
+  if (action === "messages/send") {
+    checkTag(tag);
+    delete body["sessionId"];
+    action = "messages";
+  }
+  if (action === "projects") checkTag(projectTag);
+  const reply = (run: {
+    runId: string;
+    tagId: string;
+    sessionId: string;
+    state: number;
+    result?: string | undefined;
+  }) => ({
+    runId: run.runId,
+    tagId: run.tagId,
+    sessionId: run.sessionId,
     taskId: run.runId,
     state: states[run.state] ?? "unknown",
     reply: run.state === 3 ? (run.result ?? "") : null,
   });
+  if (["runs/get", "runs/cancel", "events/list", "artifacts/list"].includes(action)) {
+    const { runId, projectRequestId } = body;
+    const fields = ["runId"];
+    if ("sessionId" in body) fields.push("sessionId");
+    if ("projectRequestId" in body) fields.push("projectRequestId");
+    if (action === "events/list" && "after" in body) fields.push("after");
+    if (action === "artifacts/list" && "before" in body) fields.push("before");
+    shape(body, fields);
+    if (typeof runId !== "string" || runId.length > 128) hidden();
+    let expected = sessionId,
+      owner = tag;
+    if (projectRequestId !== undefined) {
+      if (
+        typeof projectRequestId !== "string" ||
+        !/^[a-zA-Z0-9_.:-]{1,128}$/.test(projectRequestId) ||
+        "sessionId" in body
+      )
+        hidden();
+      const projectId =
+        "app-" + hash(appId, scope.userHash, "projects", projectRequestId).slice(0, 32);
+      const project = await client.projects.getProject({ projectId });
+      if (project.projectId !== projectId || project.ownerTagId !== projectTag) hidden();
+      expected = project.sessionId;
+      owner = projectTag;
+    }
+    const run = await client.operator.getRun({ runId });
+    if (run.runId !== runId || run.tagId !== owner || run.sessionId !== expected) hidden();
+    if (action === "runs/get") return reply(run);
+    if (action === "runs/cancel") return reply(await client.operator.cancelRun({ runId }));
+    const cursor = String(body["after"] ?? body["before"] ?? "0");
+    if (!/^\d{1,19}$/.test(cursor)) throw new RuntimeError(400, "Invalid cursor");
+    if (action === "events/list") {
+      const { events } = await client.operator.listEvents({
+        runId,
+        afterSequence: BigInt(cursor),
+        limit: 100,
+      });
+      return { events: events.map((e) => ({ sequence: String(e.sequence), kind: e.kind })) };
+    }
+    const result = await client.artifacts.list({ runId, beforeOrder: BigInt(cursor), limit: 100 });
+    return {
+      artifacts: result.artifacts
+        .filter(
+          (a) =>
+            a.producer?.runId === runId &&
+            a.producer.tagId === owner &&
+            a.producer.sessionId === expected,
+        )
+        .map((a) => ({
+          artifactId: a.artifactId,
+          fileCount: a.fileCount,
+          byteLength: String(a.byteLength),
+        })),
+      nextBefore: String(result.nextBeforeOrder),
+    };
+  }
   if (action === "messages/get" || action === "messages/cancel") {
-    shape(body, ["user", "taskId"]);
+    shape(body, ["taskId"]);
     if ((body["taskId"] as string).length > 128) hidden();
     const run = await client.operator.getRun({ runId: body["taskId"] as string });
     if (run.sessionId !== sessionId || run.tagId !== tag) hidden();
@@ -101,9 +220,12 @@ async function dispatch(
   const requestId = follow ? body["projectRequestId"] : body["requestId"];
   if (typeof requestId !== "string" || !/^[a-zA-Z0-9_.:-]{1,128}$/.test(requestId))
     throw new RuntimeError(400, "Missing or invalid requestId.");
-  const operationId = hash(appId, scope.userHash, action, requestId);
+  const operationId =
+    sessionId === root
+      ? hash(appId, scope.userHash, action, requestId)
+      : hash(appId, scope.userHash, action, sessionId, requestId);
   if (action === "messages") {
-    shape(body, ["user", "requestId", "text"]);
+    shape(body, ["requestId", "text"]);
     const prompt = body["text"] as string;
     if (prompt.length > 32000) throw new RuntimeError(400, "Message too long.");
     return reply(await client.operator.submitRun({ tagId: tag, sessionId, operationId, prompt }));
@@ -111,7 +233,7 @@ async function dispatch(
   if (!follow && action !== "projects" && action !== "projects/get") hidden();
   const projectId = "app-" + hash(appId, scope.userHash, "projects", requestId).slice(0, 32);
   const create = action === "projects";
-  if (!follow) shape(body, create ? ["user", "requestId", "outcome"] : ["user", "requestId"]);
+  if (!follow) shape(body, create ? ["requestId", "outcome"] : ["requestId"]);
   const outcome = body["outcome"] as string;
   if (create && outcome.length > 8000) throw new RuntimeError(400, "Outcome too long.");
   const project = create
@@ -130,7 +252,7 @@ async function dispatch(
     return { projectId, status: statuses[project.status] ?? "unknown", ...reply(run) };
   };
   if (action === "projects/messages") {
-    shape(body, ["user", "projectRequestId", "requestId", "text"]);
+    shape(body, ["projectRequestId", "requestId", "text"]);
     if (
       !/^[a-zA-Z0-9_.:-]{1,128}$/.test(body["requestId"] as string) ||
       (body["text"] as string).length > 32000
@@ -146,7 +268,7 @@ async function dispatch(
     );
   }
   if (follow) {
-    shape(body, ["user", "projectRequestId", "taskId"]);
+    shape(body, ["projectRequestId", "taskId"]);
     if ((body["taskId"] as string).length > 128) hidden();
   }
   const run = await client.operator.getRun({
@@ -159,6 +281,14 @@ async function dispatch(
 }
 
 const paths = new Set([
+  "tags/list",
+  "teams/list",
+  "sessions/create",
+  "messages/send",
+  "runs/get",
+  "runs/cancel",
+  "events/list",
+  "artifacts/list",
   "messages",
   "messages/get",
   "messages/cancel",
@@ -169,7 +299,7 @@ const paths = new Set([
   "projects/messages/get",
   "projects/messages/cancel",
 ]);
-type Execute = (key: string, action: string, input: unknown) => Promise<{ state: string }>;
+type Execute = (key: string, action: string, input: unknown) => Promise<object>;
 export async function handleRuntime(req: Request, execute: Execute): Promise<Response> {
   const prefix = "/api/runtime/v1/",
     path = new URL(req.url).pathname;
@@ -236,7 +366,8 @@ export async function handleRuntime(req: Request, execute: Execute): Promise<Res
           if (stopped) return;
           initial = false;
           controller.enqueue(encoder.encode("data: " + JSON.stringify(result) + "\n\n"));
-          if (!["running", "queued"].includes(result.state)) controller.close();
+          if (!("state" in result) || !["running", "queued"].includes(String(result.state)))
+            controller.close();
         },
         cancel() {
           stopped = true;

@@ -1,11 +1,15 @@
 // Server-side only. A management key must never be installed in a runtime client.
-export type Binding = { user: string; tag: string; projectTag?: string };
+export type Binding = { user?: string; tag: string; projectTag?: string };
 export type Task = {
   taskId: string;
   state: "unknown" | "queued" | "running" | "succeeded" | "failed" | "cancelled" | "uncertain";
   reply: string | null;
 };
-export type Project = Task & {
+export type Session = { tagId: string; sessionId: string };
+export type Run = Task & Session & { runId: string };
+export type RunRef = { runId: string; sessionId?: string; projectRequestId?: string };
+export type Message = { requestId: string; text: string };
+export type Project = Run & {
   projectId: string;
   status:
     | "unknown"
@@ -51,24 +55,68 @@ function transport(origin: string, key: string, prefix: string) {
     return (await r.json()) as T;
   };
 }
-export type RuntimeOptions = Endpoint & { apiKey: string; user: string };
+export type RuntimeOptions = Endpoint & { apiKey: string; user?: string };
 export function runtimeClient(options: RuntimeOptions): ReturnType<typeof buildClient>;
 export function runtimeClient(
   origin: string,
   key: string,
-  user: string,
+  user?: string,
 ): ReturnType<typeof buildClient>;
 export function runtimeClient(options: RuntimeOptions | string, key?: string, user?: string) {
   if (typeof options !== "string")
     return buildClient(endpoint(options), options.apiKey, options.user);
-  if (!key || !user) throw new Error("Missing runtime credentials");
+  if (!key) throw new Error("Missing runtime credentials");
   return buildClient(options, key, user);
 }
 
-function buildClient(origin: string, key: string, user: string) {
+function buildClient(origin: string, key: string, user?: string) {
   const call = transport(origin, key, "stapp_");
   const base = "/api/runtime/v1/";
+  const post = <T>(action: string, payload: object, signal?: AbortSignal) =>
+    call<T>(base + action, { ...payload, user }, signal);
+  const send = (message: Message & { sessionId?: string; tagId?: string }, signal?: AbortSignal) =>
+    post<Run>("messages/send", message, signal);
   return {
+    tags: {
+      list: () => post<{ tags: { tagId: string }[] }>("tags/list", {}),
+      sendMessage: (tagId: string, message: Message, signal?: AbortSignal) =>
+        send({ ...message, tagId }, signal),
+    },
+    sessions: {
+      create: (input: { requestId: string; tagId?: string }) =>
+        post<Session>("sessions/create", input),
+      sendMessage: (sessionId: string, message: Message, signal?: AbortSignal) =>
+        send({ ...message, sessionId }, signal),
+    },
+    messages: { send },
+    runs: {
+      get: (ref: RunRef, signal?: AbortSignal) => post<Run>("runs/get", ref, signal),
+      cancel: (ref: RunRef) => post<Run>("runs/cancel", ref),
+    },
+    projects: {
+      create: (
+        input: { requestId: string; outcome: string; tagId?: string },
+        signal?: AbortSignal,
+      ) => post<Project>("projects", input, signal),
+      get: (requestId: string, signal?: AbortSignal) =>
+        post<Project>("projects/get", { requestId }, signal),
+      sendMessage: (projectRequestId: string, message: Message, signal?: AbortSignal) =>
+        post<Project>("projects/messages", { ...message, projectRequestId }, signal),
+    },
+    events: {
+      list: (ref: RunRef & { after?: string }) =>
+        post<{ events: { sequence: string; kind: number }[] }>("events/list", ref),
+    },
+    artifacts: {
+      list: (ref: RunRef & { before?: string }) =>
+        post<{
+          artifacts: { artifactId: string; fileCount: number; byteLength: string }[];
+          nextBefore: string;
+        }>("artifacts/list", ref),
+    },
+    teams: {
+      list: () => post<{ teams: { teamId: string; memberTagIds: string[] }[] }>("teams/list", {}),
+    },
     cancel: (taskId: string) => call<Task>(base + "messages/cancel", { user, taskId }),
     cancelProjectTask: (projectRequestId: string, taskId: string) =>
       call<Project>(base + "projects/messages/cancel", { user, projectRequestId, taskId }),
@@ -126,7 +174,6 @@ export function createApplication(
       if (!subject.trim() || subject.length > 256) throw new Error("Invalid application subject");
       return createClient({
         baseURL: endpoint(options),
-        user: subject,
         apiKey: await options.keyFor(subject),
       });
     },

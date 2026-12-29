@@ -19,7 +19,7 @@ test("subject resolution, reconnect and terminal state", async (t) => {
   let calls = 0;
   t.mock.method(globalThis, "fetch", async (input, init) => {
     assert.equal(String(input), url + "/api/runtime/v1/messages/follow");
-    assert.deepEqual(JSON.parse(init.body), { user, taskId: "id" });
+    assert.deepEqual(JSON.parse(init.body), { taskId: "id" });
     assert.equal(init.redirect, "error");
     return new Response(
       ++calls === 1
@@ -118,4 +118,86 @@ test("default Cloud endpoint and explicit self-hosted origin", async (t) => {
   assert.throws(() =>
     createClient({ apiKey, user: "test", baseURL: url, url: "https://other.example" }),
   );
+});
+
+test("key-bound resource access and legacy replay preserve native IDs", async () => {
+  const { invoke, scopeFor } = await import("supertag-ai/runtime-server");
+  const scope = scopeFor({ user: "alice", tag: "one", projectTag: "two" });
+  const runs = new Map();
+  const client = {
+    operator: {
+      submitRun: async (r) => {
+        const value = { ...r, runId: r.operationId, state: 3, result: "ok" };
+        runs.set(value.runId, value);
+        return value;
+      },
+      getRun: async ({ runId }) => runs.get(runId),
+      listEvents: async () => ({ events: [{ kind: 1, text: "secret", sequence: 1n }] }),
+    },
+    teams: {
+      listTeams: async () => ({
+        teams: [
+          { teamId: "allowed", memberTagIds: ["one"] },
+          { teamId: "no", memberTagIds: ["one", "other"] },
+        ],
+      }),
+    },
+    artifacts: {
+      list: async () => ({ artifacts: [{ producer: { runId: "foreign" } }], nextBeforeOrder: 0n }),
+    },
+  };
+  const call = (action, input, id = "app") => invoke(client, id, scope, action, input);
+  const msg = { requestId: "first", text: "test" };
+  const old = await call("messages", { user: "alice", ...msg });
+  assert.deepEqual(await call("messages/send", { tagId: "one", ...msg }), old);
+  const { sessionId } = await call("sessions/create", { requestId: "new" });
+  const created = await call("messages/send", { sessionId, ...msg });
+  assert.notEqual(created.runId, old.runId);
+  const ref = { sessionId, runId: created.runId };
+  assert.deepEqual(await call("runs/get", ref), created);
+  assert.deepEqual(await call("events/list", ref), { events: [{ sequence: "1", kind: 1 }] });
+  assert.deepEqual(await call("artifacts/list", ref), { artifacts: [], nextBefore: "0" });
+  assert.deepEqual(await call("teams/list", {}), {
+    teams: [{ teamId: "allowed", memberTagIds: ["one"] }],
+  });
+  for (const action of ["runs/get", "runs/cancel", "events/list", "artifacts/list"]) {
+    await assert.rejects(call(action, ref, "foreign"), { status: 404 });
+    await assert.rejects(call(action, { runId: created.runId }), { status: 404 });
+  }
+  await assert.rejects(call("messages", { ...msg, user: "bob" }), { status: 404 });
+  await assert.rejects(call("messages/send", { ...msg, tagId: "other" }), { status: 404 });
+  assert.equal(
+    (await invoke(client, "new", scopeFor({ tag: "one" }), "messages", msg)).tagId,
+    "one",
+  );
+});
+
+test("key alone is enough for every resource group", async (t) => {
+  const sdk = createClient({ apiKey });
+  const seen = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    assert.equal("user" in JSON.parse(init.body), false);
+    seen.push(new URL(url).pathname.slice(16));
+    return Response.json({});
+  });
+  const req = { requestId: "r", text: "hello" },
+    ref = { runId: "run" };
+  await sdk.tags.list();
+  await sdk.sessions.create({ requestId: "s" });
+  await sdk.messages.send(req);
+  await sdk.runs.get(ref);
+  await sdk.projects.create({ requestId: "r", outcome: "go" });
+  await sdk.teams.list();
+  await sdk.events.list(ref);
+  await sdk.artifacts.list(ref);
+  assert.deepEqual(seen, [
+    "tags/list",
+    "sessions/create",
+    "messages/send",
+    "runs/get",
+    "projects",
+    "teams/list",
+    "events/list",
+    "artifacts/list",
+  ]);
 });
