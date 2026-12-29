@@ -2,6 +2,8 @@ import { defineConfig } from "tsup";
 
 export default defineConfig({
   entry: {
+    runtime: "src/runtime.ts",
+    "runtime-server": "src/runtime-server.ts",
     connectors: "src/connectors.ts",
     "gateway-client": "src/gateway-client.ts",
     harness: "src/harness.ts",

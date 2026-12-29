@@ -7,7 +7,34 @@ The `supertag` CLI, the Control Plane, the Gateway, and the Worklet that
 connects each Worker Host are native programs; see the
 [installation guide](https://github.com/atemaguer/supertag/blob/main/docs/operations/install.md).
 
-This package is the TypeScript SDK. It has two entry points:
+## Application Runtime API
+
+The package root is a fetch client for an application's trusted backend. It uses https://supertag.sh by default. For self-hosting, pass `baseURL` with your HTTPS origin or loopback development URL. The legacy `url` option still works. Use a scoped application key. Keep the user identity stable across migrations.
+
+```ts
+import { createClient } from "supertag-ai"
+
+const app = createClient({
+  apiKey: process.env.SUPERTAG_API_KEY!,
+  user: authenticatedSubject,
+})
+const turn = await app.send(requestId, "Plan my week")
+for await (const status of app.follow(turn.taskId)) console.log(status.state)
+```
+
+For multiple users, `createApplication({ keyFor, baseURL }).asUser(subject)` resolves a scoped credential through your server's asynchronous lookup. Derive the subject from a verified session. Each key maps to a subject and a Tag. Applications may select a different Tag for Projects when issuing the grant. Give different users separate Tags and isolated execution state for private data.
+
+The HTTP contract under `/api/runtime/v1/` uses JSON POSTs. Use stable request IDs for retries. Use `task`, `cancel`, `createProject`, `project`, `sendProjectMessage`, `projectTask` and `cancelProjectTask` on the same client. Keep the first Project request ID for subsequent messages. A completed turn does not close its Project. The hosted client follows tasks by polling. Self-hosted clients use SSE with reconnects. Both return task status updates. Cancellation requires a deployment that exposes cancellation routes.
+
+### Self-hosting
+
+The optional Node adapter in `scripts/runtime-http.mjs` runs beside the native Gateway. From this directory build with `pnpm build`, then run `node scripts/runtime-http.mjs /private/runtime.json`. It listens on loopback. For a remote service use TLS ingress, request limits and a private upstream. Never publish the operator configuration or the native administrative endpoint.
+
+Store a mode-0600 JSON object with `port`, `gateway` (the native Gateway URL including its tunnel path), `operatorToken` and `grants`. Each grant has a stable random hexadecimal `id` (32 hex characters recommended), `user`, `tag`, optional `projectTag` and `digest` (lowercase SHA-256 hex of a random stapp_ key with 32 random bytes encoded as hex). Generate independent keys and IDs. Provision the referenced Tags and execution capacity before use. The server rereads grants on every operation. Remove a grant to revoke it, or replace only its digest to rotate its key. Restart for endpoint or port changes.
+
+`supertag-ai/runtime-server` exports the shared handler for trusted server integrations. Keep it out of browser bundles. Run `node --test scripts/verify-runtime.mjs` after building.
+
+## Lower-level SDK entry points
 
 - `supertag-ai/gateway-client`: `createGatewayClient` connects an operator application
   to a SuperTag Gateway over gRPC. It negotiates the SuperTag protocol version before its

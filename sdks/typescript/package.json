@@ -37,10 +37,19 @@
       "types": "./dist/harness.d.ts",
       "import": "./dist/harness.js"
     },
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    ".": {
+      "types": "./dist/runtime.d.ts",
+      "import": "./dist/runtime.js"
+    },
+    "./runtime-server": {
+      "types": "./dist/runtime-server.d.ts",
+      "import": "./dist/runtime-server.js"
+    }
   },
   "files": [
     "dist",
+    "scripts/runtime-http.mjs",
     "LICENSE",
     "NOTICE",
     "README.md"
@@ -49,7 +58,7 @@
     "build": "tsup",
     "clean": "rm -rf dist",
     "prepack": "pnpm build",
-    "test:package": "pnpm build && publint && attw --pack . --profile esm-only && node scripts/verify-gateway-client.mjs",
+    "test:package": "pnpm build && publint && attw --pack . --profile esm-only && node scripts/verify-gateway-client.mjs && node --test scripts/verify-runtime.mjs",
     "typecheck": "tsc --noEmit --pretty false"
   },
   "dependencies": {

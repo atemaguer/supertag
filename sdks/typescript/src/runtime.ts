@@ -1,0 +1,207 @@
+// Server-side only. A management key must never be installed in a runtime client.
+export type Binding = { user: string; tag: string; projectTag?: string };
+export type Task = {
+  taskId: string;
+  state: "unknown" | "queued" | "running" | "succeeded" | "failed" | "cancelled" | "uncertain";
+  reply: string | null;
+};
+export type Project = Task & {
+  projectId: string;
+  status:
+    | "unknown"
+    | "working"
+    | "blocked"
+    | "limited"
+    | "ready_for_review"
+    | "completed"
+    | "cancelled";
+};
+export class RuntimeClientError extends Error {
+  readonly status: number;
+  constructor(status: number) {
+    super("SuperTag runtime request failed (" + status + ")");
+    this.status = status;
+  }
+}
+
+function transport(origin: string, key: string, prefix: string) {
+  const url = new URL(origin);
+  if (
+    url.username ||
+    url.password ||
+    url.pathname !== "/" ||
+    url.search ||
+    url.hash ||
+    (url.protocol !== "https:" &&
+      !(url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)))
+  )
+    throw new Error("Expected an HTTPS origin or local test server");
+  if (!key.startsWith(prefix) || key.length === prefix.length || /\s/.test(key))
+    throw new Error("Wrong credential type");
+  return async function call<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+    const r = await fetch(url.origin + path, {
+      method: body === undefined ? "DELETE" : "POST",
+      redirect: "error",
+      credentials: "omit",
+      ...(signal ? { signal } : {}),
+      headers: { authorization: "Bearer " + key, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (!r.ok) throw new RuntimeClientError(r.status);
+    return (await r.json()) as T;
+  };
+}
+export type RuntimeOptions = Endpoint & { apiKey: string; user: string };
+export function runtimeClient(options: RuntimeOptions): ReturnType<typeof buildClient>;
+export function runtimeClient(
+  origin: string,
+  key: string,
+  user: string,
+): ReturnType<typeof buildClient>;
+export function runtimeClient(options: RuntimeOptions | string, key?: string, user?: string) {
+  if (typeof options !== "string")
+    return buildClient(endpoint(options), options.apiKey, options.user);
+  if (!key || !user) throw new Error("Missing runtime credentials");
+  return buildClient(options, key, user);
+}
+
+function buildClient(origin: string, key: string, user: string) {
+  const call = transport(origin, key, "stapp_");
+  const base = "/api/runtime/v1/";
+  return {
+    cancel: (taskId: string) => call<Task>(base + "messages/cancel", { user, taskId }),
+    cancelProjectTask: (projectRequestId: string, taskId: string) =>
+      call<Project>(base + "projects/messages/cancel", { user, projectRequestId, taskId }),
+    follow: (taskId: string, signal?: AbortSignal) => follow(origin, key, { user, taskId }, signal),
+    send: (requestId: string, text: string, signal?: AbortSignal) =>
+      call<Task>(base + "messages", { user, requestId, text }, signal),
+    task: (taskId: string, signal?: AbortSignal) =>
+      call<Task>(base + "messages/get", { user, taskId }, signal),
+    createProject: (requestId: string, outcome: string, signal?: AbortSignal) =>
+      call<Project>(base + "projects", { user, requestId, outcome }, signal),
+    sendProjectMessage: (
+      projectRequestId: string,
+      requestId: string,
+      text: string,
+      signal?: AbortSignal,
+    ) =>
+      call<Project>(
+        base + "projects/messages",
+        { user, projectRequestId, requestId, text },
+        signal,
+      ),
+    projectTask: (projectRequestId: string, taskId: string, signal?: AbortSignal) =>
+      call<Project>(base + "projects/messages/get", { user, projectRequestId, taskId }, signal),
+    project: (requestId: string, signal?: AbortSignal) =>
+      call<Project>(base + "projects/get", { user, requestId }, signal),
+  };
+}
+
+type Endpoint = {
+  baseURL?: string;
+  /** @deprecated Use baseURL. */
+  url?: string;
+};
+function endpoint(options: Endpoint) {
+  if (options.baseURL !== undefined && options.url !== undefined && options.baseURL !== options.url)
+    throw new Error("Conflicting runtime URLs");
+  const origin = options.baseURL ?? options.url ?? "https://supertag.sh";
+  if (options.baseURL === null || options.url === null || typeof origin !== "string")
+    throw new Error("Invalid runtime URL");
+  return origin;
+}
+
+export function createClient(options: RuntimeOptions) {
+  return runtimeClient(options);
+}
+// Resolve a credential only after the application authenticates its own user.
+// Each server rechecks the selected subject on every operation.
+export function createApplication(
+  options: Endpoint & {
+    keyFor: (subject: string) => Promise<string>;
+  },
+) {
+  return {
+    async asUser(subject: string) {
+      if (!subject.trim() || subject.length > 256) throw new Error("Invalid application subject");
+      return createClient({
+        baseURL: endpoint(options),
+        user: subject,
+        apiKey: await options.keyFor(subject),
+      });
+    },
+  };
+}
+
+async function* follow(
+  origin: string,
+  key: string,
+  body: object,
+  signal?: AbortSignal,
+): AsyncGenerator<Task> {
+  if (new URL(origin).origin === "https://supertag.sh") {
+    const read = transport(origin, key, "stapp_");
+    for (;;) {
+      const task = await read<Task>("/api/runtime/v1/messages/get", body, signal);
+      yield task;
+      if (!["running", "queued"].includes(task.state)) return;
+      await new Promise<void>((resolve, reject) => {
+        signal?.throwIfAborted();
+        const abort = () => {
+          clearTimeout(timer);
+          reject(signal?.reason);
+        };
+        const timer = setTimeout(() => {
+          signal?.removeEventListener("abort", abort);
+          resolve();
+        }, 1000);
+        signal?.addEventListener("abort", abort, { once: true });
+      });
+    }
+  }
+  for (;;) {
+    const reconnect = yield* followWindow(origin, key, body, signal);
+    if (!reconnect) return;
+  }
+}
+
+async function* followWindow(
+  origin: string,
+  key: string,
+  body: object,
+  signal?: AbortSignal,
+): AsyncGenerator<Task, boolean> {
+  const response = await fetch(new URL("/api/runtime/v1/messages/follow", origin), {
+    method: "POST",
+    redirect: "error",
+    credentials: "omit",
+    headers: { authorization: "Bearer " + key, "content-type": "application/json" },
+    body: JSON.stringify(body),
+    ...(signal ? { signal } : {}),
+  });
+  if (!response.ok || !response.body) throw new RuntimeClientError(response.status);
+  const reader = response.body.getReader(),
+    decoder = new TextDecoder();
+  let buffer = "";
+  try {
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) throw new RuntimeClientError(502);
+      buffer += decoder.decode(chunk.value, { stream: true });
+      let pos = buffer.indexOf("\n\n");
+      while (pos >= 0) {
+        const event = buffer.slice(0, pos);
+        buffer = buffer.slice(pos + 2);
+        if (event === "event: reconnect") return true;
+        if (event.startsWith("data: ")) {
+          const task = JSON.parse(event.slice(6)) as Task;
+          yield task;
+          if (!["running", "queued"].includes(task.state)) return false;
+        }
+        pos = buffer.indexOf("\n\n");
+      }
+    }
+  } finally {
+    await reader.cancel();
+  }
+}
