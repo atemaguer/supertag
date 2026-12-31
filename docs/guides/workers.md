@@ -11,6 +11,15 @@ program that drives an agent system such as Codex or Claude Code, and that harne
 `supertag init` already connects your own computer. Use this guide to add machines, choose
 harnesses and models, and control where work runs.
 
+## Embed a Worker Host in an app
+
+A phone or desktop app can use the [embedded Worklet](../../core/embedded/README.md)
+for a single slot of local inference. The app controls availability and chooses a
+native model or a local inference server. Use a dedicated Tag, a single-Tag host
+Auth Key and a placement label such as `device:phone` or `device:desktop`.
+Send opaque handles and return only approved labels. When the app is suspended,
+work can wait for the next execution window.
+
 ## Connect a machine day to day
 
 A `host` service in `~/.supertag/supertag.yaml` runs a Worker Host's Worklet under `supertag up`:
