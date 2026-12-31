@@ -13,15 +13,53 @@ import {
   scopeFor,
 } from "supertag-ai/runtime-server";
 
+import { localAttachments } from "./runtime-attachments.mjs";
 const [configFile] = process.argv.slice(2);
 function load() {
   if (statSync(configFile).mode & 0o077) throw new Error("Runtime config must be private");
   return JSON.parse(readFileSync(configFile, "utf8"));
 }
-const { gateway, port } = load();
+const settings = load();
+const { gateway, port } = settings;
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid port");
+if (settings.mcp) {
+  for (const { tag, grantId, deployment = false, user } of settings.mcp.privateTags) {
+    const g = settings.grants.find((g) => g.id === grantId);
+    if (
+      !g ||
+      !!g.deployment !== deployment ||
+      (!deployment && ((g.tag ?? g.personalTag) !== tag || g.user !== user || !g.projectTag)) ||
+      settings.grants.some(
+        (other) =>
+          other.projectTag === tag || (other !== g && (other.tag ?? other.personalTag) === tag),
+      )
+    )
+      throw Error("MCP requires an exclusive private Tag");
+  }
+}
+const attachments = settings.mcp
+  ? localAttachments(
+      settings.mcp,
+      createGatewayClient({ url: gateway, token: settings.operatorToken }),
+    )
+  : null;
+await attachments?.restore();
 const server = createServer(async (req, res) => {
   try {
+    if (attachments && req.method === "POST" && req.url.startsWith("/_tag_mcp/")) {
+      const r = await attachments.relay(
+        new Request("http://127.0.0.1" + req.url, {
+          method: "POST",
+          headers: req.headers,
+          body: Readable.toWeb(req),
+          duplex: "half",
+        }),
+        req.url.slice("/_tag_mcp/".length),
+      );
+      res.writeHead(r.status, Object.fromEntries(r.headers));
+      res.end(Buffer.from(await r.arrayBuffer()));
+      return;
+    }
     if (req.method !== "POST" || !req.url.startsWith("/api/runtime/v1/")) {
       res.writeHead(404).end();
       return;
@@ -42,6 +80,17 @@ const server = createServer(async (req, res) => {
       if (!grant || (grant.deployment === true) !== key.startsWith("stdep_"))
         throw new RuntimeError(401, "Invalid app key.");
       if (!/^[a-f0-9]{12,64}$/.test(grant.id)) throw new RuntimeError(503, "Invalid grant.");
+      if (action.startsWith("tags/mcp/")) {
+        if (!attachments) throw new RuntimeError(403, "Tag attachments disabled.");
+        try {
+          return await attachments.invoke(grant, action, input);
+        } catch (error) {
+          throw new RuntimeError(
+            [400, 403, 409, 413, 422].includes(error?.status) ? error.status : 502,
+            "MCP operation refused.",
+          );
+        }
+      }
       const client = createGatewayClient({ url: gateway, token: operatorToken });
       try {
         if (grant.deployment) return await invokeDeployment(client, grant, action, input);

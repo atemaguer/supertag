@@ -1,5 +1,12 @@
 // Server-side only. A management key must never be installed in a runtime client.
 export type Binding = { user?: string; tag: string; projectTag?: string };
+export type McpRegistration = {
+  name: string;
+  url: string;
+  tools: string[];
+  allowedTools?: string[];
+};
+export type McpAttachment = { name: string; url: string; bearer: string; allowedTools?: string[] };
 export type Task = {
   taskId: string;
   state: "unknown" | "queued" | "running" | "succeeded" | "failed" | "cancelled" | "uncertain";
@@ -12,13 +19,7 @@ export type Message = { requestId: string; text: string };
 export type Project = Run & {
   projectId: string;
   status:
-    | "unknown"
-    | "working"
-    | "blocked"
-    | "limited"
-    | "ready_for_review"
-    | "completed"
-    | "cancelled";
+    "unknown" | "working" | "blocked" | "limited" | "ready_for_review" | "completed" | "cancelled";
 };
 export class RuntimeClientError extends Error {
   readonly status: number;
@@ -85,6 +86,14 @@ function buildClient(origin: string, key: string, user?: string, bound?: string)
     post<Run>("messages/send", message, signal);
   return {
     tags: {
+      mcp: {
+        attach: (input: McpAttachment, signal?: AbortSignal) =>
+          post<McpRegistration>("tags/mcp/attach", input, signal),
+        list: (signal?: AbortSignal) =>
+          post<{ servers: McpRegistration[] }>("tags/mcp/list", {}, signal),
+        detach: (name: string, signal?: AbortSignal) =>
+          post<{ detached: boolean }>("tags/mcp/detach", { name }, signal),
+      },
       create: (
         input: TagSettings & {
           instructions: string;

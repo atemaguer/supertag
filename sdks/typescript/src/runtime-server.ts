@@ -86,6 +86,8 @@ async function dispatch(
 ) {
   if (!input || typeof input !== "object" || Array.isArray(input))
     throw new RuntimeError(400, "Expected JSON object.");
+  if (action.startsWith("tags/mcp/"))
+    throw new RuntimeError(403, "Private attachment adapter required.");
   if (["tags/create", "tags/get", "tags/update"].includes(action))
     throw new RuntimeError(403, "Deployment grant required.");
   const { user, ...body } = input as Input;
@@ -458,6 +460,9 @@ export async function invokeDeployment(
 }
 
 const paths = new Set([
+  "tags/mcp/attach",
+  "tags/mcp/detach",
+  "tags/mcp/list",
   "tags/create",
   "tags/get",
   "tags/update",

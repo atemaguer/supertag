@@ -153,3 +153,37 @@ outside the installation. See the [Connector contract](https://github.com/atemag
 
 
 For dynamic provisioning, add a separate grant with `deployment: true`, a stable random 32-byte hex `id`, the SHA-256 `digest` of a new `stdep_` key, `harnesses` (allowed native harness enum numbers, default first), an optional enrolled `hostId` for binding at creation, and explicit `permissions`. A minimal example uses `[1]` for Codex and `["tags:create","tags:read","sessions:create","messages:send","runs:read"]`. Optional operations include `tags:update`, `runs:cancel`, `projects:create`, `projects:read`, `projects:send` and `artifacts:read`. Grant only the required subset. Keep the grant ID private and unchanged across rotation and migration, together with the control plane database. Rebind existing Tags separately when replacing a host. The deployment namespace excludes unrelated declarative Tags.
+
+### Private Tag MCP connections
+
+Use the server-side SDK after authenticating the application user. A deployment key must select a private Tag assigned by the operator. The application must derive that ID from its own account mapping. An application key can use its bound user instead.
+
+```ts
+import { createClient } from "supertag-ai";
+
+const runtime = createClient({ apiKey, baseURL });
+const connections = runtime.forTag(privateTagId).tags.mcp;
+await connections.attach({ name: "calendar", url, bearer, allowedTools: ["list_events"] });
+const { servers } = await connections.list();
+await connections.detach("calendar");
+```
+
+The three POST paths under `/api/runtime/v1/tags/mcp/` are `attach`, `list` and `detach`. Supply the bound `user` for an existing subject grant or `tagId` for a deployment grant. Attach takes a name matching `^[a-z0-9_-]{1,48}$`, an approved HTTPS URL and a bearer. Omit `allowedTools` to grant the discovered set. Reattach the same name to refresh discovery or rotate the bearer. List returns the saved names, endpoints and granted tool names. Detach takes a name and is idempotent. It rejects subsequent calls through old handles. Already dispatched requests may finish. Revoke the upstream connection separately.
+
+For the loopback server, add an optional `mcp` block to its private configuration.
+
+```json
+{
+  "directory": "/var/lib/supertag/private-mcp",
+  "keyFile": "/run/secrets/tag-mcp.key",
+  "relay": "http://127.0.0.1:8000/_tag_mcp",
+  "origins": ["https://tools.example.org"],
+  "privateTags": [
+    {"tag":"alice","permissionSet":"alice-integrations","grantId":"0123456789abcdef","user":"a"}
+  ]
+}
+```
+
+Use a random 32-byte binary key file (0600), a private directory (0700) and a single writer. The relay port must match the adapter. Use dedicated private Tags, distinct Project Tags, separate catalogs and a dedicated, preassigned MCP Permission Set per private Tag. The adapter replaces this set on reconciliation. For a deployment grant set `deployment: true` in the private binding and omit `user`. Start each private Worklet with `--mcp-catalog <directory>/<tag>/catalog.json`. Keep these files outside all harness workspaces. Use a separate OS identity for untrusted workloads.
+
+Only approve public MCP origins you trust. Enforce outbound network restrictions at the host. The adapter rejects redirects and URL credentials, queries and fragments. It supports Streamable HTTP JSON and SSE replies, up to eight pages, 128 tool names per server and 12 connections per Tag. The encrypted registry is authoritative across restarts. If synchronization fails after an update, read the list and reconcile before retrying. Keep authorization headers and request bodies out of access logs.
