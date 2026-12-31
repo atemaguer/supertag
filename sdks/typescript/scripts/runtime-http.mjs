@@ -14,6 +14,7 @@ import {
 } from "supertag-ai/runtime-server";
 
 import { localAttachments } from "./runtime-attachments.mjs";
+
 const [configFile] = process.argv.slice(2);
 function load() {
   if (statSync(configFile).mode & 0o077) throw new Error("Runtime config must be private");

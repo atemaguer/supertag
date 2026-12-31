@@ -1,13 +1,13 @@
+import { randomUUID } from "node:crypto";
 import {
-  readFileSync,
-  writeFileSync,
-  renameSync,
-  unlinkSync,
   existsSync,
   mkdirSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
-import { randomUUID } from "node:crypto";
 
 // Only use a dedicated, operator-owned catalog and PermissionSet per private Tag.
 export function reconcileCatalog(file, relay, mounts, base, apply) {

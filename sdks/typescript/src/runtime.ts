@@ -19,7 +19,13 @@ export type Message = { requestId: string; text: string };
 export type Project = Run & {
   projectId: string;
   status:
-    "unknown" | "working" | "blocked" | "limited" | "ready_for_review" | "completed" | "cancelled";
+    | "unknown"
+    | "working"
+    | "blocked"
+    | "limited"
+    | "ready_for_review"
+    | "completed"
+    | "cancelled";
 };
 export class RuntimeClientError extends Error {
   readonly status: number;

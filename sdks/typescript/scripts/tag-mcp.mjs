@@ -44,7 +44,8 @@ async function read(res, id) {
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
-      if ((size += value.length) > 524288) fail(502);
+      size += value.length;
+      if (size > 524288) fail(502);
       text += decoder.decode(value, { stream: true });
       if (sse) {
         const frames = text.split(/\r?\n\r?\n/);

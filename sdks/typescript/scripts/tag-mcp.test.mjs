@@ -1,12 +1,12 @@
-import { test } from "node:test";
 import assert from "node:assert/strict";
-import { tagMcp } from "./tag-mcp.mjs";
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, readFileSync, statSync, existsSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { localAttachments } from "./runtime-attachments.mjs";
+import { test } from "node:test";
 import { createClient } from "supertag-ai";
+import { localAttachments } from "./runtime-attachments.mjs";
+import { tagMcp } from "./tag-mcp.mjs";
 
 const owner = { tag: "alice", user: "a" },
   origin = "https://provider.test",

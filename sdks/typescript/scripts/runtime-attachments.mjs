@@ -1,8 +1,8 @@
-import { readFileSync, writeFileSync, renameSync, existsSync, mkdirSync, statSync } from "node:fs";
-import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { tagMcp } from "./tag-mcp.mjs";
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { reconcileCatalog } from "./tag-catalog.mjs";
+import { tagMcp } from "./tag-mcp.mjs";
 
 // Single writer, colocated Worklet. The operator preassigns each dedicated
 // PermissionSet and configures a separate catalog directory for that Tag.
