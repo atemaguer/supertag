@@ -61,6 +61,52 @@ Store a mode-0600 JSON object with `port`, `gateway` (the native Gateway URL inc
 
 `supertag-ai/runtime-server` exports the shared handler for trusted server integrations. Keep it out of browser bundles. Run `node --test scripts/verify-runtime.mjs` after building.
 
+### Private memory paths
+
+A memory path names a value that a private Tag can recall across Sessions. For example, a writing
+Tag could remember a preferred tone and a separate style for each publication. The application
+decides which values to save and which paths a request may read. Paths are keys, not files or
+mounts. Ordinary chat and Projects receive no automatic memory injection.
+
+In the self-hosted Node adapter, set `memoryFile` to a dedicated SQLite file in a private
+directory on persistent storage. Add `memoryPaths` to each eligible application grant. An example
+layout is `["/memory/style/tone", "/memory/publications/{publicationId}/style"]`. A placeholder
+matches exactly one opaque segment of 1–64 ASCII letters, digits, underscores or hyphens. There
+are no recursive matches or directory listings. Do not use names or contact details as IDs.
+
+Use one private Tag per owner, a distinct `projectTag` and a stable grant ID. Keep the Tag's
+harness memory disabled. Protect the database like other private application data. The adapter
+partitions entries by grant ID, owner binding and Tag. Rotating the key digest leaves this
+identity unchanged. Your backend must authorize each path, including opaque IDs, for the
+authenticated caller. A grant can access every matching path in its own namespace.
+
+```ts
+const memory = client.tags.memory
+const path = "/memory/style/tone"
+const previous = await memory.read(path)
+const saved = await memory.put({ path, value: "concise", expectedRevision: previous.revision })
+const { runId, sessionId } = await memory.recall({
+  requestId: crypto.randomUUID(),
+  paths: [{ path, revision: saved.revision }],
+  text: "Which tone should I use?"
+})
+const status = await client.runs.get({ runId, sessionId })
+```
+
+These methods POST to `/api/runtime/v1/tags/memory/{read,put,forget,recall}` with a private
+application key. A missing entry has revision zero, a null value and `deleted: false`. Values
+are nonblank strings up to 2,048 UTF-16 code units. To remove the value, call
+`memory.forget({ path, expectedRevision: saved.revision })`. The entry advances to a tombstone
+with `deleted: true` and a null value. Writes, deletions and recall requests with stale
+revisions fail with HTTP 409. Read again and reconcile before making a new change.
+
+Recall checks one to eight distinct revisions in a single snapshot. It submits a Run in a
+fresh Session for each new request ID with only the live selected entries and the request.
+Use the returned Run and Session IDs to check progress. The Session refuses normal follow-ups.
+Missing entries and tombstones supply no values to the model. Forget affects future snapshots.
+It does not cancel work already accepted, redact previous Run inputs or replies, or erase
+backups. Configure retention of those records separately.
+
 ## Lower-level SDK entry points
 
 - `supertag-ai/gateway-client`: `createGatewayClient` connects an operator application

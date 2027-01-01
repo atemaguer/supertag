@@ -1,5 +1,12 @@
 // Server-side only. A management key must never be installed in a runtime client.
 export type Binding = { user?: string; tag: string; projectTag?: string };
+export type MemoryEntry = {
+  path: string;
+  revision: number;
+  value: string | null;
+  deleted: boolean;
+};
+export type MemoryRevision = Pick<MemoryEntry, "path" | "revision">;
 export type McpRegistration = {
   name: string;
   url: string;
@@ -92,6 +99,15 @@ function buildClient(origin: string, key: string, user?: string, bound?: string)
     post<Run>("messages/send", message, signal);
   return {
     tags: {
+      memory: {
+        read: (path: string) => post<MemoryEntry>("tags/memory/read", { path }),
+        put: (input: { path: string; value: string; expectedRevision: number }) =>
+          post<MemoryEntry>("tags/memory/put", input),
+        forget: (input: { path: string; expectedRevision: number }) =>
+          post<MemoryEntry>("tags/memory/forget", input),
+        recall: (input: Message & { paths: MemoryRevision[] }, signal?: AbortSignal) =>
+          post<Run>("tags/memory/recall", input, signal),
+      },
       mcp: {
         attach: (input: McpAttachment, signal?: AbortSignal) =>
           post<McpRegistration>("tags/mcp/attach", input, signal),

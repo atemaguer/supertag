@@ -22,6 +22,10 @@ function load() {
 }
 const settings = load();
 const { gateway, port } = settings;
+const memory = settings.memoryFile
+  ? (await import("./runtime-memory.mjs")).localMemory(settings.memoryFile)
+  : null;
+
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid port");
 if (settings.mcp) {
   for (const { tag, grantId, deployment = false, user } of settings.mcp.privateTags) {
@@ -100,6 +104,7 @@ const server = createServer(async (req, res) => {
           grant.id,
           {
             ...scopeFor({ ...grant, tag: grant.tag ?? grant.personalTag }),
+            ...memory?.bind(grant, grants),
             projectFileRead: grant.projectFileRead === true,
           },
           action,
