@@ -134,7 +134,7 @@ const run = await client.tags.memory.recall({
 
 Omit `writePaths` for read-only recall. A running Tag can replace each selected file at its
 pinned revision once, within five minutes. After the Run finishes, verify each file separately
-by checking its new revision and `lastWriterRunId === run.runId`. A successful Run alone
+with `await client.tags.memory.verifyWrite(run.runId, { path, revision })`. A successful Run alone
 does not prove a save. Multiple edits are independent. Lost write authorization after a
 restart requires a new request after checking the latest revisions. Never replay a write
 to recover its status.

@@ -102,6 +102,28 @@ function buildClient(origin: string, key: string, user?: string, bound?: string)
     tags: {
       memory: {
         read: (path: string) => post<MemoryEntry>("tags/memory/read", { path }),
+        // A model can describe an edit without making it. Check the live version by Run ID.
+        verifyWrite: async (runId: string, before: MemoryRevision) => {
+          const { path, revision } = before;
+          if (
+            !runId ||
+            !Number.isSafeInteger(revision) ||
+            revision < 0 ||
+            !Number.isSafeInteger(revision + 1)
+          )
+            throw new RuntimeClientError(400);
+          const row = await post<MemoryEntry>("tags/memory/read", { path });
+          if (
+            row.path !== path ||
+            row.revision !== revision + 1 ||
+            row.lastWriterRunId !== runId ||
+            row.deleted !== false ||
+            typeof row.value !== "string" ||
+            !row.value.trim()
+          )
+            throw new RuntimeClientError(409);
+          return row;
+        },
         put: (input: { path: string; value: string; expectedRevision: number }) =>
           post<MemoryEntry>("tags/memory/put", input),
         forget: (input: { path: string; expectedRevision: number }) =>

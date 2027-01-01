@@ -178,3 +178,34 @@ test("revocation during a running-state lookup closes the write window", async (
   );
   assert.equal((await call("read", { path: about })).revision, 0);
 });
+
+test("verifyWrite checks the current path, writer and revision without replaying a Run", async (t) => {
+  const { runtimeClient } = await import("supertag-ai");
+  const { memory } = runtimeClient({ apiKey: "stapp_fixture", baseURL: "http://localhost" }).tags;
+  const before = { path: about, revision: 1 };
+  const saved = {
+    path: about,
+    revision: 2,
+    deleted: false,
+    value: "updated",
+    lastWriterRunId: "our-run",
+  };
+  let row = saved;
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    assert.equal(url, "http://localhost/api/runtime/v1/tags/memory/read");
+    assert.deepEqual(JSON.parse(init.body), { path: about });
+    return Response.json(row);
+  });
+  assert.deepEqual(await memory.verifyWrite("our-run", before), saved);
+  for (const patch of [
+    { revision: 1 },
+    { revision: 3 },
+    { lastWriterRunId: "another-run" },
+    { path: person },
+    { deleted: true, value: null },
+    { lastWriterRunId: null },
+  ]) {
+    row = { ...saved, ...patch };
+    await assert.rejects(memory.verifyWrite("our-run", before), (e) => e.status === 409);
+  }
+});
