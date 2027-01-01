@@ -5,6 +5,7 @@ export type MemoryEntry = {
   revision: number;
   value: string | null;
   deleted: boolean;
+  lastWriterRunId?: string | null;
 };
 export type MemoryRevision = Pick<MemoryEntry, "path" | "revision">;
 export type McpRegistration = {
@@ -105,8 +106,10 @@ function buildClient(origin: string, key: string, user?: string, bound?: string)
           post<MemoryEntry>("tags/memory/put", input),
         forget: (input: { path: string; expectedRevision: number }) =>
           post<MemoryEntry>("tags/memory/forget", input),
-        recall: (input: Message & { paths: MemoryRevision[] }, signal?: AbortSignal) =>
-          post<Run>("tags/memory/recall", input, signal),
+        recall: (
+          input: Message & { paths: MemoryRevision[]; writePaths?: string[] },
+          signal?: AbortSignal,
+        ) => post<Run>("tags/memory/recall", input, signal),
       },
       mcp: {
         attach: (input: McpAttachment, signal?: AbortSignal) =>

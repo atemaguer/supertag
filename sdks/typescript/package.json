@@ -51,6 +51,9 @@
     "dist",
     "scripts/runtime-http.mjs",
     "scripts/runtime-memory.mjs",
+    "scripts/volume-memory.mjs",
+    "scripts/memory-tools.mjs",
+    "scripts/memory-bindings.mjs",
     "scripts/tag-mcp.mjs",
     "scripts/tag-catalog.mjs",
     "scripts/runtime-attachments.mjs",
@@ -62,7 +65,7 @@
     "build": "tsup",
     "clean": "rm -rf dist",
     "prepack": "pnpm build",
-    "test:package": "pnpm build && publint && attw --pack . --profile esm-only && node scripts/verify-gateway-client.mjs && node --test scripts/verify-runtime.mjs scripts/tag-mcp.test.mjs scripts/runtime-memory.test.mjs",
+    "test:package": "pnpm build && publint && attw --pack . --profile esm-only && node scripts/verify-gateway-client.mjs && node --test scripts/verify-runtime.mjs scripts/tag-mcp.test.mjs scripts/runtime-memory.test.mjs scripts/volume-memory.test.mjs",
     "typecheck": "tsc --noEmit --pretty false"
   },
   "dependencies": {

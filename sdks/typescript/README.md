@@ -65,8 +65,7 @@ Store a mode-0600 JSON object with `port`, `gateway` (the native Gateway URL inc
 
 A memory path names a value that a private Tag can recall across Sessions. For example, a writing
 Tag could remember a preferred tone and a separate style for each publication. The application
-decides which values to save and which paths a request may read. Paths are keys, not files or
-mounts. Ordinary chat and Projects receive no automatic memory injection.
+decides which values to save and which paths a request may read. Paths are logical names. The harness has no memory mount. Ordinary chat and Projects receive no automatic memory injection.
 
 In the self-hosted Node adapter, set `memoryFile` to a dedicated SQLite file in a private
 directory on persistent storage. Add `memoryPaths` to each eligible application grant. An example
@@ -106,6 +105,44 @@ Use the returned Run and Session IDs to check progress. The Session refuses norm
 Missing entries and tombstones supply no values to the model. Forget affects future snapshots.
 It does not cancel work already accepted, redact previous Run inputs or replies, or erase
 backups. Configure retention of those records separately.
+
+### Tag-editable Markdown on a Volume
+
+Use `memoryVolumes` instead of `memoryFile` for Markdown. Create a private directory (0700)
+outside the harness workspace. Register its canonical `file://` source as a SuperTag Volume.
+Give the private grant a layout such as
+`["/memory/STYLE.md", "/memory/publications/{id}.md"]`. Each mapping in the adapter's
+`memoryVolumes` array specifies `grantId`, `volumeId`, absolute `root`, registered Volume
+`revision`, and `toolDigest` (SHA-256 hex of a separate random Worklet bearer). Use one
+adapter process per Volume. Restart after changing the layout or Volume registration.
+
+Bind only the private Worklet to the adapter's loopback `/_memory_tool` MCP endpoint.
+Allow only `write_memory`, supply the bearer via a protected header and have the Worklet
+attach the trusted Run ID. Never give the harness this bearer, filesystem access to the
+Volume, or a way to override the header. Use a separate OS identity for untrusted workloads.
+
+```ts
+const path = "/memory/STYLE.md"
+const { revision } = await client.tags.memory.read(path)
+const run = await client.tags.memory.recall({
+  requestId: crypto.randomUUID(),
+  paths: [{ path, revision }],
+  writePaths: [path],
+  text: "Save my preference for concise headlines."
+})
+```
+
+Omit `writePaths` for read-only recall. A running Tag can replace each selected file at its
+pinned revision once, within five minutes. After the Run finishes, verify each file separately
+by checking its new revision and `lastWriterRunId === run.runId`. A successful Run alone
+does not prove a save. Multiple edits are independent. Lost write authorization after a
+restart requires a new request after checking the latest revisions. Never replay a write
+to recover its status.
+
+The adapter stores Markdown and revision metadata together by atomic rename. Use at most
+2,000 UTF-16 code units. Tabs and line feeds are permitted. Other control characters and
+bidirectional formatting controls are rejected. Forget replaces the active file with
+a revisioned tombstone. Prior Run and backup retention still applies.
 
 ## Lower-level SDK entry points
 
