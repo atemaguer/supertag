@@ -116,6 +116,24 @@ Give the private grant a layout such as
 `revision`, and `toolDigest` (SHA-256 hex of a separate random Worklet bearer). Use one
 adapter process per Volume. Restart after changing the layout or Volume registration.
 
+An embedded Node host can supply a different storage backend. Import `startRuntime` from
+the installed SDK's `scripts/runtime-listener.mjs` and pass `{ resolveVolume }` as its
+second argument. Each mapping uses the exact registered `source` in place of `root`.
+The adapter validates the Volume ID, revision and source with the Control Plane before
+calling the resolver. Configure all mappings for that host with the same storage mode.
+Missing or invalid bindings stop startup. The CLI continues to open local files.
+
+The resolver receives the registered Volume and returns a store with two methods.
+
+- `snapshot(owner, paths)` reads a consistent set of private notes in the requested order.
+- `change(owner, path, expectedRevision, value, writerRunId, canCommit)` checks
+  `canCommit()` immediately before an atomic conditional write. Return the committed
+  entry, or `undefined` on a revision conflict. Throw on uncertain writes and check
+  the stored revision and writer before considering any new edit.
+
+The owner is opaque and comes from the authenticated grant. Include it in every storage
+key. Keep provider keys in the trusted adapter. Both methods can return promises.
+
 Bind only the private Worklet to the adapter's loopback `/_memory_tool` MCP endpoint.
 Allow only `write_memory`, supply the bearer via a protected header and have the Worklet
 attach the trusted Run ID. Never give the harness this bearer, filesystem access to the
