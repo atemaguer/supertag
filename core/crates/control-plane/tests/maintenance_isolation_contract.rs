@@ -189,8 +189,10 @@ async fn deployment(url: &str) -> Deployment {
         .await
         .unwrap();
     stale_quad_project(&store).await;
-    // Its deadline approaches: from here every pass owes the Project a turn it cannot take.
-    clock.store(NOW + HOUR + 1, Ordering::SeqCst);
+    // The chief's claim starts a background sweep. Make the one-hour notice due only
+    // when the tests advance the clock for mail delivery. Otherwise setup can record
+    // the first failure and turn the explicit sweep into a retry.
+    clock.store(NOW + HOUR - 1_000, Ordering::SeqCst);
     sqlx::any::install_default_drivers();
     Deployment {
         plane,
