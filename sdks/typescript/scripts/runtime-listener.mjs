@@ -17,7 +17,7 @@ import { localAttachments } from "./runtime-attachments.mjs";
 
 export async function startRuntime(
   configFile,
-  { resolveVolume, createClient = createGatewayClient } = {},
+  { resolveVolume, createOnboarding, createClient = createGatewayClient } = {},
 ) {
   function load() {
     if (statSync(configFile).mode & 0o077) throw new Error("Runtime config must be private");
@@ -65,6 +65,74 @@ export async function startRuntime(
         resolveVolume,
       )
     : undefined;
+  // Operator-installed only. Pin the entire installation across asynchronous
+  // callbacks, including the Volume mapping and the owner namespace.
+  let onboarding;
+  if (createOnboarding) {
+    const active = () => JSON.stringify(load()) === JSON.stringify(settings);
+    function privateClient({ installation, tag, owner, digest, sources }) {
+      const grant = settings.grants.find((g) => g.id === installation);
+      if (
+        !volumes ||
+        !grant ||
+        grant.deployment ||
+        !grant.projectTag ||
+        grant.tag !== tag ||
+        grant.user !== owner ||
+        !/^[a-f0-9]{12,64}$/.test(installation) ||
+        settings.grants.some((g) => g.digest === digest) ||
+        settings.mcp?.privateTags.some((g) => g.tag === tag) ||
+        !sources.every((s) => grant.memoryPaths?.includes(s.path))
+      ) {
+        throw Error("Invalid onboarding installation");
+      }
+      const call = async (action, input) => {
+        if (!active()) throw new RuntimeError(403, "Installation changed.");
+        const client = createClient({ url: gateway, token: settings.operatorToken });
+        try {
+          if (action === "tags/memory/recall") {
+            const info = await client.operator.getTag({ tagId: tag });
+            if (
+              info.memory !== false ||
+              info.tagId !== tag ||
+              info.volume ||
+              info.workspace?.workspaceId ||
+              !info.allowedActions?.every((x) => x === "files:read") ||
+              !active()
+            )
+              throw new RuntimeError(403, "Learning requires an isolated read-only Tag.");
+          }
+          return await invoke(
+            client,
+            installation,
+            { ...scopeFor(grant), ...volumes.bind(grant, settings.grants) },
+            action,
+            input,
+          );
+        } finally {
+          client.close();
+        }
+      };
+      return {
+        tags: {
+          memory: {
+            read: (path) => call("tags/memory/read", { path }),
+            put: (input) => call("tags/memory/put", input),
+            forget: (input) => call("tags/memory/forget", input),
+            recall: ({ paths, requestId, text }) =>
+              call("tags/memory/recall", { paths, requestId, text }),
+          },
+        },
+        runs: { get: (input) => call("runs/get", input) },
+      };
+    }
+    try {
+      onboarding = await createOnboarding({ privateClient, active });
+    } catch (e) {
+      volumes?.close();
+      throw e;
+    }
+  }
   const server = createServer(async (req, res) => {
     try {
       if (volumes && req.method === "POST" && req.url === "/_memory_tool") {
@@ -108,6 +176,22 @@ export async function startRuntime(
         signal: abort.signal,
       });
       const response = await handleRuntime(request, async (key, action, input) => {
+        if (action.startsWith("tags/onboarding/")) {
+          if (!onboarding || !key.startsWith("stapp_"))
+            throw new RuntimeError(403, "Onboarding unavailable.");
+          try {
+            return await onboarding.invoke(
+              createHash("sha256").update(key).digest("hex"),
+              action.slice("tags/onboarding/".length),
+              input,
+            );
+          } catch (error) {
+            throw new RuntimeError(
+              [400, 401, 403, 404, 409, 422, 429, 503].includes(error?.status) ? error.status : 502,
+              "Onboarding request refused.",
+            );
+          }
+        }
         const { grants, operatorToken } = load();
         const digest = createHash("sha256").update(key).digest("hex");
         const grant = grants.find((g) => g.digest === digest);
@@ -157,6 +241,9 @@ export async function startRuntime(
       res.end();
     }
   });
-  server.once("close", () => volumes?.close());
+  server.once("close", async () => {
+    await onboarding?.close();
+    volumes?.close();
+  });
   return server.listen(port, "127.0.0.1", () => console.log("Runtime listening on loopback", port));
 }

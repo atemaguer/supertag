@@ -3,6 +3,8 @@ import type { GatewayClient } from "./gateway-client.js";
 
 import type { Binding, MemoryEntry } from "./runtime.js";
 
+export type { Evidence } from "./learning.js";
+export { learningPrompt, learningText, selectEvidence } from "./learning.js";
 export type { Binding } from "./runtime.js";
 
 type MaybePromise<T> = T | Promise<T>;
@@ -637,6 +639,12 @@ async function memoryOperation(memory: PrivateMemory, owner: string, action: str
   );
 }
 const paths = new Set([
+  "tags/onboarding/start",
+  "tags/onboarding/observe",
+  "tags/onboarding/review",
+  "tags/onboarding/forget",
+  "tags/onboarding/status",
+  "tags/onboarding/stop",
   "tags/memory/read",
   "tags/memory/put",
   "tags/memory/forget",

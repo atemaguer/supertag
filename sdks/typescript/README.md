@@ -288,3 +288,26 @@ For the loopback server, add an optional `mcp` block to its private configuratio
 Use a random 32-byte binary key file (0600), a private directory (0700) and a single writer. The relay port must match the adapter. Use dedicated private Tags, distinct Project Tags, separate catalogs and a dedicated, preassigned MCP Permission Set per private Tag. The adapter replaces this set on reconciliation. For a deployment grant set `deployment: true` in the private binding and omit `user`. Start each private Worklet with `--mcp-catalog <directory>/<tag>/catalog.json`. Keep these files outside all harness workspaces. Use a separate OS identity for untrusted workloads.
 
 Only approve public MCP origins you trust. Enforce outbound network restrictions at the host. The adapter rejects redirects and URL credentials, queries and fragments. It supports Streamable HTTP JSON and SSE replies, up to eight pages, 128 tool names per server and 12 connections per Tag. The encrypted registry is authoritative across restarts. If synchronization fails after an update, read the list and reconcile before retrying. Keep authorization headers and request bodies out of access logs.
+
+### Private Tag onboarding
+
+A server can opt in to the six POST routes under `/api/runtime/v1/tags/onboarding/` by installing an onboarding coordinator in the loopback runtime listener. The listener denies these calls by default. Use a separate server-side application key bound to one private installation. Omit the user and Tag selectors. Ordinary chat, Project and deployment keys have no enrollment authority.
+
+```ts
+const flow = runtimeClient({ baseURL, apiKey: enrollmentKey }).tags.onboarding;
+const accepted = await flow.start({
+  requestId: "setup-1",
+  objective: "Learn which changes require independent review.",
+  sources: ["handbook"],
+  continuous: true,
+});
+// After the trusted source records a change, while the flow is watching
+await flow.observe({ requestId: "handbook-v2", source: "handbook" });
+const state = await flow.status();
+```
+
+A Run may still be in progress when a request returns. Read `status()` to check for a question or a proposal. Show the proposal to its authorized reviewer before calling `review({ requestId, proposalId, decision })` with `approve` or `reject`. A proposal's revision identifies the target note at selection time. The application owns consent and the meaning of each source. Send stable, opaque request IDs. Keep credentials and private text out of IDs.
+
+The listener's `createOnboarding` hook receives `privateClient(binding)` and `active()`. Supply a coordinator with `invoke(keyDigest, action, input)` and `close()`. A binding pins the private grant ID as `installation`, its `owner` (the grant's user), `tag`, a separate enrollment key digest and literal source paths on a registered Volume. The scoped client can read or conditionally update private memory, submit a read-only recall and fetch its Run. Use a dedicated private Tag with harness memory disabled, an empty workspace, no attached tools and at most `files:read`. Keep the journal and Volume outside the workspace.
+
+The runtime-server helpers `learningPrompt` and `selectEvidence` limit a Run to choosing an offered evidence ID or asking a short question. The coordinator controls publication. Call `stop()` to end learning. Use `forget({ requestId, path, expectedRevision })` separately to tombstone a managed note. This does not erase source records, prior Runs or backups.

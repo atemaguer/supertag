@@ -1,3 +1,6 @@
+import type { LearningStatus, OnboardingStart } from "./learning.js";
+
+export type { LearningStatus, OnboardingStart } from "./learning.js";
 // Server-side only. A management key must never be installed in a runtime client.
 export type Binding = { user?: string; tag: string; projectTag?: string };
 export type MemoryEntry = {
@@ -98,8 +101,23 @@ function buildClient(origin: string, key: string, user?: string, bound?: string)
     call<T>(base + action, { ...payload, user, ...target }, signal);
   const send = (message: Message & { sessionId?: string; tagId?: string }, signal?: AbortSignal) =>
     post<Run>("messages/send", message, signal);
+  const learn = (op: string, input: object = {}) =>
+    post<LearningStatus>("tags/onboarding/" + op, input);
   return {
     tags: {
+      onboarding: {
+        start: (input: OnboardingStart) => learn("start", input),
+        observe: (input: { requestId: string; source: string }) => learn("observe", input),
+        status: () => learn("status"),
+        review: (input: {
+          requestId: string;
+          proposalId: string;
+          decision: "approve" | "reject";
+        }) => learn("review", input),
+        forget: (input: { requestId: string; path: string; expectedRevision: number }) =>
+          learn("forget", input),
+        stop: () => learn("stop"),
+      },
       memory: {
         read: (path: string) => post<MemoryEntry>("tags/memory/read", { path }),
         // A model can describe an edit without making it. Check the live version by Run ID.
