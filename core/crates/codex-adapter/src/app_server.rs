@@ -25,6 +25,27 @@ use crate::{
 
 type Take = Pin<Box<dyn Future<Output = (Instant, Result<Option<TakeInputResponse>>)> + Send>>;
 
+// Restoring an environment can take longer than launching the process,
+// especially after a cold wake. The enclosing Attempt still owns its deadline.
+// Never repeat a request or extend the deadline for starting a model turn.
+fn exchange_timeout(method: &str) -> Duration {
+    match method {
+        "thread/start" | "thread/resume" => Duration::from_secs(75),
+        "initialize" => STARTUP_TIMEOUT,
+        _ => RPC_TIMEOUT,
+    }
+}
+
+#[test]
+fn only_thread_setup_has_the_cold_environment_allowance() {
+    for method in ["thread/start", "thread/resume"] {
+        assert_eq!(exchange_timeout(method), Duration::from_secs(75));
+    }
+    assert_eq!(exchange_timeout("initialize"), STARTUP_TIMEOUT);
+    assert_eq!(exchange_timeout("turn/start"), RPC_TIMEOUT);
+    assert_eq!(exchange_timeout("turn/steer"), RPC_TIMEOUT);
+}
+
 struct Transport {
     input: Option<ChildStdin>,
     output: mpsc::Receiver<Result<Value>>,
@@ -139,15 +160,7 @@ impl Transport {
         buffered: &mut Vec<Value>,
     ) -> Result<Value> {
         let id = self.send(method, params).await?;
-        // The first answer also waits for the app server process to start, which a loaded
-        // machine can stretch past one exchange's bound. Starting or resuming a thread connects
-        // its environment: on a remote Workspace that starts the exec-server in the sandbox and
-        // reads its configuration there.
-        let limit = if matches!(method, "initialize" | "thread/start" | "thread/resume") {
-            STARTUP_TIMEOUT
-        } else {
-            RPC_TIMEOUT
-        };
+        let limit = exchange_timeout(method);
         time::timeout(limit, async {
             loop {
                 let value = self
