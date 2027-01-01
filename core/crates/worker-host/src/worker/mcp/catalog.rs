@@ -60,6 +60,7 @@ pub(crate) struct McpSource {
 #[derive(Clone)]
 pub(super) struct Server {
     pub(super) include_run_identity: bool,
+    pub(super) include_run_id: bool,
     pub(super) transport: Transport,
     pub(super) resources: BTreeMap<String, Vec<McpResourceRule>>,
     pub(super) capability: McpServerCapability,
@@ -163,6 +164,13 @@ fn decode(bytes: &[u8]) -> Result<Vec<(String, Result<ServerConfig>)>> {
                                 && server.preset.is_none()
                                 && server.url.is_none()),
                         "includeRunIdentity requires a host stdio command"
+                    );
+                    ensure!(
+                        !server.include_run_id
+                            || (server.url.is_some()
+                                && server.preset.is_none()
+                                && server.command.is_none()),
+                        "includeRunId requires a custom host HTTP endpoint"
                     );
                     apply_preset(&mut server)?;
                     Ok(server)
@@ -391,6 +399,9 @@ pub(super) struct ServerConfig {
     /// Share assigned IDs only with a trusted, explicitly configured host process.
     #[serde(default)]
     include_run_identity: bool,
+    /// Attach only the assigned Run ID on calls to a trusted custom HTTP endpoint.
+    #[serde(default)]
+    include_run_id: bool,
     /// A stdio server: the executable and its arguments.
     pub(super) command: Option<Vec<String>>,
     /// A stdio server's environment: each variable it receives, mapped to the Worker Host
@@ -871,6 +882,13 @@ fn catalog_server(
         );
         identity.update(b"\0run-identity-v1\0");
     }
+    if server.include_run_id {
+        ensure!(
+            matches!(transport, Transport::Http(_)),
+            "includeRunId requires HTTP"
+        );
+        identity.update(b"\0run-id-header-v1\0");
+    }
     for binding in &bindings {
         let mut frame = Vec::new();
         binding.encode_length_delimited(&mut frame)?;
@@ -884,6 +902,7 @@ fn catalog_server(
     };
     Ok(Server {
         include_run_identity: server.include_run_identity,
+        include_run_id: server.include_run_id,
         transport,
         resources,
         capability,
@@ -1314,6 +1333,28 @@ mod tests {
             invalid["servers"][0]["headerEnv"] = json!({(name):variable});
             assert!(parse(&invalid).is_err());
         }
+    }
+
+    #[test]
+    fn http_run_header_is_explicit_and_changes_the_binding() {
+        let parse = |entry: Value| {
+            McpCatalog::checked(
+                json!({"version":1,"servers":[entry]})
+                    .to_string()
+                    .as_bytes(),
+                |_| Some("opaque-credential-for-test".into()),
+            )
+        };
+        let mut entry = json!({"name":"reports","url":"https://example.org/mcp"});
+        let default = parse(entry.clone()).unwrap();
+        assert!(!default.servers["reports"].include_run_id);
+        entry["includeRunId"] = json!(true);
+        let opted_in = parse(entry.clone()).unwrap();
+        assert_ne!(default.capabilities(), opted_in.capabilities());
+        entry["headerEnv"] = json!({"X-SuperTag-Run-Id":"FORGED"});
+        assert!(parse(entry).is_err());
+        assert!(parse(json!({"name":"remote","preset":"github","includeRunId":true})).is_err());
+        assert!(parse(json!({"name":"process","command":["echo"],"includeRunId":true})).is_err());
     }
 
     #[test]

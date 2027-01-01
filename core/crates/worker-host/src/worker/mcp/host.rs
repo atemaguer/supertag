@@ -474,7 +474,16 @@ impl HostMcp {
                 .ok_or(Failure::Denied)?;
             params["_meta"] = json!({"supertag":{"tag":run.tag_id,"session":run.session_id,"run":run.run_id,"attempt":attempt}});
         }
-        let result = running.session.rpc("tools/call", params).await?;
+        // Per-request only. A shared HTTP session can serve different Runs concurrently.
+        let result = if server.config.include_run_id {
+            let super::Session::Http(http) = &running.session else {
+                return Err(Failure::Denied);
+            };
+            http.rpc_with_run("tools/call", params, Some(&run.run_id))
+                .await?
+        } else {
+            running.session.rpc("tools/call", params).await?
+        };
         let secrets = self.read().secrets.clone();
         let result = sanitized(&result, &[&secrets])?;
         // A credential the connection learned since, such as a refreshed access token.
@@ -1319,7 +1328,7 @@ read -r _; read -r _; printf '%s\n' '{{"jsonrpc":"2.0","id":2,"result":{{"tools"
         let fixture = Fixture::start(
             directory,
             json!([{"name":"docs", "url":format!("http://127.0.0.1:{}/mcp", address.port()),
-                "headerFile":{"X-Api-Key":key}}]),
+                "includeRunId":true,"headerFile":{"X-Api-Key":key}}]),
         );
         let run = fixture.run("tag", &["docs/*"]);
         // Two Attempts take the one session and its one tool list.
@@ -1349,6 +1358,14 @@ read -r _; read -r _; printf '%s\n' '{{"jsonrpc":"2.0","id":2,"result":{{"tools"
                     .contains(&"x-api-key: api-key-value-two".into())
             );
         }
+        for req in &requests[..4] {
+            assert!(!req.headers.iter().any(|h| h.starts_with("x-supertag-")));
+        }
+        assert!(
+            requests[4]
+                .headers
+                .contains(&"x-supertag-run-id: run-tag".into())
+        );
         assert!(requests[4].body.contains("\"tools/call\""));
         fixture.host.stop().await;
     }

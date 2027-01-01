@@ -11,6 +11,8 @@ within the pre-1.0 compatibility policy described in
 
 ### Added
 
+- Applications can save, correct and forget private Tag notes, select the notes a fresh Session sees, and verify Markdown edits by Run ID.
+
 - Applications can attach, inspect and detach MCP servers on a private Tag through the runtime API and TypeScript SDK.
 
 - Apps can pair a phone or desktop as a single-Tag Worker Host for local inference and pause work when power or thermal conditions require it.

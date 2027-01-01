@@ -253,8 +253,17 @@ impl Session {
     }
 
     /// Sends `body`, which got no answer when the request cannot be sent or times out.
-    async fn post(&self, body: &Value) -> Result<(Response, Credentials), Failure> {
+    async fn post(
+        &self,
+        body: &Value,
+        run_id: Option<&str>,
+    ) -> Result<(Response, Credentials), Failure> {
         let (request, credentials) = self.request(Method::POST);
+        let request = match run_id {
+            Some(id) if !id.is_empty() => request.header("x-supertag-run-id", id),
+            Some(_) => return Err(Failure::Denied),
+            None => request,
+        };
         match request.json(body).send().await {
             Ok(response) => Ok((response, credentials)),
             Err(_) => {
@@ -265,9 +274,21 @@ impl Session {
     }
 
     pub(super) async fn rpc(&self, method: &str, params: Value) -> Result<Value, Failure> {
+        self.rpc_with_run(method, params, None).await
+    }
+
+    pub(super) async fn rpc_with_run(
+        &self,
+        method: &str,
+        params: Value,
+        run_id: Option<&str>,
+    ) -> Result<Value, Failure> {
+        if run_id.is_some() && method != "tools/call" {
+            return Err(Failure::Denied);
+        }
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let body = json!({"jsonrpc":"2.0", "id":id, "method":method, "params":params});
-        let (mut response, sent) = self.post(&body).await?;
+        let (mut response, sent) = self.post(&body, run_id).await?;
         // A refused access token (401, or 403 from servers that answer so for an expired token)
         // means the request was not processed: refresh the login once and resend. A refused
         // refresh marks the login lapsed.
@@ -291,7 +312,7 @@ impl Session {
                     self.changed.notify_one();
                 }
             }
-            response = self.post(&body).await?.0;
+            response = self.post(&body, run_id).await?.0;
         }
         if response.status() != StatusCode::OK {
             // The server forgot the session: only a new one can carry a request.

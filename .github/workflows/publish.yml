@@ -87,7 +87,7 @@ jobs:
       - name: Verify and publish only the TypeScript runtime SDK
         working-directory: sdks/typescript
         run: |
-          npm version 0.4.1-sdk.1 --no-git-tag-version --workspaces=false
+          npm version 0.4.1-sdk.2 --no-git-tag-version --workspaces=false
           pnpm build
-          node --test scripts/verify-runtime.mjs scripts/tag-mcp.test.mjs
+          node --test scripts/verify-runtime.mjs scripts/tag-mcp.test.mjs scripts/runtime-memory.test.mjs scripts/volume-memory.test.mjs
           npm publish --access public --tag runtime

@@ -1,5 +1,13 @@
 // Server-side only. A management key must never be installed in a runtime client.
 export type Binding = { user?: string; tag: string; projectTag?: string };
+export type MemoryEntry = {
+  path: string;
+  revision: number;
+  value: string | null;
+  deleted: boolean;
+  lastWriterRunId?: string | null;
+};
+export type MemoryRevision = Pick<MemoryEntry, "path" | "revision">;
 export type McpRegistration = {
   name: string;
   url: string;
@@ -92,6 +100,39 @@ function buildClient(origin: string, key: string, user?: string, bound?: string)
     post<Run>("messages/send", message, signal);
   return {
     tags: {
+      memory: {
+        read: (path: string) => post<MemoryEntry>("tags/memory/read", { path }),
+        // A model can describe an edit without making it. Check the live version by Run ID.
+        verifyWrite: async (runId: string, before: MemoryRevision) => {
+          const { path, revision } = before;
+          if (
+            !runId ||
+            !Number.isSafeInteger(revision) ||
+            revision < 0 ||
+            !Number.isSafeInteger(revision + 1)
+          )
+            throw new RuntimeClientError(400);
+          const row = await post<MemoryEntry>("tags/memory/read", { path });
+          if (
+            row.path !== path ||
+            row.revision !== revision + 1 ||
+            row.lastWriterRunId !== runId ||
+            row.deleted !== false ||
+            typeof row.value !== "string" ||
+            !row.value.trim()
+          )
+            throw new RuntimeClientError(409);
+          return row;
+        },
+        put: (input: { path: string; value: string; expectedRevision: number }) =>
+          post<MemoryEntry>("tags/memory/put", input),
+        forget: (input: { path: string; expectedRevision: number }) =>
+          post<MemoryEntry>("tags/memory/forget", input),
+        recall: (
+          input: Message & { paths: MemoryRevision[]; writePaths?: string[] },
+          signal?: AbortSignal,
+        ) => post<Run>("tags/memory/recall", input, signal),
+      },
       mcp: {
         attach: (input: McpAttachment, signal?: AbortSignal) =>
           post<McpRegistration>("tags/mcp/attach", input, signal),

@@ -22,6 +22,10 @@ function load() {
 }
 const settings = load();
 const { gateway, port } = settings;
+const memory = settings.memoryFile
+  ? (await import("./runtime-memory.mjs")).localMemory(settings.memoryFile)
+  : null;
+
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid port");
 if (settings.mcp) {
   for (const { tag, grantId, deployment = false, user } of settings.mcp.privateTags) {
@@ -45,8 +49,24 @@ const attachments = settings.mcp
     )
   : null;
 await attachments?.restore();
+const volumes = settings.memoryVolumes
+  ? await (await import("./memory-bindings.mjs")).openVolumes(settings, load, createGatewayClient)
+  : undefined;
 const server = createServer(async (req, res) => {
   try {
+    if (volumes && req.method === "POST" && req.url === "/_memory_tool") {
+      const r = await volumes.tool(
+        new Request("http://127.0.0.1/_memory_tool", {
+          method: "POST",
+          headers: req.headers,
+          body: Readable.toWeb(req),
+          duplex: "half",
+        }),
+      );
+      res.writeHead(r.status, Object.fromEntries(r.headers));
+      res.end(Buffer.from(await r.arrayBuffer()));
+      return;
+    }
     if (attachments && req.method === "POST" && req.url.startsWith("/_tag_mcp/")) {
       const r = await attachments.relay(
         new Request("http://127.0.0.1" + req.url, {
@@ -100,6 +120,8 @@ const server = createServer(async (req, res) => {
           grant.id,
           {
             ...scopeFor({ ...grant, tag: grant.tag ?? grant.personalTag }),
+            ...memory?.bind(grant, grants),
+            ...volumes?.bind(grant, grants),
             projectFileRead: grant.projectFileRead === true,
           },
           action,

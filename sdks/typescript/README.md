@@ -61,6 +61,89 @@ Store a mode-0600 JSON object with `port`, `gateway` (the native Gateway URL inc
 
 `supertag-ai/runtime-server` exports the shared handler for trusted server integrations. Keep it out of browser bundles. Run `node --test scripts/verify-runtime.mjs` after building.
 
+### Private memory paths
+
+A memory path names a value that a private Tag can recall across Sessions. For example, a writing
+Tag could remember a preferred tone and a separate style for each publication. The application
+decides which values to save and which paths a request may read. Paths are logical names. The harness has no memory mount. Ordinary chat and Projects receive no automatic memory injection.
+
+In the self-hosted Node adapter, set `memoryFile` to a dedicated SQLite file in a private
+directory on persistent storage. Add `memoryPaths` to each eligible application grant. An example
+layout is `["/memory/style/tone", "/memory/publications/{publicationId}/style"]`. A placeholder
+matches exactly one opaque segment of 1–64 ASCII letters, digits, underscores or hyphens. There
+are no recursive matches or directory listings. Do not use names or contact details as IDs.
+
+Use one private Tag per owner, a distinct `projectTag` and a stable grant ID. Keep the Tag's
+harness memory disabled. Protect the database like other private application data. The adapter
+partitions entries by grant ID, owner binding and Tag. Rotating the key digest leaves this
+identity unchanged. Your backend must authorize each path, including opaque IDs, for the
+authenticated caller. A grant can access every matching path in its own namespace.
+
+```ts
+const memory = client.tags.memory
+const path = "/memory/style/tone"
+const previous = await memory.read(path)
+const saved = await memory.put({ path, value: "concise", expectedRevision: previous.revision })
+const { runId, sessionId } = await memory.recall({
+  requestId: crypto.randomUUID(),
+  paths: [{ path, revision: saved.revision }],
+  text: "Which tone should I use?"
+})
+const status = await client.runs.get({ runId, sessionId })
+```
+
+These methods POST to `/api/runtime/v1/tags/memory/{read,put,forget,recall}` with a private
+application key. A missing entry has revision zero, a null value and `deleted: false`. Values
+are nonblank strings up to 2,048 UTF-16 code units. To remove the value, call
+`memory.forget({ path, expectedRevision: saved.revision })`. The entry advances to a tombstone
+with `deleted: true` and a null value. Writes, deletions and recall requests with stale
+revisions fail with HTTP 409. Read again and reconcile before making a new change.
+
+Recall checks one to eight distinct revisions in a single snapshot. It submits a Run in a
+fresh Session for each new request ID with only the live selected entries and the request.
+Use the returned Run and Session IDs to check progress. The Session refuses normal follow-ups.
+Missing entries and tombstones supply no values to the model. Forget affects future snapshots.
+It does not cancel work already accepted, redact previous Run inputs or replies, or erase
+backups. Configure retention of those records separately.
+
+### Tag-editable Markdown on a Volume
+
+Use `memoryVolumes` instead of `memoryFile` for Markdown. Create a private directory (0700)
+outside the harness workspace. Register its canonical `file://` source as a SuperTag Volume.
+Give the private grant a layout such as
+`["/memory/STYLE.md", "/memory/publications/{id}.md"]`. Each mapping in the adapter's
+`memoryVolumes` array specifies `grantId`, `volumeId`, absolute `root`, registered Volume
+`revision`, and `toolDigest` (SHA-256 hex of a separate random Worklet bearer). Use one
+adapter process per Volume. Restart after changing the layout or Volume registration.
+
+Bind only the private Worklet to the adapter's loopback `/_memory_tool` MCP endpoint.
+Allow only `write_memory`, supply the bearer via a protected header and have the Worklet
+attach the trusted Run ID. Never give the harness this bearer, filesystem access to the
+Volume, or a way to override the header. Use a separate OS identity for untrusted workloads.
+
+```ts
+const path = "/memory/STYLE.md"
+const { revision } = await client.tags.memory.read(path)
+const run = await client.tags.memory.recall({
+  requestId: crypto.randomUUID(),
+  paths: [{ path, revision }],
+  writePaths: [path],
+  text: "Save my preference for concise headlines."
+})
+```
+
+Omit `writePaths` for read-only recall. A running Tag can replace each selected file at its
+pinned revision once, within five minutes. After the Run finishes, verify each file separately
+with `await client.tags.memory.verifyWrite(run.runId, { path, revision })`. A successful Run alone
+does not prove a save. Multiple edits are independent. Lost write authorization after a
+restart requires a new request after checking the latest revisions. Never replay a write
+to recover its status.
+
+The adapter stores Markdown and revision metadata together by atomic rename. Use at most
+2,000 UTF-16 code units. Tabs and line feeds are permitted. Other control characters and
+bidirectional formatting controls are rejected. Forget replaces the active file with
+a revisioned tombstone. Prior Run and backup retention still applies.
+
 ## Lower-level SDK entry points
 
 - `supertag-ai/gateway-client`: `createGatewayClient` connects an operator application
