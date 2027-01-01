@@ -209,3 +209,153 @@ test("verifyWrite checks the current path, writer and revision without replaying
     await assert.rejects(memory.verifyWrite("our-run", before), (e) => e.status === 409);
   }
 });
+
+test("remote Volumes are pinned, scoped to active Runs and never fall back to disk", async (t) => {
+  const { client } = await setup(t);
+  const source = "s3://demo-private/memory/v1/one",
+    key = "m".repeat(48);
+  const pin = { volumeId: "remote", revision: 1n, source };
+  const settings = {
+    grants: [grant],
+    memoryVolumes: [
+      { grantId: grant.id, source, volumeId: "remote", revision: 1, toolDigest: hash(key) },
+    ],
+  };
+  let live = settings,
+    writes = 0,
+    opens = 0,
+    row;
+  client.volumes.get = async () => pin;
+  const remote = {
+    async snapshot(_, paths) {
+      return paths.map(
+        (path) => row ?? { path, revision: 0, value: null, deleted: false, lastWriterRunId: null },
+      );
+    },
+    async change(_, path, expected, value, lastWriterRunId = null, canCommit) {
+      await Promise.resolve();
+      if (!canCommit() || expected !== (row?.revision ?? 0)) return;
+      writes++;
+      row = {
+        path,
+        revision: expected + 1,
+        value,
+        deleted: value === null,
+        lastWriterRunId,
+      };
+      return row;
+    },
+  };
+  const resolve = async (volume) => {
+    assert.deepEqual(volume, pin);
+    opens++;
+    return remote;
+  };
+  const open = (config, resolve) =>
+    openVolumes(
+      config,
+      () => live,
+      () => client,
+      resolve,
+    );
+  await assert.rejects(open(settings), denied);
+  for (const override of [
+    { source: source + "-wrong" },
+    { volumeId: "wrong" },
+    { revision: 2 },
+    { root: "/tmp" },
+  ]) {
+    await assert.rejects(
+      open(
+        { ...settings, memoryVolumes: [{ ...settings.memoryVolumes[0], ...override }] },
+        resolve,
+      ),
+      denied,
+    );
+  }
+  assert.equal(opens, 0);
+  const binding = await open(settings, resolve);
+  const scope = { ...scopeFor(grant), ...binding.bind(grant) };
+  const call = (action, body) => invoke(client, grant.id, scope, "tags/memory/" + action, body);
+  await assert.rejects(call("read", { path: person, user: "other" }), denied);
+  const { runId } = await call("recall", {
+    requestId: "remote",
+    paths: [{ path: person, revision: 0 }],
+    writePaths: [person],
+    text: "edit",
+  });
+  const write = async (run, path = person) => {
+    const resp = await binding.tool(
+      new Request("http://localhost/_memory_tool", {
+        method: "POST",
+        headers: {
+          authorization: "Bearer " + key,
+          "x-supertag-run-id": run,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "write_memory", arguments: { path, value: "private" } },
+        }),
+      }),
+    );
+    return (await resp.json()).result;
+  };
+  assert((await write("other")).isError);
+  assert((await write(runId, about)).isError);
+  const race = await Promise.all([write(runId), write(runId)]);
+  assert.equal(race.filter((v) => !v.isError).length, 1);
+  assert.equal(writes, 1);
+  assert.equal((await call("read", { path: person })).lastWriterRunId, runId);
+  live = { ...settings, grants: [] };
+  assert((await write(runId)).isError);
+  await assert.rejects(call("read", { path: person }), denied);
+  assert.equal(writes, 1);
+});
+
+test("failed asynchronous Volume writes cannot produce a positive tool receipt", async (t) => {
+  const { client } = await setup(t);
+  const { scopedMarkdown } = await import("./volume-memory.mjs");
+  const store = {
+    snapshot: async () => [],
+    change: async () => {
+      throw Error("provider unavailable");
+    },
+  };
+  const api = scopedMarkdown(client, [grant], store);
+  const run = { runId: "r", tagId: grant.tag, state: 2, sessionId: "s" };
+  client.operator.getRun = async () => run;
+  api.bind(grant).memory.allowWrites(run, "owner", [{ path: person, revision: 0 }]);
+  const write = () => api.write(grant, run.runId, { path: person, value: "private" });
+  await assert.rejects(write());
+  store.change = async () => ({
+    path: person,
+    value: "private",
+    deleted: false,
+    revision: 1,
+    lastWriterRunId: "wrong",
+  });
+  await assert.rejects(write(), denied);
+});
+
+test("a provider cannot add credential metadata to a public record", async () => {
+  const { scopedMarkdown } = await import("./volume-memory.mjs");
+  const note = {
+    path: person,
+    revision: 1,
+    deleted: false,
+    value: "private",
+    lastWriterRunId: null,
+  };
+  const store = {
+    snapshot: async () => [{ ...note, hidden: "secret" }],
+    change: async () => ({ ...note, hidden: "secret" }),
+  };
+  const { memory } = scopedMarkdown({}, [grant], store).bind(grant);
+  assert.deepEqual(await memory.snapshot("owner", [person]), [note]);
+  assert.deepEqual(await memory.change("owner", person, 0, "private"), note);
+  store.snapshot = async () => [{ ...note, lastWriterRunId: { hidden: "secret" } }];
+  await assert.rejects(memory.snapshot("owner", [person]), denied);
+});

@@ -50,6 +50,7 @@
   "files": [
     "dist",
     "scripts/runtime-http.mjs",
+    "scripts/runtime-listener.mjs",
     "scripts/runtime-memory.mjs",
     "scripts/volume-memory.mjs",
     "scripts/memory-tools.mjs",

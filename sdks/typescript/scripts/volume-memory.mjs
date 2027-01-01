@@ -112,7 +112,6 @@ export async function volumeMemory(client, { volumeId, root, revision }, grants)
   )
     deny();
   privateDir(root);
-  const handles = new Map();
   const inode = lstatSync(root);
   const check = () => {
     privateDir(root);
@@ -148,6 +147,52 @@ export async function volumeMemory(client, { volumeId, root, revision }, grants)
     }
     return current(root, owner, path);
   }
+  return scopedMarkdown(client, grants, {
+    change,
+    snapshot(owner, keys) {
+      check();
+      return keys.map((path) => current(root, owner, path));
+    },
+  });
+}
+
+// Whitelist the public record. Backend metadata and secrets stay in the adapter.
+function entry(row, path) {
+  if (!row || row.path !== path) deny();
+  const { revision, deleted, value, lastWriterRunId } = row;
+  if (
+    !Number.isSafeInteger(revision) ||
+    revision < 0 ||
+    (lastWriterRunId !== null &&
+      (typeof lastWriterRunId !== "string" || !/^[\w-]{1,128}$/.test(lastWriterRunId))) ||
+    (revision === 0
+      ? deleted !== false || value !== null || lastWriterRunId !== null
+      : deleted !== (value === null) || (value !== null && !validNote(value)))
+  )
+    deny();
+  return { path, revision, deleted, value, lastWriterRunId };
+}
+
+// Keep the Run and grant checks identical for local and remote Volumes. An
+// asynchronous backend checks canCommit again just before its conditional put.
+export function scopedMarkdown(client, grants, store, active = () => true) {
+  if (typeof store?.snapshot !== "function" || typeof store?.change !== "function") deny();
+  const handles = new Map();
+  async function change(owner, path, revision, value, writer, canCommit = active) {
+    if (!canCommit() || (value !== null && !validNote(value))) deny();
+    const row = await store.change(owner, path, revision, value, writer, canCommit);
+    if (row === undefined) return;
+    if (
+      !canCommit() ||
+      row?.path !== path ||
+      row.revision !== revision + 1 ||
+      row.deleted !== (value === null) ||
+      row.value !== value ||
+      row.lastWriterRunId !== (writer ?? null)
+    )
+      deny();
+    return entry(row, path);
+  }
   return {
     bind(grant) {
       const paths = grant.memoryPaths;
@@ -177,9 +222,11 @@ export async function volumeMemory(client, { volumeId, root, revision }, grants)
         memory: {
           paths: paths.slice(),
           change,
-          snapshot(owner, keys) {
-            check();
-            return keys.map((path) => current(root, owner, path));
+          async snapshot(owner, keys) {
+            if (!active()) deny();
+            const rows = await store.snapshot(owner, keys);
+            if (!active() || !Array.isArray(rows) || rows.length !== keys.length) deny();
+            return keys.map((key, i) => entry(rows[i], key));
           },
           allowWrites(run, owner, refs) {
             const now = Date.now();
@@ -200,7 +247,7 @@ export async function volumeMemory(client, { volumeId, root, revision }, grants)
       handles.delete(runId);
     },
     // The Worklet injects the real Run ID. Never trust one in the tool arguments.
-    async write(grant, runId, args, active = () => true) {
+    async write(grant, runId, args, stillActive = active) {
       const handle = handles.get(runId);
       if (
         !handle ||
@@ -215,7 +262,7 @@ export async function volumeMemory(client, { volumeId, root, revision }, grants)
       if (!ref) deny();
       const run = await client.operator.getRun({ runId });
       if (
-        !active() ||
+        !stillActive() ||
         handle.expires <= Date.now() ||
         run?.runId !== runId ||
         run.state !== 2 ||
@@ -224,7 +271,15 @@ export async function volumeMemory(client, { volumeId, root, revision }, grants)
         handles.get(runId) !== handle
       )
         deny();
-      const row = change(handle.owner, ref.path, ref.revision, args.value, runId);
+      const row = await change(
+        handle.owner,
+        ref.path,
+        ref.revision,
+        args.value,
+        runId,
+        () =>
+          active() && stillActive() && handles.get(runId) === handle && handle.expires > Date.now(),
+      );
       if (!row) throw new RuntimeError(409, "Memory changed.");
       return { path: row.path, revision: row.revision, sha256: sha(row.value), saved: true };
     },
