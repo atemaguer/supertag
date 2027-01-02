@@ -311,3 +311,34 @@ A Run may still be in progress when a request returns. Read `status()` to check 
 The listener's `createOnboarding` hook receives `privateClient(binding)` and `active()`. Supply a coordinator with `invoke(keyDigest, action, input)` and `close()`. A binding pins the private grant ID as `installation`, its `owner` (the grant's user), `tag`, a separate enrollment key digest and literal source paths on a registered Volume. The scoped client can read or conditionally update private memory, submit a read-only recall and fetch its Run. Use a dedicated private Tag with harness memory disabled, an empty workspace, no attached tools and at most `files:read`. Keep the journal and Volume outside the workspace.
 
 The runtime-server helpers `learningPrompt` and `selectEvidence` limit a Run to choosing an offered evidence ID or asking a short question. The coordinator controls publication. Call `stop()` to end learning. Use `forget({ requestId, path, expectedRevision })` separately to tombstone a managed note. This does not erase source records, prior Runs or backups.
+
+### Receive private forwarded email
+
+Use `bindPrivateEmail` on your server when a private assistant should read a forwarded
+message without sending email. First authenticate the delivery provider, check sender
+policy, and resolve exactly one active mailbox from the verified envelope. Get the
+owner, Tag and host from your own account mapping. Never trust values in email headers
+or content for routing. Pass opaque mailbox and delivery IDs, with plain text only.
+
+```ts
+import { bindPrivateEmail } from "supertag-ai/connectors";
+
+const receive = bindPrivateEmail({
+  connector: "private-email", id: installationId, owner, resource: mailboxId,
+  grants: [{ tag, host, kind: "source", name: "email.received" }],
+});
+const { event, quoted } = receive(
+  { owner, tag, host },
+  { mailbox: envelopeMailboxId, deliveryId, subject, text },
+);
+```
+
+The adapter returns an untrusted source event and a JSON string containing only
+the subject and body. It performs no I/O. Atomically claim the event ID in your
+durable inbox before starting work. Use a provider-assigned immutable delivery ID
+that stays the same on retries. Reject changed content for a previously claimed ID.
+On revocation, discard the binding and check access again before processing any queued mail.
+
+If you pass `quoted` to a model, use a private isolated Session with no access to
+secrets, other conversations or action tools. Quoting alone cannot prevent prompt injection.
+Apply your retention policy to both the inbox and any Runs. Keep the response private.

@@ -118,3 +118,53 @@ export function bindConnector(definition: Connector, installation: Installation)
     },
   };
 }
+
+/** A normalized delivery from a trusted server-side ingress. No raw headers or reply address. */
+export type PrivateEmailDelivery = {
+  mailbox: string;
+  deliveryId: string;
+  subject: string;
+  text: string;
+};
+
+/**
+ * Bind a receive-only mailbox to exactly one private Tag. The caller authenticates the
+ * provider and verifies the envelope, sender and replay window before calling this adapter.
+ * Never derive the installation, principal or mailbox from message headers or content.
+ */
+export function bindPrivateEmail(installation: Installation) {
+  const type = "email.received";
+  const config = structuredClone(installation);
+  if (config.grants.length !== 1) throw new Error("Expected one private mailbox grant");
+  const connector = bindConnector(
+    { id: "private-email", capabilities: [{ kind: "source", name: type }] },
+    config,
+  );
+
+  return (principal: Principal, delivery: PrivateEmailDelivery) => {
+    const { mailbox, deliveryId, subject, text } = delivery;
+    check(deliveryId);
+    if (
+      mailbox !== config.resource ||
+      typeof subject !== "string" ||
+      typeof text !== "string" ||
+      subject.length > 512 ||
+      /[\r\n\0]/.test(subject) ||
+      !text.trim() ||
+      text.length > 8192 ||
+      text.includes("\0")
+    )
+      throw new Error("Invalid private email");
+    const id = "mail-" + digest([config.owner, config.id, mailbox, deliveryId]);
+    const result = connector.route(principal, {
+      resource: mailbox,
+      type,
+      id,
+      data: { subject, text },
+    });
+    if (result.kind !== "source") throw new Error("Unexpected email route");
+    // Only these two bounded untrusted fields can enter a private prompt.
+    const quoted = JSON.stringify({ subject, text });
+    return { event: result.body, quoted };
+  };
+}
