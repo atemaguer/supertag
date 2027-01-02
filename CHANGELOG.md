@@ -11,6 +11,7 @@ within the pre-1.0 compatibility policy described in
 
 ### Added
 
+- The TypeScript SDK can route verified inbound email to one private Tag as untrusted text without sending replies.
 - Operators can connect private Markdown notes to a registered bucket-backed Volume and verify Tag edits across Worker Host restarts.
 - Applications can save, correct and forget private Tag notes, select the notes a fresh Session sees, and verify Markdown edits by Run ID.
 
