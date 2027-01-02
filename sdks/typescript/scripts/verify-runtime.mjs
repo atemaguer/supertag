@@ -293,3 +293,33 @@ test("placement is sent only on explicit Tag creation", async (t) => {
   await app.tags.create(grouped);
   assert.deepEqual(seen, [plain, grouped]);
 });
+
+test("only a deployment policy can disable native memory and replay checks the policy", async () => {
+  const { invokeDeployment } = await import("supertag-ai/runtime-server");
+  let tag;
+  const client = {
+    operator: {
+      async getTag() {
+        if (!tag) throw { code: 5 };
+        return tag;
+      },
+      async putTag(input) {
+        tag = { ...input, revision: 1n };
+        return tag;
+      },
+    },
+  };
+  const grant = { id: "test", permissions: ["tags:create"], harnesses: [1], tagMemory: false };
+  const create = (extra = {}) =>
+    invokeDeployment(client, grant, "tags/create", {
+      requestId: "user",
+      instructions: "Private",
+      ...extra,
+    });
+  await assert.rejects(create({ memory: true }), { status: 400 });
+  const receipt = await create();
+  assert.equal(tag.memory, false);
+  assert.deepEqual(await create(), receipt);
+  tag.memory = true;
+  await assert.rejects(create(), { status: 409 });
+});

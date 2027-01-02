@@ -399,6 +399,8 @@ type DeploymentGrant = {
   id: string;
   permissions: string[];
   hostId?: string;
+  // Server policy only. An absent policy preserves native defaults.
+  tagMemory?: boolean;
   harnesses: number[];
   projectFileRead?: boolean;
 };
@@ -483,6 +485,7 @@ export async function invokeDeployment(
   };
   let tag = await get();
   if (!create && !tag) hidden();
+  if (tag && grant.tagMemory !== undefined && tag.memory !== grant.tagMemory) return conflict();
   if (!action.startsWith("tags/"))
     return invoke(
       client,
@@ -528,6 +531,7 @@ export async function invokeDeployment(
           instructions,
           harnessKind,
           expectedRevision: create ? 0n : tag?.revision,
+          ...(grant.tagMemory === undefined ? {} : { memory: grant.tagMemory }),
           ...(create || !tag
             ? { allowedActions: grant.projectFileRead ? ["files:read"] : [] }
             : {
@@ -550,7 +554,8 @@ export async function invokeDeployment(
       !tag ||
       tag.name !== name ||
       tag.instructions !== instructions ||
-      tag.harnessKind !== harnessKind
+      tag.harnessKind !== harnessKind ||
+      (grant.tagMemory !== undefined && tag.memory !== grant.tagMemory)
     )
       return conflict();
     // Replay the binding too, so an interrupted create converges on the original Tag.

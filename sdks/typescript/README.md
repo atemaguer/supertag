@@ -342,3 +342,11 @@ On revocation, discard the binding and check access again before processing any 
 If you pass `quoted` to a model, use a private isolated Session with no access to
 secrets, other conversations or action tools. Quoting alone cannot prevent prompt injection.
 Apply your retention policy to both the inbox and any Runs. Keep the response private.
+
+## Deployment memory policy
+
+When using the server-side `invokeDeployment` adapter, set `tagMemory: false`
+on the trusted deployment grant to provision Tags without native memory. Omit
+it to preserve the native default. A conflicting existing Tag fails with 409
+instead of changing its memory policy or deleting stored data. Applications
+cannot override this policy through the creation request.
